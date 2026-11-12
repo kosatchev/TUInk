@@ -13,10 +13,12 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class EditorGutterDiffIntegrationTest {
@@ -89,5 +91,33 @@ class EditorGutterDiffIntegrationTest {
         for (int line : List.of(0, 8_000, 15_999)) {
             assertEquals(new GutterDiffMarker(GutterDiffFlag.MODIFIED, true), engine.gutterDiffMarkerForLine(line));
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"MYERS, 0", "MYERS, 2", "HISTOGRAM, 0", "HISTOGRAM, 2", "STABLE, 0", "STABLE, 2"})
+    void deletionAnchorsSurviveSaveAndYieldToCurrentChanges(GutterDiffMode mode, int removed) throws IOException {
+        TextModel model = new TextModel(new SimpleLineBuffer());
+        List<String> original = List.of("first", "middle", "last");
+        model.replaceLines(original);
+        AtomicLong now = new AtomicLong(1_000_000_000L);
+        EditorEngine engine = new EditorEngine(model, new EditorState(), new LogicalEditorTextLayout(model),
+            new EditorClipboard(), new JgitLineDiff(), now::get);
+        engine.setGutterDiffMode(mode);
+        List<String> remaining = new ArrayList<>(original);
+        remaining.remove(removed);
+        engine.selectAll();
+        engine.insertInput(String.join("\n", remaining));
+        int anchor = removed == 0 ? 0 : 1;
+        assertEquals(new GutterDiffMarker(GutterDiffFlag.DELETED, false), engine.gutterDiffMarkerForLine(anchor));
+
+        engine.saveAs(JvmDocumentStorage.resource(directory.resolve("deleted-" + mode + "-" + removed + ".txt")));
+        now.addAndGet(1_000_000_000L);
+        assertEquals(new GutterDiffMarker(GutterDiffFlag.DELETED, true), engine.gutterDiffMarkerForLine(anchor));
+
+        engine.moveCursorTo(new Position(anchor, 0));
+        engine.insertChar('X');
+        now.addAndGet(1_000_000_000L);
+        assertEquals(new GutterDiffMarker(GutterDiffFlag.MODIFIED, false), engine.gutterDiffMarkerForLine(anchor));
+        assertEquals(GutterDiffFlag.NONE, engine.gutterDiffMarkerForLine(anchor == 0 ? 1 : 0).flag());
     }
 }

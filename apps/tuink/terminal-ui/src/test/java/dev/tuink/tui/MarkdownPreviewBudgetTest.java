@@ -15,6 +15,8 @@ import dev.tuink.markdown.MarkdownDocument;
 import dev.tuink.markdown.TextProjection;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class MarkdownPreviewBudgetTest {
     @Test void syntaxRetentionIsChargedToTheSameLayoutBudgetAndReleased() {
@@ -77,9 +79,19 @@ class MarkdownPreviewBudgetTest {
             worker.close(); assertEquals(0, budget.usedBytes());
         }
     }
-    @Test void sharedImmutableLinesAreChargedOnceAcrossSnapshotsAndLeasesAreReleased() {
-        var line = ImmutableText.of("x".repeat(400)).replace(200, 201, "y");
-        assertNull(line.cachedString());
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void sharedImmutableLinesAreChargedOnceAcrossSnapshotsAndLeasesAreReleased(boolean flat) {
+        int length = flat ? 400 : 4 * ImmutableText.BLOCK_SIZE;
+        var line = ImmutableText.of("x".repeat(length)).replace(length / 2, length / 2 + 1, "y");
+        String cachedBefore = line.cachedString();
+        if (flat) {
+            assertEquals(0, line.retainedNodes());
+            assertNotNull(cachedBefore);
+        } else {
+            assertTrue(line.retainedNodes() > 0);
+            assertNull(cachedBefore);
+        }
         var metadata = DocumentFileMetadata.newDocument(2);
         var a = new FrozenDocumentSource(DocumentSnapshot.fromImmutableLines(new DocumentId("a"), 0, List.of(line, line)), metadata, ResourceBinding.unbound());
         var b = new FrozenDocumentSource(DocumentSnapshot.fromImmutableLines(new DocumentId("b"), 0, List.of(line, line)), metadata, ResourceBinding.unbound());
@@ -90,7 +102,7 @@ class MarkdownPreviewBudgetTest {
             first.close(); assertEquals(once, budget.usedBytes());
             second.close(); assertEquals(0, budget.usedBytes());
         }
-        assertNull(line.cachedString(), "Accounting must not materialize persistent text into String");
+        assertSame(cachedBefore, line.cachedString(), "Accounting must not materialize or copy immutable text");
     }
 
     @Test void failedAdmissionDoesNotEvictOrAlterAlreadyRetainedSnapshots() {

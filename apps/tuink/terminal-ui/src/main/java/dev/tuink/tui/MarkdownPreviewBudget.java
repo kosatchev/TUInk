@@ -102,7 +102,7 @@ final class MarkdownPreviewBudget implements AutoCloseable {
         var items = new ArrayList<Item>();
         items.add(new Item(Kind.SOURCE, text, 96L + 8L * text.lineCount()));
         for (var line : text.immutableLines())
-            items.add(new Item(Kind.SOURCE, line, 64L + 4L * line.length() + 64L * line.retainedNodes()));
+            items.add(new Item(Kind.SOURCE, line, 64L + 4L * line.length() + 64L * Math.max(1, line.retainedNodes())));
         return unique(items);
     }
     private static List<Item> sourceItems(FrozenDocumentSource source) {

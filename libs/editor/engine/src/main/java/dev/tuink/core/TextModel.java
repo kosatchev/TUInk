@@ -26,7 +26,6 @@ public class TextModel {
     private static final AtomicLong NEXT_CACHE_ID = new AtomicLong();
     private static final int CHANGE_HISTORY_CAPACITY = 128;
     private TextBuffer buffer;
-    private final int[] firstChangedLines = new int[CHANGE_HISTORY_CAPACITY];
     private final LineChange[] lineChanges = new LineChange[CHANGE_HISTORY_CAPACITY];
     private long revision = 0L;
     private long contentEpoch = 0L;
@@ -54,12 +53,29 @@ public class TextModel {
         private final DocumentFileMetadata metadataBefore = fileMetadata;
         private final ResourceVersion baselineBefore = fileBaseline;
         private final DocumentOpenMode reopenModeBefore = reopenMode;
+        private final GraphemeText graphemesBefore = cachedGraphemes;
         private final long revisionBefore = revision;
         private final long epochBefore = contentEpoch;
         private final long replacementRevisionBefore = lastContentReplacementRevision;
-        private final int[] changedBefore = firstChangedLines.clone();
-        private final LineChange[] changesBefore = lineChanges.clone();
+        private int firstChangedSlot = -1;
+        private LineChange firstChangeBefore;
+        private LineChange[] changesBefore;
         private TextBuffer publication;
+
+        /** Ordinary typing replaces one ring slot; retain its old value without copying the ring. */
+        void rememberChange(int slot) {
+            if (changesBefore != null || firstChangedSlot == slot) return;
+            if (firstChangedSlot < 0) {
+                firstChangedSlot = slot;
+                firstChangeBefore = lineChanges[slot];
+            } else {
+                // Composite commands and history replay can wrap the ring. Capture
+                // its original contents once, before overwriting another slot.
+                LineChange[] original = lineChanges.clone();
+                original[firstChangedSlot] = firstChangeBefore;
+                changesBefore = original;
+            }
+        }
 
         void preparePublication() {
             // A whole-document replacement may already own an independent buffer.
@@ -78,11 +94,15 @@ public class TextModel {
             fileMetadata = metadataBefore;
             fileBaseline = baselineBefore;
             reopenMode = reopenModeBefore;
+            cachedGraphemes = graphemesBefore;
             revision = revisionBefore;
             contentEpoch = epochBefore;
             lastContentReplacementRevision = replacementRevisionBefore;
-            System.arraycopy(changedBefore, 0, firstChangedLines, 0, CHANGE_HISTORY_CAPACITY);
-            System.arraycopy(changesBefore, 0, lineChanges, 0, CHANGE_HISTORY_CAPACITY);
+            if (changesBefore != null) {
+                System.arraycopy(changesBefore, 0, lineChanges, 0, CHANGE_HISTORY_CAPACITY);
+            } else if (firstChangedSlot >= 0) {
+                lineChanges[firstChangedSlot] = firstChangeBefore;
+            }
             localEdit = null;
         }
     }
@@ -432,10 +452,7 @@ public class TextModel {
             buffer = prepared.buffer();
         }
         fileMetadata = prepared.metadata();
-        revision++;
-        int slot = (int) (revision % CHANGE_HISTORY_CAPACITY);
-        firstChangedLines[slot] = prepared.change().firstLine();
-        lineChanges[slot] = prepared.change();
+        recordChange(prepared.change());
     }
 
     record PreparedReplacement(TextBuffer source, long revision, TextBuffer buffer, LineText line,
@@ -525,10 +542,7 @@ public class TextModel {
         }
         buffer = prepared.buffer();
         fileMetadata = prepared.metadata();
-        revision++;
-        int slot = (int) (revision % CHANGE_HISTORY_CAPACITY);
-        firstChangedLines[slot] = prepared.change().firstLine();
-        lineChanges[slot] = prepared.change();
+        recordChange(prepared.change());
     }
 
     record PreparedLineReplacements(TextBuffer source, long revision, TextBuffer buffer,
@@ -851,7 +865,7 @@ public class TextModel {
         int firstLine = lineCount();
         for (long changedRevision = sinceRevision + 1; changedRevision <= revision; changedRevision++) {
             firstLine = Math.min(
-                firstLine, firstChangedLines[(int) (changedRevision % CHANGE_HISTORY_CAPACITY)]
+                firstLine, lineChanges[(int) (changedRevision % CHANGE_HISTORY_CAPACITY)].firstLine()
             );
         }
         return firstLine;
@@ -916,12 +930,7 @@ public class TextModel {
 
         buffer = nextBuffer;
         fileMetadata = staged.fileMetadata;
-        contentEpoch++;
-        revision++;
-        int slot = (int) (revision % CHANGE_HISTORY_CAPACITY);
-        firstChangedLines[slot] = 0;
-        lineChanges[slot] = change;
-        lastContentReplacementRevision = revision;
+        markContentReplaced(change);
     }
 
     /** Publishes retained immutable history lines without materializing the previous document as strings. */
@@ -940,12 +949,7 @@ public class TextModel {
         next.insertLineTexts(1, lines.subList(1, lines.size()));
         buffer = next;
         fileMetadata = checked;
-        contentEpoch++;
-        revision++;
-        int slot = (int) (revision % CHANGE_HISTORY_CAPACITY);
-        firstChangedLines[slot] = 0;
-        lineChanges[slot] = new LineChange(0, 1, 1);
-        lastContentReplacementRevision = revision;
+        markContentReplaced(new LineChange(0, 1, 1));
     }
 
     private void markChanged(int firstLine) {
@@ -953,15 +957,21 @@ public class TextModel {
     }
 
     private void markChanged(int firstLine, int removedLineCount, int addedLineCount) {
-        revision++;
-        int slot = (int) (revision % CHANGE_HISTORY_CAPACITY);
-        firstChangedLines[slot] = firstLine;
-        lineChanges[slot] = new LineChange(firstLine, removedLineCount, addedLineCount);
+        recordChange(new LineChange(firstLine, removedLineCount, addedLineCount));
     }
 
-    private void markContentReplaced() {
+    private void recordChange(LineChange change) {
+        revision++;
+        int slot = (int) (revision % CHANGE_HISTORY_CAPACITY);
+        if (localEdit != null) localEdit.rememberChange(slot);
+        lineChanges[slot] = change;
+    }
+
+    private void markContentReplaced(LineChange change) {
+        // A new document must not retain an old long line and its grapheme index.
+        cachedGraphemes = null;
         contentEpoch++;
-        markChanged(0);
+        recordChange(change);
         lastContentReplacementRevision = revision;
     }
 

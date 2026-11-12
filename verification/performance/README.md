@@ -203,6 +203,45 @@ from the profiler's UTF-16 character counter. Fixture bytes are preserved and
 must remain identical across paired runs. This is a diagnostic matrix, not a
 hard wall-clock performance gate.
 
+## Large-file memory and acknowledged input
+
+`memory_benchmark.py` is an opt-in Linux resource probe for native TUInk. It
+uses fresh settings and an interactive 24x80 PTY, pins each editor to one CPU,
+and prewarms the input file cache. The default matrix repeats 4 KiB, 1 MiB,
+10 MiB and 50 MiB files three times. Corpora contain short ASCII rows,
+multilingual UTF-8 with emoji and combining marks, or 16 KiB lines. The
+long-line matrix starts at 1 MiB so every fixture supports the navigation test.
+
+```bash
+python3 -B -m unittest discover -s verification/performance -p test_memory_benchmark.py
+python3 -B verification/performance/memory_benchmark.py \
+  --binary apps/tuink/launcher/build/native/nativeCompile/tuink --label=after
+```
+
+Preserve a before executable and its adjacent `.build.json` receipt before
+rebuilding. Run both versions with the same harness and arguments, sequentially,
+without concurrent compilation or other benchmarks. `--sizes` accepts exact
+byte sizes, `--kinds` selects `ascii,unicode,long-lines`, and `--heap` optionally
+sets an explicit runtime heap limit. Refused files are recorded separately;
+runtime admission limits are not bypassed. `--edits=12` repeats the insert/Undo
+pair within a process to expose GC tails separately from one cold edit; sample
+arrays and p95 values are retained in the JSON.
+
+Each successful session verifies the first and final content, acknowledges
+30 individual Down keys by their exact cursor line, then inserts and undoes
+one character. JSON records first visible document time, open RSS, load and
+whole-session high-water RSS, idle CPU, navigation p50/p95, edit/Undo round
+trips, normal exit status, binary provenance and the harness hash. Linux
+`/proc` sampling begins only after exec, excluding inherited Python high-water
+memory. It does not count filesystem page cache as editor RSS. A 2 GiB RSS
+guard bounds accidental oversized probes.
+
+Acknowledgments include PTY transport and Python screen parsing, with roughly
+1 ms polling resolution. They are not physical key-to-display latency. Keep
+the canonical render profiler's phase and response distributions alongside
+this probe when assessing UI regressions. GC timing can change RSS and peaks;
+compare repeated distributions rather than treating one run as retained heap.
+
 ## Optional PGO training
 
 PGO is experimental and specifically requires **Oracle GraalVM 25.0.4+7.1

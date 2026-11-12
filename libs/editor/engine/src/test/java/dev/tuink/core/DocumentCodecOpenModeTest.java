@@ -14,6 +14,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Arrays;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -160,6 +161,70 @@ class DocumentCodecOpenModeTest {
         assertEquals(List.of("Привет"), decoded.lines());
         assertEquals(charset, decoded.metadata().charset());
         assertArrayEquals(bytes, write(decoded));
+    }
+
+    @Test
+    void utf8ValidationBufferBoundariesPreserveSupplementaryTextBomAndMixedEndings() throws Exception {
+        String text = "a".repeat(8191) + "😀" + "Ж".repeat(8191) + "\r\n尾\rlast\n";
+        for (DocumentOpenMode mode : List.of(DocumentOpenMode.DETECT, DocumentOpenMode.UTF_8)) {
+            for (BomKind bom : List.of(BomKind.NONE, BomKind.UTF_8)) {
+                byte[] bytes = encoded(text, StandardCharsets.UTF_8, bom);
+                DocumentCodec.DecodedContent decoded = readLarge(bytes, mode);
+                assertEquals(List.of("a".repeat(8191) + "😀" + "Ж".repeat(8191), "尾", "last", ""),
+                    decoded.lines());
+                assertEquals(List.of("\r\n", "\r", "\n"), decoded.metadata().lineSeparators());
+                assertEquals("\r\n", decoded.metadata().defaultLineSeparator());
+                assertEquals(bom, decoded.metadata().bomKind());
+                assertArrayEquals(bytes, write(decoded));
+            }
+        }
+    }
+
+    @Test
+    void malformedUtf8AfterValidationBufferOverflowIsStrictOrFallsBackAccordingToOpenMode() throws Exception {
+        byte[] prefix = "a".repeat(8193).getBytes(StandardCharsets.UTF_8);
+        Charset fallback = Charset.forName("windows-1251");
+        for (byte[] suffix : new byte[][] {
+            {(byte) 0xC2}, {(byte) 0xE0, (byte) 0xA0},
+            {(byte) 0xF0, (byte) 0x90, (byte) 0x80},
+            {(byte) 0xC0, (byte) 0xAF}, {(byte) 0xED, (byte) 0xA0, (byte) 0x80},
+            {(byte) 0x80}, {(byte) 0xF4, (byte) 0x90, (byte) 0x80, (byte) 0x80}
+        }) {
+            byte[] bytes = Arrays.copyOf(prefix, prefix.length + suffix.length);
+            System.arraycopy(suffix, 0, bytes, prefix.length, suffix.length);
+            IOException failure = assertThrows(IOException.class,
+                () -> readLarge(bytes, DocumentOpenMode.UTF_8));
+            assertEquals("Invalid UTF-8 input", failure.getMessage());
+            assertInstanceOf(CharacterCodingException.class, failure.getCause());
+
+            DocumentCodec.DecodedContent decoded = readLarge(bytes, DocumentOpenMode.DETECT);
+            assertEquals(fallback, decoded.metadata().charset());
+            assertEquals(List.of(new String(bytes, fallback)), decoded.lines());
+            assertArrayEquals(bytes, write(decoded));
+        }
+    }
+
+    @Test
+    void lineDenseUtf8IsRejectedByTheSamePreallocationBudget() {
+        byte[] bytes = "\n".repeat(8193).getBytes(StandardCharsets.UTF_8);
+        long required = 8L * bytes.length + 128L * (bytes.length + 1);
+        IOException failure = assertThrows(IOException.class, () -> DocumentCodec.read(
+            new ByteArrayInputStream(bytes), DocumentOpenMode.DETECT,
+            new DocumentCodec.LoadLimits(bytes.length, required - 1), "dense.txt"));
+        assertEquals("File too large to open with available memory: dense.txt. Too much text or too many lines.",
+            failure.getMessage());
+    }
+
+    @Test
+    void mostFrequentLineEndingTiesStillChooseTheirFirstEncounteredStyle() throws Exception {
+        DocumentCodec.DecodedContent decoded = read("one\rtwo\r\nthree\nfour\r\nfive\n".getBytes(StandardCharsets.UTF_8),
+            DocumentOpenMode.DETECT);
+        assertEquals("\r\n", decoded.metadata().defaultLineSeparator());
+    }
+
+    private static DocumentCodec.DecodedContent readLarge(byte[] bytes, DocumentOpenMode mode) throws IOException {
+        return DocumentCodec.read(new ByteArrayInputStream(bytes), mode,
+            new DocumentCodec.LoadLimits(bytes.length, Long.MAX_VALUE), "boundary.txt");
     }
 
     private static Stream<Arguments> formats() {

@@ -352,7 +352,7 @@ public class EditorEngine {
             pushWithLimit(undo, new FormatHistoryEntry(before, after, history.currentDocumentStateId, afterStateId));
             model.restoreFileMetadata(after);
             if (commandExecution != null) commandExecution.performed = true;
-            return new PreparedDocumentHistory(undo, new ArrayDeque<>(), afterStateId, afterStateId);
+            return new PreparedDocumentHistory(undo, new ArrayDeque<>(0), afterStateId, afterStateId);
         }, result -> result);
         plan.consumed = true;
         return changed;
@@ -701,7 +701,6 @@ public class EditorEngine {
             EditorViewMemento origin = new EditorViewMemento(state.viewId(), model.clamp(snapshot.cursor()),
                 snapshot.viewport(), snapshot.selectionAnchor());
             EditorDocument.PreparedChange views = document.prepareChange(model.lineCount(), model::lineText, state);
-            prepareGutterDiffCapacity(model.lineCount());
             edit.publish();
             published = true;
             finishRecovery(snapshot, origin, baseline, views);
@@ -750,23 +749,19 @@ public class EditorEngine {
         if (lineIndex < 0 || lineIndex >= model.lineCount()) {
             return GutterDiffMarker.NONE;
         }
-        if (lineIndex < gutterDiff.savedDeletedMarkers.size() && Boolean.TRUE.equals(gutterDiff.savedDeletedMarkers.get(lineIndex))) {
+        if (gutterDiff.saved.deleted(lineIndex)) {
             return new GutterDiffMarker(GutterDiffFlag.DELETED, false);
         }
-        if (lineIndex < gutterDiff.savedDiffFlags.size()) {
-            GutterDiffFlag direct = gutterDiff.savedDiffFlags.get(lineIndex);
-            if (direct != null && direct != GutterDiffFlag.NONE) {
-                return new GutterDiffMarker(direct, false);
-            }
+        GutterDiffFlag savedFlag = gutterDiff.saved.flag(lineIndex);
+        if (savedFlag != GutterDiffFlag.NONE) {
+            return new GutterDiffMarker(savedFlag, false);
         }
-        if (lineIndex < gutterDiff.openDeletedMarkers.size() && Boolean.TRUE.equals(gutterDiff.openDeletedMarkers.get(lineIndex))) {
+        if (gutterDiff.opened.deleted(lineIndex)) {
             return new GutterDiffMarker(GutterDiffFlag.DELETED, true);
         }
-        if (lineIndex < gutterDiff.openDiffFlags.size()) {
-            GutterDiffFlag direct = gutterDiff.openDiffFlags.get(lineIndex);
-            if (direct != null && direct != GutterDiffFlag.NONE) {
-                return new GutterDiffMarker(direct, true);
-            }
+        GutterDiffFlag openFlag = gutterDiff.opened.flag(lineIndex);
+        if (openFlag != GutterDiffFlag.NONE) {
+            return new GutterDiffMarker(openFlag, true);
         }
         return GutterDiffMarker.NONE;
     }
@@ -866,9 +861,7 @@ public class EditorEngine {
             List<LineText> baseline = model.snapshotTextLines();
             EditorDocument.PreparedChange views = document.prepareChange(model.lineCount(), model::lineText, state);
             Position start = new Position(0, 0);
-            // Capacity changes do not change visible gutter state. All later fills
-            // use existing storage and enum/Boolean constants after text publication.
-            prepareGutterDiffCapacity(model.lineCount());
+            // Resetting an unchanged gutter layer after publication allocates no per-line storage.
             edit.publish();
             published = true;
             finishOpen(prepared.resource(), prepared.disposition(), baseline, start, views);
@@ -898,13 +891,6 @@ public class EditorEngine {
         beginNewDocumentState();
         history.savedDocumentStateId = history.currentDocumentStateId;
         document.publishChange(views);
-    }
-
-    private void prepareGutterDiffCapacity(int lines) {
-        ((ArrayList<GutterDiffFlag>) gutterDiff.savedDiffFlags).ensureCapacity(lines);
-        ((ArrayList<Boolean>) gutterDiff.savedDeletedMarkers).ensureCapacity(lines);
-        ((ArrayList<GutterDiffFlag>) gutterDiff.openDiffFlags).ensureCapacity(lines);
-        ((ArrayList<Boolean>) gutterDiff.openDeletedMarkers).ensureCapacity(lines);
     }
 
     public void save() throws IOException {
@@ -977,7 +963,7 @@ public class EditorEngine {
         if (formatChanged) {
             HistoryEntry conversion = new FormatHistoryEntry(model.fileMetadata(), metadata,
                 history.currentDocumentStateId, convertedStateId);
-            preparedHistory = new ArrayDeque<>(history.undoStack);
+            preparedHistory = copyHistory(history.undoStack);
             pushWithLimit(preparedHistory, conversion);
         }
         return new SavePreparation(this, model.prepareSave(resource, metadata, disposition),
@@ -1090,7 +1076,7 @@ public class EditorEngine {
             ExternalSnapshot before = replace
                 ? new ExternalSnapshot(beforeLines, model.fileMetadata(), state.viewMemento()) : null;
             Deque<HistoryEntry> undo = replace ? copyHistory(history.undoStack) : history.undoStack;
-            Deque<HistoryEntry> redo = update ? new ArrayDeque<>() : history.redoStack;
+            Deque<HistoryEntry> redo = update ? new ArrayDeque<>(0) : history.redoStack;
             edit = model.beginLocalEdit();
             if (replace) model.replaceTextLines(diskLines, loaded.metadata());
             model.acceptExternalVersion(loaded);
@@ -1099,7 +1085,6 @@ public class EditorEngine {
             if (replace) pushWithLimit(undo, new ExternalHistoryEntry(before,
                 new ExternalSnapshot(diskLines, loaded.metadata(), views.projectedView(state)),
                 history.currentDocumentStateId, afterId));
-            prepareGutterDiffCapacity(model.lineCount());
             edit.publish();
             published = true;
             history.undoStack = undo;
@@ -1736,7 +1721,7 @@ public class EditorEngine {
             after = new ViewState(before.document(), editedView(afterView, prepared.buffer()::lineText));
             OperationHistoryEntry entry = new OperationHistoryEntry(EditKind.NONE, before, after,
                 prepared.operations(), history.currentDocumentStateId, afterStateId);
-            nextUndo = new ArrayDeque<>(history.undoStack);
+            nextUndo = copyHistory(history.undoStack);
             pushWithLimit(nextUndo, entry);
             result = new LineCommentResult(
                 uncomment ? LineCommentAction.UNCOMMENTED : LineCommentAction.COMMENTED, nonBlankCount
@@ -2411,7 +2396,7 @@ public class EditorEngine {
             Deque<HistoryEntry> undo = copyHistory(history.undoStack);
             pushWithLimit(undo, new SnapshotHistoryEntry(before, after,
                 history.currentDocumentStateId, afterStateId));
-            return new PreparedDocumentHistory(undo, new ArrayDeque<>(), afterStateId, afterStateId);
+            return new PreparedDocumentHistory(undo, new ArrayDeque<>(0), afterStateId, afterStateId);
         }, prepareResult);
     }
 
@@ -2438,7 +2423,9 @@ public class EditorEngine {
     }
 
     private static Deque<HistoryEntry> copyHistory(Deque<HistoryEntry> source) {
-        Deque<HistoryEntry> copy = new ArrayDeque<>(MAX_HISTORY + 1);
+        // One pending entry must fit before publication, including when the
+        // oldest entry will be removed. Sparse histories need no full-limit array.
+        Deque<HistoryEntry> copy = new ArrayDeque<>(source.size() + 1);
         copy.addAll(source);
         return copy;
     }
@@ -2545,8 +2532,7 @@ public class EditorEngine {
         } else {
             OperationHistoryEntry entry = new OperationHistoryEntry(kind, before, after, operations,
                 history.currentDocumentStateId, afterStateId);
-            undo = new ArrayDeque<>(MAX_HISTORY + 1);
-            undo.addAll(history.undoStack);
+            undo = copyHistory(history.undoStack);
             pushWithLimit(undo, entry);
         }
         return new PreparedKeyboardHistory(kind, after, operations, afterStateId, now, merged, undo);
@@ -2604,7 +2590,7 @@ public class EditorEngine {
             after = new ViewState(after.document(), editedView(after.view(), prepared::resultingLine));
             OperationHistoryEntry entry = new OperationHistoryEntry(EditKind.NONE, before, after,
                 List.of(prepared.delta()), history.currentDocumentStateId, afterStateId);
-            nextUndo = new ArrayDeque<>(history.undoStack);
+            nextUndo = copyHistory(history.undoStack);
             pushWithLimit(nextUndo, entry);
             int lineCount = prepared.buffer() == null ? model.lineCount() : prepared.buffer().lineCount();
             views = document.prepareChange(lineCount, prepared::resultingLine, state);
@@ -2788,18 +2774,8 @@ public class EditorEngine {
     }
 
     private void clearAllGutterDiffBuffers(int lineCount) {
-        initGutterDiffBuffers(gutterDiff.savedDiffFlags, gutterDiff.savedDeletedMarkers, lineCount);
-        initGutterDiffBuffers(gutterDiff.openDiffFlags, gutterDiff.openDeletedMarkers, lineCount);
-    }
-
-    private void initGutterDiffBuffers(List<GutterDiffFlag> flags, List<Boolean> deleted, int lineCount) {
-        flags.clear();
-        deleted.clear();
-        int lines = Math.max(1, lineCount);
-        for (int i = 0; i < lines; i++) {
-            flags.add(GutterDiffFlag.NONE);
-            deleted.add(false);
-        }
+        gutterDiff.saved.reset(lineCount);
+        gutterDiff.opened.reset(lineCount);
     }
 
     private void rebuildGutterDiffFromCurrentState() {
@@ -2812,20 +2788,19 @@ public class EditorEngine {
         long startedAt = gutterDiffClock.getAsLong();
         List<LineText> current = model.snapshotTextLines();
         int lines = Math.max(1, current.size());
-        initGutterDiffBuffers(gutterDiff.savedDiffFlags, gutterDiff.savedDeletedMarkers, lines);
-        initGutterDiffBuffers(gutterDiff.openDiffFlags, gutterDiff.openDeletedMarkers, lines);
+        clearAllGutterDiffBuffers(lines);
 
         LineDiff.Algorithm algorithm = resolveGutterDiffAlgorithm();
         List<? extends CharSequence> currentLines = diffLines(current);
         List<LineEdit> savedEdits = lineDiff.compute(
             diffLines(document.baselines.savedLines), currentLines, algorithm, GUTTER_DIFF_MAX_WORK
         );
-        applyDiffEdits(savedEdits, lines, gutterDiff.savedDiffFlags, gutterDiff.savedDeletedMarkers);
+        applyDiffEdits(savedEdits, lines, gutterDiff.saved);
 
         List<LineEdit> openEdits = document.baselines.openLines == document.baselines.savedLines
             ? savedEdits
             : lineDiff.compute(diffLines(document.baselines.openLines), currentLines, algorithm, GUTTER_DIFF_MAX_WORK);
-        applyDiffEdits(openEdits, lines, gutterDiff.openDiffFlags, gutterDiff.openDeletedMarkers);
+        applyDiffEdits(openEdits, lines, gutterDiff.opened);
 
         gutterDiff.gutterDiffLastRebuildDurationNanos = gutterDiffClock.getAsLong() - startedAt;
         gutterDiff.gutterDiffComputedRevision = model.revision();
@@ -2849,10 +2824,8 @@ public class EditorEngine {
             return false;
         }
         if (gutterDiff.gutterDiffComputedRevision == model.revision()
-            && gutterDiff.savedDiffFlags.size() == model.lineCount()
-            && gutterDiff.savedDeletedMarkers.size() == model.lineCount()
-            && gutterDiff.openDiffFlags.size() == model.lineCount()
-            && gutterDiff.openDeletedMarkers.size() == model.lineCount()) {
+            && gutterDiff.saved.size() == model.lineCount()
+            && gutterDiff.opened.size() == model.lineCount()) {
             return false;
         }
         return true;
@@ -2879,8 +2852,7 @@ public class EditorEngine {
     private void applyDiffEdits(
         List<LineEdit> edits,
         int currentLineCount,
-        List<GutterDiffFlag> flags,
-        List<Boolean> deletedMarkers
+        GutterDiffLayer layer
     ) {
         if (edits == null || edits.isEmpty()) {
             return;
@@ -2891,43 +2863,23 @@ public class EditorEngine {
             int beginCurrent = Math.max(0, edit.afterStart());
             switch (edit.type()) {
                 case INSERT -> {
-                    for (int i = 0; i < added; i++) {
-                        int line = beginCurrent + i;
-                        if (line >= 0 && line < flags.size()) {
-                            flags.set(line, GutterDiffFlag.ADDED);
-                        }
-                    }
+                    layer.markRange(beginCurrent, beginCurrent + (long) added, GutterDiffFlag.ADDED);
                 }
                 case DELETE -> {
-                    if (!deletedMarkers.isEmpty()) {
+                    if (layer.size() > 0) {
                         int target = Math.max(0, Math.min(beginCurrent, currentLineCount - 1));
-                        deletedMarkers.set(target, true);
+                        layer.markDeleted(target);
                     }
                 }
                 case REPLACE -> {
                     if (gutterDiff.gutterDiffMode == GutterDiffMode.STABLE) {
-                        for (int i = 0; i < added; i++) {
-                            int line = beginCurrent + i;
-                            if (line >= 0 && line < flags.size()) {
-                                flags.set(line, GutterDiffFlag.MODIFIED);
-                            }
-                        }
+                        layer.markRange(beginCurrent, beginCurrent + (long) added, GutterDiffFlag.MODIFIED);
                     } else {
                         // Balanced mapping: replacement pairs are MODIFIED,
                         // extra new lines are ADDED.
                         int paired = Math.min(deleted, added);
-                        for (int i = 0; i < paired; i++) {
-                            int line = beginCurrent + i;
-                            if (line >= 0 && line < flags.size()) {
-                                flags.set(line, GutterDiffFlag.MODIFIED);
-                            }
-                        }
-                        for (int i = paired; i < added; i++) {
-                            int line = beginCurrent + i;
-                            if (line >= 0 && line < flags.size()) {
-                                flags.set(line, GutterDiffFlag.ADDED);
-                            }
-                        }
+                        layer.markRange(beginCurrent, beginCurrent + (long) paired, GutterDiffFlag.MODIFIED);
+                        layer.markRange(beginCurrent + (long) paired, beginCurrent + (long) added, GutterDiffFlag.ADDED);
                     }
                 }
                 default -> {

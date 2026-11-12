@@ -97,10 +97,35 @@ public final class DocumentCodec {
         Objects.requireNonNull(limits, "limits");
         byte[] data = input.readNBytes(limits.maximumBytes() + 1);
         requireLoadSize(data.length, limits, displayName);
-        DetectedContent decoded = decodeWithDetectedCharset(data, openMode);
-        requireLoadFitsMemory(decoded.text(), data.length, limits.memoryBudget(), displayName);
-        ParsedContent parsed = parseContent(decoded.text());
-        DocumentFileMetadata metadata = new DocumentFileMetadata(decoded.charset(), decoded.bomKind(),
+        DocumentOpenMode resolvedMode = resolveOpenMode(data, openMode);
+        ParsedContent parsed;
+        Charset charset;
+        BomKind bom;
+        if (resolvedMode == DocumentOpenMode.UTF_8) {
+            boolean hasBom = hasUtf8Bom(data);
+            int offset = hasBom ? 3 : 0;
+            // Automatic BOM-less detection already validated the complete byte sequence.
+            if (openMode != DocumentOpenMode.DETECT || hasBom) {
+                try {
+                    validateStrict(data, offset, StandardCharsets.UTF_8);
+                } catch (CharacterCodingException invalid) {
+                    throw new IOException("Invalid UTF-8 input", invalid);
+                }
+            }
+            int lineCount = countUtf8Lines(data, offset);
+            requireLoadFitsMemory(lineCount, data.length, limits.memoryBudget(), displayName);
+            parsed = parseUtf8(data, offset, lineCount);
+            charset = StandardCharsets.UTF_8;
+            bom = hasBom ? BomKind.UTF_8 : BomKind.NONE;
+        } else {
+            DetectedContent decoded = decodeWithDetectedCharset(data, resolvedMode);
+            int lineCount = countLines(decoded.text());
+            requireLoadFitsMemory(lineCount, data.length, limits.memoryBudget(), displayName);
+            parsed = parseContent(decoded.text(), lineCount);
+            charset = decoded.charset();
+            bom = decoded.bomKind();
+        }
+        DocumentFileMetadata metadata = new DocumentFileMetadata(charset, bom,
             detectDefaultLineSeparator(parsed.lineSeparators()), parsed.lineSeparators());
         return new DecodedContent(parsed.lines(), metadata,
             new Fingerprint(HexFormat.of().formatHex(newDigest().digest(data)), data.length));
@@ -180,11 +205,18 @@ public final class DocumentCodec {
         }
     }
 
-    private static void requireLoadFitsMemory(String content, int encodedBytes, long budget, String target)
+    private static void requireLoadFitsMemory(int lineCount, int encodedBytes, long budget, String target)
         throws IOException {
         // A file made of short lines needs much more space than its byte count suggests.
         // Check before allocating the per-line strings, separator lists and view state.
-        long lineCount = 1;
+        if (8L * encodedBytes + 128L * lineCount > budget) {
+            throw new IOException("File too large to open with available memory: " + target
+                + ". Too much text or too many lines.");
+        }
+    }
+
+    private static int countLines(String content) {
+        int lineCount = 1;
         for (int index = 0; index < content.length(); index++) {
             char character = content.charAt(index);
             if (character == '\r' || character == '\n') {
@@ -194,10 +226,31 @@ public final class DocumentCodec {
                 }
             }
         }
-        if (8L * encodedBytes + 128L * lineCount > budget) {
-            throw new IOException("File too large to open with available memory: " + target
-                + ". Too much text or too many lines.");
+        return lineCount;
+    }
+
+    private static int countUtf8Lines(byte[] data, int offset) {
+        int lineCount = 1;
+        for (int index = offset; index < data.length; index++) {
+            byte character = data[index];
+            if (character == '\r' || character == '\n') {
+                lineCount++;
+                if (character == '\r' && index + 1 < data.length && data[index + 1] == '\n') index++;
+            }
         }
+        return lineCount;
+    }
+
+    private static DocumentOpenMode resolveOpenMode(byte[] data, DocumentOpenMode openMode) throws IOException {
+        if (openMode != DocumentOpenMode.DETECT) return openMode;
+        return detectOpenMode(data, new EncodingProbe() {
+            public boolean validUtf8() { return isValidUtf8(data); }
+            public boolean validUtf32(boolean littleEndian) { return isValidUtf32(data, littleEndian); }
+            public boolean validUtf16Le() {
+                try { validateStrict(data, 2, StandardCharsets.UTF_16LE); return true; }
+                catch (CharacterCodingException invalid) { return false; }
+            }
+        });
     }
 
     private static DetectedContent decodeWithDetectedCharset(byte[] data, DocumentOpenMode openMode) throws IOException {
@@ -237,17 +290,9 @@ public final class DocumentCodec {
                 // An explicit single-byte request interprets even BOM-like prefixes as text.
                 return new DetectedContent(charset, BomKind.NONE, decodeExplicitCharset(data, 0, charset));
             }
-            case DETECT -> { }
+            case DETECT -> throw new IllegalArgumentException("Automatic opening must be resolved before decoding");
         }
-        DocumentOpenMode detected = detectOpenMode(data, new EncodingProbe() {
-            public boolean validUtf8() { return isValidUtf8(data); }
-            public boolean validUtf32(boolean littleEndian) { return isValidUtf32(data, littleEndian); }
-            public boolean validUtf16Le() {
-                try { decodeStrict(data, 2, StandardCharsets.UTF_16LE); return true; }
-                catch (CharacterCodingException invalid) { return false; }
-            }
-        });
-        return decodeWithDetectedCharset(data, detected);
+        throw new IllegalArgumentException("Unsupported document opening mode: " + openMode);
     }
 
     /** Shared automatic-decoding policy for full document loads and bounded streaming readers. */
@@ -312,9 +357,9 @@ public final class DocumentCodec {
         return decoder.decode(ByteBuffer.wrap(data, offset, data.length - offset)).toString();
     }
 
-    private static ParsedContent parseContent(String content) {
-        List<String> lines = new ArrayList<>();
-        List<String> separators = new ArrayList<>();
+    private static ParsedContent parseContent(String content, int lineCount) {
+        List<String> lines = new ArrayList<>(lineCount);
+        List<String> separators = new ArrayList<>(lineCount - 1);
         int lineStart = 0;
         for (int i = 0; i < content.length(); i++) {
             char ch = content.charAt(i);
@@ -336,20 +381,39 @@ public final class DocumentCodec {
         return new ParsedContent(List.copyOf(lines), List.copyOf(separators));
     }
 
+    /** Strict UTF-8 was checked before line allocation; CR/LF cannot occur inside a UTF-8 multibyte sequence. */
+    private static ParsedContent parseUtf8(byte[] data, int offset, int lineCount) {
+        List<String> lines = new ArrayList<>(lineCount);
+        List<String> separators = new ArrayList<>(lineCount - 1);
+        int lineStart = offset;
+        for (int index = offset; index < data.length; index++) {
+            byte character = data[index];
+            if (character != '\r' && character != '\n') continue;
+            lines.add(new String(data, lineStart, index - lineStart, StandardCharsets.UTF_8));
+            if (character == '\r' && index + 1 < data.length && data[index + 1] == '\n') {
+                separators.add("\r\n");
+                index++;
+            } else separators.add(character == '\r' ? "\r" : "\n");
+            lineStart = index + 1;
+        }
+        lines.add(new String(data, lineStart, data.length - lineStart, StandardCharsets.UTF_8));
+        return new ParsedContent(List.copyOf(lines), List.copyOf(separators));
+    }
+
     private static String detectDefaultLineSeparator(List<String> separators) {
         if (separators.isEmpty()) {
             return "\n";
         }
-        Map<String, Integer> counts = new LinkedHashMap<>();
+        Map<String, int[]> counts = new LinkedHashMap<>();
         for (String separator : separators) {
-            counts.merge(separator, 1, Integer::sum);
+            counts.computeIfAbsent(separator, ignored -> new int[1])[0]++;
         }
         String mostFrequent = separators.get(0);
         int highestCount = 0;
-        for (Map.Entry<String, Integer> entry : counts.entrySet()) {
-            if (entry.getValue() > highestCount) {
+        for (Map.Entry<String, int[]> entry : counts.entrySet()) {
+            if (entry.getValue()[0] > highestCount) {
                 mostFrequent = entry.getKey();
-                highestCount = entry.getValue();
+                highestCount = entry.getValue()[0];
             }
         }
         return mostFrequent;
@@ -441,15 +505,33 @@ public final class DocumentCodec {
     }
 
     private static boolean isValidUtf8(byte[] data) {
-        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT);
         try {
-            decoder.decode(ByteBuffer.wrap(data));
+            validateStrict(data, 0, StandardCharsets.UTF_8);
             return true;
         } catch (CharacterCodingException e) {
             return false;
         }
+    }
+
+    /** Validation discards decoded characters immediately instead of retaining a file-sized char array. */
+    private static void validateStrict(byte[] data, int offset, Charset charset)
+        throws CharacterCodingException {
+        CharsetDecoder decoder = charset.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT);
+        ByteBuffer input = ByteBuffer.wrap(data, offset, data.length - offset);
+        CharBuffer scratch = CharBuffer.allocate(8192);
+        CoderResult result;
+        do {
+            scratch.clear();
+            result = decoder.decode(input, scratch, true);
+            if (result.isError()) result.throwException();
+        } while (result.isOverflow());
+        do {
+            scratch.clear();
+            result = decoder.flush(scratch);
+            if (result.isError()) result.throwException();
+        } while (result.isOverflow());
     }
 
     private static boolean hasUtf8Bom(byte[] data) {

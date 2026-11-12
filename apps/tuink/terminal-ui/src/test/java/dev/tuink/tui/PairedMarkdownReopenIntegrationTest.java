@@ -148,8 +148,12 @@ class PairedMarkdownReopenIntegrationTest {
             assertEquals(secondSession.viewId(), ((PreviewTab.LiveSource) existing.source()).viewId());
 
             select(window, frozen.presentationId());
+            // Resuming a suspended Preview requests a new worker layout. Search
+            // navigation needs that accepted layout before Enter can select a match.
+            window.await(() -> window.preview().ready());
             window.event(ctrl(KeyStroke.Key.F)); window.event(new TextInput("needle"));
             window.event(KeyStroke.of(KeyStroke.Key.ENTER)); window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertEquals("needle", window.preview().selectedText());
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_LEFT));
             if (viaMenu) {
                 window.event(KeyStroke.of(KeyStroke.Key.F3));

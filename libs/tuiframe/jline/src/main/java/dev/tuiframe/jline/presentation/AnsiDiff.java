@@ -8,6 +8,7 @@ import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.screen.ScrollHint;
 import dev.tuiframe.style.CellColor;
 import dev.tuiframe.style.CellStyle;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -16,10 +17,14 @@ import java.util.Objects;
  * Produces ANSI output for differences between two cell buffers.
  */
 final class AnsiDiff {
+    private static final int MAX_STYLE_CACHE_ENTRIES = 512;
+    private static final int MAX_RETAINED_PATCH_CAPACITY = 16 * 1024;
     private final Map<CellStyle, String> colorStyleCache = new HashMap<>();
     private final Map<CellStyle, String> indexedStyleCache = new HashMap<>();
     private final Map<CellStyle, String> trueColorStyleCache = new HashMap<>();
-    private final Map<CellStyle, String> monoStyleCache = new HashMap<>();
+    // Monochrome output has only eight combinations, regardless of source colors.
+    private final String[] monoStyleCache = new String[8];
+    private StringBuilder patchBuffer = new StringBuilder();
     private final TerminalPalette palette;
     private long paletteRevision;
 
@@ -36,10 +41,28 @@ final class AnsiDiff {
         TerminalCapabilities capabilities,
         ScrollHint scrollHint
     ) {
+        StringBuilder out = patchBuffer;
+        try {
+            return buildPatch(previous, current, capabilities, scrollHint, out);
+        } finally {
+            // A temporary large terminal/patch must not set the session's lifetime footprint.
+            if (out.capacity() > MAX_RETAINED_PATCH_CAPACITY) patchBuffer = new StringBuilder();
+            else out.setLength(0);
+        }
+    }
+
+    private String buildPatch(
+        CellBuffer previous,
+        CellBuffer current,
+        TerminalCapabilities capabilities,
+        ScrollHint scrollHint,
+        StringBuilder out
+    ) {
         Objects.requireNonNull(capabilities, "capabilities");
         if (paletteRevision != palette.revision()) {
             paletteRevision = palette.revision();
-            colorStyleCache.clear(); indexedStyleCache.clear(); trueColorStyleCache.clear(); monoStyleCache.clear();
+            colorStyleCache.clear(); indexedStyleCache.clear(); trueColorStyleCache.clear();
+            Arrays.fill(monoStyleCache, null);
             previous = null;
         }
         ColorDepth colorDepth = capabilities.colorDepth();
@@ -62,7 +85,6 @@ final class AnsiDiff {
         int horizontalDeltaColumns = hint instanceof ScrollHint.Horizontal horizontal
             ? horizontal.deltaColumns()
             : 0;
-        StringBuilder out = new StringBuilder();
         String activeStyleAnsi = null;
         boolean wroteAnyCell = false;
 
@@ -530,8 +552,15 @@ final class AnsiDiff {
     }
 
     private String ansiFor(CellStyle style, ColorDepth colorDepth) {
+        if (colorDepth == ColorDepth.MONOCHROME) {
+            int index = (style.bold() ? 1 : 0) | (style.underline() ? 2 : 0)
+                | (((style.bg() != CellColor.DEFAULT && style.bg() != CellColor.BLACK) ^ style.inverse()) ? 4 : 0);
+            String ansi = monoStyleCache[index];
+            if (ansi == null) monoStyleCache[index] = ansi = toMonochromeAnsi(style);
+            return ansi;
+        }
         Map<CellStyle, String> cache = switch (colorDepth) {
-            case MONOCHROME -> monoStyleCache;
+            case MONOCHROME -> throw new AssertionError("Monochrome styles use their effective attributes");
             case ANSI_16 -> colorStyleCache;
             case ANSI_256 -> indexedStyleCache;
             case TRUECOLOR -> trueColorStyleCache;
@@ -540,11 +569,19 @@ final class AnsiDiff {
         if (cached != null) {
             return cached;
         }
-        String ansi = colorDepth.colorEnabled()
-            ? toAnsi(style, colorDepth) : toMonochromeAnsi(style);
-        cache.put(style, ansi);
+        String ansi = toAnsi(style, colorDepth);
+        // Keep common styles warm even if an unusually diverse frame exceeds admission.
+        if (cache.size() < MAX_STYLE_CACHE_ENTRIES) cache.put(style, ansi);
         return ansi;
     }
+
+    int retainedStyleEntries() {
+        int count = colorStyleCache.size() + indexedStyleCache.size() + trueColorStyleCache.size();
+        for (String ansi : monoStyleCache) if (ansi != null) count++;
+        return count;
+    }
+
+    int retainedPatchCapacity() { return patchBuffer.capacity(); }
 
     private record VerticalScroll(int top, int bottom, int delta, boolean[] matchedRows) {
         private int overlap() {

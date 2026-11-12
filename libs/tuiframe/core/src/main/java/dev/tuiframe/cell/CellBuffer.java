@@ -1,6 +1,7 @@
 package dev.tuiframe.cell;
 
 import dev.tuiframe.style.CellStyle;
+import java.util.Arrays;
 
 /**
  * 2D frame buffer used by UI adapters (terminal, GUI, web).
@@ -9,11 +10,17 @@ public class CellBuffer {
     private static final long HASH_SEED_1 = 0x9E3779B97F4A7C15L;
     private static final long HASH_SEED_2 = 0xD1B54A32D192ED03L;
     private static final int EMPTY_CELL_HASH = Cell.EMPTY.hashCode();
+    private static final int MAX_REUSABLE_CELLS = 256;
+    private static final int MAX_REUSABLE_GRAPHEME_LENGTH = 8;
     private final int rows;
     private final int cols;
     private final Cell[][] cells;
     private final long[] rowSignature1;
     private final long[] rowSignature2;
+    // Immutable display values only: no document text, global interning or mutable frame aliases.
+    // Small buffers do not allocate a cache; larger ones retain at most 256 short cells.
+    private Cell[] reusableCells;
+    private Cell reusableContinuation;
 
     public CellBuffer(int rows, int cols) {
         this.rows = rows;
@@ -36,39 +43,43 @@ public class CellBuffer {
         if (cell == null) {
             throw new IllegalArgumentException("cell must not be null");
         }
-        for (int r = 0; r < rows; r++) {
-            long sig1 = 0L;
-            long sig2 = 0L;
-            for (int c = 0; c < cols; c++) {
-                Cell placed = cell.continuation() ? new Cell(" ", cell.style()) : cell;
-                if (placed.width() == 2 && c + 1 >= cols) {
-                    placed = new Cell("�", placed.style());
-                }
-                cells[r][c] = placed;
-                int placedHash = signatureHash(placed);
-                sig1 ^= mix(placedHash, c, HASH_SEED_1);
-                sig2 ^= mix(placedHash, c, HASH_SEED_2);
-                if (placed.width() == 2) {
-                    Cell continuation = Cell.continuation(placed.style());
-                    c++;
-                    cells[r][c] = continuation;
-                    int continuationHash = signatureHash(continuation);
-                    sig1 ^= mix(continuationHash, c, HASH_SEED_1);
-                    sig2 ^= mix(continuationHash, c, HASH_SEED_2);
-                }
-            }
-            rowSignature1[r] = sig1;
-            rowSignature2[r] = sig2;
+        if (rows == 0) {
+            return;
         }
+        Cell placedCell = cell.continuation() ? resolveCell(" ", cell.style()) : cell;
+        Cell continuation = placedCell.width() == 2 ? continuation(placedCell.style()) : null;
+        Cell narrowFallback = placedCell.width() == 2 && (cols & 1) != 0
+            ? resolveCell("�", placedCell.style()) : placedCell;
+        long sig1 = 0L;
+        long sig2 = 0L;
+        for (int col = 0; col < cols; col++) {
+            Cell placed = placedCell.width() == 2 && col + 1 >= cols ? narrowFallback : placedCell;
+            cells[0][col] = placed;
+            int placedHash = signatureHash(placed);
+            sig1 ^= mix(placedHash, col, HASH_SEED_1);
+            sig2 ^= mix(placedHash, col, HASH_SEED_2);
+            if (placed.width() == 2) {
+                col++;
+                cells[0][col] = continuation;
+                int continuationHash = signatureHash(continuation);
+                sig1 ^= mix(continuationHash, col, HASH_SEED_1);
+                sig2 ^= mix(continuationHash, col, HASH_SEED_2);
+            }
+        }
+        for (int row = 1; row < rows; row++) {
+            System.arraycopy(cells[0], 0, cells[row], 0, cols);
+        }
+        Arrays.fill(rowSignature1, sig1);
+        Arrays.fill(rowSignature2, sig2);
     }
 
     public void set(int row, int col, String grapheme, CellStyle style) {
         if (row < 0 || row >= rows || col < 0 || col >= cols) {
             return;
         }
-        Cell next = new Cell(grapheme, style);
+        Cell next = resolveCell(grapheme, style);
         if (next.width() == 2 && col + 1 >= cols) {
-            next = new Cell("�", style);
+            next = resolveCell("�", style);
         }
         place(row, col, next);
     }
@@ -97,7 +108,7 @@ public class CellBuffer {
             return false;
         }
 
-        Cell placed = next.continuation() ? new Cell(" ", next.style()) : next;
+        Cell placed = next.continuation() ? resolveCell(" ", next.style()) : next;
         int footprintWidth = placed.width() == 2 ? 2 : 1;
         if ((long) col + footprintWidth > right) {
             return false;
@@ -121,14 +132,53 @@ public class CellBuffer {
     }
 
     private void place(int row, int col, Cell next) {
+        if (cells[row][col] == next) {
+            return;
+        }
         clearFootprint(row, col);
         if (next.width() == 2) {
             clearFootprint(row, col + 1);
         }
         replace(row, col, next);
         if (next.width() == 2) {
-            replace(row, col + 1, Cell.continuation(next.style()));
+            replace(row, col + 1, continuation(next.style()));
         }
+    }
+
+    /** Resolves short immutable display values without allocating a cell for every repeated glyph. */
+    Cell resolveCell(String grapheme, CellStyle style) {
+        if (style == CellStyle.DEFAULT && " ".equals(grapheme)) {
+            return Cell.EMPTY;
+        }
+        long area = (long) rows * cols;
+        if (style == null || grapheme == null || grapheme.isEmpty()
+            || grapheme.length() > MAX_REUSABLE_GRAPHEME_LENGTH || area < 16) {
+            return new Cell(grapheme, style);
+        }
+        Cell[] cache = reusableCells;
+        if (cache == null) {
+            cache = new Cell[Integer.highestOneBit((int) Math.min(MAX_REUSABLE_CELLS, area))];
+            reusableCells = cache;
+        }
+        int slot = (31 * grapheme.hashCode() + style.hashCode()) & (cache.length - 1);
+        Cell cached = cache[slot];
+        if (cached != null && cached.grapheme().equals(grapheme) && cached.style().equals(style)) {
+            return cached;
+        }
+        Cell resolved = new Cell(grapheme, style);
+        // The constructor may expand an orphan combining mark or replace a control. Such inputs
+        // still take the validating path; cache hits require exactly the stored display payload.
+        cache[slot] = resolved;
+        return resolved;
+    }
+
+    private Cell continuation(CellStyle style) {
+        Cell cached = reusableContinuation;
+        if (cached == null || !cached.style().equals(style)) {
+            cached = Cell.continuation(style);
+            reusableContinuation = cached;
+        }
+        return cached;
     }
 
     public boolean rowHasWideCells(int row) {

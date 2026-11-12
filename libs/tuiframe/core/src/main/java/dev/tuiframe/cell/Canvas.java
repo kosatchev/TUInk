@@ -115,7 +115,7 @@ public final class Canvas {
         if (!insideClip(absoluteX, absoluteY)) {
             return false;
         }
-        Cell next = new Cell(grapheme, style);
+        Cell next = target.resolveCell(grapheme, style);
         return putInsideClip((int) absoluteX, (int) absoluteY, next);
     }
 
@@ -195,7 +195,7 @@ public final class Canvas {
         int top = (int) effectiveTop;
         int right = (int) effectiveRight;
         int bottom = (int) effectiveBottom;
-        Cell fillCell = suppliedCell == null ? new Cell(" ", blankStyle) : suppliedCell;
+        Cell fillCell = suppliedCell == null ? target.resolveCell(" ", blankStyle) : suppliedCell;
         if (fillCell.continuation() || fillCell.width() != 1) {
             throw new IllegalArgumentException("fill cell must occupy exactly one cell");
         }

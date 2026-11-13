@@ -42,9 +42,11 @@ public final class TerminalRuntime implements AutoCloseable {
             };
         });
         this.screenPresenter = new ScreenPresenter(session.writer(), capabilities, palette);
-        session.onResize(() -> eventLoop.requestResize(
-            new ResizeEvent(height(), width())
-        ));
+        session.onResize(() -> {
+            TerminalSession.Dimensions observed = session.dimensions();
+            eventLoop.requestResize(new ResizeEvent(
+                Math.max(1, observed.rows()), Math.max(1, observed.columns())));
+        });
         session.onInterrupt(eventLoop::requestStop);
         if (queryColors) {
             session.writer().print(TerminalPalette.query());

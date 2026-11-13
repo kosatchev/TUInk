@@ -48,6 +48,9 @@ public final class TerminalSession implements AutoCloseable {
     private final TerminalLogScope logScope;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Thread shutdownHook;
+    private final Object dimensionsLock = new Object();
+    private volatile Dimensions dimensions;
+    private volatile Runnable resizeHandler;
     private boolean mouseTrackingEnabled;
 
     private TerminalSession(
@@ -133,6 +136,7 @@ public final class TerminalSession implements AutoCloseable {
             session = new TerminalSession(backend, shutdownHooks, options, original, logScope);
             shutdownHooks.add(session.shutdownHook);
             session.writeInitialization();
+            session.startSizeTracking();
             return session;
         } catch (IOException | RuntimeException | Error e) {
             if (session != null) {
@@ -200,15 +204,40 @@ public final class TerminalSession implements AutoCloseable {
     }
 
     public int height() {
-        return backend.height();
+        return dimensions.rows();
     }
 
     public int width() {
-        return backend.width();
+        return dimensions.columns();
     }
 
     public void onResize(Runnable handler) {
-        backend.onResize(Objects.requireNonNull(handler, "handler"));
+        resizeHandler = Objects.requireNonNull(handler, "handler");
+    }
+
+    /** One coherent observation for internal consumers that need both dimensions. */
+    Dimensions dimensions() { return dimensions; }
+
+    private void startSizeTracking() {
+        // Install first, then sample: a resize racing startup cannot be lost between
+        // the initial observation and registration of the physical signal handler.
+        backend.onResize(this::resized);
+        refreshDimensions();
+    }
+
+    private void resized() {
+        if (closed.get()) return;
+        refreshDimensions();
+        Runnable handler = resizeHandler;
+        if (!closed.get() && handler != null) handler.run();
+    }
+
+    private void refreshDimensions() {
+        synchronized (dimensionsLock) {
+            if (closed.get()) return;
+            Dimensions observed = Objects.requireNonNull(backend.dimensions(), "terminal dimensions");
+            if (!closed.get()) dimensions = observed;
+        }
     }
 
     public void onInterrupt(Runnable handler) {
@@ -343,6 +372,8 @@ public final class TerminalSession implements AutoCloseable {
     ) {
     }
 
+    record Dimensions(int rows, int columns) {}
+
     interface Backend extends AutoCloseable {
         String type();
 
@@ -371,6 +402,8 @@ public final class TerminalSession implements AutoCloseable {
         int height();
 
         int width();
+
+        default Dimensions dimensions() { return new Dimensions(height(), width()); }
 
         void onResize(Runnable handler);
 
@@ -458,6 +491,14 @@ public final class TerminalSession implements AutoCloseable {
         @Override
         public int width() {
             return terminal.getWidth();
+        }
+
+        @Override
+        public Dimensions dimensions() {
+            // On the exec provider this is one stty invocation. Never query each
+            // dimension independently on a render turn; getters borrow the cache.
+            org.jline.terminal.Size observed = terminal.getSize();
+            return new Dimensions(observed.getRows(), observed.getColumns());
         }
 
         @Override

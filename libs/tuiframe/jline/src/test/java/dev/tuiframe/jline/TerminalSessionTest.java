@@ -45,6 +45,81 @@ class TerminalSessionTest {
     private static final String DISABLE_BRACKETED_PASTE = "\u001B[?2004l";
 
     @Test
+    void repeatedDimensionReadsBorrowOneSnapshotUntilWinchRefreshesIt() throws Exception {
+        FakeBackend backend = new FakeBackend("xterm");
+        TerminalSession session = TerminalSession.start(
+            new TerminalSession.Options(false, false, false), backend, new FakeShutdownHooks());
+        try {
+            for (int index = 0; index < 1_000; index++) {
+                assertEquals(24, session.height());
+                assertEquals(80, session.width());
+            }
+            assertEquals(1, backend.dimensionReadCount);
+            assertEquals(0, backend.heightReadCount);
+            assertEquals(0, backend.widthReadCount);
+
+            backend.height = 37;
+            backend.width = 133;
+            assertEquals(24, session.height());
+            assertEquals(80, session.width());
+            int[] delivered = {0};
+            session.onResize(() -> {
+                assertEquals(37, session.height(), "The signal publishes its size before calling the application");
+                assertEquals(133, session.width());
+                delivered[0]++;
+            });
+            backend.resizeHandler.run();
+
+            assertEquals(1, delivered[0]);
+            assertEquals(2, backend.dimensionReadCount);
+            assertEquals(new TerminalSession.Dimensions(37, 133), session.dimensions());
+            for (int index = 0; index < 1_000; index++) assertEquals(133, session.width());
+            assertEquals(2, backend.dimensionReadCount);
+        } finally {
+            session.close();
+        }
+    }
+
+    @Test
+    void sizeTrackingPrecedesTheApplicationHandlerAndStopsWhenTheSessionCloses() throws Exception {
+        FakeBackend backend = new FakeBackend("xterm");
+        TerminalSession session = TerminalSession.start(
+            new TerminalSession.Options(false, false, false), backend, new FakeShutdownHooks());
+        backend.height = 11;
+        backend.width = 22;
+        backend.resizeHandler.run();
+        assertEquals(new TerminalSession.Dimensions(11, 22), session.dimensions());
+        assertEquals(2, backend.dimensionReadCount);
+        int[] delivered = {0};
+        session.onResize(() -> delivered[0]++);
+
+        session.close();
+        backend.height = 33;
+        backend.width = 44;
+        backend.resizeHandler.run();
+
+        assertEquals(2, backend.dimensionReadCount, "Closed sessions must not query the physical terminal");
+        assertEquals(0, delivered[0]);
+    }
+
+    @Test
+    void anInitialSizeReadFailureRestoresTheStartedSession() {
+        FakeBackend backend = new FakeBackend("xterm");
+        AssertionError failure = new AssertionError("size unavailable");
+        backend.dimensionReadFailure = failure;
+        FakeShutdownHooks hooks = new FakeShutdownHooks();
+
+        assertSame(failure, assertThrows(AssertionError.class, () -> TerminalSession.start(
+            new TerminalSession.Options(true, false, false), backend, hooks)));
+
+        assertTrue(backend.currentAttributes.getLocalFlag(LocalFlag.ISIG));
+        assertEquals(1, backend.attributesRestoreCount);
+        assertEquals(1, backend.closeCount);
+        assertEquals(1, hooks.removeCount);
+        assertEquals(null, hooks.current);
+    }
+
+    @Test
     void ownsRawAlternateScreenMouseAndCleanupLifecycle() throws Exception {
         FakeBackend backend = new FakeBackend("xterm-256color");
         FakeShutdownHooks hooks = new FakeShutdownHooks();
@@ -909,6 +984,10 @@ class TerminalSessionTest {
         private int readCount;
         private int height = 24;
         private int width = 80;
+        private int heightReadCount;
+        private int widthReadCount;
+        private int dimensionReadCount;
+        private Error dimensionReadFailure;
         private final NonBlockingReader reader = new NonBlockingReader() {
             @Override
             protected int read(long timeout, boolean isPeek) {
@@ -1047,12 +1126,21 @@ class TerminalSessionTest {
 
         @Override
         public int height() {
+            heightReadCount++;
             return height;
         }
 
         @Override
         public int width() {
+            widthReadCount++;
             return width;
+        }
+
+        @Override
+        public TerminalSession.Dimensions dimensions() {
+            dimensionReadCount++;
+            if (dimensionReadFailure != null) throw dimensionReadFailure;
+            return new TerminalSession.Dimensions(height, width);
         }
 
         @Override

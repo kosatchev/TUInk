@@ -1,5 +1,6 @@
 package dev.tuink.core;
 
+import dev.tuink.editor.document.ImmutableLineSource;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -9,12 +10,15 @@ import java.util.Objects;
 final class LocalEditBuffer implements TextBuffer {
     private static final LineText[] EMPTY = new LineText[0];
     private final TextBuffer source;
+    private final ImmutableLineSource sourceVersion;
     private final List<LineEdit> edits = new ArrayList<>();
     private int size;
     private int peakSize;
+    private PersistentLineBuffer preparedPersistent;
 
     LocalEditBuffer(TextBuffer source) {
         this.source = source;
+        sourceVersion = source.snapshotSource();
         size = source.lineCount();
         peakSize = size;
     }
@@ -28,6 +32,8 @@ final class LocalEditBuffer implements TextBuffer {
      * log: a coalesced history entry can contain thousands of same-line edits.
      */
     List<LineText> snapshotTextLines() {
+        ImmutableLineSource snapshot = snapshotSource();
+        if (snapshot != null) return TextModel.textLines(snapshot);
         List<LineText> lines = new ArrayList<>(peakSize);
         for (int line = 0; line < source.lineCount(); line++) lines.add(source.lineText(line));
         for (LineEdit edit : edits) {
@@ -101,20 +107,41 @@ final class LocalEditBuffer implements TextBuffer {
         Objects.checkFromIndexSize(index, removed, size);
         int resultSize = Math.addExact(size - removed, inserted.length);
         edits.add(new LineEdit(index, removed, inserted));
+        preparedPersistent = null;
         size = resultSize;
         peakSize = Math.max(peakSize, size);
     }
 
     long additionalCapacity(int resultSize) {
-        return source instanceof SimpleLineBuffer simple ? simple.additionalCapacity(resultSize) : resultSize;
+        return persistent() ? 0
+            : source instanceof SimpleLineBuffer simple ? simple.additionalCapacity(resultSize) : resultSize;
     }
 
     boolean supportsLocalPublication() {
-        return source instanceof SimpleLineBuffer simple && simple.supportsPreparedPublication();
+        return persistent()
+            || source instanceof SimpleLineBuffer simple && simple.supportsPreparedPublication();
+    }
+
+    boolean persistent() { return sourceVersion != null; }
+
+    @Override public ImmutableLineSource snapshotSource() {
+        return persistent() ? persistentPublication().snapshot() : null;
+    }
+
+    private PersistentLineBuffer persistentPublication() {
+        if (preparedPersistent == null) {
+            PersistentLineBuffer prepared = source instanceof PersistentLineBuffer persistent
+                ? persistent.fork() : new PersistentLineBuffer(sourceVersion);
+            for (LineEdit edit : edits)
+                prepared.replace(edit.index(), edit.removed(), Arrays.asList(edit.inserted()));
+            preparedPersistent = prepared;
+        }
+        return preparedPersistent;
     }
 
     TextBuffer preparePublication() {
         if (edits.isEmpty()) return source;
+        if (persistent()) return persistentPublication();
         if (supportsLocalPublication()) {
             SimpleLineBuffer simple = (SimpleLineBuffer) source;
             simple.reserveLines(peakSize);

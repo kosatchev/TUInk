@@ -2,6 +2,7 @@ package dev.tuink.highlight.regex;
 
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentView;
+import dev.tuink.editor.document.TextReadPendingException;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
@@ -19,6 +20,7 @@ final class BoundedLineContext<S> {
     private long revision;
     private int firstLine;
     private int weight;
+    private int unavailableFrom = Integer.MAX_VALUE;
 
     BoundedLineContext(S initial, ToIntFunction<S> weigh, Scanner<S> scanner) {
         this.initial = initial;
@@ -36,21 +38,37 @@ final class BoundedLineContext<S> {
             documentId = document.documentId();
             firstLine = first;
             revision = document.revision();
+            unavailableFrom = Integer.MAX_VALUE;
         } else if (revision != document.revision()) {
             int changed = Math.max(first, document.firstChangedLineSince(revision));
             var invalid = states.tailMap(changed, false);
             for (Entry<S> entry : invalid.values()) weight -= entry.weight();
             invalid.clear();
             revision = document.revision();
+            unavailableFrom = Integer.MAX_VALUE;
         }
         Map.Entry<Integer, Entry<S>> checkpoint = states.floorEntry(target);
         int line = checkpoint == null ? first : checkpoint.getKey();
         int startedAt = line;
         S state = checkpoint == null ? initial : checkpoint.getValue().state();
         int remaining = maxCodeUnits;
+        // Requesting the previously cold line itself establishes a visible boundary;
+        // a later nearby line may reuse that now-resident prefix without any I/O.
+        if (target == unavailableFrom) unavailableFrom = Integer.MAX_VALUE;
+        if (line <= unavailableFrom && target > unavailableFrom) {
+            return new Resolved<>(null, remaining, false, false, true);
+        }
         try {
             while (line < target) {
-                CharSequence text = document.lineText(line);
+                CharSequence text;
+                try {
+                    text = document.lineText(line);
+                } catch (TextReadPendingException coldPrefix) {
+                    // Optional context may use resident prefixes, but may never load
+                    // offscreen pages merely to color a visible distant line.
+                    unavailableFrom = Math.min(unavailableFrom, line);
+                    return new Resolved<>(null, remaining, false, false, true);
+                }
                 // Empty lines still cost one unit: a distant line index cannot turn
                 // a zero-character budget into an unbounded document traversal.
                 long cost = (long) text.length() + 1;
@@ -83,6 +101,7 @@ final class BoundedLineContext<S> {
     void remember(int line, S state) {
         int cost = Math.max(1, weigh.applyAsInt(state));
         if (cost > MAX_STATE_WEIGHT) return;
+        if (line > unavailableFrom) unavailableFrom = Integer.MAX_VALUE;
         Entry<S> replaced = states.put(line, new Entry<>(state, cost));
         weight += cost - (replaced == null ? 0 : replaced.weight());
         while (states.size() > MAX_STATES || weight > MAX_STATE_WEIGHT) {

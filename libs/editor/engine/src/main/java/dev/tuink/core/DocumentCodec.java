@@ -9,6 +9,9 @@ import dev.tuink.editor.storage.DocumentFileMetadata;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.editor.document.ImmutableText;
+import dev.tuink.editor.document.ImmutableLineSources;
+import dev.tuink.editor.storage.LineSeparatorSequence;
+import dev.tuink.editor.storage.CanonicalTextWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -145,23 +148,42 @@ public final class DocumentCodec {
         Objects.requireNonNull(operation, "operation");
         operation.progress(StorageOperation.Phase.STAGING, 0L, -1L);
         DocumentFileMetadata checked = requireCompatibleMetadata(metadata, lines.size());
-        // Metadata normalization can itself span millions of logical lines.
-        int lastLine = lines.size() - 2;
-        for (int first = 1; first <= lastLine;) {
-            operation.checkCancelled();
-            int last = first + Math.min(8191, lastLine - first);
-            checked = normalizeLineSeparators(checked, lines.size(),
-                line -> lines.get(line).length() == 0, first, last);
-            first = last + 1;
-        }
         StagedEncoder encoded = new StagedEncoder(output, checked.charset(), operation);
         byte[] bom = checked.bomKind().bytes();
         encoded.writeBytes(bom, bom.length);
-        var separators = checked.lineSeparators().iterator();
-        for (CharSequence line : lines) {
+        var source = ImmutableLineSources.sourceOf(lines);
+        if (source != null && checked.charset() == StandardCharsets.UTF_8
+            && (lines.size() == 1 || "\n".equals(LineSeparatorSequence.uniformValue(checked.lineSeparators())))) {
+            CanonicalTextWriter.write(source, new OutputStream() {
+                private final byte[] single = new byte[1];
+                @Override public void write(int value) throws IOException {
+                    single[0] = (byte) value;
+                    encoded.writeBytes(single, 1);
+                }
+                @Override public void write(byte[] data, int offset, int length) throws IOException {
+                    encoded.writeBytes(data, offset, length);
+                }
+            }, operation);
+            encoded.finish();
+            return new EncodedContent(checked,
+                new Fingerprint(HexFormat.of().formatHex(encoded.digest.digest()), encoded.byteSize));
+        }
+        String previousSeparator = null;
+        for (int index = 0; index < lines.size(); index++) {
             operation.checkCancelled();
+            CharSequence line = source == null ? lines.get(index) : ImmutableLineSources.readLine(source, index, operation);
             encoded.append(line);
-            if (separators.hasNext()) encoded.append(separators.next());
+            if (index + 1 < lines.size()) {
+                String separator = LineSeparatorSequence.read(checked.lineSeparators(), index, operation);
+                if (index > 0 && line.length() == 0 && "\r".equals(previousSeparator) && "\n".equals(separator)) {
+                    // Normalize in the same streaming pass: a second whole-file pass can
+                    // evict every decoded page before encoding even starts.
+                    separator = "\r\n";
+                    checked = checked.replaceLineSeparators(index, 1, LineSeparatorSequence.repeated(separator, 1));
+                }
+                encoded.append(separator);
+                previousSeparator = separator;
+            }
         }
         encoded.finish();
         return new EncodedContent(checked,
@@ -496,9 +518,13 @@ public final class DocumentCodec {
         }
 
         private void writeBytes(byte[] data, int length) throws IOException {
+            writeBytes(data, 0, length);
+        }
+
+        private void writeBytes(byte[] data, int offset, int length) throws IOException {
             operation.checkCancelled();
-            output.write(data, 0, length);
-            digest.update(data, 0, length);
+            output.write(data, offset, length);
+            digest.update(data, offset, length);
             byteSize += length;
             operation.progress(StorageOperation.Phase.STAGING, byteSize, -1L);
         }

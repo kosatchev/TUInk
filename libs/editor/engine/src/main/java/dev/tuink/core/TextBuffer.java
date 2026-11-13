@@ -1,5 +1,6 @@
 package dev.tuink.core;
 
+import dev.tuink.editor.document.ImmutableLineSource;
 import java.util.List;
 import java.util.Objects;
 
@@ -9,6 +10,13 @@ import java.util.Objects;
  * <p>Current storage uses {@link SimpleLineBuffer}. Other strategies can implement this interface.</p>
  */
 public interface TextBuffer {
+    /**
+     * Optional stable logical-line version. Returning a source opts into shared
+     * tree publication; the captured source must outlive edits to this buffer.
+     * Unknown mutable strategies retain the existing defensive-copy path.
+     */
+    default ImmutableLineSource snapshotSource() { return null; }
+
     /**
      * Creates an independent empty buffer using the same storage strategy.
      *

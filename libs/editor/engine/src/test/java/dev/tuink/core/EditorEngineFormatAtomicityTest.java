@@ -127,9 +127,9 @@ class EditorEngineFormatAtomicityTest {
         class SnapshotFaultModel extends TextModel {
             private boolean failSnapshot;
             SnapshotFaultModel() { super(new SimpleLineBuffer()); }
-            @Override public List<LineText> snapshotTextLines() {
+            @Override public dev.tuink.editor.document.ImmutableLineSource captureLineSource() {
                 if (failSnapshot) throw new OutOfMemoryError("format snapshot");
-                return super.snapshotTextLines();
+                return super.captureLineSource();
             }
         }
         var model = new SnapshotFaultModel();
@@ -155,18 +155,22 @@ class EditorEngineFormatAtomicityTest {
         var entered = new CountDownLatch(1);
         var resume = new CountDownLatch(1);
         var model = new TextModel(new SimpleLineBuffer()) {
-            @Override public List<LineText> snapshotTextLines() {
-                var captured = super.snapshotTextLines();
-                return new AbstractList<>() {
-                    @Override public int size() { return captured.size(); }
-                    @Override public LineText get(int index) {
+            @Override public dev.tuink.editor.document.ImmutableLineSource captureLineSource() {
+                var captured = super.captureLineSource();
+                return new dev.tuink.editor.document.ImmutableLineSource() {
+                    @Override public int lineCount() { return captured.lineCount(); }
+                    @Override public dev.tuink.editor.document.ImmutableText lineText(int index) {
+                        return captured.lineText(index);
+                    }
+                    @Override public dev.tuink.editor.document.ImmutableText readLine(int index, dev.tuink.editor.document.TextReadOperation operation)
+                        throws java.io.IOException {
                         if (Thread.currentThread().getName().equals("format-cancel-validation")) {
                             entered.countDown();
                             try {
                                 if (!resume.await(5, TimeUnit.SECONDS)) throw new AssertionError("Validation was not released");
                             } catch (InterruptedException interrupted) { throw new AssertionError(interrupted); }
                         }
-                        return captured.get(index);
+                        return captured.readLine(index, operation);
                     }
                 };
             }

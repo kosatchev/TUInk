@@ -73,6 +73,31 @@ class GutterDiffLayerTest {
     }
 
     @Test
+    void sparseIntervalsOnAHundredMillionLinesMatchReferenceOverlappingWrites() {
+        GutterDiffLayer layer = new GutterDiffLayer();
+        layer.reset(100_000_000);
+        int first = 40_000_000, size = 127;
+        GutterDiffFlag[] expected = new GutterDiffFlag[size];
+        Arrays.fill(expected, GutterDiffFlag.NONE);
+        Random random = new Random(20261113);
+        for (int step = 0; step < 1000; step++) {
+            int from = random.nextInt(size), to = from + random.nextInt(size - from + 1);
+            GutterDiffFlag value = GutterDiffFlag.values()[random.nextInt(GutterDiffFlag.values().length)];
+            layer.markRange(first + from, first + to, value);
+            Arrays.fill(expected, from, to, value);
+            layer.markDeleted(first + 20);
+            for (int line = 0; line < size; line++) assertEquals(expected[line], layer.flag(first + line));
+            assertEquals(GutterDiffFlag.NONE, layer.flag(first - 1));
+            assertEquals(GutterDiffFlag.NONE, layer.flag(first + size));
+            assertTrue(layer.deleted(first + 20));
+        }
+        layer.markRange(Long.MIN_VALUE, Long.MAX_VALUE, GutterDiffFlag.MODIFIED);
+        assertEquals(GutterDiffFlag.MODIFIED, layer.flag(0));
+        assertEquals(GutterDiffFlag.MODIFIED, layer.flag(99_999_999));
+        assertTrue(layer.deleted(first + 20));
+    }
+
+    @Test
     void cleanAndChangedMultimillionLineLayersFitASmallHeap() throws Exception {
         String classpath = String.join(File.pathSeparator, location(GutterDiffLayerTest.class),
             location(GutterDiffLayer.class));

@@ -1,6 +1,8 @@
 package dev.tuink.core;
 
 import dev.tuink.editor.document.ImmutableText;
+import dev.tuink.editor.document.ImmutableLineSource;
+import dev.tuink.editor.document.ImmutableLineSources;
 import dev.tuink.editor.storage.DocumentFileMetadata;
 import dev.tuink.editor.storage.DocumentLoad;
 import dev.tuink.editor.storage.DocumentOpenMode;
@@ -11,12 +13,15 @@ import dev.tuink.editor.storage.ResourceVersion;
 import dev.tuink.editor.storage.SaveAuthorization;
 import dev.tuink.editor.storage.SaveDisposition;
 import dev.tuink.editor.storage.SavedDocument;
+import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.unicode.GraphemeText;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.AbstractList;
 import java.util.List;
 import java.util.Objects;
+import java.util.RandomAccess;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -37,6 +42,8 @@ public class TextModel {
     private EditorDocument documentOwner;
     private LocalEdit localEdit;
     private GraphemeText cachedGraphemes;
+    // Present only on a detached worker-owned model. Captured roots never retain this operation.
+    private final PersistentLineBuffer.WorkerReads workerReads;
 
     /** Isolates a keyboard command without copying untouched document lines. */
     LocalEdit beginLocalEdit() {
@@ -116,6 +123,13 @@ public class TextModel {
 
     public TextModel(TextBuffer sourceBuffer) {
         TextBuffer source = Objects.requireNonNull(sourceBuffer, "buffer");
+        this.workerReads = source instanceof PersistentLineBuffer persistent ? persistent.workerReads() : null;
+        ImmutableLineSource version = source.snapshotSource();
+        if (version != null) {
+            this.buffer = new PersistentLineBuffer(version, workerReads);
+            this.fileMetadata = DocumentFileMetadata.newDocument(version.lineCount());
+            return;
+        }
         int sourceLineCount = source.lineCount();
         List<String> imported = new ArrayList<>(Math.max(1, sourceLineCount));
         for (int line = 0; line < sourceLineCount; line++) {
@@ -142,7 +156,15 @@ public class TextModel {
     private TextModel(TextBuffer ownedBuffer, DocumentFileMetadata metadata) {
         this.buffer = ownedBuffer;
         this.fileMetadata = metadata;
+        this.workerReads = ownedBuffer instanceof PersistentLineBuffer persistent ? persistent.workerReads() : null;
     }
+
+    /** A fresh owner confined to its calling worker; its snapshots expose only nonblocking roots. */
+    static TextModel detachedWorker(ImmutableLineSource source, DocumentFileMetadata metadata, StorageOperation operation) {
+        return new TextModel(new PersistentLineBuffer(source, new PersistentLineBuffer.WorkerReads(operation)), metadata);
+    }
+
+    StorageOperation detachedOperation() { return workerReads == null ? null : workerReads.operation; }
 
     public int lineCount() {
         return buffer.lineCount();
@@ -158,9 +180,54 @@ public class TextModel {
 
     public List<LineText> snapshotTextLines() {
         if (buffer instanceof LocalEditBuffer staged) return staged.snapshotTextLines();
+        ImmutableLineSource source = buffer.snapshotSource();
+        if (source != null) return textLines(source);
         List<LineText> lines = new ArrayList<>(lineCount());
         for (int line = 0; line < lineCount(); line++) lines.add(lineText(line));
         return List.copyOf(lines);
+    }
+
+    /** Captures an immutable logical version without materializing provider-backed lines. */
+    public ImmutableLineSource captureLineSource() {
+        ImmutableLineSource source = buffer.snapshotSource();
+        if (source != null) return source;
+        // Replay a staged edit log once; resolving every row separately would
+        // multiply the work by the number of coalesced edits during Undo/Redo.
+        List<LineText> stagedLines = buffer instanceof LocalEditBuffer staged ? staged.snapshotTextLines() : null;
+        int count = stagedLines == null ? lineCount() : stagedLines.size();
+        // The API copies this owner-local view synchronously. Only immutable
+        // line values escape, without another full-document conversion list.
+        List<ImmutableText> lines = new AbstractList<>() {
+            @Override public ImmutableText get(int index) {
+                return (stagedLines == null ? lineText(index) : stagedLines.get(index)).immutableText();
+            }
+            @Override public int size() { return count; }
+        };
+        return ImmutableLineSources.fromImmutableLines(lines);
+    }
+
+    public boolean hasPersistentStorage() {
+        return buffer instanceof LocalEditBuffer staged ? staged.persistent() : buffer.snapshotSource() != null;
+    }
+
+    /** Recognizes only our immutable adapters; unknown lists still undergo defensive import. */
+    @SuppressWarnings("unchecked")
+    public static ImmutableLineSource sourceOfTextLines(List<?> lines) {
+        if (lines instanceof TextLines text) return text.source;
+        ImmutableLineSource source = ImmutableLineSources.sourceOfImmutableLines((List<? extends ImmutableText>) lines);
+        return source != null ? source : ImmutableLineSources.sourceOfStrings((List<String>) lines);
+    }
+
+    static List<LineText> textLines(ImmutableLineSource source) { return new TextLines(source); }
+
+    private static final class TextLines extends AbstractList<LineText> implements RandomAccess {
+        private final ImmutableLineSource source;
+        private TextLines(ImmutableLineSource source) { this.source = Objects.requireNonNull(source, "source"); }
+        @Override public int size() { return source.lineCount(); }
+        @Override public LineText get(int line) { return LineText.of(source.lineText(line)); }
+        @Override public List<LineText> subList(int from, int to) {
+            return textLines(ImmutableLineSources.slice(source, from, to));
+        }
     }
 
     private GraphemeText graphemes(LineText text) {
@@ -370,7 +437,8 @@ public class TextModel {
         long insertedUnits = replacement.text().length();
         long copiedUnits = DocumentEditBudget.add(deletedUnits,
             DocumentEditBudget.add(4L * LineText.BLOCK_SIZE, insertedUnits));
-        boolean sharesBlocks = buffer instanceof SimpleLineBuffer simple && simple.supportsPreparedPublication()
+        boolean persistent = hasPersistentStorage();
+        boolean sharesBlocks = persistent || buffer instanceof SimpleLineBuffer simple && simple.supportsPreparedPublication()
             || localEdit != null && localEdit.staged.supportsLocalPublication();
         if (!sharesBlocks) copiedUnits = DocumentEditBudget.add(copiedUnits, retainedUnits);
         long changedLines = replacement.lineBreaks() + 1L;
@@ -381,9 +449,9 @@ public class TextModel {
                 Math.max(replacement.longestInteriorLine(),
                     insertedUnits - replacement.lastStart() + lineLength(end.line()) - end.col()));
         DocumentEditBudget budget = DocumentEditBudget.currentHeap(lineCount());
-        if (localEdit != null && localEdit.staged.supportsLocalPublication()) {
+        if (persistent || localEdit != null && localEdit.staged.supportsLocalPublication()) {
             budget.requireStagedReplacement(copiedUnits, resultLines, changedLines, longestLine,
-                localEdit.staged.additionalCapacity((int) resultLines),
+                persistent ? 0 : localEdit.staged.additionalCapacity((int) resultLines),
                 start.line() == end.line() && replacement.lineBreaks() == 0);
         } else {
             budget.requireLocalReplacement(copiedUnits, resultLines, changedLines, longestLine);
@@ -427,14 +495,7 @@ public class TextModel {
             return new PreparedReplacement(buffer, revision, null, updated, metadata, delta,
                 new LineChange(a.line(), 1, 1));
         }
-        TextBuffer nextBuffer = Objects.requireNonNull(buffer.createEmptySibling(), "buffer.createEmptySibling()");
-        if (nextBuffer == buffer || nextBuffer.lineCount() != 1 || !nextBuffer.getLine(0).isEmpty()) {
-            throw new IllegalArgumentException("createEmptySibling() must return an independent empty buffer");
-        }
-        nextBuffer.setLineText(0, buffer.lineText(0));
-        for (int line = 1; line < lineCount(); line++) {
-            nextBuffer.insertLineText(line, buffer.lineText(line));
-        }
+        TextBuffer nextBuffer = forkForPreparation();
         TextModel staged = new TextModel(nextBuffer, fileMetadata);
         ReplacementDelta delta = staged.replaceRange(a, b, inserted);
         return new PreparedReplacement(buffer, revision, nextBuffer, null, staged.fileMetadata, delta,
@@ -503,14 +564,7 @@ public class TextModel {
 
     /** Builds a same-line batch without exposing intermediate text or separator changes. */
     PreparedLineReplacements prepareLineReplacements(List<TextReplacement> replacements) {
-        TextBuffer nextBuffer = Objects.requireNonNull(buffer.createEmptySibling(), "buffer.createEmptySibling()");
-        if (nextBuffer == buffer || nextBuffer.lineCount() != 1 || !nextBuffer.getLine(0).isEmpty()) {
-            throw new IllegalArgumentException("createEmptySibling() must return an independent empty buffer");
-        }
-        nextBuffer.setLineText(0, buffer.lineText(0));
-        for (int line = 1; line < lineCount(); line++) {
-            nextBuffer.insertLineText(line, buffer.lineText(line));
-        }
+        TextBuffer nextBuffer = forkForPreparation();
         TextModel staged = new TextModel(nextBuffer, fileMetadata);
         List<ReplacementDelta> operations = new ArrayList<>(replacements.size());
         int previousLine = -1;
@@ -533,6 +587,24 @@ public class TextModel {
         int span = replacements.get(replacements.size() - 1).start().line() - firstLine + 1;
         return new PreparedLineReplacements(buffer, revision, nextBuffer, staged.fileMetadata,
             operations, new LineChange(firstLine, span, span));
+    }
+
+    private TextBuffer forkForPreparation() {
+        ImmutableLineSource source = buffer.snapshotSource();
+        if (source != null) return new PersistentLineBuffer(source, workerReads);
+        TextBuffer next = Objects.requireNonNull(buffer.createEmptySibling(), "buffer.createEmptySibling()");
+        if (next == buffer || next.lineCount() != 1 || !next.getLine(0).isEmpty())
+            throw new IllegalArgumentException("createEmptySibling() must return an independent empty buffer");
+        next.setLineText(0, buffer.lineText(0));
+        for (int line = 1; line < lineCount(); line++) next.insertLineText(line, buffer.lineText(line));
+        return next;
+    }
+
+    void requireLineReplacementsFit(long copiedUnits, long changedLines, long longestLine) {
+        DocumentEditBudget budget = DocumentEditBudget.currentHeap(lineCount());
+        if (hasPersistentStorage()) budget.requireStagedReplacement(copiedUnits, lineCount(), changedLines,
+            longestLine, 0, false);
+        else budget.requireLineReplacements(copiedUnits, changedLines, longestLine);
     }
 
     /** Publication only assigns prepared references; allocation failures cannot expose half a batch. */
@@ -715,7 +787,9 @@ public class TextModel {
     /** Owner-thread publication of a completed read; never opens a resource. */
     public void applyPreparedLoad(DocumentLoad prepared) {
         Objects.requireNonNull(prepared, "prepared");
-        replaceLines(prepared.lines(), prepared.metadata());
+        ImmutableLineSource source = ImmutableLineSources.sourceOfStrings(prepared.lines());
+        if (source != null && !ImmutableLineSources.isInMemory(source)) replaceLineSource(source, prepared.metadata());
+        else replaceLines(prepared.lines(), prepared.metadata());
         fileBaseline = prepared.baseline();
         reopenMode = DocumentOpenMode.forMetadata(prepared.metadata());
     }
@@ -772,10 +846,8 @@ public class TextModel {
         Objects.requireNonNull(resource, "resource");
         Objects.requireNonNull(disposition, "disposition");
         DocumentFileMetadata checked = requireCompatibleMetadata(metadata, lineCount());
-        DocumentEditBudget.requireTemporaryReferences(lineCount());
-        List<ImmutableText> lines = new ArrayList<>(lineCount());
-        for (int line = 0; line < lineCount(); line++) lines.add(lineText(line).immutableText());
-        return new DocumentSave(resource, lines, checked, fileBaseline, disposition);
+        if (!hasPersistentStorage()) DocumentEditBudget.requireTemporaryReferences(lineCount());
+        return DocumentSave.fromSource(resource, captureLineSource(), checked, fileBaseline, disposition);
     }
 
     /** Adopt the committed format/version; content and its revision remain unchanged. */
@@ -789,6 +861,8 @@ public class TextModel {
     }
 
     public List<String> snapshotLines() {
+        ImmutableLineSource source = buffer.snapshotSource();
+        if (source != null) return ImmutableLineSources.strings(source);
         return java.util.stream.IntStream.range(0, lineCount())
             .mapToObj(this::getLine)
             .toList();
@@ -904,6 +978,14 @@ public class TextModel {
     }
 
     public void replaceLines(List<String> lines) {
+        ImmutableLineSource source = ImmutableLineSources.sourceOfStrings(lines);
+        if (source != null && !ImmutableLineSources.isInMemory(source)) {
+            DocumentFileMetadata metadata = source.lineCount() == lineCount() ? fileMetadata
+                : DocumentFileMetadata.canonical(fileMetadata.charset(), fileMetadata.bomKind(),
+                    fileMetadata.defaultLineSeparator(), source.lineCount());
+            replaceLineSource(source, metadata);
+            return;
+        }
         List<String> replacement = LogicalDocumentLines.copyOfOrEmptyDocument(lines);
         DocumentFileMetadata replacementMetadata = fileMetadata;
         if (replacement.size() != lineCount()) {
@@ -914,6 +996,8 @@ public class TextModel {
     }
 
     public void replaceLines(List<String> lines, DocumentFileMetadata metadata) {
+        ImmutableLineSource source = ImmutableLineSources.sourceOfStrings(lines);
+        if (source != null && !ImmutableLineSources.isInMemory(source)) { replaceLineSource(source, metadata); return; }
         List<String> replacement = LogicalDocumentLines.copyOfOrEmptyDocument(lines);
         DocumentFileMetadata checkedMetadata = requireCompatibleMetadata(metadata, replacement.size());
         TextBuffer nextBuffer = Objects.requireNonNull(buffer.createEmptySibling(), "buffer.createEmptySibling()");
@@ -935,6 +1019,8 @@ public class TextModel {
 
     /** Publishes retained immutable history lines without materializing the previous document as strings. */
     void replaceTextLines(List<LineText> lines, DocumentFileMetadata metadata) {
+        ImmutableLineSource source = sourceOfTextLines(lines);
+        if (source != null && !ImmutableLineSources.isInMemory(source)) { replaceLineSource(source, metadata); return; }
         if (lines.isEmpty()) throw new IllegalArgumentException("A document must have one logical line");
         DocumentEditBudget.requireTemporaryReferences(lines.size());
         DocumentFileMetadata checked = requireCompatibleMetadata(metadata, lines.size());
@@ -950,6 +1036,17 @@ public class TextModel {
         buffer = next;
         fileMetadata = checked;
         markContentReplaced(new LineChange(0, 1, 1));
+    }
+
+    /** The source's producer validated logical text before this owner-thread publication. */
+    public void replaceLineSource(ImmutableLineSource source, DocumentFileMetadata metadata) {
+        Objects.requireNonNull(source, "source");
+        DocumentFileMetadata checked = requireCompatibleMetadata(metadata, source.lineCount());
+        TextBuffer prepared = new PersistentLineBuffer(source, workerReads);
+        LineChange change = new LineChange(0, 1, 1);
+        buffer = prepared;
+        fileMetadata = checked;
+        markContentReplaced(change);
     }
 
     private void markChanged(int firstLine) {

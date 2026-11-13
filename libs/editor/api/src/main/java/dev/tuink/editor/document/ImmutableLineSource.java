@@ -1,0 +1,59 @@
+package dev.tuink.editor.document;
+
+import java.io.IOException;
+import java.util.Objects;
+import java.util.List;
+
+/**
+ * Validated logical lines of one immutable text revision, safe to retain on other threads.
+ * Implementations retain no live editor or view. Their count and text never change; backing bytes
+ * must remain exact even when the original resource changes or a newer revision is saved.
+ *
+ * <p>{@link #lineText(int)} must not perform storage I/O or wait for a worker. A nonresident range
+ * throws {@link TextReadPendingException}; the host prepares its work before retrying. Providers
+ * validate every line before publication, including well-formed UTF-16 and absent CR/LF characters.
+ * An empty source is permitted for slices; a document itself must contain at least one line.</p>
+ */
+public interface ImmutableLineSource {
+    int lineCount();
+
+    ImmutableText lineText(int line);
+
+    /** Explicit blocking access for detached search, save, recovery and format workers. */
+    default ImmutableText readLine(int line, TextReadOperation operation) throws IOException {
+        Objects.requireNonNull(operation, "operation");
+        Objects.checkIndex(line, lineCount());
+        while (true) {
+            operation.checkCancelled();
+            try {
+                ImmutableText text = lineText(line);
+                operation.checkCancelled();
+                return text;
+            } catch (TextReadPendingException pending) {
+                pending.work().read(operation);
+            }
+        }
+    }
+
+    /** Sum of logical-line UTF-16 code units, excluding separators; -1 when not known cheaply. */
+    default long utf16Length() { return -1L; }
+
+    /** Conservative retained heap weight; -1 when the provider cannot estimate it cheaply. */
+    default long retainedBytes() { return -1L; }
+
+    /** Opaque identity of this exact immutable root, shared by equivalent captures of that root. */
+    default Object contentIdentity() { return this; }
+
+    /** Immutable unchanged source ranges; persistent roots override this with their actual pieces. */
+    default List<Span> spans() {
+        return lineCount() == 0 ? List.of() : List.of(new Span(this, 0, lineCount()));
+    }
+
+    record Span(ImmutableLineSource source, int firstLine, int lineCount) {
+        public Span {
+            Objects.requireNonNull(source, "source");
+            if (lineCount <= 0) throw new IllegalArgumentException("A source span must contain lines");
+            Objects.checkFromIndexSize(firstLine, lineCount, source.lineCount());
+        }
+    }
+}

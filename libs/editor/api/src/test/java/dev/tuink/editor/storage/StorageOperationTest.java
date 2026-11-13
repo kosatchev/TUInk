@@ -2,6 +2,7 @@ package dev.tuink.editor.storage;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.tuink.editor.document.TextReadOperation;
 import java.io.InterruptedIOException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -10,6 +11,22 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class StorageOperationTest {
+    @Test
+    void textReadCapabilityKeepsTheStoragePhaseAndCancellationFence() throws Exception {
+        StorageOperation operation = StorageOperation.untracked();
+        operation.progress(StorageOperation.Phase.INSPECTING, 0, 131_072);
+        TextReadOperation read = operation;
+        read.progress(65_536, 131_072);
+        assertEquals(StorageOperation.Phase.INSPECTING, operation.snapshot().phase());
+        assertEquals(65_536, operation.snapshot().completedBytes());
+        assertTrue(operation.snapshot().cancellable());
+        assertFalse(read.cancelled());
+        assertTrue(operation.requestCancellation());
+        assertTrue(read.cancelled());
+        assertThrows(InterruptedIOException.class, () -> read.progress(131_072, 131_072));
+        assertThrows(InterruptedIOException.class, operation::beginPublication);
+    }
+
     @Test
     void cancellationBeforePublicationCannotBeOverridden() throws Exception {
         StorageOperation operation = new StorageOperation(StorageOperation.Phase.STAGING);

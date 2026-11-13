@@ -397,6 +397,10 @@ class EditorEngineDocumentCommandTest {
     private static final class SnapshotCountingModel extends TextModel {
         private int snapshots;
         private SnapshotCountingModel() { super(new SimpleLineBuffer()); }
+        @Override public dev.tuink.editor.document.ImmutableLineSource captureLineSource() {
+            snapshots++;
+            return super.captureLineSource();
+        }
         @Override public List<LineText> snapshotTextLines() {
             snapshots++;
             return super.snapshotTextLines();

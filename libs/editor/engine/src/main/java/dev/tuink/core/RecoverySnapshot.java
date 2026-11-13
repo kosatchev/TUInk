@@ -4,9 +4,15 @@ import dev.tuink.editor.storage.DocumentResource;
 import dev.tuink.editor.storage.ResourceVersion;
 import dev.tuink.editor.storage.DocumentFileMetadata;
 import dev.tuink.editor.storage.SaveDisposition;
+import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.editor.recovery.RecoveryDocument;
 import dev.tuink.editor.document.TextPosition;
+import dev.tuink.editor.document.ImmutableLineSource;
+import dev.tuink.editor.document.ImmutableLineSources;
+import dev.tuink.editor.document.ImmutableText;
 import java.time.Instant;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 
 /**
@@ -25,7 +31,8 @@ public record RecoverySnapshot(
     Instant createdAt
 ) implements RecoveryDocument {
     public RecoverySnapshot {
-        lines = LogicalDocumentLines.copyOfOrEmptyDocument(lines);
+        ImmutableLineSource source = ImmutableLineSources.sourceOfStrings(lines);
+        lines = source == null ? LogicalDocumentLines.copyOfOrEmptyDocument(lines) : ImmutableLineSources.strings(source);
         cursor = cursor == null ? new Position(0, 0) : cursor;
         viewport = viewport == null ? new ViewportState(0, 0, 0, 0) : viewport;
         fileMetadata = fileMetadata == null
@@ -58,6 +65,53 @@ public record RecoverySnapshot(
 
     public static RecoverySnapshot capture(TextModel model, EditorState state) {
         return prepare(model, state).materialize();
+    }
+
+    /** Worker validation retains the two position lines, even when a cache can hold only one page. */
+    public static RecoverySnapshot fromSourceForRead(ImmutableLineSource source, Position cursor,
+        ViewportState viewport, Position anchor, boolean dirty, DocumentResource resource,
+        SaveDisposition disposition, DocumentFileMetadata metadata, ResourceVersion baseline,
+        Instant createdAt, StorageOperation operation) throws IOException {
+        Position caret = cursor == null ? new Position(0, 0) : cursor;
+        operation.checkCancelled();
+        if (ImmutableLineSources.isInMemory(source)) {
+            return new RecoverySnapshot(ImmutableLineSources.strings(source), caret, viewport, anchor,
+                dirty, resource, disposition, metadata, baseline, createdAt);
+        }
+        ImmutableText caretText = ImmutableLineSources.readLine(source, caret.line(), operation);
+        ImmutableText anchorText = anchor == null ? null : anchor.line() == caret.line() ? caretText
+            : ImmutableLineSources.readLine(source, anchor.line(), operation);
+        ImmutableLineSource positioned = new PositionedSource(source, caret.line(), caretText,
+            anchor == null ? -1 : anchor.line(), anchorText);
+        operation.checkCancelled();
+        return new RecoverySnapshot(ImmutableLineSources.strings(positioned), caret, viewport, anchor,
+            dirty, resource, disposition, metadata, baseline, createdAt);
+    }
+
+    private record PositionedSource(ImmutableLineSource source, int caretLine, ImmutableText caretText,
+                                    int anchorLine, ImmutableText anchorText) implements ImmutableLineSource {
+        @Override public int lineCount() { return source.lineCount(); }
+        @Override public ImmutableText lineText(int line) {
+            java.util.Objects.checkIndex(line, lineCount());
+            if (line == caretLine) return caretText;
+            if (line == anchorLine) return anchorText;
+            return source.lineText(line);
+        }
+        @Override public ImmutableText readLine(int line, dev.tuink.editor.document.TextReadOperation operation) throws IOException {
+            java.util.Objects.checkIndex(line, lineCount());
+            operation.checkCancelled();
+            return line == caretLine ? caretText : line == anchorLine ? anchorText : source.readLine(line, operation);
+        }
+        @Override public long utf16Length() { return source.utf16Length(); }
+        @Override public long retainedBytes() {
+            long retained = source.retainedBytes();
+            if (retained < 0) return -1L;
+            long units = caretText.length() + (anchorText == null || anchorText == caretText ? 0L : anchorText.length());
+            long positions = 512L + 8L * units;
+            return retained > Long.MAX_VALUE - positions ? Long.MAX_VALUE : retained + positions;
+        }
+        @Override public Object contentIdentity() { return source.contentIdentity(); }
+        @Override public List<ImmutableLineSource.Span> spans() { return source.spans(); }
     }
 
     @Override
@@ -108,10 +162,20 @@ public record RecoverySnapshot(
         Instant createdAt
     ) {
         public Prepared {
-            lines = List.copyOf(lines);
+            if (TextModel.sourceOfTextLines(lines) == null) lines = List.copyOf(lines);
         }
 
         public RecoverySnapshot materialize() {
+            try { return materialize(StorageOperation.untracked()); }
+            catch (IOException failure) { throw new UncheckedIOException(failure); }
+        }
+
+        /** Detached preparation validates the captured positions through explicit worker reads. */
+        public RecoverySnapshot materialize(StorageOperation operation) throws IOException {
+            ImmutableLineSource source = TextModel.sourceOfTextLines(lines);
+            if (source != null) return fromSourceForRead(source, cursor, viewport, selectionAnchor, dirty,
+                currentResource, saveDisposition, fileMetadata, fileBaseline, createdAt, operation);
+            operation.checkCancelled();
             return new RecoverySnapshot(lines.stream().map(LineText::toString).toList(), cursor, viewport,
                 selectionAnchor, dirty, currentResource, saveDisposition, fileMetadata, fileBaseline, createdAt);
         }

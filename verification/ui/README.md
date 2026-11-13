@@ -49,7 +49,7 @@ The scenarios protect the following user behavior:
 | `long-unicode-edit` | An accepted 11 MiB Unicode line supports editing, subsequent navigation, wildcard search and undo on a 192 MiB heap |
 | `save-as-workspace` | Save As preserves a file owned by another tab, keeps the draft editable and accepts a different filename |
 | `settings-memory` | Growth to a 2 GiB settings file produces a conflict on exit and defaults on the next launch, preserving the config on a 64 MiB heap |
-| `syntax-memory` | Dense 3 MiB and 10 MiB CSV lines open, edit/undo, navigate, resize and wrap on 64 MiB and 192 MiB heaps |
+| `syntax-memory` | Dense 1 MiB / 3 MiB CSV lines on a 64 MiB heap and a 10 MiB line on a 192 MiB heap edit/undo, navigate, resize and wrap; a 5 MiB single line is safely refused on a 64 MiB heap, retaining disk bytes and usable Undo |
 | `unix-path-recovery` | A non-UTF-8 Unix filename opens through the picker, saves, and retains its identity through crash recovery beside a colliding display name |
 | `literal-indentation` | Enter inside a Python multiline string, Java block comment or YAML block scalar copies whitespace without syntax-based indentation or list continuation; Undo restores the exact content |
 | `field-memory` | A 2 MiB document can be copied into Find, Replace and Save As and navigated on a 128 MiB heap; cancelling the fields preserves the document bytes |

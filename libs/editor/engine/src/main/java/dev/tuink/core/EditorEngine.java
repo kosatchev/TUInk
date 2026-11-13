@@ -5,6 +5,9 @@ import dev.tuink.editor.command.DocumentCommand;
 import dev.tuink.editor.command.DocumentCommandResult;
 import dev.tuink.editor.command.DocumentCommandTarget;
 import dev.tuink.editor.document.TextPosition;
+import dev.tuink.editor.document.ImmutableLineSource;
+import dev.tuink.editor.document.ImmutableText;
+import dev.tuink.editor.document.PreparedTextRead;
 import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.editor.format.DocumentFormatSpec;
 import dev.tuink.editor.format.PreparedFormatChange;
@@ -21,12 +24,15 @@ import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.editor.storage.DocumentFileMetadata;
 import dev.tuink.editor.storage.BomKind;
 import dev.tuink.editor.storage.DocumentOpenMode;
+import dev.tuink.editor.storage.LineSeparatorSequence;
 import dev.tuink.editor.storage.SaveDisposition;
 import dev.tuink.editor.diff.LineDiff;
 import dev.tuink.editor.diff.LineEdit;
 import dev.tuink.unicode.GraphemeText;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.util.concurrent.CancellationException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
@@ -188,6 +194,156 @@ public class EditorEngine {
         return state.navigationRevision();
     }
 
+    /**
+     * Guards speculative host navigation/pointer routing when a nonresident line
+     * suspends the action. A published document edit is never rolled back here.
+     */
+    public <T> T runViewAction(Supplier<T> action) {
+        document.requireOwnerThread();
+        Objects.requireNonNull(action, "action");
+        CommandExecution before = new CommandExecution(null);
+        long revision = model.revision();
+        long generation = document.recoveryGeneration;
+        try {
+            return action.get();
+        } catch (RuntimeException | Error failure) {
+            if (model.revision() == revision && document.recoveryGeneration == generation) before.restore();
+            throw failure;
+        }
+    }
+
+    /** Immutable input for a separate worker-owned editor; it retains no live owner. */
+    SearchInput captureSearchPreparation(DocumentCommand.Search command) {
+        document.requireOwnerThread();
+        return new SearchInput(model.captureLineSource(), model.fileMetadata(), state.viewMemento(),
+            state.navigationRevision(), Objects.requireNonNull(command, "command"), tabWidth,
+            history.lastEditKind, history.lastEditAtNanos, history.lastEditCursorAfter, history.lastEditViewId,
+            document.captureViewPositions());
+    }
+
+    static SearchResult performSearch(SearchInput input, StorageOperation operation) throws IOException {
+        Objects.requireNonNull(operation, "operation").checkCancelled();
+        TextModel model = TextModel.detachedWorker(input.source, input.metadata, operation);
+        EditorState state = new EditorState();
+        EditorEngine worker = new EditorEngine(model, state, new LogicalEditorTextLayout(model));
+        worker.setGutterDiffMode(GutterDiffMode.DISABLED);
+        worker.setTabWidth(input.tabWidth);
+        state.restoreEditState(input.view, input.navigation);
+        worker.history.lastEditKind = input.kind;
+        worker.history.lastEditAtNanos = input.atNanos;
+        worker.history.lastEditCursorAfter = input.cursorAfter;
+        worker.history.lastEditViewId = input.editView;
+        SearchOperationContext context = SearchOperationContext.cancellable(Long.MAX_VALUE, operation::cancelled);
+        int count;
+        boolean performed;
+        try {
+            DocumentCommand.Search command = input.command;
+            switch (command.action()) {
+                case NEXT -> {
+                    performed = worker.findNext(command.query(), command.options(), context);
+                    count = performed ? 1 : 0;
+                }
+                case PREVIOUS -> {
+                    performed = worker.findPrevious(command.query(), command.options(), context);
+                    count = performed ? 1 : 0;
+                }
+                case REPLACE -> {
+                    worker.replaceCurrentOrNext(command.query(), command.replacement(), command.options(), context);
+                    // The immediate command also consumes Replace even when no match remains.
+                    performed = true;
+                    count = 1;
+                }
+                case REPLACE_ALL -> {
+                    count = worker.replaceAll(command.query(), command.replacement(), command.options(), context);
+                    performed = count > 0;
+                }
+                default -> throw new IllegalArgumentException("Unsupported detached search action");
+            }
+            operation.checkCancelled();
+            EditorViewMemento undoView = input.view;
+            HistoryEntry entry = worker.history.undoStack.peek();
+            if (entry instanceof OperationHistoryEntry operations) undoView = operations.beforeView.view();
+            else if (entry instanceof SnapshotHistoryEntry snapshot) undoView = snapshot.before.view();
+            boolean breakCoalescing = worker.history.lastEditKind != input.kind
+                || worker.history.lastEditAtNanos != input.atNanos
+                || !Objects.equals(worker.history.lastEditCursorAfter, input.cursorAfter)
+                || worker.history.lastEditViewId != input.editView;
+            ImmutableLineSource resultSource = model.captureLineSource();
+            boolean textChanged = model.revision() != 0L;
+            List<EditorDocument.ViewPosition> projected = textChanged
+                ? EditorDocument.projectViewPositions(input.views, resultSource, input.view.viewId(), operation) : input.views;
+            return new SearchResult(input.source, input.metadata, resultSource, model.fileMetadata(),
+                remapView(state.viewMemento(), input.view.viewId()), remapView(undoView, input.view.viewId()),
+                textChanged, performed, count, state.navigationRevision() - input.navigation,
+                breakCoalescing, input.views, projected);
+        } catch (UncheckedIOException failed) {
+            throw failed.getCause();
+        }
+    }
+
+    /** Publishes detached text as one history step, or a view-only search without manufacturing Undo. */
+    DocumentCommandResult.Applied acceptSearch(DocumentCommandTarget target, SearchResult prepared,
+        StorageOperation operation) {
+        document.requireOwnerThread();
+        if (commandExecution != null) throw new IllegalStateException("A document command is already executing");
+        EditorViewMemento originalView = state.viewMemento();
+        if (!prepared.textChanged) {
+            long navigation = state.navigationRevision();
+            long nextNavigation = Math.addExact(navigation, prepared.navigationDelta);
+            DocumentCommandResult.Applied result;
+            try {
+                result = prepareCommandResult(target, model.revision(), false, !originalView.equals(prepared.view),
+                    prepared.performed, prepared.count, DocumentCommandResult.CommentAction.NONE);
+            } catch (OutOfMemoryError exhausted) { throw new DocumentEditLimitException(); }
+            publishPreparedOperation(operation);
+            state.restoreEditState(prepared.view, nextNavigation);
+            if (prepared.breakCoalescing) breakCoalescing();
+            return result;
+        }
+        return prepareAndCommitDocumentEdit(() -> {
+            Snapshot before = new Snapshot(dev.tuink.editor.document.ImmutableLineSources.strings(prepared.original),
+                prepared.originalMetadata, prepared.undoView);
+            model.replaceLineSource(prepared.source, prepared.metadata);
+            state.setCursor(prepared.view.cursor());
+            state.setSelectionAnchor(prepared.view.selectionAnchor());
+            state.setViewport(prepared.view.viewport());
+            Snapshot after = captureSnapshot();
+            long afterId = history.nextDocumentStateId + 1;
+            Deque<HistoryEntry> undo = copyHistory(history.undoStack);
+            pushWithLimit(undo, new SnapshotHistoryEntry(before, after, history.currentDocumentStateId, afterId));
+            return new PreparedDocumentHistory(undo, new ArrayDeque<>(0), afterId, afterId);
+        }, changed -> {
+            DocumentCommandResult.Applied result = prepareCommandResult(target, model.revision(), changed,
+                !originalView.equals(prepared.view), prepared.performed, prepared.count,
+                DocumentCommandResult.CommentAction.NONE);
+            publishPreparedOperation(operation);
+            return result;
+        }, () -> document.prepareProjectedChange(prepared.originalViews, prepared.projectedViews, state));
+    }
+
+    private static void publishPreparedOperation(StorageOperation operation) {
+        try { operation.beginPublication(); }
+        catch (java.io.InterruptedIOException cancelled) {
+            CancellationException failure = new CancellationException("Document operation was cancelled");
+            failure.initCause(cancelled);
+            throw failure;
+        }
+    }
+
+    private static EditorViewMemento remapView(EditorViewMemento view, long id) {
+        return new EditorViewMemento(id, view.cursor(), view.viewport(), view.selectionAnchor());
+    }
+
+    record SearchInput(ImmutableLineSource source, DocumentFileMetadata metadata, EditorViewMemento view,
+        long navigation, DocumentCommand.Search command, int tabWidth, EditKind kind, long atNanos,
+        Position cursorAfter, long editView, List<EditorDocument.ViewPosition> views) {}
+
+    record SearchResult(ImmutableLineSource original, DocumentFileMetadata originalMetadata,
+        ImmutableLineSource source, DocumentFileMetadata metadata, EditorViewMemento view,
+        EditorViewMemento undoView, boolean textChanged, boolean performed, int count, long navigationDelta,
+        boolean breakCoalescing, List<EditorDocument.ViewPosition> originalViews,
+        List<EditorDocument.ViewPosition> projectedViews) {}
+
     public int tabWidth() {
         return tabWidth;
     }
@@ -322,8 +478,9 @@ public class EditorEngine {
         document.requireOwnerThread();
         Objects.requireNonNull(spec, "spec");
         try {
-            return new FormatPreparation(document, model.revision(), recoveryRevision(),
-                model.snapshotTextLines(), model.fileMetadata(), spec);
+            return new FormatPreparation(document.preparationOwner, model.revision(), recoveryRevision(),
+                dev.tuink.editor.document.ImmutableLineSources.immutableLines(model.captureLineSource()),
+                model.fileMetadata(), spec);
         } catch (OutOfMemoryError exhausted) {
             throw new DocumentEditLimitException();
         }
@@ -331,7 +488,7 @@ public class EditorEngine {
 
     private boolean applyDocumentFormat(PreparedFormatChange prepared, PreparedFormatChange.Validation validation) {
         document.requireOwnerThread();
-        if (!(prepared instanceof FormatPreparation plan) || plan.document != document
+        if (!(prepared instanceof FormatPreparation plan) || plan.owner != document.preparationOwner
             || validation != plan.validation || plan.validation == null) {
             throw new IllegalArgumentException("Format validation belongs to another preparation");
         }
@@ -353,13 +510,13 @@ public class EditorEngine {
             model.restoreFileMetadata(after);
             if (commandExecution != null) commandExecution.performed = true;
             return new PreparedDocumentHistory(undo, new ArrayDeque<>(0), afterStateId, afterStateId);
-        }, result -> result);
+        }, result -> result, () -> new EditorDocument.PreparedChange(List.of()));
         plan.consumed = true;
         return changed;
     }
 
     private static final class FormatPreparation implements PreparedFormatChange {
-        private final EditorDocument document;
+        private final Object owner;
         private final long revision;
         private final long stateRevision;
         private final List<? extends CharSequence> lines;
@@ -370,10 +527,10 @@ public class EditorEngine {
         private StorageOperation operation;
         private boolean consumed;
 
-        private FormatPreparation(EditorDocument document, long revision, long stateRevision,
+        private FormatPreparation(Object owner, long revision, long stateRevision,
                                   List<? extends CharSequence> lines, DocumentFileMetadata original,
                                   DocumentFormatSpec spec) {
-            this.document = document;
+            this.owner = owner;
             this.revision = revision;
             this.stateRevision = stateRevision;
             this.lines = lines;
@@ -400,17 +557,7 @@ public class EditorEngine {
 
         private static boolean sameFormat(DocumentFileMetadata first, DocumentFileMetadata second,
                                           StorageOperation operation) throws IOException {
-            if (!first.charset().equals(second.charset()) || first.bomKind() != second.bomKind()
-                || !first.defaultLineSeparator().equals(second.defaultLineSeparator())) return false;
-            if (first.lineSeparators() == second.lineSeparators()) return true;
-            var left = first.lineSeparators().iterator();
-            var right = second.lineSeparators().iterator();
-            int checked = 0;
-            while (left.hasNext() && right.hasNext()) {
-                if ((checked++ & 8191) == 0) operation.checkCancelled();
-                if (!left.next().equals(right.next())) return false;
-            }
-            return !left.hasNext() && !right.hasNext();
+            return sameExternalFormat(first, second, operation);
         }
     }
 
@@ -515,7 +662,7 @@ public class EditorEngine {
         Position target = clampCursorBoundary(destination);
         if (compare(target, start) >= 0 && compare(target, end) <= 0) return false;
         var metadata = model.fileMetadata();
-        var admission = ReplacementBuilder.counting(model.lineCount());
+        var admission = ReplacementBuilder.counting(model);
         composeMove(admission, start, end, target, metadata);
         var builder = admission.materializer();
         var moved = composeMove(builder, start, end, target, metadata);
@@ -566,7 +713,7 @@ public class EditorEngine {
         Objects.requireNonNull(prepareResult, "prepareResult");
         List<TextReplacement> canonical = validateTextReplacements(replacements);
         DocumentFileMetadata metadata = model.fileMetadata();
-        ReplacementBuilder admission = ReplacementBuilder.counting(model.lineCount());
+        ReplacementBuilder admission = ReplacementBuilder.counting(model);
         if (composeTextReplacements(canonical, admission, metadata) == null) {
             return prepareResult.apply(false);
         }
@@ -621,6 +768,17 @@ public class EditorEngine {
         Position end,
         DocumentFileMetadata metadata
     ) {
+        if (start.equals(end)) return;
+        if (builder.persistent() && start.line() < end.line()) {
+            LineText first = model.lineText(start.line());
+            builder.append(first, start.col(), first.length());
+            builder.newline(metadata.lineSeparators().get(start.line()));
+            int from = start.line() + 1;
+            if (from < end.line()) builder.appendOriginalLines(model.captureLineSource(), from, end.line(),
+                metadata.lineSeparators().subList(from, end.line()));
+            if (end.col() > 0) builder.append(model.lineText(end.line()), 0, end.col());
+            return;
+        }
         int column = start.col();
         var separators = metadata.lineSeparators().listIterator(start.line());
         for (int line = start.line(); line < end.line(); line++) {
@@ -789,8 +947,13 @@ public class EditorEngine {
         if (nanosUntilGutterDiffRefresh(gutterDiffClock.getAsLong()) != 0L) {
             return false;
         }
-        rebuildGutterDiffFromCurrentState();
-        return true;
+        return rebuildGutterDiffFromCurrentState();
+    }
+
+    /** Detached derived work; a host may run it without delaying document input or rendering. */
+    public PreparedTextRead pendingGutterDiffWork() {
+        if (!lineDiff.available() || gutterDiff.gutterDiffMode == GutterDiffMode.DISABLED) return null;
+        return gutterDiff.work != null && !gutterDiff.work.done() ? gutterDiff.work : null;
     }
 
     public void setTabWidth(int tabWidth) {
@@ -1052,16 +1215,14 @@ public class EditorEngine {
         document.requireOwnerThread();
         Objects.requireNonNull(expected, "expected");
         Objects.requireNonNull(loaded, "loaded");
-        if (!resourceBinding().equals(expected) || expected.resource() == null
-            || expected.disposition() != SaveDisposition.REPLACE_EXISTING
-            || loaded.disposition() != SaveDisposition.REPLACE_EXISTING || loaded.baseline() == null
-            || loaded.resource().storage() != expected.resource().storage()
-            || !loaded.resource().id().equals(expected.resource().id())) return false;
-        TextModel.LocalEdit edit = null;
-        boolean published = false;
-        try {
-            List<LineText> beforeLines = model.snapshotTextLines();
-            DocumentEditBudget budget = DocumentEditBudget.currentHeap(beforeLines.size());
+        if (!resourceBinding().equals(expected) || !eligibleExternal(expected, loaded)) return false;
+        List<LineText> beforeLines = model.snapshotTextLines();
+        DocumentEditBudget budget = DocumentEditBudget.currentHeap(model.hasPersistentStorage() ? 0 : beforeLines.size());
+        List<LineText> diskLines;
+        var loadedSource = dev.tuink.editor.document.ImmutableLineSources.sourceOfStrings(loaded.lines());
+        if (loadedSource != null) {
+            diskLines = TextModel.textLines(loadedSource);
+        } else {
             var imported = new ArrayList<LineText>(loaded.lines().size());
             for (int index = 0; index < loaded.lines().size(); index++) {
                 String line = loaded.lines().get(index);
@@ -1069,8 +1230,79 @@ public class EditorEngine {
                 budget.finishLine(line.length(), !shared);
                 imported.add(shared ? beforeLines.get(index) : LineText.of(line));
             }
-            List<LineText> diskLines = List.copyOf(imported);
-            boolean same = model.fileMetadata().equals(loaded.metadata()) && beforeLines.equals(diskLines);
+            diskLines = List.copyOf(imported);
+        }
+        boolean same = model.fileMetadata().equals(loaded.metadata()) && sameTextLines(beforeLines, diskLines);
+        return publishExternal(loaded, diskLines, same, update, document::prepareChange, null);
+    }
+
+    ExternalInput captureExternalPreparation(ResourceBinding expected) {
+        document.requireOwnerThread();
+        return new ExternalInput(model.captureLineSource(), model.fileMetadata(),
+            Objects.requireNonNull(expected, "expected"), document.captureViewPositions());
+    }
+
+    static ExternalResult compareExternal(ExternalInput input, DocumentLoad loaded, StorageOperation operation)
+        throws IOException {
+        Objects.requireNonNull(loaded, "loaded");
+        Objects.requireNonNull(operation, "operation").checkCancelled();
+        if (!eligibleExternal(input.expected, loaded))
+            return new ExternalResult(loaded, input.source, false, false, input.views);
+        try {
+            ImmutableLineSource disk = loaded.source();
+            boolean same = sameExternalFormat(input.metadata, loaded.metadata(), operation)
+                && PersistentLineBuffer.sameContent(input.source, disk, operation);
+            List<EditorDocument.ViewPosition> projected = same ? input.views
+                : EditorDocument.projectViewPositions(input.views, disk, -1L, operation);
+            operation.checkCancelled();
+            return new ExternalResult(loaded, disk, true, same, projected);
+        } catch (UncheckedIOException failed) {
+            throw failed.getCause();
+        } catch (OutOfMemoryError exhausted) {
+            throw new IOException("Not enough memory to compare the external document", exhausted);
+        }
+    }
+
+    private static boolean sameExternalFormat(DocumentFileMetadata first, DocumentFileMetadata second,
+        StorageOperation operation) throws IOException {
+        if (first.equals(second)) return true;
+        if (!first.charset().equals(second.charset()) || first.bomKind() != second.bomKind()
+            || !first.defaultLineSeparator().equals(second.defaultLineSeparator())
+            || first.lineSeparators().size() != second.lineSeparators().size()) return false;
+        for (int index = 0; index < first.lineSeparators().size(); index++) {
+            if (!LineSeparatorSequence.read(first.lineSeparators(), index, operation)
+                .equals(LineSeparatorSequence.read(second.lineSeparators(), index, operation))) return false;
+        }
+        return true;
+    }
+
+    private static boolean eligibleExternal(ResourceBinding expected, DocumentLoad loaded) {
+        return expected.resource() != null && expected.disposition() == SaveDisposition.REPLACE_EXISTING
+            && loaded.disposition() == SaveDisposition.REPLACE_EXISTING && loaded.baseline() != null
+            && loaded.resource().storage() == expected.resource().storage()
+            && loaded.resource().id().equals(expected.resource().id());
+    }
+
+    boolean acceptExternal(ExternalInput input, ExternalResult result, boolean update, StorageOperation operation) {
+        document.requireOwnerThread();
+        if (!resourceBinding().equals(input.expected) || !result.eligible
+            || update && !result.same && !document.matchesViewPositions(input.views)) return false;
+        return publishExternal(result.loaded, TextModel.textLines(result.source), result.same, update,
+            () -> document.prepareProjectedChange(input.views, result.projectedViews, null), operation);
+    }
+
+    record ExternalInput(ImmutableLineSource source, DocumentFileMetadata metadata, ResourceBinding expected,
+        List<EditorDocument.ViewPosition> views) {}
+
+    record ExternalResult(DocumentLoad loaded, ImmutableLineSource source, boolean eligible, boolean same,
+        List<EditorDocument.ViewPosition> projectedViews) {}
+
+    private boolean publishExternal(DocumentLoad loaded, List<LineText> diskLines, boolean same, boolean update,
+        Supplier<EditorDocument.PreparedChange> prepareViews, StorageOperation operation) {
+        TextModel.LocalEdit edit = null;
+        boolean published = false;
+        try {
+            List<LineText> beforeLines = model.snapshotTextLines();
             boolean replace = update && !same;
             long afterId = replace ? history.nextDocumentStateId + 1 : history.currentDocumentStateId;
             ExternalSnapshot before = replace
@@ -1081,10 +1313,11 @@ public class EditorEngine {
             if (replace) model.replaceTextLines(diskLines, loaded.metadata());
             model.acceptExternalVersion(loaded);
             edit.preparePublication();
-            EditorDocument.PreparedChange views = document.prepareChange();
+            EditorDocument.PreparedChange views = replace ? prepareViews.get() : new EditorDocument.PreparedChange(List.of());
             if (replace) pushWithLimit(undo, new ExternalHistoryEntry(before,
                 new ExternalSnapshot(diskLines, loaded.metadata(), views.projectedView(state)),
                 history.currentDocumentStateId, afterId));
+            if (operation != null) publishPreparedOperation(operation);
             edit.publish();
             published = true;
             history.undoStack = undo;
@@ -1687,8 +1920,7 @@ public class EditorEngine {
         if (nonBlankCount == 0) {
             return new LineCommentResult(LineCommentAction.NO_CONTENT, 0);
         }
-        DocumentEditBudget.currentHeap(model.lineCount())
-            .requireLineReplacements(copiedUnits, nonBlankCount, longestLine);
+        model.requireLineReplacementsFit(copiedUnits, nonBlankCount, longestLine);
 
         TextModel.PreparedLineReplacements prepared;
         EditorDocument.PreparedChange views;
@@ -2033,7 +2265,7 @@ public class EditorEngine {
         SearchMatcher matcher = SearchMatcher.compile(needle, options, context);
         ReplacementText replacementText = new ReplacementText(replacement);
         DocumentFileMetadata metadata = model.fileMetadata();
-        ReplacementBuilder admission = ReplacementBuilder.counting(model.lineCount());
+        ReplacementBuilder admission = ReplacementBuilder.counting(model);
         ReplacementResult counted = composeSearchReplacements(matcher, replacementText, admission, metadata, context);
         if (commandExecution != null) {
             commandExecution.performed = counted.matchCount() > 0;
@@ -2050,6 +2282,7 @@ public class EditorEngine {
     private ReplacementResult composeSearchReplacements(SearchMatcher matcher, ReplacementText replacement,
                                                          ReplacementBuilder builder, DocumentFileMetadata metadata,
                                                          SearchOperationContext context) {
+        if (builder.persistent()) return composePersistentSearchReplacements(matcher, replacement, builder, metadata, context);
         int[] matchCount = {0};
         int[] copiedThrough = {0};
         Position[] earliestResult = {null};
@@ -2084,6 +2317,33 @@ public class EditorEngine {
         }
         if (earliestResult[0] != null) builder.finishLine();
         return new ReplacementResult(matchCount[0], earliestResult[0]);
+    }
+
+    private ReplacementResult composePersistentSearchReplacements(SearchMatcher matcher, ReplacementText replacement,
+        ReplacementBuilder builder, DocumentFileMetadata metadata, SearchOperationContext context) {
+        int[] count = {0};
+        Position[] through = {new Position(0, 0)};
+        Position[] earliest = {null};
+        for (int line = 0; line < model.lineCount(); line++) {
+            int sourceLine = line;
+            LineText text = model.lineText(line);
+            matcher.scanMatches(text, (start, end) -> {
+                if (count[0] == Integer.MAX_VALUE) throw new DocumentEditLimitException();
+                count[0]++;
+                if (replacement.matches(text, start, end)) return true;
+                appendOriginalRange(builder, through[0], new Position(sourceLine, start), metadata);
+                builder.appendReplacement(replacement, metadata.defaultLineSeparator());
+                if (earliest[0] == null) earliest[0] = builder.position();
+                through[0] = new Position(sourceLine, end);
+                return true;
+            }, context);
+        }
+        if (earliest[0] != null) {
+            int last = model.lineCount() - 1;
+            appendOriginalRange(builder, through[0], new Position(last, model.lineLength(last)), metadata);
+            builder.finishLine();
+        }
+        return new ReplacementResult(count[0], earliest[0]);
     }
 
     private record ReplacementResult(int matchCount, Position firstChange) {}
@@ -2391,7 +2651,7 @@ public class EditorEngine {
             Snapshot before = captureSnapshot();
             editOperation.run();
             Snapshot after = captureSnapshot();
-            if (after.equals(before)) return null;
+            if (sameSnapshot(after, before)) return null;
             long afterStateId = history.nextDocumentStateId + 1;
             Deque<HistoryEntry> undo = copyHistory(history.undoStack);
             pushWithLimit(undo, new SnapshotHistoryEntry(before, after,
@@ -2433,6 +2693,12 @@ public class EditorEngine {
     /** Isolates bulk edits and history replay until text, stacks and all attached views are ready. */
     private <T> T prepareAndCommitDocumentEdit(Supplier<PreparedDocumentHistory> preparation,
                                               Function<Boolean, T> prepareResult) {
+        return prepareAndCommitDocumentEdit(preparation, prepareResult, document::prepareChange);
+    }
+
+    private <T> T prepareAndCommitDocumentEdit(Supplier<PreparedDocumentHistory> preparation,
+                                              Function<Boolean, T> prepareResult,
+                                              Supplier<EditorDocument.PreparedChange> prepareViews) {
         EditorViewMemento before = state.viewMemento();
         long navigationBefore = state.navigationRevision();
         TextModel.LocalEdit edit = null;
@@ -2442,7 +2708,7 @@ public class EditorEngine {
             PreparedDocumentHistory prepared = preparation.get();
             if (prepared == null) return prepareResult.apply(false);
             edit.preparePublication();
-            EditorDocument.PreparedChange views = document.prepareChange();
+            EditorDocument.PreparedChange views = prepareViews.get();
             T result = prepareResult.apply(true);
             prepareCommandPublication(views);
             edit.publish();
@@ -2757,6 +3023,7 @@ public class EditorEngine {
         gutterDiff.gutterDiffPendingRebuild = false;
         gutterDiff.gutterDiffLastRebuildAtNanos = 0L;
         gutterDiff.gutterDiffLastRebuildDurationNanos = 0L;
+        gutterDiff.work = null;
     }
 
     private long nextDocumentStateId() {
@@ -2778,40 +3045,79 @@ public class EditorEngine {
         gutterDiff.opened.reset(lineCount);
     }
 
-    private void rebuildGutterDiffFromCurrentState() {
+    private boolean rebuildGutterDiffFromCurrentState() {
         if (!lineDiff.available() || gutterDiff.gutterDiffMode == GutterDiffMode.DISABLED) {
             clearAllGutterDiffBuffers(model.lineCount());
             gutterDiff.gutterDiffComputedRevision = model.revision();
             gutterDiff.gutterDiffPendingRebuild = false;
-            return;
+            gutterDiff.work = null;
+            return true;
         }
         long startedAt = gutterDiffClock.getAsLong();
+        if (model.hasPersistentStorage()) {
+            ImmutableLineSource currentSource = model.captureLineSource();
+            LineDiff.Algorithm algorithm = resolveGutterDiffAlgorithm();
+            if (gutterDiff.work == null || !gutterDiff.work.matches(document.baselines.savedLines,
+                    document.baselines.openLines, currentSource, algorithm)) {
+                gutterDiff.work = new GutterDiffWork(document.baselines.savedLines, document.baselines.openLines,
+                    gutterSource(document.baselines.savedLines), gutterSource(document.baselines.openLines),
+                    currentSource, lineDiff, algorithm, GUTTER_DIFF_MAX_WORK);
+            }
+            if (!gutterDiff.work.done()) return false;
+            GutterDiffWork.Result result = gutterDiff.work.result();
+            clearAllGutterDiffBuffers(model.lineCount());
+            if (result != null) {
+                applyDiffEdits(result.saved(), model.lineCount(), gutterDiff.saved);
+                applyDiffEdits(result.opened(), model.lineCount(), gutterDiff.opened);
+                gutterDiff.gutterDiffLastRebuildDurationNanos = result.durationNanos();
+            }
+            gutterDiff.gutterDiffComputedRevision = model.revision();
+            gutterDiff.gutterDiffPendingRebuild = false;
+            gutterDiff.gutterDiffLastRebuildAtNanos = gutterDiffClock.getAsLong();
+            return true;
+        }
         List<LineText> current = model.snapshotTextLines();
         int lines = Math.max(1, current.size());
-        clearAllGutterDiffBuffers(lines);
 
         LineDiff.Algorithm algorithm = resolveGutterDiffAlgorithm();
         List<? extends CharSequence> currentLines = diffLines(current);
         List<LineEdit> savedEdits = lineDiff.compute(
             diffLines(document.baselines.savedLines), currentLines, algorithm, GUTTER_DIFF_MAX_WORK
         );
-        applyDiffEdits(savedEdits, lines, gutterDiff.saved);
-
         List<LineEdit> openEdits = document.baselines.openLines == document.baselines.savedLines
             ? savedEdits
             : lineDiff.compute(diffLines(document.baselines.openLines), currentLines, algorithm, GUTTER_DIFF_MAX_WORK);
+        // A missing source page must not publish a partially rebuilt presentation.
+        clearAllGutterDiffBuffers(lines);
+        applyDiffEdits(savedEdits, lines, gutterDiff.saved);
         applyDiffEdits(openEdits, lines, gutterDiff.opened);
 
         gutterDiff.gutterDiffLastRebuildDurationNanos = gutterDiffClock.getAsLong() - startedAt;
         gutterDiff.gutterDiffComputedRevision = model.revision();
         gutterDiff.gutterDiffPendingRebuild = false;
         gutterDiff.gutterDiffLastRebuildAtNanos = gutterDiffClock.getAsLong();
+        return true;
+    }
+
+    private static ImmutableLineSource gutterSource(List<? extends CharSequence> lines) {
+        ImmutableLineSource retained = TextModel.sourceOfTextLines(lines);
+        if (retained != null) return retained;
+        // Baselines are already immutable owned captures; wrapping them does not import their text.
+        return new ImmutableLineSource() {
+            @Override public int lineCount() { return lines.size(); }
+            @Override public Object contentIdentity() { return lines; }
+            @Override public ImmutableText lineText(int line) {
+                CharSequence text = lines.get(line);
+                return text instanceof LineText value ? value.immutableText() : ImmutableText.of(text);
+            }
+        };
     }
 
     /** Publication only marks derived work; provider calls belong to diff refresh. */
     private void invalidateGutterDiff() {
         gutterDiff.gutterDiffComputedRevision = Long.MIN_VALUE;
         gutterDiff.gutterDiffPendingRebuild = true;
+        gutterDiff.work = null;
     }
 
     private boolean needsGutterDiffRefresh() {
@@ -2921,6 +3227,20 @@ public class EditorEngine {
 
     private Snapshot captureSnapshot() {
         return new Snapshot(model.snapshotLines(), model.fileMetadata(), state.viewMemento());
+    }
+
+    private boolean sameSnapshot(Snapshot first, Snapshot second) {
+        if (!first.fileMetadata().equals(second.fileMetadata()) || !first.view().equals(second.view())) return false;
+        var a = dev.tuink.editor.document.ImmutableLineSources.sourceOfStrings(first.lines());
+        var b = dev.tuink.editor.document.ImmutableLineSources.sourceOfStrings(second.lines());
+        return a != null && b != null ? PersistentLineBuffer.sameContent(a, b, model.detachedOperation())
+            : first.lines().equals(second.lines());
+    }
+
+    private static boolean sameTextLines(List<LineText> first, List<LineText> second) {
+        var a = TextModel.sourceOfTextLines(first);
+        var b = TextModel.sourceOfTextLines(second);
+        return a != null && b != null ? PersistentLineBuffer.sameContent(a, b) : first.equals(second);
     }
 
     private void restoreSnapshot(Snapshot snapshot) {

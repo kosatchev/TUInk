@@ -15,6 +15,7 @@ import dev.tuink.editor.command.DocumentCommandTarget;
 import dev.tuink.editor.storage.DocumentFileMetadata;
 import dev.tuink.editor.storage.DocumentLoad;
 import dev.tuink.editor.storage.ResourceBinding;
+import dev.tuink.editor.storage.PreparedExternalDocument;
 import dev.tuink.editor.format.DocumentFormatSpec;
 import dev.tuink.editor.format.PreparedFormatChange;
 import java.util.function.Function;
@@ -45,11 +46,27 @@ public interface DocumentBackend extends DocumentSaveOperations {
     boolean relocateResource(ResourceBinding expected, ResourceBinding replacement);
     /** Accepts a detached external version while keeping document history and original-open baseline. */
     default boolean acceptExternal(ResourceBinding expected, DocumentLoad loaded, boolean update) { return false; }
+    default PreparedExternalDocument prepareExternal(ResourceBinding expected) {
+        throw new UnsupportedOperationException("Detached external comparison is not supported by this backend");
+    }
+    default boolean acceptExternal(PreparedExternalDocument prepared,
+        PreparedExternalDocument.Comparison comparison, boolean update) {
+        throw new UnsupportedOperationException("Detached external comparison is not supported by this backend");
+    }
     /** Decoder of the last read/committed bytes, unaffected by unsaved format changes or undo. */
     default dev.tuink.editor.storage.DocumentOpenMode reopenMode() {
         return dev.tuink.editor.storage.DocumentOpenMode.DETECT;
     }
     DocumentCommandResult.Applied execute(DocumentCommandTarget target, DocumentCommand command);
+    /** Captures detached command work without reading nonresident lines. */
+    default PreparedDocumentEdit prepareDocumentEdit(DocumentCommandTarget target, DocumentCommand command) {
+        throw new UnsupportedOperationException("Detached document edits are not supported by this backend");
+    }
+    /** Accepts only a result produced by this exact preparation after the host's revision gates. */
+    default DocumentCommandResult.Applied acceptDocumentEdit(PreparedDocumentEdit prepared,
+        PreparedDocumentEdit.Completion completion) {
+        throw new UnsupportedOperationException("Detached document edits are not supported by this backend");
+    }
     /** Captures immutable text and format; validation runs detached from the owner. */
     PreparedFormatChange prepareFormatChange(DocumentFormatSpec spec);
     /** Constant-time end-of-file projection without capturing document text. */

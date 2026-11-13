@@ -2136,13 +2136,30 @@ class Regressions:
         assert document.read_text(encoding="utf-8") == "original"
 
     def syntax_memory(self):
-        for size_mb, heap_mb in ((3, 64), (10, 192)):
-            document = self.root / f"syntax-memory-{size_mb}.csv"
+        # Preserve supported resident lines on small heaps and exercise a
+        # refusal beyond the resident admission budget. A refused open must
+        # preserve disk bytes and leave editing and Undo usable.
+        for size_mb, heap_mb, rejected in ((1, 64, False), (3, 64, False),
+                                           (10, 192, False), (5, 64, True)):
+            name = f"syntax-memory-{size_mb}-{heap_mb}"
+            document = self.root / f"{name}.csv"
             with document.open("wb") as output:
                 for _ in range(size_mb * 128):
                     output.write(b"1," * 4096)
             before = hashlib.sha256(document.read_bytes()).hexdigest()
-            with self.session(f"syntax-memory-{size_mb}", document, max_heap_mb=heap_mb) as session:
+            with self.session(name, document, max_heap_mb=heap_mb) as session:
+                if rejected:
+                    session.expect(lambda: "Open failed: File too large" in session.screen.text,
+                                   "the bounded single-line reader refuses an oversized working set")
+                    session.send(b"x")
+                    session.expect(lambda: "Col 2/1" in status(session), "the editor remains usable after refusal")
+                    session.send(b"\x1a")
+                    session.expect(lambda: "Col 1/0" in status(session), "Undo remains usable after refusal")
+                    session.finish()
+                    assert hashlib.sha256(document.read_bytes()).hexdigest() == before
+                    continue
+                session.expect(lambda: f"Col 1/{document.stat().st_size}" in status(session),
+                               "the dense CSV line is accepted before editing")
                 session.send(b"x")
                 session.send(b"\x1a")
                 session.send(b"\x1b[F")

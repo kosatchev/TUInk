@@ -10,4 +10,5 @@ final class EditorGutterDiffState {
     long gutterDiffLastRebuildAtNanos;
     long gutterDiffLastRebuildDurationNanos;
     boolean gutterDiffPendingRebuild;
+    GutterDiffWork work;
 }

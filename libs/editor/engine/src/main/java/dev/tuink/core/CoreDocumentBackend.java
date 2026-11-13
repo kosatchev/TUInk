@@ -3,6 +3,7 @@ package dev.tuink.core;
 import dev.tuink.editor.command.DocumentCommand;
 import dev.tuink.editor.command.DocumentCommandResult;
 import dev.tuink.editor.command.DocumentCommandTarget;
+import dev.tuink.editor.backend.PreparedDocumentEdit;
 import dev.tuink.editor.backend.DocumentBackend;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentSnapshot;
@@ -19,6 +20,7 @@ import dev.tuink.editor.storage.DocumentResource;
 import dev.tuink.editor.storage.SavedDocument;
 import dev.tuink.editor.storage.SaveDisposition;
 import dev.tuink.editor.storage.StorageOperation;
+import dev.tuink.editor.storage.PreparedExternalDocument;
 import dev.tuink.editor.format.DocumentFormatSpec;
 import dev.tuink.editor.format.PreparedFormatChange;
 import java.io.IOException;
@@ -40,6 +42,8 @@ public final class CoreDocumentBackend implements DocumentBackend {
     private final ViewId defaultViewId;
     private final Thread ownerThread;
     private final Map<ViewId, TabSession> views = new HashMap<>();
+    private final Object preparedEditOwner = new Object();
+    private final Object preparedExternalOwner = new Object();
 
     private CoreDocumentBackend(DocumentId documentId, TabSession defaultView) {
         this.documentId = Objects.requireNonNull(documentId, "documentId");
@@ -149,8 +153,7 @@ public final class CoreDocumentBackend implements DocumentBackend {
     public DocumentSnapshot snapshot() {
         requireOwnerThread();
         TextModel model = document.model();
-        return DocumentSnapshot.fromImmutableLines(documentId, model.revision(),
-            model.snapshotTextLines().stream().map(LineText::immutableText).toList());
+        return DocumentSnapshot.fromSource(documentId, model.revision(), model.captureLineSource());
     }
 
     @Override
@@ -170,6 +173,73 @@ public final class CoreDocumentBackend implements DocumentBackend {
     @Override public boolean acceptExternal(ResourceBinding expected, DocumentLoad loaded, boolean update) {
         requireOwnerThread();
         return defaultView.engine().acceptExternal(expected, loaded, update);
+    }
+
+    @Override public PreparedExternalDocument prepareExternal(ResourceBinding expected) {
+        requireOwnerThread();
+        EditorEngine engine = defaultView.engine();
+        return new ExternalPreparation(preparedExternalOwner, documentId, document.model().revision(),
+            engine.recoveryRevision(), engine.captureExternalPreparation(expected));
+    }
+
+    @Override public boolean acceptExternal(PreparedExternalDocument prepared,
+        PreparedExternalDocument.Comparison comparison, boolean update) {
+        requireOwnerThread();
+        if (!(prepared instanceof ExternalPreparation work) || work.owner != preparedExternalOwner
+            || !(comparison instanceof ExternalComparison result) || result.work != work || work.completed != result)
+            throw new IllegalArgumentException("External comparison belongs to another owner or preparation");
+        if (result.consumed || result.cancelled() || document.model().revision() != work.revision
+            || defaultView.engine().recoveryRevision() != work.stateRevision) return false;
+        try {
+            boolean accepted = defaultView.engine().acceptExternal(work.input, result.result, update, result.operation);
+            if (accepted) result.consumed = true;
+            return accepted;
+        } catch (RuntimeException | Error failure) {
+            if (document.model().revision() == work.revision
+                && defaultView.engine().recoveryRevision() == work.stateRevision && result.operation.publishing()) {
+                try { result.operation.resumePreparation(); }
+                catch (IOException cancelled) { failure.addSuppressed(cancelled); }
+            }
+            throw failure;
+        }
+    }
+
+    private static final class ExternalPreparation implements PreparedExternalDocument {
+        private final Object owner;
+        private final DocumentId documentId;
+        private final long revision, stateRevision;
+        private final EditorEngine.ExternalInput input;
+        private boolean started;
+        private volatile ExternalComparison completed;
+        private ExternalPreparation(Object owner, DocumentId documentId, long revision, long stateRevision,
+            EditorEngine.ExternalInput input) {
+            this.owner = owner; this.documentId = documentId; this.revision = revision;
+            this.stateRevision = stateRevision; this.input = input;
+        }
+        @Override public DocumentId documentId() { return documentId; }
+        @Override public ResourceBinding binding() { return input.expected(); }
+        @Override public synchronized Comparison compare(DocumentLoad loaded, StorageOperation operation) throws IOException {
+            if (started) throw new IllegalStateException("External comparison already performed");
+            started = true;
+            EditorEngine.ExternalResult result = EditorEngine.compareExternal(input, loaded,
+                Objects.requireNonNull(operation, "operation"));
+            ExternalComparison comparison = new ExternalComparison(this, result, operation);
+            completed = comparison;
+            return comparison;
+        }
+    }
+
+    private static final class ExternalComparison implements PreparedExternalDocument.Comparison {
+        private final ExternalPreparation work;
+        private final EditorEngine.ExternalResult result;
+        private final StorageOperation operation;
+        private boolean consumed;
+        private ExternalComparison(ExternalPreparation work, EditorEngine.ExternalResult result, StorageOperation operation) {
+            this.work = work; this.result = result; this.operation = operation;
+        }
+        @Override public boolean eligible() { return result.eligible(); }
+        @Override public boolean changed() { return result.eligible() && !result.same(); }
+        @Override public boolean cancelled() { return operation.cancelled(); }
     }
 
     @Override public dev.tuink.editor.storage.DocumentOpenMode reopenMode() {
@@ -195,6 +265,10 @@ public final class CoreDocumentBackend implements DocumentBackend {
         requireOwnerThread();
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(command, "command");
+        return requireTarget(target).engine().executeCommand(target, command);
+    }
+
+    private TabSession requireTarget(DocumentCommandTarget target) {
         if (!documentId.equals(target.documentId())) {
             throw new IllegalArgumentException("Command belongs to another document");
         }
@@ -208,7 +282,77 @@ public final class CoreDocumentBackend implements DocumentBackend {
         if (view.engine().navigationRevision() != target.viewRevision()) {
             throw new IllegalStateException("Command target is stale");
         }
-        return view.engine().executeCommand(target, command);
+        return view;
+    }
+
+    @Override public PreparedDocumentEdit prepareDocumentEdit(DocumentCommandTarget target, DocumentCommand command) {
+        requireOwnerThread();
+        Objects.requireNonNull(target, "target");
+        if (!(command instanceof DocumentCommand.Search search))
+            throw new IllegalArgumentException("Only search commands support detached preparation");
+        TabSession view = requireTarget(target);
+        return new PreparedEdit(preparedEditOwner, target, view.engine().captureSearchPreparation(search));
+    }
+
+    @Override public DocumentCommandResult.Applied acceptDocumentEdit(PreparedDocumentEdit prepared,
+        PreparedDocumentEdit.Completion completion) {
+        requireOwnerThread();
+        if (!(prepared instanceof PreparedEdit work) || work.owner != preparedEditOwner
+            || !(completion instanceof EditCompletion result) || result.work != work || work.completed != result)
+            throw new IllegalArgumentException("The prepared edit belongs to another owner or preparation");
+        if (result.consumed) throw new IllegalStateException("A prepared edit may be accepted only once");
+        TabSession view = requireTarget(work.target);
+        if (result.cancelled()) throw new java.util.concurrent.CancellationException("Document operation was cancelled");
+        try {
+            DocumentCommandResult.Applied accepted = view.engine().acceptSearch(work.target, result.result, result.operation);
+            result.consumed = true;
+            return accepted;
+        } catch (RuntimeException | Error failure) {
+            if (document.model().revision() == work.target.revision()
+                && view.engine().recoveryRevision() == work.target.stateRevision()
+                && view.engine().navigationRevision() == work.target.viewRevision()
+                && result.operation.publishing()) {
+                try { result.operation.resumePreparation(); }
+                catch (IOException cancelled) { failure.addSuppressed(cancelled); }
+            }
+            throw failure;
+        }
+    }
+
+    /** Static worker inputs deliberately retain no CoreDocumentBackend or originating EditorEngine. */
+    private static final class PreparedEdit implements PreparedDocumentEdit {
+        private final Object owner;
+        private final DocumentCommandTarget target;
+        private final EditorEngine.SearchInput input;
+        private volatile EditCompletion completed;
+        private boolean started;
+        private PreparedEdit(Object owner, DocumentCommandTarget target, EditorEngine.SearchInput input) {
+            this.owner = owner; this.target = target; this.input = input;
+        }
+        @Override public DocumentCommandTarget target() { return target; }
+        @Override public synchronized Completion perform(StorageOperation operation) throws IOException {
+            if (started) throw new IllegalStateException("A prepared edit may run only once");
+            started = true;
+            EditorEngine.SearchResult result = EditorEngine.performSearch(input, Objects.requireNonNull(operation, "operation"));
+            EditCompletion completion = new EditCompletion(this, result, operation);
+            completed = completion;
+            return completion;
+        }
+    }
+
+    private static final class EditCompletion implements PreparedDocumentEdit.Completion {
+        private final PreparedEdit work;
+        private final EditorEngine.SearchResult result;
+        private final StorageOperation operation;
+        private boolean consumed;
+        private EditCompletion(PreparedEdit work, EditorEngine.SearchResult result, StorageOperation operation) {
+            this.work = work; this.result = result; this.operation = operation;
+        }
+        @Override public DocumentCommandTarget target() { return work.target; }
+        @Override public boolean textChanged() { return result.textChanged(); }
+        @Override public boolean performed() { return result.performed(); }
+        @Override public int affectedCount() { return result.count(); }
+        @Override public boolean cancelled() { return operation.cancelled(); }
     }
 
     @Override
@@ -252,14 +396,24 @@ public final class CoreDocumentBackend implements DocumentBackend {
     public RecoveryCheckpoint prepareRecovery(ViewId viewId) {
         TabSession view = requireView(viewId);
         RecoverySnapshot.Prepared prepared = RecoverySnapshot.prepare(document.model(), view.state());
-        return prepared::materialize;
+        return new RecoveryCapture(prepared);
+    }
+
+    private static final class RecoveryCapture implements RecoveryCheckpoint {
+        private final RecoverySnapshot.Prepared prepared;
+        private RecoveryCapture(RecoverySnapshot.Prepared prepared) { this.prepared = prepared; }
+        @Override public RecoveryDocument materialize() { return prepared.materialize(); }
+        @Override public RecoveryDocument materialize(StorageOperation operation) throws IOException {
+            return prepared.materialize(operation);
+        }
     }
 
     @Override
     public void restoreRecovery(ViewId viewId, RecoveryDocument checkpoint) {
         TabSession view = requireView(viewId);
         Objects.requireNonNull(checkpoint, "checkpoint");
-        List<String> lines = List.copyOf(checkpoint.lines());
+        List<String> lines = dev.tuink.editor.document.ImmutableLineSources.sourceOfStrings(checkpoint.lines()) != null
+            ? checkpoint.lines() : List.copyOf(checkpoint.lines());
         ViewportState viewport = view.state().viewport();
         if (viewport.topLine() >= lines.size()) {
             viewport = new ViewportState(Math.max(0, lines.size() - 1), 0,

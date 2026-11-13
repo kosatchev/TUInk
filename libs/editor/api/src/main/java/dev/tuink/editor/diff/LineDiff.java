@@ -3,7 +3,10 @@ package dev.tuink.editor.diff;
 import java.util.List;
 import java.util.Objects;
 
-/** Optional bounded line comparison, independent of any editor view or diff library. */
+/**
+ * Optional bounded line comparison, independent of any editor view or diff library.
+ * Implementations may run on a detached worker over immutable input and must not access a live view.
+ */
 @FunctionalInterface
 public interface LineDiff {
     enum Algorithm { MYERS, HISTOGRAM }

@@ -12,6 +12,13 @@ import java.io.IOException;
  */
 public interface DocumentStorage {
     DocumentLoad load(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing) throws IOException;
+    default DocumentLoad load(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing,
+        StorageOperation operation) throws IOException {
+        operation.checkCancelled();
+        DocumentLoad loaded = load(resource, mode, allowMissing);
+        operation.checkCancelled();
+        return loaded;
+    }
     SaveTarget inspect(DocumentResource resource, ResourceBinding current) throws IOException;
     default SaveTarget inspect(DocumentResource resource, ResourceBinding current, StorageOperation operation)
         throws IOException {

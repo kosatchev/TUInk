@@ -1,6 +1,9 @@
 package dev.tuink.core;
 
 import dev.tuink.editor.search.SearchOptions;
+import dev.tuink.editor.document.DocumentView;
+import dev.tuink.editor.document.TextPosition;
+import dev.tuink.editor.document.ViewSnapshot;
 
 import java.util.List;
 import java.util.Objects;
@@ -10,6 +13,66 @@ import java.util.Objects;
  */
 public final class TabSearch {
     private TabSearch() {
+    }
+
+    /** Immutable selection returned by a detached search; publication remains with the owner. */
+    public record ViewMatch(int tabIndex, TextPosition cursor, TextPosition anchor) {}
+
+    /**
+     * Traverses detached worker views with the same active-tail / other-tabs / active-head
+     * ordering as interactive tab navigation. No editor, selection or history is mutated.
+     */
+    public static ViewMatch findAcrossViews(List<? extends DocumentView> documents, int activeIndex,
+        ViewSnapshot activeView, String query, SearchOptions options, boolean next, SearchOperationContext context) {
+        Objects.requireNonNull(context, "context");
+        if (documents == null || documents.isEmpty() || query == null || query.isEmpty()) return null;
+        activeIndex = Math.max(0, Math.min(activeIndex, documents.size() - 1));
+        SearchMatcher matcher = SearchMatcher.compile(query, options, context);
+        DocumentView active = documents.get(activeIndex);
+        TextPosition from = activeView.cursor();
+        TextPosition anchor = activeView.selectionAnchor();
+        if (anchor != null) {
+            TextPosition start = compare(anchor, from) <= 0 ? anchor : from;
+            TextPosition end = compare(anchor, from) <= 0 ? from : anchor;
+            if (start.line() == end.line() && matcher.matchesRange(active.lineText(start.line()),
+                    start.utf16Offset(), end.utf16Offset(), context)) {
+                from = next ? new TextPosition(end.line(), end.utf16Offset() + (start.equals(end) ? 1 : 0)) : start;
+            }
+        }
+        ViewMatch match = scanView(active, activeIndex, matcher, from, next, false, context);
+        if (match != null) return match;
+        for (int step = 1; step < documents.size(); step++) {
+            int index = Math.floorMod(activeIndex + (next ? step : -step), documents.size());
+            DocumentView document = documents.get(index);
+            TextPosition edge = next ? new TextPosition(0, 0)
+                : new TextPosition(document.lineCount() - 1, Integer.MAX_VALUE);
+            match = scanView(document, index, matcher, edge, next, false, context);
+            if (match != null) return match;
+        }
+        return scanView(active, activeIndex, matcher, from, next, true, context);
+    }
+
+    private static ViewMatch scanView(DocumentView document, int index, SearchMatcher matcher,
+        TextPosition from, boolean next, boolean wrapped, SearchOperationContext context) {
+        int first = wrapped ? next ? 0 : document.lineCount() - 1 : from.line();
+        int last = wrapped ? from.line() : next ? document.lineCount() - 1 : 0;
+        for (int line = first; next ? line <= last : line >= last; line += next ? 1 : -1) {
+            context.checkpoint();
+            CharSequence text = document.lineText(line);
+            int offset = !wrapped && line == from.line() ? from.utf16Offset() : next ? 0 : text.length() + 1;
+            SearchMatcher.Match match = next ? matcher.findFirstAtOrAfter(text, offset, context)
+                : matcher.findLastBefore(text, offset, context);
+            if (match != null && (!wrapped || line != from.line()
+                || (next ? match.startUtf16() < from.utf16Offset() : match.startUtf16() >= from.utf16Offset()))) {
+                return new ViewMatch(index, new TextPosition(line, match.endUtf16()), new TextPosition(line, match.startUtf16()));
+            }
+        }
+        return null;
+    }
+
+    private static int compare(TextPosition left, TextPosition right) {
+        return left.line() == right.line() ? Integer.compare(left.utf16Offset(), right.utf16Offset())
+            : Integer.compare(left.line(), right.line());
     }
 
     /** Publishes a resolved match through the caller's registered document/view boundary. */

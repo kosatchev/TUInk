@@ -4,6 +4,7 @@ import dev.tuink.core.SearchMatcher;
 import dev.tuink.core.SearchOperationContext;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentSnapshot;
+import dev.tuink.editor.document.TextReadOperation;
 import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.DocumentResource;
@@ -77,9 +78,14 @@ public final class ProjectSearch {
             public DocumentId documentId() { return snapshot.documentId(); }
             public long revision() { return snapshot.revision(); }
             public ReadVersion read(Control control, Lines lines) throws IOException {
+                TextReadOperation operation = new TextReadOperation() {
+                    @Override public void checkCancelled() { control.checkpoint(); }
+                    @Override public boolean cancelled() { control.checkpoint(); return false; }
+                };
+                var source = snapshot.source();
                 for (int line = 0; line < snapshot.lineCount(); line++) {
                     control.checkpoint();
-                    lines.accept(line, snapshot.lineText(line));
+                    lines.accept(line, source.readLine(line, operation));
                 }
                 return new ReadVersion(null, mode);
             }

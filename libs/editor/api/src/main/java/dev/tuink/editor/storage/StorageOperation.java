@@ -1,11 +1,12 @@
 package dev.tuink.editor.storage;
 
+import dev.tuink.editor.document.TextReadOperation;
 import java.io.InterruptedIOException;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Cooperative preparation cancellation and the fence immediately before external publication. */
-public final class StorageOperation {
+public final class StorageOperation implements TextReadOperation {
     public enum Phase { INSPECTING, VERIFYING, STAGING, PUBLISHING }
 
     /** A negative total means that the provider cannot determine it cheaply. */
@@ -58,6 +59,11 @@ public final class StorageOperation {
     public void checkCancelled() throws InterruptedIOException {
         if (gate.get() == ACTIVE && Thread.currentThread().isInterrupted()) requestCancellation();
         if (cancelled()) throw new InterruptedIOException("Save operation was cancelled");
+    }
+
+    /** Read-only sources report bytes without depending on storage phases or publication state. */
+    @Override public void progress(long completed, long total) throws InterruptedIOException {
+        progress(progress.phase(), completed, total);
     }
 
     /** Providers report bounded chunks; repeated updates are coalesced without affecting cancellation. */

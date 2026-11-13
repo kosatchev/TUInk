@@ -122,6 +122,21 @@ public record DocumentFileMetadata(
         throw new IllegalArgumentException("Unknown line separator");
     }
 
+    /** Provider-backed formats compare exact retained ranges without reading immutable pages. */
+    @Override public boolean equals(Object other) {
+        if (!(other instanceof DocumentFileMetadata metadata) || !charset.equals(metadata.charset)
+            || bomKind != metadata.bomKind || !defaultLineSeparator.equals(metadata.defaultLineSeparator)) return false;
+        return LineSeparatorSequence.providerBacked(lineSeparators) || LineSeparatorSequence.providerBacked(metadata.lineSeparators)
+            ? LineSeparatorSequence.sameSourceRanges(lineSeparators, metadata.lineSeparators)
+            : lineSeparators.equals(metadata.lineSeparators);
+    }
+
+    @Override public int hashCode() {
+        int hash = 31 * charset.hashCode() + bomKind.hashCode();
+        hash = 31 * hash + defaultLineSeparator.hashCode();
+        return 31 * hash + lineSeparators.size();
+    }
+
     private static boolean encoderEmitsImplicitBom(Charset charset) {
         byte[] encoded = "A".getBytes(charset);
         return startsWith(encoded, 0xEF, 0xBB, 0xBF)

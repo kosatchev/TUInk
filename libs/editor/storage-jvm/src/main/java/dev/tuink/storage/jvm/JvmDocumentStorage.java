@@ -39,6 +39,7 @@ import java.util.Set;
 
 /** Filesystem transactions for JVM hosts. Handles and receipts retain native path identity. */
 public final class JvmDocumentStorage implements DocumentStorage {
+    public static final long MAX_DOCUMENT_BYTES = 10L * 1024 * 1024 * 1024;
     static final int MAX_LOAD_BYTES = DocumentCodec.MAX_LOAD_BYTES;
     private static final JvmDocumentStorage INSTANCE = new JvmDocumentStorage(new PublicationFiles() {});
     private static final Set<PosixFilePermission> NEW_FILE_PERMISSIONS = Set.of(
@@ -127,6 +128,19 @@ public final class JvmDocumentStorage implements DocumentStorage {
 
     static ResourceId idOf(Path path) { return new FileId(path); }
 
+    /**
+     * Detached recovery-reader port. Canonical blobs have no BOM and may expand to
+     * three times their original legacy-encoded size; this does not raise the user-file limit.
+     */
+    public static DocumentLoad loadCanonicalSnapshot(Path path, StorageOperation operation) throws IOException {
+        Objects.requireNonNull(operation, "operation").checkCancelled();
+        Path target = path.toRealPath();
+        BasicFileAttributes attributes = Files.readAttributes(target, BasicFileAttributes.class);
+        if (!attributes.isRegularFile()) throw new IOException("Not a regular text snapshot: " + path);
+        return PagedFileText.loadCanonical(resource(path), target, attributes.size(), operation,
+            PagedFileText.cacheDirectory());
+    }
+
     private Path ownPath(DocumentResource resource) throws IOException {
         if (!(resource instanceof FileResource file) || file.storage != this) {
             throw new IOException("Resource belongs to another storage provider");
@@ -136,7 +150,13 @@ public final class JvmDocumentStorage implements DocumentStorage {
 
     @Override public DocumentLoad load(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing)
         throws IOException {
+        return load(resource, mode, allowMissing, StorageOperation.untracked());
+    }
+
+    @Override public DocumentLoad load(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing,
+                                        StorageOperation operation) throws IOException {
         Objects.requireNonNull(mode, "mode");
+        Objects.requireNonNull(operation, "operation").checkCancelled();
         Path requested = resolveDocumentPath(ownPath(resource));
         Path target;
         try {
@@ -150,15 +170,43 @@ public final class JvmDocumentStorage implements DocumentStorage {
         }
         BasicFileAttributes attributes = Files.readAttributes(target, BasicFileAttributes.class);
         if (!attributes.isRegularFile()) throw new IOException("Not a regular file: " + requested);
-        DocumentCodec.LoadLimits limits = DocumentCodec.currentLoadLimits();
+        DocumentCodec.LoadLimits limits = residentLoadLimits(attributes.size());
+        if (attributes.size() > limits.maximumBytes()) {
+            return PagedFileText.load(fileResource(requested), target, mode, attributes.size(), operation,
+                PagedFileText.cacheDirectory());
+        }
         DocumentCodec.requireLoadSize(attributes.size(), limits, target.toString());
         DocumentCodec.DecodedContent decoded;
         try (InputStream input = Files.newInputStream(target)) {
             decoded = DocumentCodec.read(input, mode, limits, target.toString());
         }
+        operation.checkCancelled();
         FileBaseline baseline = new FileBaseline(target, decoded.fingerprint().sha256(), decoded.fingerprint().byteSize());
         return new DocumentLoad(fileResource(requested), decoded.lines(), decoded.metadata(), baseline,
             SaveDisposition.REPLACE_EXISTING);
+    }
+
+    private static DocumentCodec.LoadLimits residentLoadLimits(long bytes) {
+        DocumentCodec.LoadLimits limits = DocumentCodec.currentLoadLimits();
+        Runtime runtime = Runtime.getRuntime();
+        long maximum = runtime.maxMemory();
+        // A first painted frame can leave reclaimable bootstrap objects in a small
+        // heap. Do not turn an already supported long line into a paged-cache refusal.
+        // Larger files still go straight to paging; existing tabs retain their budget.
+        if (maximum <= 256L * 1024 * 1024 && bytes > limits.maximumBytes()
+            && bytes <= Math.min(MAX_LOAD_BYTES, maximum / 16)) {
+            long used = runtime.totalMemory() - runtime.freeMemory();
+            if (used > maximum / 4 && used <= maximum / 2) {
+                runtime.gc();
+                used = runtime.totalMemory() - runtime.freeMemory();
+                limits = DocumentCodec.currentLoadLimits();
+            }
+            if (used <= maximum / 4) {
+                long budget = maximum / 2;
+                limits = new DocumentCodec.LoadLimits((int) Math.min(MAX_LOAD_BYTES, budget / 8), budget);
+            }
+        }
+        return limits;
     }
 
     @Override public SaveTarget inspect(DocumentResource resource, ResourceBinding current) throws IOException {

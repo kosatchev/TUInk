@@ -4,6 +4,9 @@ import dev.tuink.editor.storage.DocumentLoad;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.DocumentResource;
 import dev.tuink.editor.storage.StorageOperation;
+import dev.tuink.editor.storage.DocumentOpenContext;
+import dev.tuink.editor.storage.DocumentOpenPreview;
+import dev.tuink.editor.storage.ResourceMode;
 import dev.tuink.editor.document.ImmutableLineSources;
 import java.io.IOException;
 import java.util.Objects;
@@ -29,17 +32,28 @@ public final class PreparedDocumentOpen {
     private final boolean allowMissing;
     private final AtomicInteger state = new AtomicInteger(CAPTURED);
     private final StorageOperation operation = new StorageOperation(StorageOperation.Phase.STAGING);
+    private final DocumentOpenContext context;
     private volatile DocumentLoad observed;
 
     public PreparedDocumentOpen(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing) {
+        this(resource, mode, allowMissing, ResourceMode.AUTO);
+    }
+
+    public PreparedDocumentOpen(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing,
+        ResourceMode resourceMode) {
         this.resource = Objects.requireNonNull(resource, "resource");
         this.mode = Objects.requireNonNull(mode, "mode");
         this.allowMissing = allowMissing;
+        this.context = new DocumentOpenContext(resourceMode, operation, true);
     }
 
     public DocumentResource resource() { return resource; }
     public DocumentOpenMode mode() { return mode; }
     public boolean allowMissing() { return allowMissing; }
+    public ResourceMode resourceMode() { return context.resourceMode(); }
+    public DocumentOpenPreview preview() {
+        return state.get() == CANCELLED || state.get() == FAILED ? null : context.preview();
+    }
     public StorageOperation operation() { return operation; }
     public StorageOperation.Progress progress() { return operation.snapshot(); }
 
@@ -51,13 +65,16 @@ public final class PreparedDocumentOpen {
         }
         try {
             operation.checkCancelled();
-            DocumentLoad loaded = Objects.requireNonNull(resource.storage().load(resource, mode, allowMissing, operation),
+            DocumentLoad loaded = Objects.requireNonNull(resource.storage().load(resource, mode, allowMissing, context),
                 "Storage returned no document");
             operation.checkCancelled();
             if (ImmutableLineSources.sourceOfStrings(loaded.lines()) == null) {
                 loaded = DocumentLoad.fromSource(loaded.resource(), ImmutableLineSources.fromStringBacked(loaded.lines()),
                     loaded.metadata(), loaded.baseline(), loaded.disposition());
             }
+            DocumentOpenPreview preview = context.preview();
+            if (preview != null && !preview.reconciled())
+                context.publishPreview(DocumentOpenPreview.fromLoaded(loaded, preview, operation));
             operation.checkCancelled();
             observed = loaded;
             state.compareAndSet(READING, READY);

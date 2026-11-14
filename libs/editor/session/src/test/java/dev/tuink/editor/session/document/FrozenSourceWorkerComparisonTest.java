@@ -76,6 +76,61 @@ class FrozenSourceWorkerComparisonTest {
         assertSame(original, frozen.source().text());
     }
 
+    @Test
+    void recoverableCachesDoNotConsumeHistoryButActualImportReservationStillApplies() throws Exception {
+        var storage = new MemoryDocumentStorage();
+        var current = new WorkerOnlyLines(List.of("same", "old", ""), 96L * 1024 * 1024, 1024);
+        var originalLoad = load(storage, current, "original");
+        var original = DocumentSnapshot.fromSource(new DocumentId("cache-history"), 1, current);
+        var frozen = FrozenDocumentSession.create(new FrozenDocumentSource(original, originalLoad.metadata(),
+            new ResourceBinding(originalLoad.resource(), originalLoad.disposition(), originalLoad.baseline())));
+        var incoming = new WorkerOnlyLines(List.of("same", "new", ""));
+        var loaded = load(storage, incoming, "changed");
+        var prepared = frozen.prepareExternal();
+        var comparison = worker(() -> prepared.compare(loaded, StorageOperation.untracked()));
+        int reads = current.reads + incoming.reads;
+        assertTrue(frozen.acceptExternal(prepared, comparison, true));
+        assertEquals(1, current.releases);
+        assertEquals(current.content, current.retainedBytes());
+        assertEquals(0, incoming.releases, "The current source must keep its interactive cache");
+        assertEquals(reads, current.reads + incoming.reads, "History retirement must perform no text I/O");
+        assertTrue(frozen.undoExternal());
+        assertSame(current, frozen.source().text().source());
+        assertEquals(1, incoming.releases, "Undo must retire the source that enters redo history");
+        assertTrue(frozen.redoExternal());
+        assertEquals(2, current.releases, "Redo must retire the source that enters undo history");
+        assertEquals(reads, current.reads + incoming.reads);
+
+        var excessive = load(storage,
+            new WorkerOnlyLines(List.of("same", "too-large", ""), Long.MAX_VALUE - 1024 * 1024L, 1024), "large");
+        var next = frozen.prepareExternal();
+        assertThrows(dev.tuink.core.DocumentEditLimitException.class,
+            () -> worker(() -> next.compare(excessive, StorageOperation.untracked())));
+    }
+
+    @Test
+    void formatOnlyHistoryKeepsTheSharedCurrentTextCache() throws Exception {
+        var storage = new MemoryDocumentStorage();
+        var current = new WorkerOnlyLines(List.of("same", "old", ""), 96L * 1024 * 1024, 1024);
+        var originalLoad = load(storage, current, "original");
+        var original = DocumentSnapshot.fromSource(new DocumentId("format-cache-history"), 1, current);
+        var frozen = FrozenDocumentSession.create(new FrozenDocumentSource(original, originalLoad.metadata(),
+            new ResourceBinding(originalLoad.resource(), originalLoad.disposition(), originalLoad.baseline())));
+        var sameLines = new WorkerOnlyLines(List.of("same", "old", ""));
+        var incoming = load(storage, sameLines, "format-change");
+        var loaded = DocumentLoad.fromSource(incoming.resource(), sameLines,
+            DocumentFileMetadata.canonical(StandardCharsets.UTF_8, BomKind.UTF_8, "\n", 3),
+            incoming.baseline(), incoming.disposition());
+        var prepared = frozen.prepareExternal();
+        var comparison = worker(() -> prepared.compare(loaded, StorageOperation.untracked()));
+        assertTrue(comparison.changed());
+        assertTrue(frozen.acceptExternal(prepared, comparison, true));
+        assertSame(current, frozen.source().text().source());
+        assertTrue(frozen.undoExternal());
+        assertTrue(frozen.redoExternal());
+        assertEquals(0, current.releases, "Format-only history shares the current text root");
+    }
+
     private static Fixture fixture() throws Exception {
         var storage = new MemoryDocumentStorage();
         var lines = new WorkerOnlyLines(List.of("same", "old", ""));
@@ -108,10 +163,18 @@ class FrozenSourceWorkerComparisonTest {
     private static final class WorkerOnlyLines implements ImmutableLineSource {
         private final Thread owner = Thread.currentThread();
         private final List<String> lines;
+        private long retained;
+        private final long content;
         private int reads;
-        private WorkerOnlyLines(List<String> lines) { this.lines = List.copyOf(lines); }
+        private int releases;
+        private WorkerOnlyLines(List<String> lines) { this(lines, 1024, 1024); }
+        private WorkerOnlyLines(List<String> lines, long retained, long content) {
+            this.lines = List.copyOf(lines); this.retained = retained; this.content = content;
+        }
         @Override public int lineCount() { return lines.size(); }
-        @Override public long retainedBytes() { return 1024; }
+        @Override public long retainedBytes() { return retained; }
+        @Override public long retainedContentBytes() { return content; }
+        @Override public void releaseRebuildableCaches() { releases++; retained = content; }
         @Override public ImmutableText lineText(int line) { throw new AssertionError("Owner read provider text"); }
         @Override public ImmutableText readLine(int line, dev.tuink.editor.document.TextReadOperation operation) throws IOException {
             operation.checkCancelled();

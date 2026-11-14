@@ -10,8 +10,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import dev.tuink.editor.document.ImmutableText;
+import dev.tuink.editor.storage.DocumentLoadLimitException;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.SaveDisposition;
+import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
 import dev.tuink.unicode.GraphemeText;
 import java.io.ByteArrayInputStream;
@@ -146,7 +148,7 @@ class TextModelLoadTest {
     }
 
     @Test
-    void lineDenseFilesAreRejectedWithARecoverableErrorInASmallHeap() throws Exception {
+    void lineDenseFilesFallBackToBoundedStorageAndSaveWithoutLosingContentInASmallHeap() throws Exception {
         Path dense = tempDir.resolve("many-lines.txt");
         Files.writeString(dense, "\n".repeat(1_000_000));
         Path java = Path.of(System.getProperty("java.home"), "bin", "java");
@@ -155,8 +157,10 @@ class TextModelLoadTest {
             classpathLocation(TextModel.class),
             classpathLocation(GraphemeText.class),
             classpathLocation(ImmutableText.class), LinuxXattrTestRuntime.classpath());
-        Process process = new ProcessBuilder(java.toString(), "-Xmx64m", "-cp", classpath,
-            DenseFileProbe.class.getName(), dense.toString()).redirectErrorStream(true).start();
+        ProcessBuilder command = new ProcessBuilder(java.toString(), "-Xmx64m", "-cp", classpath,
+            DenseFileProbe.class.getName(), dense.toString());
+        command.environment().put("XDG_CACHE_HOME", tempDir.resolve("dense-cache").toString());
+        Process process = command.redirectErrorStream(true).start();
         try {
             assertTrue(process.waitFor(10, TimeUnit.SECONDS), "bounded load probe did not terminate");
             String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -168,19 +172,31 @@ class TextModelLoadTest {
 
     public static final class DenseFileProbe {
         public static void main(String[] args) throws IOException {
+            Path input = Path.of(args[0]);
+            try (var stream = Files.newInputStream(input)) {
+                try {
+                    DocumentCodec.read(stream, DocumentOpenMode.DETECT,
+                        DocumentCodec.currentLoadLimits(), input.toString());
+                    throw new AssertionError("The resident decoder lost its preallocation budget");
+                } catch (DocumentLoadLimitException expected) { }
+            }
             TextModel model = new TextModel(new SimpleLineBuffer());
             model.insertText(new Position(0, 0), "unfinished work");
-            long revision = model.revision();
-            try {
-                model.load(JvmDocumentStorage.resource(Path.of(args[0])));
-                throw new AssertionError("A line-dense document exceeded the load memory budget");
-            } catch (IOException expected) {
-                if (!expected.getMessage().contains("available memory")) {
-                    throw expected;
+            model.load(JvmDocumentStorage.resource(input));
+            var source = model.captureLineSource();
+            if (!model.hasPersistentStorage() || source.lineCount() != 1_000_001 || source.utf16Length() != 0) {
+                throw new AssertionError("A line-dense document did not retain its bounded logical source");
+            }
+            StorageOperation operation = StorageOperation.untracked();
+            for (int line = 0; line < source.lineCount(); line++) {
+                if (source.readLine(line, operation).length() != 0) {
+                    throw new AssertionError("Lost empty logical line " + line);
                 }
             }
-            if (!model.snapshotLines().equals(List.of("unfinished work")) || model.revision() != revision) {
-                throw new AssertionError("Rejected load changed the original document");
+            Path saved = input.resolveSibling("many-lines-saved.txt");
+            model.save(JvmDocumentStorage.resource(saved), model.fileMetadata(), SaveDisposition.CREATE_NEW);
+            if (Files.mismatch(input, saved) != -1) {
+                throw new AssertionError("Paged fallback did not preserve all original separators during save");
             }
         }
     }

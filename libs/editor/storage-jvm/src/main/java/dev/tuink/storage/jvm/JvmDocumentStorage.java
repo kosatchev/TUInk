@@ -1,8 +1,11 @@
 package dev.tuink.storage.jvm;
 
 import dev.tuink.core.DocumentCodec;
+import dev.tuink.editor.document.ImmutableLineSource;
 import dev.tuink.editor.storage.DocumentFileMetadata;
 import dev.tuink.editor.storage.DocumentLoad;
+import dev.tuink.editor.storage.DocumentLoadLimitException;
+import dev.tuink.editor.storage.DocumentOpenContext;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.DocumentResource;
 import dev.tuink.editor.storage.DocumentSave;
@@ -10,6 +13,7 @@ import dev.tuink.editor.storage.DocumentStorage;
 import dev.tuink.editor.storage.PublicationKind;
 import dev.tuink.editor.storage.ResourceBinding;
 import dev.tuink.editor.storage.ResourceId;
+import dev.tuink.editor.storage.ResourceMode;
 import dev.tuink.editor.storage.ResourceVersion;
 import dev.tuink.editor.storage.SaveAuthorization;
 import dev.tuink.editor.storage.SaveDisposition;
@@ -35,6 +39,7 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /** Filesystem transactions for JVM hosts. Handles and receipts retain native path identity. */
@@ -80,6 +85,12 @@ public final class JvmDocumentStorage implements DocumentStorage {
         if (version == null) return null;
         if (version instanceof FileBaseline baseline) return baseline;
         throw new IllegalArgumentException("Not a JVM file version");
+    }
+
+    /** Detached diagnostics only; taking a snapshot never reads or prepares document pages. */
+    public static Optional<PagedTextMetrics> cacheMetrics(ImmutableLineSource source) {
+        Objects.requireNonNull(source, "source");
+        return source instanceof PagedFileText paged ? Optional.of(paged.metrics()) : Optional.empty();
     }
 
     /**
@@ -155,8 +166,15 @@ public final class JvmDocumentStorage implements DocumentStorage {
 
     @Override public DocumentLoad load(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing,
                                         StorageOperation operation) throws IOException {
+        return load(resource, mode, allowMissing, new DocumentOpenContext(ResourceMode.AUTO, operation));
+    }
+
+    @Override public DocumentLoad load(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing,
+                                        DocumentOpenContext context) throws IOException {
         Objects.requireNonNull(mode, "mode");
-        Objects.requireNonNull(operation, "operation").checkCancelled();
+        Objects.requireNonNull(context, "context");
+        StorageOperation operation = context.operation();
+        operation.checkCancelled();
         Path requested = resolveDocumentPath(ownPath(resource));
         Path target;
         try {
@@ -170,20 +188,65 @@ public final class JvmDocumentStorage implements DocumentStorage {
         }
         BasicFileAttributes attributes = Files.readAttributes(target, BasicFileAttributes.class);
         if (!attributes.isRegularFile()) throw new IOException("Not a regular file: " + requested);
+        var preview = DocumentPreviewReader.capture(target, mode, context);
+        LoadResourcePolicy policy = LoadResourcePolicy.forMode(context.resourceMode());
         DocumentCodec.LoadLimits limits = residentLoadLimits(attributes.size());
-        if (attributes.size() > limits.maximumBytes()) {
-            return PagedFileText.load(fileResource(requested), target, mode, attributes.size(), operation,
-                PagedFileText.cacheDirectory());
+        boolean resident = attributes.size() <= limits.maximumBytes()
+            && (attributes.size() <= policy.residentThreshold() || longLinePrefix(target, mode, operation));
+        DocumentLoad loaded;
+        if (!resident) {
+            loaded = PagedFileText.load(fileResource(requested), target, mode, attributes.size(), operation,
+                PagedFileText.cacheDirectory(), context.resourceMode());
+        } else {
+            try {
+                DocumentCodec.requireLoadSize(attributes.size(), limits, target.toString());
+                DocumentCodec.DecodedContent decoded;
+                try (InputStream input = Files.newInputStream(target)) {
+                    decoded = DocumentCodec.read(input, mode, limits, target.toString());
+                }
+                operation.checkCancelled();
+                FileBaseline baseline = new FileBaseline(target, decoded.fingerprint().sha256(),
+                    decoded.fingerprint().byteSize());
+                loaded = new DocumentLoad(fileResource(requested), decoded.lines(), decoded.metadata(), baseline,
+                    SaveDisposition.REPLACE_EXISTING);
+            } catch (DocumentLoadLimitException residentLimit) {
+                // Only a known admission limit may choose another representation.
+                // Invalid encoding, cancellation and ordinary I/O failures remain failures.
+                operation.checkCancelled();
+                loaded = PagedFileText.load(fileResource(requested), target, mode, attributes.size(), operation,
+                    PagedFileText.cacheDirectory(), context.resourceMode());
+            }
         }
-        DocumentCodec.requireLoadSize(attributes.size(), limits, target.toString());
-        DocumentCodec.DecodedContent decoded;
-        try (InputStream input = Files.newInputStream(target)) {
-            decoded = DocumentCodec.read(input, mode, limits, target.toString());
+        try {
+            DocumentPreviewReader.complete(preview, loaded, context);
+            operation.checkCancelled();
+            return loaded;
+        } catch (IOException | RuntimeException | Error failure) {
+            if (loaded.source() instanceof PagedFileText paged) paged.discardUnpublished();
+            throw failure;
         }
+    }
+
+    private static boolean longLinePrefix(Path target, DocumentOpenMode mode, StorageOperation operation)
+        throws IOException {
+        // Preserve admitted long lines: their four-page working set can exceed
+        // the eager representation. This bounded probe never relaxes validation.
+        byte[] prefix;
+        try (InputStream input = Files.newInputStream(target)) { prefix = input.readNBytes(64 * 1024); }
         operation.checkCancelled();
-        FileBaseline baseline = new FileBaseline(target, decoded.fingerprint().sha256(), decoded.fingerprint().byteSize());
-        return new DocumentLoad(fileResource(requested), decoded.lines(), decoded.metadata(), baseline,
-            SaveDisposition.REPLACE_EXISTING);
+        boolean little = prefix.length >= 2 && prefix[0] == (byte) 0xff && prefix[1] == (byte) 0xfe;
+        boolean big = prefix.length >= 2 && prefix[0] == (byte) 0xfe && prefix[1] == (byte) 0xff;
+        if (little || big || mode == DocumentOpenMode.UTF_16LE || mode == DocumentOpenMode.UTF_16BE) {
+            boolean littleEndian = little || !big && mode == DocumentOpenMode.UTF_16LE;
+            for (int offset = little || big ? 2 : 0; offset + 1 < prefix.length; offset += 2) {
+                int character = littleEndian ? (prefix[offset] & 0xff) | (prefix[offset + 1] & 0xff) << 8
+                    : (prefix[offset] & 0xff) << 8 | (prefix[offset + 1] & 0xff);
+                if (character == '\r' || character == '\n') return false;
+            }
+        } else {
+            for (byte value : prefix) if (value == '\r' || value == '\n') return false;
+        }
+        return true;
     }
 
     private static DocumentCodec.LoadLimits residentLoadLimits(long bytes) {

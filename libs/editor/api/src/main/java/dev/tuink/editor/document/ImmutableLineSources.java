@@ -192,6 +192,8 @@ public final class ImmutableLineSources {
             return source.readLine(offset + Objects.checkIndex(line, count), operation);
         }
         @Override public long retainedBytes() { return source.retainedBytes(); }
+        @Override public long retainedContentBytes() { return source.retainedContentBytes(); }
+        @Override public void releaseRebuildableCaches() { source.releaseRebuildableCaches(); }
         @Override public List<Span> spans() { return count == 0 ? List.of() : List.of(new Span(source, offset, count)); }
     }
 

@@ -24,6 +24,7 @@ final class TopMenuController {
     static final int HELP_INDEX = 6;
 
     private MenuBar.State state = MenuBar.State.closed();
+    private boolean resourceModes;
 
     MenuBar.State state() {
         return state;
@@ -35,10 +36,21 @@ final class TopMenuController {
 
     void adopt(MenuBar.State nextState) {
         state = Objects.requireNonNull(nextState, "nextState");
+        if (!state.isOpen() || state.openMenuIndex() != SETTINGS_INDEX) resourceModes = false;
     }
 
     void close() {
         state = MenuBar.State.closed();
+        resourceModes = false;
+    }
+
+    void openResourceModes() {
+        resourceModes = true;
+        state = MenuBar.State.open(SETTINGS_INDEX);
+    }
+
+    boolean resourceModesOpen() {
+        return resourceModes && state.isOpen() && state.openMenuIndex() == SETTINGS_INDEX;
     }
 
     /**
@@ -53,6 +65,7 @@ final class TopMenuController {
         if (menuIndex < 0) {
             return false;
         }
+        resourceModes = false;
         state = MenuBar.State.open(menuIndex);
         return true;
     }

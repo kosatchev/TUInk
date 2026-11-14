@@ -41,6 +41,16 @@ public interface ImmutableLineSource {
     /** Conservative retained heap weight; -1 when the provider cannot estimate it cheaply. */
     default long retainedBytes() { return -1L; }
 
+    /** Heap needed to retain content/structure, excluding reconstructible provider caches. */
+    default long retainedContentBytes() { return retainedBytes(); }
+
+    /**
+     * Discards only reconstructible caches while preserving this exact immutable content.
+     * Implementations must be thread safe, return promptly without I/O, and keep subsequent
+     * explicit worker reads usable. The next cache-only read may request preparation again.
+     */
+    default void releaseRebuildableCaches() {}
+
     /** Opaque identity of this exact immutable root, shared by equivalent captures of that root. */
     default Object contentIdentity() { return this; }
 

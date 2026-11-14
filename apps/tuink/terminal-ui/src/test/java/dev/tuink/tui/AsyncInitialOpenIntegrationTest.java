@@ -16,6 +16,29 @@ import org.junit.jupiter.api.io.TempDir;
 class AsyncInitialOpenIntegrationTest {
     @TempDir Path directory;
 
+    @Test void queuedInitialOpenCanPrepareProgressBeforeTheFirstWindowGeometryAndThenPublishNormally() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add, false)) {
+            Path path = Files.writeString(directory.resolve("bootstrap.txt"), "bootstrap loaded\nlast line");
+            var original = window.active().tabSession();
+            window.controller.openInitialPath(path, DocumentOpenMode.DETECT);
+            assertTrue(window.documentIo.busy());
+            assertDoesNotThrow(window.controller::prepareTurn,
+                "Progress can be collected before rows/columns have been prepared by the first frame");
+            assertDoesNotThrow(window::frame);
+            assertEquals(List.of("original"), original.model().snapshotLines());
+            assertEquals(1, window.tabs.size());
+            runWorker(jobs);
+            assertEquals(1, window.tabs.size(), "The worker cannot publish into the window");
+            assertDoesNotThrow(window::frame);
+            assertFalse(window.documentIo.busy());
+            assertEquals(2, window.tabs.size());
+            assertEquals(path, JvmDocumentStorage.pathOf(window.active().state().getCurrentResource()));
+            assertEquals(List.of("bootstrap loaded", "last line"), window.active().tabSession().model().snapshotLines());
+            assertEquals(List.of("original"), original.model().snapshotLines());
+        }
+    }
+
     @Test void ambiguousInitialReadKeepsTheExplicitEncodingHint() throws Exception {
         var jobs = new ArrayDeque<Runnable>();
         try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add)) {

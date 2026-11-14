@@ -15,6 +15,40 @@ import org.junit.jupiter.api.Test;
 
 class PersistentLineBufferTest {
     @Test
+    void releasingProviderCachesVisitsSplitSourcesOnlyOnceAndPreservesEditedText() {
+        AtomicInteger releases = new AtomicInteger();
+        ImmutableLineSource source = new ImmutableLineSource() {
+            @Override public int lineCount() { return 100_000_000; }
+            @Override public ImmutableText lineText(int line) { throw new AssertionError("Cache release must not read text"); }
+            @Override public void releaseRebuildableCaches() { releases.incrementAndGet(); }
+        };
+        var buffer = new PersistentLineBuffer(source);
+        for (int line = 1; line <= 100; line++) buffer.insertLine(line * 1000, "edited " + line);
+        var captured = buffer.snapshot();
+        captured.releaseRebuildableCaches();
+        assertEquals(1, releases.get());
+        assertEquals(100_000_100, captured.lineCount());
+        assertEquals("edited 1", captured.lineText(1000).toString());
+    }
+
+    @Test
+    void persistentHistoryWeightExcludesProviderCachesWithoutChangingActualHeapEstimate() {
+        ImmutableLineSource source = new ImmutableLineSource() {
+            @Override public int lineCount() { return 100_000_000; }
+            @Override public ImmutableText lineText(int line) { throw new AssertionError("Budgeting must not read text"); }
+            @Override public long retainedBytes() { return 128L * 1024 * 1024; }
+            @Override public long retainedContentBytes() { return 64 * 1024; }
+        };
+        var buffer = new PersistentLineBuffer(source);
+        buffer.insertLine(500, "edit");
+        var captured = buffer.snapshot();
+        assertTrue(captured.retainedBytes() > 128L * 1024 * 1024);
+        assertTrue(captured.retainedContentBytes() < 128L * 1024);
+        assertEquals(source.retainedContentBytes(),
+            dev.tuink.editor.document.ImmutableLineSources.slice(source, 5, 10).retainedContentBytes());
+    }
+
+    @Test
     void retainedEstimateDeduplicatesSplitOriginalSourcesWithoutReadingAnyLines() {
         AtomicInteger reads = new AtomicInteger(), estimates = new AtomicInteger();
         ImmutableLineSource source = new ImmutableLineSource() {

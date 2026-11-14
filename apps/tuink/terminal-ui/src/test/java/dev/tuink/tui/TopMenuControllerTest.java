@@ -20,6 +20,24 @@ import org.junit.jupiter.api.Test;
 
 class TopMenuControllerTest {
     @Test
+    void resourceSubpageKeepsItsLifetimeOnlyInsideTheSettingsMenu() {
+        TopMenuController controller = new TopMenuController();
+        controller.openResourceModes();
+        assertTrue(controller.resourceModesOpen());
+        assertEquals(TopMenuController.SETTINGS_INDEX, controller.state().openMenuIndex());
+        controller.adopt(new MenuBar.State(TopMenuController.SETTINGS_INDEX, 2, 0));
+        assertTrue(controller.resourceModesOpen());
+        controller.openFor(CommandInvocation.of(MENU_SETTINGS.id()));
+        assertFalse(controller.resourceModesOpen(), "Back returns to the ordinary Settings page");
+        controller.openResourceModes();
+        controller.adopt(MenuBar.State.open(TopMenuController.FILE_INDEX));
+        assertFalse(controller.resourceModesOpen());
+        controller.openResourceModes();
+        controller.close();
+        assertFalse(controller.resourceModesOpen());
+    }
+
+    @Test
     void semanticMenuCommandsOpenAllSevenVisualMenuIndices() {
         TopMenuController controller = new TopMenuController();
         List<TuinkCommand> commands = List.of(

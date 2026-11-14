@@ -49,6 +49,7 @@ import static dev.tuink.tui.command.TuinkCommand.VIEW_TOGGLE_WORD_WRAP;
 
 import dev.tuink.core.GutterDiffMode;
 import dev.tuink.core.TabInsertMode;
+import dev.tuink.editor.storage.ResourceMode;
 import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.editor.command.CommandInvocation;
 import dev.tuiframe.cell.Canvas;
@@ -100,6 +101,7 @@ final class TopMenuView {
         String themeLabel,
         CommandRouter commandRouter,
         MenuBar.State state,
+        boolean resourceModes,
         ActiveSurface surface
     ) {
         Objects.requireNonNull(ui, "ui");
@@ -141,7 +143,8 @@ final class TopMenuView {
             menu(
                 " Settings ",
                 1,
-                openMenuIndex == TopMenuController.SETTINGS_INDEX ? settingsEntries(ui, surface) : List.of()
+                openMenuIndex == TopMenuController.SETTINGS_INDEX
+                    ? resourceModes ? resourceModeEntries(ui) : settingsEntries(ui, surface) : List.of()
             ),
             menu(" Help ", 1, openMenuIndex == TopMenuController.HELP_INDEX ? helpEntries() : List.of())
         );
@@ -150,7 +153,14 @@ final class TopMenuView {
 
     static TopMenuView build(UiSessionState ui, List<TabItem> tabs, int activeTabIndex,
         String themeLabel, CommandRouter commandRouter, MenuBar.State state, ActiveSurface surface) {
-        return new TopMenuView(ui, tabs, activeTabIndex, themeLabel, commandRouter, state, surface);
+        return new TopMenuView(ui, tabs, activeTabIndex, themeLabel, commandRouter, state, false, surface);
+    }
+
+    static TopMenuView buildForController(UiSessionState ui, List<TabItem> tabs, int activeTabIndex,
+        String themeLabel, CommandRouter commandRouter, TopMenuController controller, ActiveSurface surface) {
+        Objects.requireNonNull(controller, "controller");
+        return new TopMenuView(ui, tabs, activeTabIndex, themeLabel, commandRouter,
+            controller.state(), controller.resourceModesOpen(), surface);
     }
 
     Placement place(Rect fullLayerBounds) {
@@ -466,6 +476,7 @@ final class TopMenuView {
         TabInsertMode insertMode = ui.tabInsertModeSetting == null ? TabInsertMode.AUTO : ui.tabInsertModeSetting;
         return List.of(
             item(SETTINGS_TOGGLE_CONFIRM_ON_CLOSE, checked(ui.confirmOnCloseSetting) + " Confirm on close"),
+            item(TuinkCommand.SETTINGS_RESOURCE_MODE, "[>] Resource mode: " + resourceModeLabel(ui.resourceModeSetting)),
             item(TuinkCommand.PROJECT_SEARCH_SETTINGS, "Project search...", 'j'),
             separator(),
             item(TuinkCommand.SETTINGS_TOGGLE_AUTO_RELOAD_UNMODIFIED, checked(ui.autoReloadUnmodifiedFilesSetting) + " Auto reload unmodified files"),
@@ -487,6 +498,24 @@ final class TopMenuView {
             item(SETTINGS_TOGGLE_MARKDOWN_CODE_SYNTAX, checked(ui.markdownCodeHighlightingSetting) + " MD code syntax"),
             item(SETTINGS_TOGGLE_MARKDOWN_VISUAL_COPY, checked(ui.markdownVisualCopySetting) + " MD copy as displayed")
         );
+    }
+
+    private static List<EntrySpec> resourceModeEntries(UiSessionState ui) {
+        return List.of(
+            item(TuinkCommand.SETTINGS_RESOURCE_AUTO, checked(ui.resourceModeSetting == ResourceMode.AUTO) + " Auto"),
+            item(TuinkCommand.SETTINGS_RESOURCE_MEMORY, checked(ui.resourceModeSetting == ResourceMode.MEMORY) + " Save memory"),
+            item(TuinkCommand.SETTINGS_RESOURCE_TIME, checked(ui.resourceModeSetting == ResourceMode.TIME) + " Save time"),
+            separator(),
+            item(TuinkCommand.MENU_SETTINGS, "[<] Settings")
+        );
+    }
+
+    private static String resourceModeLabel(ResourceMode mode) {
+        return switch (mode == null ? ResourceMode.AUTO : mode) {
+            case AUTO -> "Auto";
+            case MEMORY -> "Save memory";
+            case TIME -> "Save time";
+        };
     }
 
     private static List<EntrySpec> helpEntries() {

@@ -19,6 +19,11 @@ public interface DocumentStorage {
         operation.checkCancelled();
         return loaded;
     }
+    /** Optional resource policy/preview port; older providers retain their existing load behavior. */
+    default DocumentLoad load(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing,
+        DocumentOpenContext context) throws IOException {
+        return load(resource, mode, allowMissing, context.operation());
+    }
     SaveTarget inspect(DocumentResource resource, ResourceBinding current) throws IOException;
     default SaveTarget inspect(DocumentResource resource, ResourceBinding current, StorageOperation operation)
         throws IOException {

@@ -82,6 +82,9 @@ class ClipboardAdmissionIntegrationTest {
                     require(engine.captureRecoverySnapshot().lines().equals(original), "Recovery lost text");
                 }
                 engine.restoreSelection(new Position(0, 16), new Position(0, 0));
+                // Reclaim temporary paste/render/recovery allocations before
+                // checking recovery. Keep the same document and 64 MiB heap.
+                System.gc();
                 window.command(TuinkCommand.EDIT_COPY);
                 require(window.host.clipboard.text().equals("a".repeat(16)), "Small copy failed after refusal");
                 require(engine.undo(), "Undo history lost");

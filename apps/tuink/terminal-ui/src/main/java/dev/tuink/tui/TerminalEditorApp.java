@@ -54,6 +54,7 @@ import dev.tuink.render.EditorViewNavigation;
 import dev.tuink.render.RenderPlan;
 import dev.tuink.render.RenderPlanBuilder;
 import dev.tuink.tui.render.RenderRasterizer;
+import dev.tuink.tui.render.WindowTextPainter;
 import dev.tuiframe.runtime.TuiApplicationRunner;
 import dev.tuiframe.runtime.TuiEventLoop;
 import dev.tuiframe.screen.Frame;
@@ -1492,6 +1493,26 @@ public class TerminalEditorApp {
             contentCursor), composition.preview().selection().selected(), services.colorEnabled), viewport, layers, composition.fullRedraw());
     }
 
+    private Frame renderOpeningFrame(OpeningFrameComposition composition, RenderFrameController services) {
+        int rows = composition.rows(), cols = composition.cols();
+        var surface = composition.surface();
+        var layers = composition.layers();
+        CellBuffer current = new CellBuffer(rows, cols);
+        Canvas canvas = frameCanvas(current, rows, cols);
+        canvas.fill(new Rect(0, 0, cols, rows), services.colorEnabled
+            ? styles.windows().renderBody() : CellStyle.DEFAULT);
+        OpeningPreviewView.paint(canvas, composition.content(), styles, services.colorEnabled);
+        WindowTextPainter.paint(canvas, rows, cols,
+            new WindowTextPainter.Text(surface.topBar().text(), surface.bottomBar(),
+                surface.inlinePrompt().text(), surface.inlinePrompt().style(),
+                surface.notification().text(), surface.notification().style()), styles, surface.textLayout());
+        paintFrameOverlays(current, canvas, rows, cols, surface, layers, null, services.colorEnabled);
+        if (profileEnabled) { frameProfiler.buildNanos = 0L; frameProfiler.rasterNanos = 0L; }
+        return services.present(current, selectionCursor(current,
+            frameCursor(rows, cols, layers, null, false, ScreenCursor.hidden()), false, services.colorEnabled),
+            null, layers, composition.fullRedraw());
+    }
+
     private RenderFrameResult renderFrame(
         FrameComposition composition,
         RenderFrameController services
@@ -1642,6 +1663,10 @@ public class TerminalEditorApp {
 
         Frame renderPreviewFrameIfNeeded(PreviewFrameComposition composition) {
             return renderPreviewFrame(composition, this);
+        }
+
+        Frame renderOpeningFrameIfNeeded(OpeningFrameComposition composition) {
+            return renderOpeningFrame(composition, this);
         }
 
         /** Recoverable content failure screen: painting never asks the document for a line. */

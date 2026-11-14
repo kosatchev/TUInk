@@ -230,8 +230,8 @@ final class WindowChrome {
         var tabs = input.tabs().place(input, tabItems, prepared.showTabs(), prepared.documentPane());
         var menuItems = tabItems.stream().map(item -> new TopMenuView.TabItem(item.file(), item.dirty(),
             item.hasMatch(), item.searching(), item.awaitingAnswer(), item.qualifier())).toList();
-        var menu = TopMenuView.build(input.preferences(), menuItems,
-            input.context().activePresentationIndex(), host.theme.label(), input.commands(), input.menu().state(), content.surface());
+        var menu = TopMenuView.buildForController(input.preferences(), menuItems,
+            input.context().activePresentationIndex(), host.theme.label(), input.commands(), input.menu(), content.surface());
         var menuPlacement = menu.place(new Rect(0, 0, input.cols(), input.rows()), content.surface().reading(), selected.dirty());
         input.menu().adopt(menuPlacement.state());
         var topBar = menu.topBar(selected.file(), selected.dirty(), input.cols(), content.surface().reading());

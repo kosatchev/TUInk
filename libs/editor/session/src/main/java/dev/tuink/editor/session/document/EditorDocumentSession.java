@@ -5,6 +5,7 @@ import dev.tuink.core.DocumentEditLimitException;
 import dev.tuink.editor.command.DocumentCommand;
 import dev.tuink.editor.command.DocumentCommandResult;
 import dev.tuink.editor.command.DocumentCommandTarget;
+import dev.tuink.editor.backend.PreparedDocumentEdit;
 import dev.tuink.editor.backend.DocumentBackend;
 import dev.tuink.editor.storage.DocumentSaveOperations;
 import dev.tuink.editor.document.DocumentId;
@@ -23,6 +24,7 @@ import dev.tuink.editor.storage.ResourceBinding;
 import dev.tuink.editor.storage.SavedDocument;
 import dev.tuink.editor.storage.SaveDisposition;
 import dev.tuink.editor.storage.StorageOperation;
+import dev.tuink.editor.storage.PreparedExternalDocument;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.format.DocumentFormatSpec;
 import dev.tuink.editor.format.DocumentFormatSummary;
@@ -173,6 +175,40 @@ public final class EditorDocumentSession implements DocumentSaveSubject {
         return backend.execute(target, command);
     }
 
+    /** Captures detached command work without reading provider-backed document text. */
+    public PreparedDocumentEdit prepareDocumentEdit(DocumentCommandTarget target, DocumentCommand command) {
+        requireOwnerThread();
+        Objects.requireNonNull(command, "command");
+        DocumentCommandResult.RejectionReason reason = rejectPreparedTarget(target);
+        if (reason != null) throw new IllegalStateException("Cannot prepare document command: " + reason);
+        if (io.busy() && mutatesDocument(command)) throw new IllegalStateException("Document is busy");
+        return backend.prepareDocumentEdit(target, command);
+    }
+
+    /** Publishes an opaque worker result only while its document, state and originating view still match. */
+    public DocumentCommandResult acceptDocumentEdit(PreparedDocumentEdit prepared, PreparedDocumentEdit.Completion completion) {
+        Objects.requireNonNull(prepared, "prepared");
+        Objects.requireNonNull(completion, "completion");
+        DocumentCommandTarget target = prepared.target();
+        if (!isOwnerThread()) return rejected(target, DocumentCommandResult.RejectionReason.WRONG_OWNER_THREAD);
+        DocumentCommandResult.RejectionReason reason = rejectPreparedTarget(target);
+        if (reason != null) return rejected(target, reason);
+        if (completion.cancelled()) return rejected(target, DocumentCommandResult.RejectionReason.CANCELLED);
+        if (io.busy() && completion.textChanged()) return rejected(target, DocumentCommandResult.RejectionReason.DOCUMENT_BUSY);
+        if (!target.equals(completion.target())) throw new IllegalArgumentException("Prepared completion targets another command");
+        return backend.acceptDocumentEdit(prepared, completion);
+    }
+
+    private DocumentCommandResult.RejectionReason rejectPreparedTarget(DocumentCommandTarget target) {
+        Objects.requireNonNull(target, "target");
+        if (!documentId.equals(target.documentId())) return DocumentCommandResult.RejectionReason.WRONG_DOCUMENT;
+        if (!backend.ownsView(target.viewId())) return DocumentCommandResult.RejectionReason.UNKNOWN_VIEW;
+        if (backend.revision() != target.revision()) return DocumentCommandResult.RejectionReason.STALE_DOCUMENT;
+        if (backend.stateRevision() != target.stateRevision()) return DocumentCommandResult.RejectionReason.STALE_DOCUMENT_STATE;
+        if (backend.viewRevision(target.viewId()) != target.viewRevision()) return DocumentCommandResult.RejectionReason.STALE_VIEW;
+        return null;
+    }
+
     private static boolean mutatesDocument(DocumentCommand command) {
         if (command instanceof DocumentCommand.Input || command instanceof DocumentCommand.Paste
             || command instanceof DocumentCommand.SetDocumentFormat) return true;
@@ -217,6 +253,23 @@ public final class EditorDocumentSession implements DocumentSaveSubject {
         Objects.requireNonNull(loaded, "loaded");
         if (io.busy() || io.state() == DocumentIoCoordinator.State.STOPPED) return false;
         return backend.acceptExternal(expected, loaded, update);
+    }
+
+    /** Captures immutable external-comparison work; comparing provider text belongs to a worker. */
+    public PreparedExternalDocument prepareExternal(ResourceBinding expected) {
+        requireOwnerThread();
+        requireIoIdle();
+        return backend.prepareExternal(Objects.requireNonNull(expected, "expected"));
+    }
+
+    public boolean acceptExternal(PreparedExternalDocument prepared, PreparedExternalDocument.Comparison comparison,
+        boolean update) {
+        requireOwnerThread();
+        Objects.requireNonNull(prepared, "prepared");
+        Objects.requireNonNull(comparison, "comparison");
+        if (!documentId.equals(prepared.documentId())) throw new IllegalArgumentException("External result belongs to another document");
+        if (io.busy() || io.state() == DocumentIoCoordinator.State.STOPPED || comparison.cancelled()) return false;
+        return backend.acceptExternal(prepared, comparison, update);
     }
 
     @Override public boolean relocateResource(ResourceBinding expected, ResourceBinding replacement) {

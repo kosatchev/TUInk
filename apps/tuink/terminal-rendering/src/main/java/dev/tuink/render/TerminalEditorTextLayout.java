@@ -8,14 +8,19 @@ import dev.tuiframe.text.TerminalTextLayoutCache;
 import java.util.List;
 import java.util.Objects;
 
-/** Terminal-cell layout implementation bound to one editor text model. */
+/**
+ * Terminal-cell layout bound to one editor model. Paged documents measure visible
+ * lines exactly and estimate global scrollbar extents from bounded observations.
+ */
 public final class TerminalEditorTextLayout implements EditorTextLayout {
     private final TextModel model;
     private final TerminalTextLayoutCache cache;
+    private final SparseLineGeometry sparse;
 
     public TerminalEditorTextLayout(TextModel model) {
         this.model = Objects.requireNonNull(model, "model");
         this.cache = new TerminalTextLayoutCache(new ModelLineSource(model), true);
+        this.sparse = new SparseLineGeometry(model);
     }
 
     @Override
@@ -25,17 +30,17 @@ public final class TerminalEditorTextLayout implements EditorTextLayout {
 
     @Override
     public int visualWidth(int line, int tabWidth) {
-        return cache.metrics(line, tabWidth).visualWidth();
+        return metrics(line, tabWidth).visualWidth();
     }
 
     @Override
     public int visualColumnAt(int line, int textOffset, int tabWidth) {
-        return cache.metrics(line, tabWidth).visualColumnAt(textOffset);
+        return metrics(line, tabWidth).visualColumnAt(textOffset);
     }
 
     @Override
     public int textOffsetAtVisualColumn(int line, int visualColumn, int tabWidth, Bias bias) {
-        return cache.metrics(line, tabWidth).offsetForVisualColumn(
+        return metrics(line, tabWidth).offsetForVisualColumn(
             visualColumn,
             terminalBias(bias)
         );
@@ -48,7 +53,7 @@ public final class TerminalEditorTextLayout implements EditorTextLayout {
         int maxVisualWidth,
         int tabWidth
     ) {
-        TerminalText.Metrics metrics = cache.metrics(line, tabWidth);
+        TerminalText.Metrics metrics = metrics(line, tabWidth);
         int left = Math.max(0, leftVisualColumn);
         int start = metrics.offsetForVisualColumn(left, TerminalText.Bias.FLOOR);
         int sourceVisual = metrics.visualColumnAt(start);
@@ -59,7 +64,10 @@ public final class TerminalEditorTextLayout implements EditorTextLayout {
 
     @Override
     public List<Integer> wrapStarts(int line, int width, boolean wrapByWords, int tabWidth) {
-        return cache.wrapStarts(line, width, wrapByWords, tabWidth);
+        List<Integer> starts = cache.wrapStarts(line, width, wrapByWords, tabWidth);
+        if (model.hasPersistentStorage()) sparse.observeWrap(Math.clamp(line, 0, model.lineCount() - 1),
+            width, wrapByWords, tabWidth, starts.size());
+        return starts;
     }
 
     @Override
@@ -69,12 +77,14 @@ public final class TerminalEditorTextLayout implements EditorTextLayout {
         boolean wrapByWords,
         int tabWidth
     ) {
-        return cache.wrappedRowsBefore(lineIndexExclusive, width, wrapByWords, tabWidth);
+        return model.hasPersistentStorage() ? sparse.rowsBefore(lineIndexExclusive, width, wrapByWords, tabWidth)
+            : cache.wrappedRowsBefore(lineIndexExclusive, width, wrapByWords, tabWidth);
     }
 
     @Override
     public int totalWrappedRows(int width, boolean wrapByWords, int tabWidth) {
-        return cache.totalWrappedRows(width, wrapByWords, tabWidth);
+        return model.hasPersistentStorage() ? sparse.totalRows(width, wrapByWords, tabWidth)
+            : cache.totalWrappedRows(width, wrapByWords, tabWidth);
     }
 
     @Override
@@ -84,12 +94,38 @@ public final class TerminalEditorTextLayout implements EditorTextLayout {
         boolean wrapByWords,
         int tabWidth
     ) {
-        return cache.lineIndexFromWrappedOffset(wrappedOffset, width, wrapByWords, tabWidth);
+        return model.hasPersistentStorage() ? sparse.lineAt(wrappedOffset, width, wrapByWords, tabWidth)
+            : cache.lineIndexFromWrappedOffset(wrappedOffset, width, wrapByWords, tabWidth);
     }
 
     @Override
     public int maxVisualLineWidth(int tabWidth) {
-        return cache.maxVisualLineWidth(tabWidth);
+        return model.hasPersistentStorage() ? sparse.maxWidth(tabWidth) : cache.maxVisualLineWidth(tabWidth);
+    }
+
+    private TerminalText.Metrics metrics(int line, int tabWidth) {
+        TerminalText.Metrics metrics = cache.metrics(line, tabWidth);
+        if (model.hasPersistentStorage()) sparse.observeWidth(Math.clamp(line, 0, model.lineCount() - 1),
+            tabWidth, metrics.visualWidth());
+        return metrics;
+    }
+
+    /** Measures only the logical lines needed by this viewport before negotiating its scrollbars. */
+    void observeViewport(int topLine, int topWrapSegment, int visibleRows, int width,
+        boolean wrapLines, boolean wrapByWords, int tabWidth) {
+        if (!model.hasPersistentStorage()) return;
+        int line = Math.clamp(topLine, 0, model.lineCount() - 1);
+        long remaining = Math.max(0, visibleRows);
+        while (line < model.lineCount() && remaining > 0) {
+            if (wrapLines) {
+                int count = wrapStarts(line, width, wrapByWords, tabWidth).size();
+                remaining -= Math.max(1, count - (line == topLine ? Math.clamp(topWrapSegment, 0, count - 1) : 0));
+            } else {
+                visualWidth(line, tabWidth);
+                remaining--;
+            }
+            line++;
+        }
     }
 
     private static TerminalText.Bias terminalBias(Bias bias) {
@@ -140,7 +176,10 @@ public final class TerminalEditorTextLayout implements EditorTextLayout {
             return model.getLine(index);
         }
 
-        @Override public CharSequence lineSequence(int index) { return model.lineText(index); }
+        @Override public CharSequence lineSequence(int index) {
+            LineText text = model.lineText(index);
+            return model.hasPersistentStorage() ? text.immutableText() : text;
+        }
         @Override public long lineIdentity(int index) { return model.lineText(index).identity(); }
         @Override public TerminalTextLayoutCache.TextEdit textEdit(int index) {
             LineText.Edit edit = model.lineText(index).edit();

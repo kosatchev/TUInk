@@ -105,6 +105,10 @@ class DocumentCommandSessionMemoryTest {
     private static final class SnapshotCountingModel extends TextModel {
         int snapshots;
         SnapshotCountingModel(TextBuffer buffer) { super(buffer); }
+        @Override public dev.tuink.editor.document.ImmutableLineSource captureLineSource() {
+            snapshots++;
+            return super.captureLineSource();
+        }
         @Override public List<String> snapshotLines() { snapshots++; return super.snapshotLines(); }
         @Override public List<LineText> snapshotTextLines() { snapshots++; return super.snapshotTextLines(); }
     }

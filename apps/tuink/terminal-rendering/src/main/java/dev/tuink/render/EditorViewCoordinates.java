@@ -38,6 +38,13 @@ public final class EditorViewCoordinates implements TextSurfaceGeometry<Position
         }
         int line = Math.min(top.line(), model.lineCount() - 1);
         int segment = top.segment();
+        if (model.hasPersistentStorage()) {
+            int rows = starts(line).size();
+            if (segment < rows) return new Top(line, segment);
+            int before = layout.wrappedRowsBefore(line, geometry.columns(), geometry.wrapByWords(), geometry.tabWidth());
+            Top projected = topAtRow(saturatedSum(before, segment));
+            return new Top(projected.line(), Math.min(projected.segment(), starts(projected.line()).size() - 1));
+        }
         while (line < model.lineCount()) {
             int rows = starts(line).size();
             if (segment < rows) {
@@ -52,8 +59,8 @@ public final class EditorViewCoordinates implements TextSurfaceGeometry<Position
     public int rowOffset(Top top) {
         Top bounded = normalizeTop(top);
         return geometry.wrapLines()
-            ? layout.wrappedRowsBefore(bounded.line(), geometry.columns(), geometry.wrapByWords(), geometry.tabWidth())
-                + bounded.segment()
+            ? saturatedSum(layout.wrappedRowsBefore(bounded.line(), geometry.columns(), geometry.wrapByWords(), geometry.tabWidth()),
+                bounded.segment())
             : bounded.line();
     }
 

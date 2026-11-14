@@ -11,6 +11,7 @@ import dev.tuink.core.SearchException;
 import dev.tuink.core.SearchMatcher;
 import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.core.TextModel;
+import dev.tuink.editor.document.TextReadPendingException;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentView;
 import dev.tuink.editor.highlight.TokenSpan;
@@ -69,6 +70,7 @@ public class RenderPlanBuilder {
     private int remainingLexicalScanChars;
     private int remainingLexicalOutputs;
     private boolean lexicalScanExhausted;
+    private int lexicalUnavailableFrom = Integer.MAX_VALUE;
     private long bracketCacheRevision = Long.MIN_VALUE;
     private Position bracketCacheCursor;
     private BracketPair bracketCachePair;
@@ -843,6 +845,7 @@ public class RenderPlanBuilder {
         remainingLexicalScanChars = MAX_UNMATCHED_SCAN_CHARS;
         remainingLexicalOutputs = MAX_LEXICAL_CACHE_OUTPUTS;
         lexicalScanExhausted = false;
+        lexicalUnavailableFrom = Integer.MAX_VALUE;
         quoteMaskCacheRevision = revision;
         quoteMaskCacheProfile = commentSyntaxProfile;
     }
@@ -854,13 +857,21 @@ public class RenderPlanBuilder {
         }
 
         int target = Math.max(0, Math.min(lineIndex, Math.max(0, model.lineCount() - 1)));
+        if (target >= MAX_LEXICAL_SCAN_LINES || target > lexicalUnavailableFrom) return null;
+        // A now-visible boundary can prove new context without requesting its page.
+        if (target == lexicalUnavailableFrom) lexicalUnavailableFrom = Integer.MAX_VALUE;
         for (int i = quoteMaskComputedUntil + 1; i <= target; i++) {
             if (lexicalScanExhausted || remainingLexicalScanChars <= 0 || remainingLexicalOutputs <= 0
                 || i >= MAX_LEXICAL_SCAN_LINES) {
                 lexicalScanExhausted = true;
                 break;
             }
-            CharSequence lineText = model.lineText(i);
+            CharSequence lineText;
+            try { lineText = i == target ? line : model.lineText(i); }
+            catch (TextReadPendingException coldPrefix) {
+                lexicalUnavailableFrom = Math.min(lexicalUnavailableFrom, i);
+                return null;
+            }
             int limit = Math.min(lineText.length(), remainingLexicalScanChars);
             LineLexicalScanner scanner = lexicalScanner == null
                 ? new GenericLineLexicalScanner(commentSyntaxProfile) : lexicalScanner;
@@ -1194,7 +1205,13 @@ public class RenderPlanBuilder {
         boolean complete = true;
         outer:
         for (int line = 0; line < model.lineCount(); line++) {
-            CharSequence text = model.lineText(line);
+            CharSequence text;
+            try { text = model.lineText(line); }
+            catch (TextReadPendingException coldPrefix) {
+                lexicalUnavailableFrom = Math.min(lexicalUnavailableFrom, line);
+                complete = false;
+                break;
+            }
             QuoteMask lexical = quoteMaskForLine(model, line, text);
             if (lexical == null) {
                 complete = false;
@@ -1320,7 +1337,9 @@ public class RenderPlanBuilder {
         stack.push(open);
         int scanned = 0;
         for (int line = from.line(); line < model.lineCount(); line++) {
-            CharSequence text = model.lineText(line);
+            CharSequence text;
+            try { text = model.lineText(line); }
+            catch (TextReadPendingException coldSuffix) { return new BracketSearch(null, false); }
             QuoteMask lexical = quoteMaskForLine(model, line, text);
             if (lexical == null) {
                 return new BracketSearch(null, false);
@@ -1358,7 +1377,9 @@ public class RenderPlanBuilder {
         stack.push(close);
         int scanned = 0;
         for (int line = from.line(); line >= 0; line--) {
-            CharSequence text = model.lineText(line);
+            CharSequence text;
+            try { text = model.lineText(line); }
+            catch (TextReadPendingException coldPrefix) { return new BracketSearch(null, false); }
             QuoteMask lexical = quoteMaskForLine(model, line, text);
             boolean[] quotedMask = lexical == null ? null : lexical.mask();
             int start = line == from.line() ? from.col() - 1 : text.length() - 1;

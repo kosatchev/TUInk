@@ -3,6 +3,8 @@ package dev.tuink.editor.session.document;
 import dev.tuink.editor.storage.DocumentLoad;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.DocumentResource;
+import dev.tuink.editor.storage.StorageOperation;
+import dev.tuink.editor.document.ImmutableLineSources;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -10,7 +12,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * One detached read followed by owner admission. The host resolves workspace
  * aliases and creates a document only after accepting the matching read result.
- * Cancelling an open never publishes a document or interrupts a provider call.
+ * Cancelling an open never publishes a document. Providers may stop at cooperative chunk boundaries;
+ * cancellation never interrupts a worker thread or admits a late read result.
  */
 public final class PreparedDocumentOpen {
     private static final int CAPTURED = 0;
@@ -25,6 +28,7 @@ public final class PreparedDocumentOpen {
     private final DocumentOpenMode mode;
     private final boolean allowMissing;
     private final AtomicInteger state = new AtomicInteger(CAPTURED);
+    private final StorageOperation operation = new StorageOperation(StorageOperation.Phase.STAGING);
     private volatile DocumentLoad observed;
 
     public PreparedDocumentOpen(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing) {
@@ -36,6 +40,8 @@ public final class PreparedDocumentOpen {
     public DocumentResource resource() { return resource; }
     public DocumentOpenMode mode() { return mode; }
     public boolean allowMissing() { return allowMissing; }
+    public StorageOperation operation() { return operation; }
+    public StorageOperation.Progress progress() { return operation.snapshot(); }
 
     /** Runs on the host's I/O worker; reads no mutable document or view. */
     public DocumentLoad read() throws IOException {
@@ -44,13 +50,20 @@ public final class PreparedDocumentOpen {
             throw new IllegalStateException("Open request has already been performed");
         }
         try {
-            DocumentLoad loaded = Objects.requireNonNull(resource.storage().load(resource, mode, allowMissing),
+            operation.checkCancelled();
+            DocumentLoad loaded = Objects.requireNonNull(resource.storage().load(resource, mode, allowMissing, operation),
                 "Storage returned no document");
+            operation.checkCancelled();
+            if (ImmutableLineSources.sourceOfStrings(loaded.lines()) == null) {
+                loaded = DocumentLoad.fromSource(loaded.resource(), ImmutableLineSources.fromStringBacked(loaded.lines()),
+                    loaded.metadata(), loaded.baseline(), loaded.disposition());
+            }
+            operation.checkCancelled();
             observed = loaded;
             state.compareAndSet(READING, READY);
             return loaded;
         } catch (IOException | RuntimeException | Error failure) {
-            state.compareAndSet(READING, FAILED);
+            state.compareAndSet(READING, operation.cancelled() ? CANCELLED : FAILED);
             throw failure;
         }
     }
@@ -74,7 +87,10 @@ public final class PreparedDocumentOpen {
         while (true) {
             int current = state.get();
             if (current == ACCEPTED || current == CANCELLED) return false;
-            if (state.compareAndSet(current, CANCELLED)) return true;
+            if (state.compareAndSet(current, CANCELLED)) {
+                operation.requestCancellation();
+                return true;
+            }
         }
     }
 

@@ -91,6 +91,10 @@ public record EditorLayout(
         Rect viewport = new Rect(editor.x() + visibleGutter, editor.y(),
             Math.max(0, editor.width() - gutter), editor.height());
         Position cursor = model.clamp(state.getCursor());
+        if (textLayout instanceof TerminalEditorTextLayout terminal) {
+            terminal.observeViewport(state.getTopLine(), state.getTopWrapSegment(), viewport.height(),
+                Math.max(1, viewport.width()), wrapLines, wrapByWords, tabWidth);
+        }
         int maxWidth = wrapLines ? 0 : textLayout.maxVisualLineWidth(tabWidth);
         int cursorExtent = wrapLines
             ? 0
@@ -104,6 +108,10 @@ public record EditorLayout(
             int totalRows = textLayout.totalWrappedRows(Math.max(1, viewport.width()), wrapByWords, tabWidth);
             scrollLayout = ScrollLayout.vertical(viewport, totalRows);
             if (scrollLayout.contentBounds().width() != viewport.width()) {
+                if (textLayout instanceof TerminalEditorTextLayout terminal) {
+                    terminal.observeViewport(state.getTopLine(), state.getTopWrapSegment(), viewport.height(),
+                        Math.max(1, scrollLayout.contentBounds().width()), true, wrapByWords, tabWidth);
+                }
                 totalRows = textLayout.totalWrappedRows(
                     Math.max(1, scrollLayout.contentBounds().width()), wrapByWords, tabWidth);
                 scrollLayout = ScrollLayout.vertical(viewport, totalRows);

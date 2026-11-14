@@ -291,14 +291,14 @@ class EditorDocumentSnapshotPublicationTest {
             super(new SimpleLineBuffer());
         }
 
-        @Override public List<LineText> snapshotTextLines() {
+        @Override public dev.tuink.editor.document.ImmutableLineSource captureLineSource() {
             if (failSnapshot) {
                 failedSnapshots++;
                 revisionAtFailure = revision();
                 linesAtFailure = snapshotLines();
                 throw new OutOfMemoryError("mandatory session snapshot capture");
             }
-            return super.snapshotTextLines();
+            return super.captureLineSource();
         }
     }
 

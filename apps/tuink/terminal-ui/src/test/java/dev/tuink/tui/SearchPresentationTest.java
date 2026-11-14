@@ -17,9 +17,74 @@ import dev.tuink.core.TabSession;
 import dev.tuink.core.TextModel;
 import dev.tuink.render.TerminalEditorTextLayout;
 import java.util.List;
+import dev.tuink.editor.document.ImmutableLineSource;
+import dev.tuink.editor.document.ImmutableText;
+import dev.tuink.editor.document.TextReadPendingException;
+import java.util.ArrayDeque;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class SearchPresentationTest {
+    @Test
+    void pagedCountScansOnceOnWorkerEvenWhenEveryLineEvictsThePreviousPage() throws Exception {
+        Thread owner = Thread.currentThread();
+        var jobs = new ArrayDeque<Runnable>();
+        AtomicInteger workerReads = new AtomicInteger();
+        AtomicInteger resident = new AtomicInteger(-1);
+        ImmutableLineSource source = new ImmutableLineSource() {
+            @Override public int lineCount() { return 100; }
+            @Override public ImmutableText lineText(int line) {
+                if (resident.get() != line) throw new TextReadPendingException(operation -> {
+                    assertFalse(Thread.currentThread() == owner, "Owner must never load a page");
+                    operation.checkCancelled();
+                    workerReads.incrementAndGet(); resident.set(line);
+                });
+                return ImmutableText.of("needle " + line);
+            }
+        };
+        TabSession tab = tab("initial");
+        tab.model().replaceLineSource(source, dev.tuink.editor.storage.DocumentFileMetadata.newDocument(source.lineCount()));
+        try (var presentation = new SearchPresentation(SearchPresentation.INTERACTIVE_SEARCH_WORK_LIMIT,
+                () -> new DocumentIoController(jobs::add))) {
+            var pending = presentation.resolve(true, "needle", SearchController.SearchUiOptions.DEFAULT, List.of(tab), 0);
+            assertEquals(-1, pending.matchCount());
+            assertTrue(pending.summary().startsWith("Searching"));
+            assertEquals(0, workerReads.get());
+            Thread worker = new Thread(jobs.remove());
+            worker.start(); worker.join(5000);
+            assertFalse(worker.isAlive());
+            var complete = presentation.resolve(true, "needle", SearchController.SearchUiOptions.DEFAULT, List.of(tab), 0);
+            assertEquals(100, complete.matchCount());
+            assertArrayEquals(new boolean[] {true}, complete.tabMatchFlags());
+            assertEquals(100, workerReads.get(), "Bounded page cache must not restart the file-wide scan");
+            assertSame(complete, presentation.resolve(true, "needle", SearchController.SearchUiOptions.DEFAULT, List.of(tab), 0));
+            assertEquals(100, workerReads.get());
+        }
+    }
+
+    @Test
+    void replacingSearchInputRevokesAQueuedScanBeforeItReadsTheOldDocument() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        AtomicInteger reads = new AtomicInteger();
+        TabSession tab = tab("initial");
+        tab.model().replaceLineSource(new ImmutableLineSource() {
+            @Override public int lineCount() { return 1; }
+            @Override public ImmutableText lineText(int line) {
+                throw new TextReadPendingException(operation -> { reads.incrementAndGet(); operation.checkCancelled(); });
+            }
+        }, tab.model().fileMetadata());
+        try (var presentation = new SearchPresentation(SearchPresentation.INTERACTIVE_SEARCH_WORK_LIMIT,
+                () -> new DocumentIoController(jobs::add))) {
+            presentation.resolve(true, "old", SearchController.SearchUiOptions.DEFAULT, List.of(tab), 0);
+            var hidden = presentation.resolve(false, "old", SearchController.SearchUiOptions.DEFAULT, List.of(tab), 0);
+            assertFalse(presentation.busy());
+            assertEquals("", hidden.summary());
+            Thread worker = new Thread(jobs.remove());
+            worker.start(); worker.join(5000);
+            assertEquals(0, reads.get());
+        }
+    }
+
     @Test
     void expensiveSearchIsExplicitlyIncompleteAndItsFailureIsCachedUntilInputsChange() {
         TabSession tab = tab("a".repeat(132));

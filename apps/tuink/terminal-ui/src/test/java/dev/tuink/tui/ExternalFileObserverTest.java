@@ -37,6 +37,81 @@ class ExternalFileObserverTest {
     @TempDir Path directory;
 
     @Test
+    void forcedActivationSkipsIdenticalDecodeButFreshlyHashesRestoredTimestamps() throws Exception {
+        Path file = Files.writeString(directory.resolve("forced-observation.txt"), "AAAA");
+        var subject = subject(file, DocumentOpenMode.UTF_8);
+        var queue = new QueueExecutor();
+        var loads = new AtomicInteger();
+        try (var observer = observer(queue, new AtomicLong(), (resource, mode) -> {
+            loads.incrementAndGet(); return resource.storage().load(resource, mode, false);
+        })) {
+            observer.schedule(subject); queue.runNext();
+            var first = only(observer);
+            assertEquals(ExternalFileObserver.Kind.UNCHANGED, first.kind());
+            assertNull(first.loaded(), "The owner already retains the byte-identical immutable text");
+            observer.schedule(subject); queue.runNext();
+            assertEquals(ExternalFileObserver.Kind.UNCHANGED, only(observer).kind());
+            assertEquals(0, loads.get(), "Repeated activation must not decode or copy unchanged text");
+            FileTime modified = Files.getLastModifiedTime(file);
+            Files.writeString(file, "BBBB");
+            Files.setLastModifiedTime(file, modified);
+            observer.schedule(subject); queue.runNext();
+            var changed = only(observer);
+            assertEquals(ExternalFileObserver.Kind.CHANGED, changed.kind());
+            assertEquals(List.of("BBBB"), changed.loaded().lines());
+            assertEquals(1, loads.get(), "Forced observation must bypass stamp-cache freshness");
+            assertEquals(List.of("AAAA"), subject.source().text().lines());
+        }
+    }
+
+    @Test
+    void expensiveLargeFileChecksBackOffButExplicitRefreshStillDetectsRestoredTimestamps() throws Exception {
+        Path file = directory.resolve("large-observation.txt");
+        byte[] block = "row\n".repeat(16 * 1024).getBytes(StandardCharsets.US_ASCII);
+        try (var output = Files.newOutputStream(file)) {
+            for (int count = 0; count < 1600; count++) output.write(block);
+        }
+        var resource = JvmDocumentStorage.resource(file);
+        DocumentLoad initial = worker(() -> resource.storage().load(resource, DocumentOpenMode.UTF_8, false));
+        var subject = FrozenDocumentSession.create(new FrozenDocumentSource(
+            DocumentSnapshot.fromSource(new DocumentId("large-observation"), 0, initial.source()),
+            initial.metadata(), binding(initial), DocumentOpenMode.UTF_8));
+        var queue = new QueueExecutor();
+        var clock = new AtomicLong(1_000_000_000L);
+        var loads = new AtomicInteger();
+        Thread owner = Thread.currentThread();
+        var clockReads = new AtomicInteger();
+        try (subject; var observer = new ExternalFileObserver(queue, false, (target, mode) -> {
+            loads.incrementAndGet();
+            return target.storage().load(target, mode, false);
+        }, () -> false, () -> {
+            // The initial fingerprint itself took ten seconds; unchanged input
+            // must not need a second decoder load to establish its backoff.
+            if (Thread.currentThread() != owner && clockReads.incrementAndGet() == 2)
+                clock.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(10));
+            return clock.get();
+        })) {
+            observer.schedule(subject); queue.runNext();
+            assertEquals(ExternalFileObserver.Kind.UNCHANGED, only(observer).kind());
+            FileTime modified = Files.getLastModifiedTime(file);
+            try (var output = Files.newByteChannel(file, java.nio.file.StandardOpenOption.WRITE)) {
+                output.write(java.nio.ByteBuffer.wrap(new byte[] {'R'}));
+            }
+            Files.setLastModifiedTime(file, modified);
+            clock.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(6));
+            observer.observe(subject, clock.get()); queue.runNext();
+            assertEquals(ExternalFileObserver.Kind.UNCHANGED, only(observer).kind());
+            assertEquals(0, loads.get(), "Unchanged bytes must not restart an expensive decoder load");
+            observer.schedule(subject); queue.runNext();
+            var changed = only(observer);
+            assertEquals(ExternalFileObserver.Kind.CHANGED, changed.kind());
+            assertEquals("Row", changed.loaded().source().lineText(0).toString());
+            assertEquals(1, loads.get(), "Explicit refresh must freshly hash and decode changed bytes despite restored timestamps");
+            assertEquals("row", initial.source().lineText(0).toString());
+        }
+    }
+
+    @Test
     void periodicMetadataChecksSuppressIdenticalBytesAndTouchButPublishActualChangesWithoutMutatingTheOwner() throws Exception {
         Path file = Files.writeString(directory.resolve("source.txt"), "original\n");
         var subject = subject(file, DocumentOpenMode.UTF_8);
@@ -54,20 +129,20 @@ class ExternalFileObserverTest {
             assertTrue(observer.poll().isEmpty());
             queue.runNext();
             assertEquals(ExternalFileObserver.Kind.UNCHANGED, only(observer).kind());
-            assertEquals(1, loads.get());
+            assertEquals(0, loads.get(), "Initial byte-identical activation hashes without decoding another document");
             tick(observer, subject, queue, clock);
             assertEquals(ExternalFileObserver.Kind.UNCHANGED, only(observer).kind());
-            assertEquals(1, loads.get(), "Unchanged attributes use the fast check");
+            assertEquals(0, loads.get(), "Unchanged attributes use the fast check");
 
             Files.setLastModifiedTime(file, FileTime.fromMillis(Files.getLastModifiedTime(file).toMillis() + 2000));
             tick(observer, subject, queue, clock);
             assertEquals(ExternalFileObserver.Kind.UNCHANGED, only(observer).kind());
-            assertEquals(1, loads.get(), "A touch hashes identical bytes without decoding another document");
+            assertEquals(0, loads.get(), "A touch hashes identical bytes without decoding another document");
             Path replacement = Files.writeString(directory.resolve("replacement"), "original\n");
             Files.move(replacement, file, StandardCopyOption.REPLACE_EXISTING);
             tick(observer, subject, queue, clock);
             assertEquals(ExternalFileObserver.Kind.UNCHANGED, only(observer).kind());
-            assertEquals(1, loads.get(), "A byte-identical replacement does not materialize a decoded copy");
+            assertEquals(0, loads.get(), "A byte-identical replacement does not materialize a decoded copy");
 
             Files.writeString(file, "external replacement text\r\n");
             tick(observer, subject, queue, clock);
@@ -75,6 +150,7 @@ class ExternalFileObserverTest {
             assertEquals(ExternalFileObserver.Kind.CHANGED, changed.kind());
             assertEquals(List.of("external replacement text", ""), changed.loaded().lines());
             assertEquals(List.of("\r\n"), changed.loaded().metadata().lineSeparators());
+            assertEquals(1, loads.get(), "Only changed bytes require a decoder load");
             assertSame(original, subject.source(), "Observation cannot reload, rebind or dirty an owner");
         }
     }
@@ -97,10 +173,10 @@ class ExternalFileObserverTest {
                 tick(observer, subject, queue, clock);
                 assertEquals(ExternalFileObserver.Kind.UNCHANGED, only(observer).kind());
             }
-            assertEquals(1, loads.get());
+            assertEquals(0, loads.get());
             tick(observer, subject, queue, clock);
             assertEquals(List.of("BBBB"), only(observer).loaded().lines());
-            assertEquals(2, loads.get());
+            assertEquals(1, loads.get());
         }
     }
 
@@ -110,12 +186,12 @@ class ExternalFileObserverTest {
         var subject = subject(file, DocumentOpenMode.UTF_8);
         var queue = new QueueExecutor();
         var clock = new AtomicLong();
+        ResourceBinding expected = subject.binding();
         for (var error : List.of(new AccessDeniedException(file.toString()), new IOException("unavailable"))) {
-            try (var observer = observer(queue, clock, (resource, mode) -> { throw error; })) {
-                observer.schedule(subject); queue.runNext();
-                assertEquals(error instanceof AccessDeniedException ? ExternalFileObserver.Kind.DENIED
-                    : ExternalFileObserver.Kind.UNKNOWN, only(observer).kind());
-            }
+            var failed = worker(() -> ExternalFileObserver.read(expected, file, DocumentOpenMode.UTF_8,
+                (resource, mode) -> { throw error; }));
+            assertEquals(error instanceof AccessDeniedException ? ExternalFileObserver.Kind.DENIED
+                : ExternalFileObserver.Kind.UNKNOWN, failed.kind(), "Explicit revalidation must still report decoder failures");
         }
         Files.write(file, new byte[] {(byte) 0xC3, 0x28});
         try (var observer = observer(queue, clock, (resource, mode) -> resource.storage().load(resource, mode, false))) {
@@ -210,9 +286,13 @@ class ExternalFileObserverTest {
         Path file = Files.writeString(directory.resolve("revalidate.txt"), "original");
         var subject = subject(file, DocumentOpenMode.UTF_8);
         var expected = subject.binding();
-        var unchanged = worker(() -> ExternalFileObserver.read(expected, file, DocumentOpenMode.UTF_8));
+        var loads = new AtomicInteger();
+        var unchanged = worker(() -> ExternalFileObserver.read(expected, file, DocumentOpenMode.UTF_8, (resource, mode) -> {
+            loads.incrementAndGet(); return resource.storage().load(resource, mode, false);
+        }));
         assertEquals(ExternalFileObserver.Kind.UNCHANGED, unchanged.kind());
         assertEquals(List.of("original"), unchanged.loaded().lines());
+        assertEquals(1, loads.get(), "Explicit clicked-version revalidation still needs a fresh decoded load");
         Files.writeString(file, "external one");
         var queue = new QueueExecutor();
         try (var observer = observer(queue, new AtomicLong(), (resource, mode) -> resource.storage().load(resource, mode, false))) {

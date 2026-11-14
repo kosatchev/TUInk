@@ -38,6 +38,7 @@ import java.util.function.LongSupplier;
 final class ExternalFileObserver implements AutoCloseable {
     static final long CHECK_NANOS = TimeUnit.SECONDS.toNanos(1);
     static final long FULL_CHECK_NANOS = TimeUnit.SECONDS.toNanos(5);
+    private static final long MAX_FULL_CHECK_NANOS = TimeUnit.MINUTES.toNanos(30);
     private static final long WORKER_POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(20);
 
     enum Kind { CHANGED, UNCHANGED, MISSING, DENIED, UNKNOWN }
@@ -75,7 +76,7 @@ final class ExternalFileObserver implements AutoCloseable {
     }
     private record Stamp(Path physical, Object key, long size, FileTime modified, FileTime created) {}
     private record ReadRequest(ResourceBinding expected, Path path, DocumentOpenMode mode, boolean force) {}
-    private record CachedRead(Stamp stamp, long checkedAt, ReadResult result) {}
+    private record CachedRead(Stamp stamp, long checkedAt, long interval, ReadResult result) {}
     private record Cache(DocumentSaveSubject subject, ResourceBinding expected, DocumentOpenMode mode,
         CachedRead read) {
         boolean matches(Request request) {
@@ -260,31 +261,47 @@ final class ExternalFileObserver implements AutoCloseable {
             Stamp stamp = stamp(request.path());
             long now = clock.getAsLong();
             if (!request.force() && previous != null && stamp.equals(previous.stamp())
-                && now - previous.checkedAt() < FULL_CHECK_NANOS) return new Checked(previous.result(), previous);
+                && now - previous.checkedAt() < previous.interval()) return new Checked(previous.result(), previous);
             FileBaseline raw = null;
-            if (!request.force()) {
-                try { raw = fingerprint(stamp); }
-                catch (IOException | RuntimeException unavailable) {
-                    // The full read below classifies access, disappearance and known-change failures.
-                }
-                if (raw != null && matchesBaseline(request.expected(), raw)) {
-                    if (!stamp.equals(stamp(request.path()))) return new Checked(new ReadResult(Kind.UNKNOWN, null), null);
-                    var unchanged = new ReadResult(Kind.UNCHANGED, null);
-                    return new Checked(unchanged, new CachedRead(stamp, clock.getAsLong(), unchanged));
-                }
+            try { raw = fingerprint(stamp); }
+            catch (IOException | RuntimeException unavailable) {
+                // The full read below classifies access, disappearance and known-change failures.
+            }
+            // Activation/Refresh bypass the stamp cache, but byte-identical input
+            // already belongs to the document. Explicit clicked-version reads below
+            // still decode a freshly validated load for owner acceptance.
+            if (raw != null && matchesBaseline(request.expected(), raw)) {
+                if (!stamp.equals(stamp(request.path()))) return new Checked(new ReadResult(Kind.UNKNOWN, null), null);
+                var unchanged = new ReadResult(Kind.UNCHANGED, null);
+                long completed = clock.getAsLong();
+                return new Checked(unchanged, new CachedRead(stamp, completed,
+                    fullCheckInterval(stamp.size(), completed - now), unchanged));
             }
             ReadResult result = read(request.expected(), request.path(), request.mode(), loader, stamp, raw);
             if (result.kind() != Kind.CHANGED && result.kind() != Kind.UNCHANGED) return new Checked(result, null);
             if (!stamp.equals(stamp(request.path()))) return new Checked(new ReadResult(Kind.UNKNOWN, null), null);
             // Normal observations do not retain a decoded copy of bytes already owned by the document.
             ReadResult published = result.kind() == Kind.UNCHANGED ? new ReadResult(Kind.UNCHANGED, null) : result;
-            return new Checked(published, new CachedRead(stamp, clock.getAsLong(), published));
+            long completed = clock.getAsLong();
+            return new Checked(published, new CachedRead(stamp, completed,
+                fullCheckInterval(stamp.size(), completed - now), published));
         } catch (NoSuchFileException missing) { return new Checked(new ReadResult(Kind.MISSING, null), null); }
         catch (AccessDeniedException | SecurityException denied) { return new Checked(new ReadResult(Kind.DENIED, null), null); }
         catch (IOException | RuntimeException unavailable) { return new Checked(new ReadResult(Kind.UNKNOWN, null), null); }
     }
 
-    private static ReadResult read(ResourceBinding expected, Path path, DocumentOpenMode mode, Loader loader) {
+    private static long fullCheckInterval(long bytes, long duration) {
+        if (bytes <= 32L * 1024 * 1024) return FULL_CHECK_NANOS;
+        // Metadata still changes the outcome immediately. Rehashing unchanged multi-GiB
+        // files must not continuously occupy the disk or a weak server's single CPU.
+        long sizeInterval = Math.min(TimeUnit.NANOSECONDS.toSeconds(MAX_FULL_CHECK_NANOS),
+            bytes / (32L * 1024 * 1024)) * TimeUnit.SECONDS.toNanos(1);
+        long timeInterval = duration >= MAX_FULL_CHECK_NANOS / 20 ? MAX_FULL_CHECK_NANOS
+            : Math.max(0L, duration) * 20;
+        return Math.max(FULL_CHECK_NANOS, Math.min(MAX_FULL_CHECK_NANOS, Math.max(sizeInterval, timeInterval)));
+    }
+
+    static ReadResult read(ResourceBinding expected, Path path, DocumentOpenMode mode, Loader loader) {
         return read(expected, path, mode, loader, null, null);
     }
 
@@ -351,8 +368,9 @@ final class ExternalFileObserver implements AutoCloseable {
     }
 
     private static FileBaseline fingerprint(Stamp stamp) throws IOException {
-        dev.tuink.core.DocumentCodec.requireLoadSize(stamp.size(), dev.tuink.core.DocumentCodec.currentLoadLimits(),
-            stamp.physical().toString());
+        if (stamp.size() > JvmDocumentStorage.MAX_DOCUMENT_BYTES) {
+            throw new IOException("External file exceeds the supported document size");
+        }
         MessageDigest digest = digest();
         long remaining = stamp.size();
         try (InputStream input = Files.newInputStream(stamp.physical())) {

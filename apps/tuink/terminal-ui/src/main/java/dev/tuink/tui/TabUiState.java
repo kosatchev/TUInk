@@ -87,6 +87,7 @@ final class TabUiState implements AutoCloseable {
     @Override public void close() {
         if (closed) return;
         closed = true;
+        searchPresentation.close();
         preview.close();
         try {
             if (pendingOpen != null) pendingOpen.cancel();

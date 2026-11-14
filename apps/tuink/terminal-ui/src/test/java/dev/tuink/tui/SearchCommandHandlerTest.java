@@ -20,6 +20,32 @@ import org.junit.jupiter.api.Test;
 
 class SearchCommandHandlerTest {
     @Test
+    void detachedNextCanRevealTheCurrentMatchWithoutScanningAnyOtherDocument() {
+        TabSession current = tab("initial");
+        current.model().replaceLineSource(new dev.tuink.editor.document.ImmutableLineSource() {
+            @Override public int lineCount() { return 1; }
+            @Override public dev.tuink.editor.document.ImmutableText lineText(int line) {
+                return dev.tuink.editor.document.ImmutableText.of("needle");
+            }
+        }, dev.tuink.editor.storage.DocumentFileMetadata.newDocument(1));
+        current.engine().restoreSelection(new Position(0, 6), new Position(0, 0));
+        TabSession other = tab("other");
+        other.model().replaceLineSource(new dev.tuink.editor.document.ImmutableLineSource() {
+            @Override public int lineCount() { return 1; }
+            @Override public dev.tuink.editor.document.ImmutableText lineText(int line) {
+                throw new AssertionError("Reveal must not traverse another tab");
+            }
+        }, dev.tuink.editor.storage.DocumentFileMetadata.newDocument(1));
+        var context = context(List.of(current, other), true, false, "needle", "");
+        assertTrue(SearchCommandHandler.requiresDetached(context));
+        AtomicInteger reveals = new AtomicInteger();
+        assertTrue(SearchCommandHandler.revealSelectedMatch(context, () -> { reveals.incrementAndGet(); return true; }));
+        assertEquals(1, reveals.get());
+        assertEquals(new Position(0, 6), current.state().getCursor());
+        assertEquals(new Position(0, 0), current.state().getSelectionAnchor());
+    }
+
+    @Test
     void exhaustingTheBudgetWhileMaterializingReplaceAllPreservesTheDocument() {
         String original = "a".repeat(132);
         TabSession current = tab(original);

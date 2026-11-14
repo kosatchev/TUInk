@@ -6,6 +6,8 @@ import dev.tuink.editor.session.document.EditorDocumentSession;
 import dev.tuink.editor.session.document.FrozenDocumentSession;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.ResourceBinding;
+import dev.tuink.editor.storage.StorageOperation;
+import dev.tuink.editor.storage.PreparedExternalDocument;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -15,8 +17,12 @@ import java.util.function.Consumer;
 /** Revalidates an explicit owner decision without reading files on the window thread. */
 final class ExternalChangeController implements AutoCloseable {
     record Attempt(DocumentSaveSubject subject, ResourceBinding expected, long generation, Path path,
-        DocumentOpenMode mode, ExternalDocumentNotices.Notice notice, boolean automatic) {}
-    record Outcome(Attempt attempt, ExternalFileObserver.ReadResult result, IOException failure) {}
+        DocumentOpenMode mode, ExternalDocumentNotices.Notice notice, boolean automatic,
+        FrozenDocumentSession.PreparedExternal frozen, PreparedExternalDocument live, StorageOperation preparation) {}
+    record Outcome(Attempt attempt, ExternalFileObserver.ReadResult result, IOException failure,
+        FrozenDocumentSession.ExternalComparison frozenComparison, PreparedExternalDocument.Comparison liveComparison) {}
+    private record PreparedRead(ExternalFileObserver.ReadResult result,
+        FrozenDocumentSession.ExternalComparison frozenComparison, PreparedExternalDocument.Comparison liveComparison) {}
 
     private final DocumentIoController io;
     private final ExternalDocumentNotices notices;
@@ -42,15 +48,29 @@ final class ExternalChangeController implements AutoCloseable {
         Path path = JvmDocumentStorage.pathOf(binding.resource());
         if (path == null || notice != null && (notice.subject() != subject || !notice.expected().equals(binding))) return false;
         if (notice != null && !notices.setBusy(notice, true)) return false;
-        Attempt attempt = new Attempt(subject, binding, generation(subject), path, subject.reopenMode(), notice, automatic);
+        Attempt attempt = new Attempt(subject, binding, generation(subject), path, subject.reopenMode(), notice, automatic,
+            subject instanceof FrozenDocumentSession frozen ? frozen.prepareExternal() : null,
+            subject instanceof EditorDocumentSession live ? live.prepareExternal(binding) : null,
+            new StorageOperation(StorageOperation.Phase.STAGING));
         pending = attempt;
         DocumentOpenMode mode = attempt.mode();
-        io.submit(() -> ExternalFileObserver.read(binding, path, mode), completion -> {
+        StorageOperation preparation = attempt.preparation();
+        FrozenDocumentSession.PreparedExternal frozen = attempt.frozen();
+        PreparedExternalDocument live = attempt.live();
+        io.submit(() -> {
+            var read = ExternalFileObserver.read(binding, path, mode);
+            preparation.checkCancelled();
+            var compared = frozen == null || read.loaded() == null ? null : frozen.compare(read.loaded(), preparation);
+            var liveCompared = live == null || read.loaded() == null ? null : live.compare(read.loaded(), preparation);
+            return new PreparedRead(read, compared, liveCompared);
+        }, completion -> {
             if (pending != attempt) return;
             pending = null;
             operation = null;
             if (notice != null) notices.setBusy(notice, false);
-            accepted.accept(new Outcome(attempt, completion.value(), completion.failure()));
+            PreparedRead read = completion.value();
+            accepted.accept(new Outcome(attempt, read == null ? null : read.result(), completion.failure(),
+                read == null ? null : read.frozenComparison(), read == null ? null : read.liveComparison()));
             invalidate.run();
         });
         if (pending == attempt) operation = io.pendingOperation();
@@ -67,6 +87,7 @@ final class ExternalChangeController implements AutoCloseable {
     @Override public void close() {
         var attempt = pending;
         pending = null;
+        if (attempt != null) attempt.preparation().requestCancellation();
         if (operation != null && io.pendingOperation() == operation) io.cancelRead();
         operation = null;
         if (attempt != null && attempt.notice() != null) notices.setBusy(attempt.notice(), false);

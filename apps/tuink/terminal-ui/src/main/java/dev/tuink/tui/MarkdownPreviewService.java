@@ -204,7 +204,7 @@ final class MarkdownPreviewService implements AutoCloseable {
         MarkdownDocument document;
         synchronized (lock) { var cached = models.get(key); document = cached == null ? null : cached.document(); }
         if (document == null) {
-            document = parser.parse(snapshot, ParseLimits.DEFAULT, () -> Thread.currentThread().isInterrupted());
+            document = parser.parse(readableSnapshot(snapshot), ParseLimits.DEFAULT, () -> Thread.currentThread().isInterrupted());
             synchronized (lock) {
                 checkRunning();
                 MarkdownPreviewBudget.Lease lease;
@@ -225,6 +225,25 @@ final class MarkdownPreviewService implements AutoCloseable {
             catch (MarkdownPreviewBudget.Refused refused) { clearModels(); lease = budget.result(result); }
             return new Rendered(result, lease);
         }
+    }
+
+    /** The parser's snapshot port remains resident; only this worker may load its bounded input. */
+    private static DocumentSnapshot readableSnapshot(DocumentSnapshot snapshot) {
+        if (dev.tuink.editor.document.ImmutableLineSources.isInMemory(snapshot.source())) return snapshot;
+        var operation = dev.tuink.editor.storage.StorageOperation.untracked();
+        var lines = new ArrayList<dev.tuink.editor.document.ImmutableText>(snapshot.lineCount());
+        long units = snapshot.lineCount() - 1L;
+        try {
+            for (int line = 0; line < snapshot.lineCount(); line++) {
+                operation.checkCancelled();
+                var text = dev.tuink.editor.document.ImmutableLineSources.readLine(snapshot.source(), line, operation);
+                units += text.length();
+                if (units > ParseLimits.DEFAULT.maxCodeUnits())
+                    throw new MarkdownPreviewBudget.Refused("Markdown preview input exceeds its size budget");
+                lines.add(text);
+            }
+            return DocumentSnapshot.fromImmutableLines(snapshot.documentId(), snapshot.revision(), lines);
+        } catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
     }
     private void checkRunning() {
         if (closed || Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Preview cancelled");

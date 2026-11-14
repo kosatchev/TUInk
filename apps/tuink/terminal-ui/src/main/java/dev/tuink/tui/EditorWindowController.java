@@ -76,6 +76,7 @@ import dev.tuiframe.widget.Theme;
 import dev.tuink.tui.ui.ConfirmBarView;
 import dev.tuink.tui.ui.EditorView;
 import dev.tuink.tui.ui.HelpPage;
+import dev.tuink.tui.ui.NotificationPresentation;
 import dev.tuiframe.explorer.file.FileTreeModel;
 import dev.tuink.tui.ui.SaveAsBarView;
 import dev.tuink.tui.ui.SearchBarView;
@@ -118,6 +119,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private final UiSessionState uiSessionState;
     private final AppSettingsSession settingsSession;
     private final DocumentIoController documentIo;
+    private final PagedTextController pagedText;
     private final SystemClipboardController systemClipboard;
     private final DocumentFormatWorkflow formatWorkflow;
     private final MarkdownPreviewService markdownPreview;
@@ -127,6 +129,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private final ResourcePresenceObserver resourcePresence;
     private final ExternalFileObserver externalFiles;
     private final ExternalChangeController externalChanges;
+    private String pagedTextCaption = "";
+    private boolean preparationReady;
+    private final DerivedTextController gutterPreparation;
     private record SnapshotClose(PresentationId presentation, dev.tuink.editor.session.document.FrozenDocumentSession subject,
         boolean quit) {}
     private final java.util.Map<PresentationId, SnapshotClose> snapshotCloses = new java.util.HashMap<>();
@@ -136,6 +141,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private ApplicationCloseWorkflow.State<UiRecipient, DocumentIoController.Operation> closeState = ApplicationCloseWorkflow.State.open();
     private SaveWorkflow.SaveRequest pendingSave;
     private FilePickerOpenWorkflow.OpenRequest pendingOpen;
+    private FilePickerOpenWorkflow.OpenRequest initialOpenRequest;
+    private ViewId initialOpenView;
+    private dev.tuink.editor.storage.StorageOperation.Progress initialOpenProgress;
     private boolean disposed;
     private boolean closingFileOperations;
     private FolderInspection pendingFolderInspection;
@@ -146,6 +154,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
     private long inputIntentRevision;
     private Object pendingRecoveryDiscovery;
+    private RecoveryRestoreRequest pendingRecoveryRestore;
+    private dev.tuink.editor.storage.StorageOperation.Progress recoveryRestoreProgress;
+    private record RecoveryRestoreRequest(List<RecoveryStore.PendingSnapshot> entries, UiRecipient recipient,
+        dev.tuink.editor.storage.StorageOperation operation, long intent) {}
 
     EditorWindowController(TerminalEditorApp host, Resources resources) {
         this(host, resources, null);
@@ -176,6 +188,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         this.uiSessionState = resources.uiSessionState();
         this.settingsSession = resources.settingsSession();
         this.documentIo = Objects.requireNonNull(resources.documentIo(), "documentIo");
+        this.pagedText = new PagedTextController(this::pagedTextFence, this::pagedPreparationFence,
+            failure -> notice().error("Cannot prepare document text: " + failure.getMessage()), eventLoop::invalidate);
+        this.gutterPreparation = new DerivedTextController(failure -> notice().warning(failure.getMessage()), eventLoop::invalidate);
         this.resourcePresence = new ResourcePresenceObserver(documentIo::busy);
         this.externalFiles = new ExternalFileObserver(documentIo::busy);
         this.externalChanges = new ExternalChangeController(documentIo, host.externalNotices,
@@ -612,7 +627,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             return;
         }
         try {
-            if (!subject.acceptExternal(attempt.expected(), result.loaded(), true)) {
+            boolean accepted = subject instanceof dev.tuink.editor.session.document.FrozenDocumentSession frozen
+                ? outcome.frozenComparison() != null && frozen.acceptExternal(attempt.frozen(), outcome.frozenComparison(), true)
+                : subject instanceof dev.tuink.editor.session.document.EditorDocumentSession live
+                    && outcome.liveComparison() != null && live.acceptExternal(attempt.live(), outcome.liveComparison(), true);
+            if (!accepted) {
                 externalStatus(subject, "The document is no longer available for this external update", false);
                 return;
             }
@@ -777,6 +796,78 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         eventLoop.invalidate();
     }
 
+    /** CLI admission starts only after the terminal/event loop exists; decoding belongs to its worker. */
+    void openInitialPath(Path path, dev.tuink.editor.storage.DocumentOpenMode mode) {
+        if (disposed || documentIo.busy()) throw new IllegalStateException("Initial open is unavailable");
+        UiRecipient recipient = currentRecipient();
+        TerminalEditorApp.EditorTab target = sessionContext.active();
+        ViewId view = target.documentSession().viewId();
+        long revision = target.tabSession().model().revision();
+        long intent = inputIntentRevision;
+        var prepared = new dev.tuink.editor.session.document.PreparedDocumentOpen(
+            JvmDocumentStorage.resource(path), mode, mode == dev.tuink.editor.storage.DocumentOpenMode.DETECT);
+        var request = new FilePickerOpenWorkflow.OpenRequest(path, mode, prepared);
+        initialOpenRequest = pendingOpen = request;
+        initialOpenView = view;
+        recipient.state().pendingOpen = request;
+        notice(recipient).info("Opening document…");
+        long noticeRevision = notice(recipient).revision();
+        documentIo.submit(() -> java.nio.file.Files.isDirectory(path)
+            ? new FilePickerOpenWorkflow.OpenTarget(null, path.toAbsolutePath().normalize())
+            : new FilePickerOpenWorkflow.OpenTarget(request.read(), null), completion -> {
+            boolean accepted = pendingOpen == request && initialOpenRequest == request;
+            if (accepted) {
+                pendingOpen = initialOpenRequest = null; initialOpenView = null; initialOpenProgress = null;
+                recipient.state().pendingOpen = null;
+            }
+            if (!accepted || disposed || !current(recipient) || request.operation().cancelled()) {
+                request.cancel(); afterDocumentIo(); return;
+            }
+            if (!completion.succeeded()) {
+                request.cancel();
+                String reason = completion.failure().getMessage();
+                if (completion.failure() instanceof dev.tuink.editor.storage.AmbiguousDocumentEncodingException)
+                    reason += " Use --open-as-utf16le to select UTF-16LE.";
+                notice(recipient).error("Open failed: " + reason);
+            } else if (completion.value().directory() != null) {
+                if (notice(recipient).revision() == noticeRevision) notice(recipient).clear();
+                request.cancel();
+                openFolder(completion.value().directory());
+            } else {
+                if (notice(recipient).revision() == noticeRevision) notice(recipient).clear();
+                var loaded = request.operation().accept(completion.value().document());
+                if (loaded != null) {
+                    var destination = sessionContext.source(view);
+                    boolean pristine = destination != null && destination.tabSession().model().revision() == revision
+                        && destination.state().getCurrentResource() == null && !destination.state().isDirty();
+                    if (pristine) {
+                        destination.documentSession().openPrepared(loaded);
+                        sessionContext.replaceRenderPlanBuilder(view, destination.documentSession().newRenderPlanBuilder(
+                            host.resolveHighlighter(path, sourceSyntax())));
+                        destination = sessionContext.source(view);
+                    } else {
+                        TuiDocumentSession document = TuiDocumentSession.create(host.clipboard).openPrepared(loaded);
+                        destination = new TerminalEditorApp.EditorTab(document,
+                            document.newRenderPlanBuilder(host.resolveHighlighter(path, sourceSyntax())));
+                        sessionContext.addAll(List.of(destination));
+                    }
+                    boolean activate = inputIntentRevision == intent && !background(recipient) && windowModal.isNone();
+                    if (activate) activateTab(sessionContext.indexOf(destination.documentSession().viewId()));
+                    applyMarkdownOpenPolicy(destination, activate);
+                }
+            }
+            afterDocumentIo();
+        });
+        eventLoop.invalidate();
+    }
+
+    private String initialOpenCaption() {
+        var progress = initialOpenRequest.operation().progress();
+        long completed = progress.completedBytes() / (1024 * 1024);
+        String total = progress.totalBytes() < 0 ? "" : " / " + progress.totalBytes() / (1024 * 1024);
+        return "Opening document: " + completed + total + " MiB — Esc cancels";
+    }
+
     private static boolean retainFrozenSource(PreviewTab preview) {
         if (!(preview.source() instanceof PreviewTab.ClosedSnapshot frozen)) return false;
         var subject = frozen.subject();
@@ -922,10 +1013,31 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         return closeState.running();
     }
 
+    @Override public boolean acceptsInput() { return pagedText.acceptsInput(); }
+
+    @Override public boolean hasImmediateWork() { return pagedText.hasImmediateWork() || documentIo.ready(); }
+
     @Override
     public void prepareTurn() {
+        preparationReady = false;
+        pagedText.collect();
+        if (gutterPreparation.collect()) eventLoop.invalidate();
+        String caption = pagedText.caption(System.nanoTime());
+        if (!pagedTextCaption.equals(caption)) { pagedTextCaption = caption; eventLoop.invalidate(); }
+        try {
+            prepareResidentTurn();
+            preparationReady = true;
+        } catch (dev.tuink.editor.document.TextReadPendingException missing) {
+            pagedText.prepare(missing);
+        }
+    }
+
+    private void prepareResidentTurn() {
         systemClipboard.collect();
         synchronizeUiLifetime();
+        for (TabUiState owner : knownUiStates) {
+            if (owner.searchPresentation.collect()) eventLoop.invalidate();
+        }
         synchronizeModalTarget();
         while (documentIo.collect()) {
             eventLoop.invalidate();
@@ -948,6 +1060,18 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         snapshotSaves.updateProgress();
         checkWindowCloseDeadline(System.nanoTime());
         updateSaveProgress();
+        if (initialOpenRequest != null) {
+            var progress = initialOpenRequest.operation().progress();
+            if (!Objects.equals(initialOpenProgress, progress)) {
+                initialOpenProgress = progress; eventLoop.invalidate();
+            }
+        }
+        if (pendingRecoveryRestore != null) {
+            var progress = pendingRecoveryRestore.operation().snapshot();
+            if (!Objects.equals(recoveryRestoreProgress, progress)) {
+                recoveryRestoreProgress = progress; eventLoop.invalidate();
+            }
+        }
         var explorer = uiSessionState.sidebar;
         if (explorer.visible && explorer.placement != null && modalState().isNone()
             && !ui().openFileMode && !topMenu.isOpen() && explorer.tick(System.nanoTime())) eventLoop.invalidate();
@@ -971,6 +1095,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             eventLoop.invalidate();
         }
         if (sessionContext.activePresentation() instanceof PreviewTab) {
+            gutterPreparation.cancel();
             model = null; state = null; engine = null; renderPlanBuilder = null;
             viewportController = null; navigation = null; plan = null;
             syntaxRetryAtNanos = Long.MIN_VALUE;
@@ -998,11 +1123,19 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         viewportController = tabs.get(activeTabIndex).viewportController();
         navigation = tabs.get(activeTabIndex).navigation();
         engine.setGutterDiffMode(uiSessionState.gutterDiffModeSetting);
-        if (engine.refreshGutterDiffIfDue()) {
-            eventLoop.invalidate();
+        if (pagedText.preparationBlocked()) gutterPreparation.cancel();
+        else {
+            if (engine.refreshGutterDiffIfDue()) eventLoop.invalidate();
+            EditorEngine gutterOwner = engine;
+            TextModel gutterModel = model;
+            WindowTab gutterView = sessionContext.activePresentation();
+            long gutterRevision = model.revision();
+            gutterPreparation.update(engine.pendingGutterDiffWork(), () -> !disposed
+                && sessionContext.activePresentation() == gutterView && sessionContext.engine() == gutterOwner
+                && gutterModel.revision() == gutterRevision);
         }
         prepareWindowChrome();
-        if (plan != null) runDocumentPointerAction(() -> {
+        if (plan != null && !pagedText.busy()) runDocumentPointerAction(() -> {
             if (editorView.scrollSelectionIfDue(
                 model, state, plan, contentRows, engine, contentTopRow, System.nanoTime()
             )) {
@@ -1090,6 +1223,43 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     @Override
     public boolean renderFrame(TuiEventLoop.FrameTicket frameTicket) {
+        if (pagedText.preparationBlocked()) return renderUnavailableFrame();
+        if (!preparationReady) return false;
+        unavailableFrame = null;
+        try {
+            boolean rendered = renderResidentFrame(frameTicket);
+            if (rendered) { pagedText.preparationSucceeded(); unavailableFrame = null; }
+            return rendered;
+        } catch (dev.tuink.editor.document.TextReadPendingException missing) {
+            if (!pagedText.prepare(missing) && pagedText.preparationBlocked()) return renderUnavailableFrame();
+            return false;
+        }
+    }
+
+    private Frame unavailableFrame;
+
+    private boolean renderUnavailableFrame() {
+        if (host.profileEnabled) {
+            host.frameProfiler.beginFrame("source");
+            host.frameProfiler.compositionFinished(false);
+        }
+        if (unavailableFrame == null) {
+            cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+            cancelDocumentPointerInteraction();
+            ui().searchPresentation.cancel();
+            gutterPreparation.cancel();
+        }
+        syntaxRetryAtNanos = Long.MIN_VALUE;
+        String prompt = modalState().isQuitConfirm() || modalState().isCloseTabConfirm()
+            ? "Unsaved changes: Y=Save, N=Discard, Esc=Cancel"
+            : modalState().isSaveAs() ? "Save As: " + ui().saveAsInput.text() + "  Enter=Save, Esc=Cancel"
+            : "Esc=Retry  Ctrl+Home/End=Navigate  Ctrl+Q=Quit";
+        unavailableFrame = renderFrameController.renderUnavailableFrame(terminal.height(), terminal.width(), prompt);
+        lastPreviewPrompt = prompt;
+        return true;
+    }
+
+    private boolean renderResidentFrame(TuiEventLoop.FrameTicket frameTicket) {
         if (host.profileEnabled) {
             host.frameProfiler.beginFrame(sessionContext.activePresentation() instanceof PreviewTab ? "preview" : "source");
         }
@@ -1111,7 +1281,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         return frameResult.rendered();
     }
 
-    Frame previewFrame() { return lastPreviewFrame; }
+    Frame previewFrame() { return unavailableFrame != null ? unavailableFrame : lastPreviewFrame; }
     String previewPromptText() { return lastPreviewPrompt; }
 
     private PreviewFrameComposition preparePreviewComposition(PreviewTab preview, boolean fullRedraw) {
@@ -1233,6 +1403,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private FrameComposition prepareComposition(boolean fullRedraw) {
+        ui().searchPresentation.wakeup(eventLoop::invalidate);
         SearchPresentation.Snapshot searchSnapshot = ui().searchPresentation.resolve(
             ui().searchMode, ui().searchQueryInput.text(), ui().searchUi, host.toTabSessions(tabs), activeTabIndex);
         reportSearchError(searchSnapshot.error());
@@ -1330,9 +1501,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         engine.setAutoIndentEnabled(uiSessionState.autoIndentSetting);
         engine.setAutoPairsEnabled(uiSessionState.autoPairsSetting);
         engine.setAutoListEnabled(uiSessionState.autoListSetting);
-        var status = host.buildStatusBar(state, model, chromePreparation.documentPane().width(), uiSessionState.readingModeSetting,
-            sessionContext.activePresentationIndex(), sessionContext.presentations().size(), searchSnapshot.summary(),
-            activeDocument().document().formatSummary(), rows - 1);
+        String preparation = initialOpenRequest != null && Objects.equals(initialOpenView, sessionContext.activeViewId())
+            ? initialOpenCaption() : pendingRecoveryRestore != null ? recoveryRestoreCaption() : pagedTextCaption;
+        var status = !preparation.isEmpty()
+            ? new DocumentStatusBarView.Placement(preparation, new Rect(0, rows - 1, 0, 1),
+                new Rect(0, rows - 1, 0, 1))
+            : host.buildStatusBar(state, model, chromePreparation.documentPane().width(), uiSessionState.readingModeSetting,
+                sessionContext.activePresentationIndex(), sessionContext.presentations().size(), searchSnapshot.summary(),
+                activeDocument().document().formatSummary(), rows - 1);
         statusBarPlacement = new DocumentStatusBarView.Placement(status.text(),
             status.encoding().translate(chromePreparation.documentPane().x(), 0),
             status.endings().translate(chromePreparation.documentPane().x(), 0));
@@ -1359,11 +1535,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     @Override
     public long nanosUntilWakeup(long nowNanos) {
+        if (pagedText.readyToReplay()) return 0L;
         long explorerDeadline = TerminalEditorApp.earlierDeadline(uiSessionState.sidebar.nanosUntilWakeup(nowNanos),
             uiSessionState.sidebar.tree == null ? -1L : uiSessionState.sidebar.tree.nanosUntilWakeup(nowNanos));
         return TerminalEditorApp.earlierDeadline(projectSearch.nanosUntilWakeup(nowNanos), TerminalEditorApp.earlierDeadline(externalFiles.nanosUntilWakeup(nowNanos), TerminalEditorApp.earlierDeadline(explorerDeadline,
             TerminalEditorApp.earlierDeadline(contentWakeup(nowNanos),
-                systemClipboard.busy() || resourcePresence.busy() ? SYNTAX_RETRY_DELAY_NANOS : -1L))));
+                systemClipboard.busy() || resourcePresence.busy() || pagedText.busy() || ui().searchPresentation.busy()
+                    ? SYNTAX_RETRY_DELAY_NANOS : -1L))));
     }
 
     private long contentWakeup(long nowNanos) {
@@ -1378,7 +1556,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             TerminalEditorApp.earlierDeadline(notice().nanosUntilExpire(nowNanos),
                 host.modalAttention().nanosUntilChange(nowNanos)),
             TerminalEditorApp.earlierDeadline(editorView.nanosUntilSelectionScroll(nowNanos),
-                TerminalEditorApp.earlierDeadline(engine.nanosUntilGutterDiffRefresh(nowNanos),
+                TerminalEditorApp.earlierDeadline(pagedText.preparationBlocked() ? -1L : engine.pendingGutterDiffWork() == null
+                    ? engine.nanosUntilGutterDiffRefresh(nowNanos) : SYNTAX_RETRY_DELAY_NANOS,
                     syntaxRetryAtNanos == Long.MIN_VALUE ? -1L : Math.max(0L, syntaxRetryAtNanos - nowNanos)))
         );
         return TerminalEditorApp.earlierDeadline(
@@ -1522,7 +1701,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     /** A refused pointer command ends its gesture without terminating the editor loop. */
     private void runDocumentPointerAction(Runnable action) {
         try {
-            action.run();
+            if (engine == null) action.run();
+            else engine.runViewAction(() -> { action.run(); return null; });
         } catch (DocumentEditLimitException refused) {
             cancelPointerCapture(PointerCaptureCancellation.RELEASE);
             cancelDocumentPointerInteraction();
@@ -1804,10 +1984,24 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (SearchController.isSearchActionFocus(host.searchFocusManager().focused().orElse(null))) {
             host.focusSearch(searchBarPlacement, SearchController.focusForAction(command));
         }
-        SearchCommandHandler.Result result = SearchCommandHandler.execute(command,
-            new SearchCommandHandler.Context(tabs.stream().map(TerminalEditorApp.EditorTab::documentSession).toList(), activeTabIndex,
-                uiSessionState.readingModeSetting, ui().searchUi, ui().searchQueryInput.text(), ui().searchReplaceInput.text()),
-            this::revealCurrentSelection);
+        var context = new SearchCommandHandler.Context(tabs.stream().map(TerminalEditorApp.EditorTab::documentSession).toList(), activeTabIndex,
+            uiSessionState.readingModeSetting, ui().searchUi, ui().searchQueryInput.text(), ui().searchReplaceInput.text());
+        boolean navigates = command == TuinkCommand.SEARCH_NEXT || command == TuinkCommand.SEARCH_PREVIOUS;
+        if ((!context.readingMode() || navigates) && SearchCommandHandler.requiresDetached(context)) {
+            executeDetachedSearch(command, context, source);
+            return;
+        }
+        SearchCommandHandler.Result result;
+        try {
+            result = engine.runViewAction(() -> SearchCommandHandler.execute(command, context, this::revealCurrentSelection));
+        } catch (dev.tuink.editor.document.TextReadPendingException missing) {
+            executeDetachedSearch(command, context, source);
+            return;
+        }
+        acceptSearchResult(result, source);
+    }
+
+    private void acceptSearchResult(SearchCommandHandler.Result result, TabUiState source) {
         if (result.activeTabIndex() != activeTabIndex
                 && !prepareSearchNavigation(source, tabs.get(result.activeTabIndex()).uiState())) {
             return;
@@ -1821,6 +2015,73 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 case INFO -> notice().info(result.status());
             }
         }
+    }
+
+    private void executeDetachedSearch(TuinkCommand command, SearchCommandHandler.Context context, TabUiState source) {
+        if (command == TuinkCommand.SEARCH_NEXT) {
+            try {
+                if (engine.runViewAction(() -> SearchCommandHandler.revealSelectedMatch(context, this::revealCurrentSelection))) {
+                    acceptSearchResult(new SearchCommandHandler.Result(context.activeTabIndex(), 1, false,
+                        ViewportController.CursorPolicy.FOLLOW_CURSOR, "Found next match", InputActionDispatcher.StatusLevel.INFO), source);
+                    return;
+                }
+            } catch (dev.tuink.core.SearchException refused) {
+                notice().error(refused.getMessage());
+                return;
+            }
+        }
+        if (context.options().allTabs() && (command == TuinkCommand.SEARCH_NEXT || command == TuinkCommand.SEARCH_PREVIOUS)) {
+            executeDetachedTabSearch(command, context, source);
+            return;
+        }
+        TuiDocumentSession target = context.documents().get(context.activeTabIndex());
+        var document = target.document();
+        var prepared = document.prepareDocumentEdit(document.commandTarget(target.viewId()),
+            SearchCommandHandler.preparedCommand(command, context));
+        notice().info("Searching… Esc cancels");
+        pagedText.perform(prepared::perform, completion -> {
+            var result = document.acceptDocumentEdit(prepared, completion);
+            if (result instanceof dev.tuink.editor.command.DocumentCommandResult.Applied applied) {
+                acceptSearchResult(SearchCommandHandler.preparedResult(command, context, applied), source);
+            } else notice().info("Search cancelled because its document or view changed");
+        });
+    }
+
+    private void executeDetachedTabSearch(TuinkCommand command, SearchCommandHandler.Context context, TabUiState source) {
+        var targets = context.documents().stream().map(tab -> tab.document().commandTarget(tab.viewId())).toList();
+        var snapshots = context.documents().stream().map(tab -> tab.document().snapshot()).toList();
+        TuiDocumentSession active = context.documents().get(context.activeTabIndex());
+        var activeView = active.document().view(active.viewId());
+        boolean next = command == TuinkCommand.SEARCH_NEXT;
+        int originatingIndex = context.activeTabIndex();
+        String query = context.query();
+        SearchOptions options = SearchController.toSearchOptions(context.options());
+        notice().info("Searching tabs… Esc cancels");
+        pagedText.perform(operation -> {
+            var views = snapshots.stream().map(snapshot -> snapshot.forRead(operation)).toList();
+            var work = dev.tuink.core.SearchOperationContext.cancellable(Long.MAX_VALUE, operation::cancelled);
+            return dev.tuink.core.TabSearch.findAcrossViews(views, originatingIndex, activeView, query, options, next, work);
+        }, match -> {
+            for (int index = 0; index < targets.size(); index++) {
+                TuiDocumentSession tab = context.documents().get(index);
+                if (!tab.document().ownsView(tab.viewId())
+                        || !targets.get(index).equals(tab.document().commandTarget(tab.viewId()))) {
+                    notice().info("Search cancelled because a document or view changed");
+                    return;
+                }
+            }
+            if (match == null) { notice().info("Not found"); return; }
+            int index = match.tabIndex();
+            if (index != activeTabIndex && !prepareSearchNavigation(source, tabs.get(index).uiState())) return;
+            TuiDocumentSession tab = context.documents().get(index);
+            var applied = tab.document().execute(targets.get(index), new DocumentCommand.Select(
+                DocumentCommand.SelectionAction.RESTORE, match.cursor(), match.anchor()));
+            if (applied instanceof dev.tuink.editor.command.DocumentCommandResult.Rejected) return;
+            // Search controls were prepared above; publication below only changes owner identities.
+            tabs.get(index).viewportController().onCommandResult(ViewportController.CursorPolicy.FOLLOW_CURSOR);
+            if (index != activeTabIndex) activateTab(index);
+            notice().info(next ? "Found next match" : "Found previous match");
+        });
     }
 
     /** Explicit cross-tab search carries values into independent destination controls. */
@@ -1902,6 +2163,53 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         acceptWindowEvent(inputEvent);
     }
 
+    /** Captures only owner identities and positions; it never reads document text. */
+    private BooleanSupplier pagedPreparationFence() {
+        WindowTab presentation = sessionContext.activePresentation();
+        var source = presentation instanceof TerminalEditorApp.EditorTab editor ? editor.tabSession() : null;
+        long revision = source == null ? 0 : source.model().revision();
+        long generation = source == null ? 0 : source.engine().recoveryRevision();
+        long navigation = source == null ? 0 : source.engine().navigationRevision();
+        var viewport = source == null ? null : source.state().viewport();
+        int rows = terminal.height(), cols = terminal.width(), tabWidth = uiSessionState.tabWidthSetting;
+        boolean wrap = uiSessionState.wrapLinesSetting, words = uiSessionState.wrapWordsSetting;
+        return () -> !disposed && sessionContext.activePresentation() == presentation
+            && terminal.height() == rows && terminal.width() == cols && uiSessionState.tabWidthSetting == tabWidth
+            && uiSessionState.wrapLinesSetting == wrap && uiSessionState.wrapWordsSetting == words
+            && (source == null || source.model().revision() == revision && source.engine().recoveryRevision() == generation
+                && source.engine().navigationRevision() == navigation && source.state().viewport().equals(viewport));
+    }
+
+    private BooleanSupplier pagedTextFence() {
+        WindowTab presentation = sessionContext.activePresentation();
+        UiRecipient recipient = currentRecipient();
+        UiModalState modal = modalState();
+        ActiveSurface surface = activeSurface();
+        TextField field = clipboardField(surface);
+        String value = field == null ? null : field.text();
+        int cursor = field == null ? 0 : field.cursor();
+        int start = field == null ? 0 : field.selectionStart();
+        int end = field == null ? 0 : field.selectionEnd();
+        TerminalEditorApp.EditorTab source = presentation instanceof TerminalEditorApp.EditorTab editor ? editor : null;
+        TextModel document = source == null ? null : source.tabSession().model();
+        EditorEngine editor = source == null ? null : source.tabSession().engine();
+        long revision = document == null ? 0 : document.revision();
+        long generation = editor == null ? 0 : editor.recoveryRevision();
+        long view = editor == null ? 0 : editor.navigationRevision();
+        return () -> !disposed && current(recipient) && sessionContext.activePresentation() == presentation
+            && modal.equals(modalState()) && surface.focus() == activeSurface().focus()
+            && (field == null || field.text().equals(value) && field.cursor() == cursor
+                && field.selectionStart() == start && field.selectionEnd() == end)
+            && (document == null || document.revision() == revision && editor.recoveryRevision() == generation
+                && editor.navigationRevision() == view);
+    }
+
+    private static long retainedInputBytes(TuiInputEvent event) {
+        if (event instanceof TextInput text) return 128L + 2L * text.text().length();
+        if (event instanceof PasteEvent paste) return 128L + 2L * paste.text().length();
+        return 128L;
+    }
+
     private void acceptWindowEvent(TuiInputEvent inputEvent) {
         if (!(inputEvent instanceof ResizeEvent) && (!(inputEvent instanceof PointerEvent pointer)
             || switch (pointer.kind()) {
@@ -1912,14 +2220,37 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             prepareTurn();
             acceptWindowEvent(inputEvent);
         })) return;
-        try {
-            dispatchWindowInput(routeWindowInput(inputEvent));
-        } finally {
-            systemClipboard.synchronize();
+        if (pagedText.busy() && inputEvent instanceof KeyStroke stroke) {
+            var intent = commandRouter.invocationFor(stroke).flatMap(binding -> TuinkCommand.fromId(binding.id())).orElse(null);
+            if (intent == TuinkCommand.UI_ESCAPE || intent == TuinkCommand.APP_QUIT) pagedText.cancel();
         }
+        if (pagedText.preparationBlocked() && inputEvent instanceof KeyStroke stroke
+                && commandRouter.invocationFor(stroke).flatMap(binding -> TuinkCommand.fromId(binding.id()))
+                    .filter(intent -> intent == TuinkCommand.UI_ESCAPE).isPresent()) {
+            pagedText.resetPreparation(); unavailableFrame = null;
+        }
+        if (initialOpenRequest != null && inputEvent instanceof KeyStroke stroke
+            && commandRouter.invocationFor(stroke).flatMap(binding -> TuinkCommand.fromId(binding.id()))
+                .filter(intent -> intent == TuinkCommand.UI_ESCAPE).isPresent()) {
+            cancelPendingOpen();
+            notice().info("Opening cancelled");
+        }
+        pagedText.executeInput(() -> {
+            try {
+                if (sessionContext.activePresentation() instanceof TerminalEditorApp.EditorTab editor) {
+                    editor.tabSession().engine().runViewAction(() -> {
+                        dispatchWindowInput(routeWindowInput(inputEvent)); return null;
+                    });
+                } else dispatchWindowInput(routeWindowInput(inputEvent));
+            } finally {
+                systemClipboard.synchronize();
+            }
+        }, retainedInputBytes(inputEvent));
     }
 
     private WindowInput routeWindowInput(TuiInputEvent inputEvent) {
+        if (unavailableFrame != null && pagedText.preparationBlocked() && inputEvent instanceof PointerEvent)
+            return WindowInput.Consumed.INSTANCE;
         CommandInvocation binding = inputEvent instanceof KeyStroke stroke
             ? commandRouter.invocationFor(stroke).orElse(null) : null;
         if (binding != null && !commandRouter.accepts(binding)) return WindowInput.Consumed.INSTANCE;
@@ -3244,6 +3575,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (modalState().isRecoveryConfirm() && resolvedCommand == TuinkCommand.APP_QUIT) {
             // Release the offered drafts before the ordinary close workflow,
             // including when the content was focused or a custom binding invoked Quit.
+            cancelRecoveryRestore();
             if (!postponeRecovery()) return;
             setModal(UiModalState.none());
             requestWindowClose(currentRecipient());
@@ -3317,31 +3649,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (modalState().isRecoveryConfirm()) {
             if (routedConfirmDecision != null) {
                 if (routedConfirmDecision == ConfirmChoice.SAVE) {
-                    var restored = host.restoreRecoveredTabs(
-                        startupRecoveryEntries,
-                        sessionContext,
-                        recoveryAutosave,
-                        System.nanoTime()
-                    );
-                    startupRecoveryEntries.clear();
-                    startupRecoveryEntries.addAll(restored.failedEntries());
-                    int restoredCount = restored.restoredCount();
-                    if (restoredCount > 0) {
-                        refreshMarkdownHighlighters();
-                        activeTabIndex = sessionContext.activeTabIndex();
-                        state = sessionContext.state();
-                        openFileTree().setRoot(FilePickerOpenWorkflow.initialRoot(JvmDocumentStorage.pathOf(state.getCurrentResource())));
-                        notice().info("Recovered " + restoredCount + " tab(s)");
-                    } else {
-                        notice().info("No recovery snapshots restored");
-                    }
-                    if (!restored.failedEntries().isEmpty()) {
-                        notice().error("Could not restore " + restored.failedEntries().size()
-                            + " snapshot(s); data kept. Choose Later or Delete. "
-                            + String.join("; ", restored.failureDetails()));
-                        return;
-                    }
+                    startRecoveryRestore();
+                    return;
                 } else if (routedConfirmDecision == ConfirmChoice.DISCARD) {
+                    cancelRecoveryRestore();
                     TerminalEditorApp.RecoveryAutosaveManager.DeletionResult deletion =
                         recoveryAutosave.deleteEntries(startupRecoveryEntries);
                     startupRecoveryEntries.clear();
@@ -3351,7 +3662,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                         return;
                     }
                     notice().info("Recovery snapshots discarded");
-                } else if (!postponeRecovery()) return;
+                } else {
+                    cancelRecoveryRestore();
+                    if (!postponeRecovery()) return;
+                }
                 setModal(UiModalState.none());
                 return;
             }
@@ -3605,6 +3919,85 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (pendingRecoveryDiscovery == null) return;
         pendingRecoveryDiscovery = null;
         documentIo.cancelRead();
+    }
+
+    private void startRecoveryRestore() {
+        if (pendingRecoveryRestore != null) {
+            notice().info("Recovery is preparing; Esc cancels and keeps the drafts"); return;
+        }
+        if (documentIo.busy()) {
+            notice().info("Wait for the current file operation before restoring drafts"); return;
+        }
+        var request = new RecoveryRestoreRequest(List.copyOf(startupRecoveryEntries), currentRecipient(),
+            new dev.tuink.editor.storage.StorageOperation(dev.tuink.editor.storage.StorageOperation.Phase.STAGING),
+            inputIntentRevision);
+        pendingRecoveryRestore = request;
+        recoveryRestoreProgress = null;
+        List<RecoveryStore.PendingSnapshot> entries = request.entries();
+        var operation = request.operation();
+        Runnable signal = eventLoop::invalidate;
+        notice().info("Preparing recovery drafts… Esc cancels");
+        documentIo.submit(() -> {
+            try { return PreparedRecoveryRestore.read(entries, operation); }
+            finally { signal.run(); }
+        }, completion -> {
+            if (pendingRecoveryRestore != request) return;
+            pendingRecoveryRestore = null;
+            recoveryRestoreProgress = null;
+            if (disposed || request.operation().cancelled() || !current(request.recipient())
+                    || !modalState(request.recipient()).isRecoveryConfirm() || !sameRecoveryOffer(request.entries())) return;
+            if (!completion.succeeded()) {
+                notice(request.recipient()).error("Could not read recovery drafts; data kept: " + completion.failure().getMessage());
+                afterDocumentIo(); return;
+            }
+            var read = completion.value();
+            boolean activate = inputIntentRevision == request.intent();
+            var restored = host.restorePreparedRecoveredTabs(read.entries(), sessionContext, recoveryAutosave,
+                System.nanoTime(), activate);
+            var failedIds = new java.util.HashSet<String>();
+            read.failed().forEach(entry -> failedIds.add(entry.id()));
+            restored.failedEntries().forEach(entry -> failedIds.add(entry.id()));
+            startupRecoveryEntries.clear();
+            for (var entry : request.entries()) if (failedIds.contains(entry.id())) startupRecoveryEntries.add(entry);
+            var details = new java.util.ArrayList<>(read.failureDetails());
+            details.addAll(restored.failureDetails());
+            if (restored.restoredCount() > 0) {
+                refreshMarkdownHighlighters();
+                if (sessionContext.active() != null) {
+                    activeTabIndex = sessionContext.activeTabIndex(); state = sessionContext.state();
+                    openFileTree().setRoot(FilePickerOpenWorkflow.initialRoot(JvmDocumentStorage.pathOf(state.getCurrentResource())));
+                }
+                notice(request.recipient()).info("Recovered " + restored.restoredCount() + " tab(s)");
+            } else notice(request.recipient()).info("No recovery snapshots restored");
+            if (!startupRecoveryEntries.isEmpty()) {
+                notice(request.recipient()).error("Could not restore " + startupRecoveryEntries.size()
+                    + " snapshot(s); data kept. Choose Later or Delete. " + String.join("; ", details));
+            } else setModal(request.recipient(), UiModalState.none());
+            afterDocumentIo();
+        });
+        eventLoop.invalidate();
+    }
+
+    private boolean sameRecoveryOffer(List<RecoveryStore.PendingSnapshot> entries) {
+        if (startupRecoveryEntries.size() != entries.size()) return false;
+        for (int index = 0; index < entries.size(); index++) if (startupRecoveryEntries.get(index) != entries.get(index)) return false;
+        return true;
+    }
+
+    private void cancelRecoveryRestore() {
+        var request = pendingRecoveryRestore;
+        if (request == null) return;
+        pendingRecoveryRestore = null; recoveryRestoreProgress = null;
+        request.operation().requestCancellation();
+        documentIo.cancelRead();
+        eventLoop.invalidate();
+    }
+
+    private String recoveryRestoreCaption() {
+        var progress = pendingRecoveryRestore.operation().snapshot();
+        long mib = progress.completedBytes() / (1024 * 1024);
+        String total = progress.totalBytes() < 0 ? "" : " / " + progress.totalBytes() / (1024 * 1024);
+        return "Recovering drafts: " + mib + total + " MiB — Esc cancels";
     }
 
     private boolean handleFormatCommand(TuinkCommand command) {
@@ -4215,6 +4608,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         request.cancel();
         documentIo.cancelRead();
         pendingOpen = null;
+        if (initialOpenRequest == request) {
+            initialOpenRequest = null; initialOpenView = null; initialOpenProgress = null;
+        }
         for (TabUiState owner : knownUiStates) {
             if (owner.pendingOpen == request) owner.pendingOpen = null;
         }
@@ -4227,6 +4623,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     void closeDocumentIo() {
         if (disposed) return;
         closingFileOperations = true;
+        pagedText.close();
+        gutterPreparation.close();
         if (documentIo.pendingOperation() != null && documentIo.pendingOperation().kind() == DocumentIoController.Kind.MUTATION)
             documentIo.close();
         explorerFiles.close();
@@ -4244,6 +4642,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         host.closeFileAccess();
         snapshotSaves.close();
         cancelRecoveryDiscovery();
+        cancelRecoveryRestore();
         formatWorkflow.cancel();
         for (TabUiState owner : knownUiStates) owner.close();
         for (WindowTab tab : sessionContext.presentations()) {
@@ -4356,6 +4755,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private void cancelCurrentOperation() {
+        if (pendingRecoveryRestore != null) {
+            cancelRecoveryRestore(); notice().info("Recovery preparation cancelled; drafts were kept"); return;
+        }
         if (externalChanges.busy()) { externalChanges.close(); notice().info("External update cancelled; current text kept"); return; }
         if (pendingPreviewReopen != null) { cancelPreviewReopen(); return; }
         if (pendingRecoveryDiscovery != null) {
@@ -4515,6 +4917,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     /** Ordered cancellation precedes any dirty decision or publication wait. */
     private void prepareWindowClose() {
+        cancelRecoveryRestore();
         externalChanges.close();
         cancelPreviewReopen();
         cancelRecoveryDiscovery();

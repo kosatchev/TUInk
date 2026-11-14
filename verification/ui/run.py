@@ -1951,7 +1951,12 @@ class Regressions:
         copy = self.root / "format5-recovered-copy.txt"
         with self.session("format5-ambiguous", home=detached_home) as session:
             session.expect(lambda: recovery_prompt(session, 1), "ambiguous release draft offered")
-            session.send(b"y\x13")
+            session.send(b"y")
+            session.expect(lambda: "draft 中" in session.screen.text
+                           and "Unsaved drafts:" not in session.screen.text
+                           and "Recovering drafts:" not in session.screen.text,
+                           "ambiguous release draft restored before saving")
+            session.send(b"\x13")
             session.expect(lambda: "Save As:" in session.screen.text, "ambiguous draft requires a new filename")
             assert ambiguous.read_bytes() == original and raw.read_bytes() == original
             session.send(b"\x01\x1b[200~" + str(copy).encode("utf-8") + b"\x1b[201~\r")

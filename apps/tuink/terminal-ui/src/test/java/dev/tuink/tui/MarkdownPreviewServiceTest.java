@@ -17,6 +17,29 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MarkdownPreviewServiceTest {
+    @Test void admittedPagedInputIsReadOnlyOnWorkerAndParserReceivesResidentImmutableLines() throws Exception {
+        Thread owner = Thread.currentThread();
+        var reads = new AtomicInteger();
+        var text = DocumentSnapshot.fromSource(new DocumentId("paged-preview"), 0,
+            new dev.tuink.editor.document.ImmutableLineSource() {
+                @Override public int lineCount() { return 1; }
+                @Override public long utf16Length() { return 12; }
+                @Override public dev.tuink.editor.document.ImmutableText lineText(int line) {
+                    throw new dev.tuink.editor.document.TextReadPendingException(operation -> fail("Use explicit worker readLine"));
+                }
+                @Override public dev.tuink.editor.document.ImmutableText readLine(int line,
+                    dev.tuink.editor.document.TextReadOperation operation) throws java.io.IOException {
+                    assertNotSame(owner, Thread.currentThread());
+                    operation.checkCancelled(); reads.incrementAndGet();
+                    return dev.tuink.editor.document.ImmutableText.of("visible text");
+                }
+            });
+        try (var service = new MarkdownPreviewService((snapshot, limits, control) -> model(snapshot), () -> {})) {
+            assertEquals(30, service.submit(text, 30).get(3, TimeUnit.SECONDS).columns());
+            assertEquals(1, reads.get());
+        }
+    }
+
     private static DocumentSnapshot snapshot(long revision) {
         return new DocumentSnapshot(new DocumentId("preview"), revision, List.of("visible text"));
     }

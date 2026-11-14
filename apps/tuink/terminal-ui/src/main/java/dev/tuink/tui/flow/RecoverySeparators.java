@@ -11,14 +11,25 @@ final class RecoverySeparators {
     private final int count;
     private final byte[] packed;
     private final String legacy;
+    private final String segments;
 
     private RecoverySeparators(int count, byte[] packed, String legacy) {
         this.count = count;
         this.packed = packed;
         this.legacy = legacy;
+        this.segments = null;
+    }
+
+    private RecoverySeparators(String segments) throws IOException {
+        this.count = RecoverySegments.separatorCount(segments);
+        this.packed = null;
+        this.legacy = null;
+        this.segments = segments;
     }
 
     int count() { return count; }
+    boolean segmented() { return segments != null; }
+    String descriptor() { return segments; }
 
     static String encode(List<String> separators) throws IOException {
         RecoveryLimits.requireSize(separators.size(), RecoveryLimits.MAX_CODE_UNITS,
@@ -75,6 +86,10 @@ final class RecoverySeparators {
         return new RecoverySeparators(count, packed, null);
     }
 
+    static RecoverySeparators parse(String encoded, boolean legacyFormat, boolean segmented) throws IOException {
+        return segmented ? new RecoverySeparators(encoded) : parse(encoded, legacyFormat);
+    }
+
     private static RecoverySeparators parseLegacy(String encoded) throws IOException {
         int count = 0;
         for (int start = 0; start < encoded.length();) {
@@ -89,6 +104,7 @@ final class RecoverySeparators {
 
     /** Called only after the expanded line count has passed the reader's heap admission. */
     List<String> materialize() throws IOException {
+        if (segments != null) throw new IOException("Segmented separators require their immutable blob sources");
         ArrayList<String> separators = new ArrayList<>(count);
         if (packed != null) {
             for (int index = 0; index < count; index++) {

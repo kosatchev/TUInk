@@ -34,8 +34,11 @@ Save As to a different path remains the way to preserve both versions.
 
 External changes are observed separately from saving. The application inspects
 the active subject's file on a worker: metadata about once a second, with a
-bounded content/fingerprint check roughly every five seconds even when metadata is
-unchanged. Activation and Refresh force a fresh check. There is no OS watcher.
+bounded content/fingerprint check even when metadata is unchanged. Small files
+keep the five-second fallback; large unchanged files back off according to byte
+size and observed read cost, capped at thirty minutes. Metadata changes are still
+checked about once a second; activation and Refresh force a fresh content check.
+Save always revalidates the exact bytes before publication. There is no OS watcher.
 Observations carry the subject, expected resource binding, generation and exact
 byte version; the window never treats access denial or unknown I/O as removal.
 
@@ -53,8 +56,28 @@ change notification.
 Live Source and Preview share this document decision. A frozen Preview retains
 its own session history for accepted external changes through `FrozenDocumentSession`;
 unsaved retained text participates in close/quit guards and recovery. Recovery
-uses the existing text/format/disk-baseline fields, not a new schema. Neither Undo
+retains the same logical text/format/disk-baseline fields. Neither Undo
 history nor the original text used for historical gutter markers is serialized.
+
+Large filesystem documents use private immutable disk copies, sparse line-aligned
+64 KiB byte indices and bounded decoded caches. The original file is never the
+mutable backing of an old snapshot. The JVM host uses this path when the existing
+resident decoder's byte admission would reject the file: above 64 MiB, or earlier
+when available heap reduces that limit. Files admitted by the resident decoder
+keep their existing representation and command behavior. Normal filesystem input is capped at 10 GiB;
+logical line counts and each line's UTF-16 coordinates remain int-bounded.
+
+Provider-backed recovery uses format 9: small manifests reference immutable UTF-8
+LF text blobs and compact separator ranges. Unchanged bases are exported once,
+edited fragments separately; older formats 5–8 remain readable with their existing
+admission limits. A canonical blob treats an initial U+FEFF as literal text, not
+a BOM. Materialization and streaming run on workers outside the store monitor;
+entry leases remain pinned until cancellation/cleanup finishes, and the final
+metadata rename checks the current lease before publishing. Restored private
+copies remain valid after the durable draft is deleted. Initial export/restore
+requires a sequential pass and additional disk space; legacy encodings can expand
+up to three times in canonical UTF-8. Shutdown can wait for an in-flight recovery
+checkpoint to preserve durability.
 
 Save As captures immutable document/history preparation on the owner, then
 inspects the address on a worker. The inspection pins the physical target,

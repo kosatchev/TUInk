@@ -1,6 +1,7 @@
 package dev.tuink.tui;
 
 import dev.tuink.editor.command.DocumentCommand;
+import dev.tuink.editor.command.DocumentCommandResult;
 import dev.tuink.editor.document.TextPosition;
 import dev.tuink.core.DocumentEditLimitException;
 import dev.tuink.editor.search.SearchOptions;
@@ -8,6 +9,7 @@ import dev.tuink.core.SearchException;
 import dev.tuink.core.SearchWorkBudget;
 import dev.tuink.core.TabSession;
 import dev.tuink.core.TabSearch;
+import dev.tuink.core.TextModel;
 import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.tui.ui.ViewportController.CursorPolicy;
 import java.util.List;
@@ -40,6 +42,58 @@ final class SearchCommandHandler {
             return new Result(context.activeTabIndex(), 0, false, CursorPolicy.PRESERVE,
                 limit.getMessage(), InputActionDispatcher.StatusLevel.ERROR);
         }
+    }
+
+    static DocumentCommand.Search preparedCommand(TuinkCommand command, Context context) {
+        DocumentCommand.SearchAction action = switch (command) {
+            case SEARCH_NEXT -> DocumentCommand.SearchAction.NEXT;
+            case SEARCH_PREVIOUS -> DocumentCommand.SearchAction.PREVIOUS;
+            case SEARCH_REPLACE -> DocumentCommand.SearchAction.REPLACE;
+            case SEARCH_REPLACE_ALL -> DocumentCommand.SearchAction.REPLACE_ALL;
+            default -> throw new IllegalArgumentException("Not a document search command: " + command);
+        };
+        return new DocumentCommand.Search(action, context.query(), context.replacement(),
+            SearchController.toSearchOptions(context.options()));
+    }
+
+    static Result preparedResult(TuinkCommand command, Context context, DocumentCommandResult.Applied applied) {
+        boolean found = applied.performed();
+        boolean changed = applied.textChanged();
+        int matched = applied.affectedCount();
+        CursorPolicy policy = changed || applied.viewChanged() ? CursorPolicy.FOLLOW_CURSOR : CursorPolicy.PRESERVE;
+        String status;
+        var level = InputActionDispatcher.StatusLevel.INFO;
+        switch (command) {
+            case SEARCH_NEXT, SEARCH_PREVIOUS -> status = found
+                ? command == TuinkCommand.SEARCH_NEXT ? "Found next match" : "Found previous match" : "Not found";
+            case SEARCH_REPLACE -> status = changed ? "Replaced match"
+                : found ? "Match found; text unchanged" : "Nothing to replace";
+            case SEARCH_REPLACE_ALL -> {
+                status = changed ? "Matched " + matched + " occurrence(s); replacement applied. Undo: Esc, then Ctrl+Z"
+                    : matched > 0 ? "Found " + matched + " occurrence(s); text unchanged" : "Nothing to replace";
+                if (changed) level = InputActionDispatcher.StatusLevel.WARNING;
+            }
+            default -> throw new IllegalArgumentException("Not a document search command: " + command);
+        }
+        return new Result(context.activeTabIndex(), matched, changed, policy, status, level);
+    }
+
+    static boolean requiresDetached(Context context) {
+        if (context.query() == null || context.query().isEmpty()) return false;
+        return context.documents().stream().anyMatch(document -> {
+            TextModel model = document.view().model();
+            if (!model.hasPersistentStorage()) return false;
+            long units = model.captureLineSource().utf16Length();
+            return model.lineCount() > 10_000 || units < 0 || units > 1_000_000L;
+        });
+    }
+
+    static boolean revealSelectedMatch(Context context, BooleanSupplier revealCurrentSelection) {
+        return SearchWorkBudget.run(SearchPresentation.INTERACTIVE_SEARCH_WORK_LIMIT, () -> {
+            TabSession current = context.documents().get(context.activeTabIndex()).view();
+            return SearchSelection.matchesQuery(current.model(), current.state(), context.query(),
+                SearchController.toSearchOptions(context.options())) && revealCurrentSelection.getAsBoolean();
+        });
     }
 
     private static Result executeSearch(TuinkCommand command, Context context, BooleanSupplier revealCurrentSelection) {

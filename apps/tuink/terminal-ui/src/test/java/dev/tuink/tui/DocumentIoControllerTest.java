@@ -126,12 +126,14 @@ class DocumentIoControllerTest {
         AtomicReference<Thread> reader = new AtomicReference<>();
         AtomicReference<String> applied = new AtomicReference<>();
         try (DocumentIoController io = new DocumentIoController(queued::add)) {
+            assertFalse(io.ready());
             io.submit(() -> { reader.set(Thread.currentThread()); return "loaded"; }, result -> {
                 assertSame(owner, Thread.currentThread());
                 assertNull(result.failure());
                 applied.set(result.value());
             });
             assertTrue(io.busy());
+            assertFalse(io.ready(), "An unfinished worker must not request immediate owner turns");
             assertFalse(io.collect());
             assertThrows(IllegalStateException.class, () -> io.submit(() -> "queued", ignored -> {}));
             Thread worker = new Thread(queued.remove());
@@ -140,9 +142,13 @@ class DocumentIoControllerTest {
             assertFalse(worker.isAlive());
             assertNotSame(owner, reader.get());
             assertNull(applied.get());
+            assertTrue(io.ready());
+            assertTrue(io.ready(), "Readiness checks must not consume the receipt");
+            assertNull(applied.get(), "Readiness must never publish the worker's result");
             assertTrue(io.collect());
             assertEquals("loaded", applied.get());
             assertFalse(io.busy());
+            assertFalse(io.ready());
             assertFalse(io.collect());
         }
     }

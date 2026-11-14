@@ -11,13 +11,108 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongUnaryOperator;
 import org.junit.jupiter.api.Test;
 
 class TuiApplicationRunnerTest {
+    @Test
+    void readyLocalWorkPreparesAndRendersBeforeAnotherPhysicalPoll() throws Exception {
+        AtomicInteger ready = new AtomicInteger(2);
+        RecordingFrontend<String> frontend = new RecordingFrontend<>();
+        TuiEventLoop<String> loop = new TuiEventLoop<>(timeout -> {
+            assertEquals(0, ready.get(), "Ready local work must be collected before an input read can block");
+            return TuiEventLoop.Read.end();
+        });
+        frontend.hasImmediateWork = () -> ready.get() > 0;
+        frontend.onPrepare = () -> { ready.decrementAndGet(); loop.invalidate(); };
+
+        new TuiApplicationRunner<>(loop, nanos -> { }, () -> 0L).run(frontend);
+
+        assertEquals(2, frontend.prepareCount);
+        assertEquals(2, frontend.frames.size());
+        assertEquals(1, frontend.polls.size());
+    }
+
+    @Test
+    void immediateWorkStillPollsPhysicalInputEveryEightTurnsAndResetsItsBudget() throws Exception {
+        RecordingFrontend<String> frontend = new RecordingFrontend<>();
+        List<Integer> turnsAtPoll = new ArrayList<>();
+        TuiEventLoop<String> loop = new TuiEventLoop<>(timeout -> {
+            turnsAtPoll.add(frontend.prepareCount);
+            return turnsAtPoll.size() == 1 ? TuiEventLoop.Read.event("Escape") : TuiEventLoop.Read.end();
+        });
+        frontend.hasImmediateWork = () -> true;
+        frontend.onPrepare = loop::invalidate;
+
+        new TuiApplicationRunner<>(loop, nanos -> { }, () -> 0L).run(frontend);
+
+        assertEquals(List.of(8, 16), turnsAtPoll);
+        assertEquals(16, frontend.frames.size(), "Each ready turn must still complete its frame");
+        assertEquals("Escape", frontend.polls.getFirst().event());
+    }
+
+    @Test
+    void immediateWorkTimeBudgetIncludesPreparationAndResetsAfterPhysicalPoll() throws Exception {
+        AtomicLong clock = new AtomicLong();
+        RecordingFrontend<String> frontend = new RecordingFrontend<>();
+        List<Integer> turnsAtPoll = new ArrayList<>();
+        List<Long> timesAtPoll = new ArrayList<>();
+        TuiEventLoop<String> loop = new TuiEventLoop<>(timeout -> {
+            turnsAtPoll.add(frontend.prepareCount);
+            timesAtPoll.add(clock.get());
+            return turnsAtPoll.size() == 1 ? TuiEventLoop.Read.event("Escape") : TuiEventLoop.Read.end();
+        });
+        frontend.hasImmediateWork = () -> true;
+        frontend.onPrepare = () -> { clock.addAndGet(4_000_000L); loop.invalidate(); };
+
+        new TuiApplicationRunner<>(loop, nanos -> { }, clock::get).run(frontend);
+
+        assertEquals(List.of(2, 4), turnsAtPoll, "An expensive ready turn must reach input before the count limit");
+        assertEquals(List.of(8_000_000L, 16_000_000L), timesAtPoll);
+        assertEquals(4, frontend.frames.size());
+    }
+
+    @Test
+    void inputBackpressureKeepsPreparingAndStopsWithoutConsumingPhysicalInput() throws Exception {
+        AtomicInteger polls = new AtomicInteger();
+        TuiEventLoop<String> loop = new TuiEventLoop<>(timeout -> {
+            polls.incrementAndGet(); return TuiEventLoop.Read.event("must stay queued");
+        });
+        RecordingFrontend<String> frontend = new RecordingFrontend<>();
+        frontend.acceptsInput = false;
+        frontend.onPrepare = () -> { if (frontend.prepareCount == 4) loop.requestStop(); };
+        List<Long> waits = new ArrayList<>();
+
+        new TuiApplicationRunner<>(loop, waits::add).run(frontend);
+
+        assertEquals(0, polls.get());
+        assertEquals(4, frontend.prepareCount);
+        assertEquals(3, waits.size());
+        assertTrue(waits.stream().allMatch(nanos -> nanos > 0 && nanos <= 16_000_000L));
+        assertEquals(1, frontend.frames.size());
+    }
+
+    @Test
+    void acceptingInputAfterBackpressureRetainsItsOriginalOrder() throws Exception {
+        ScriptedInput<String> input = new ScriptedInput<>(TuiEventLoop.Read.event("first"),
+            TuiEventLoop.Read.event("second"), TuiEventLoop.Read.end());
+        TuiEventLoop<String> loop = new TuiEventLoop<>(input);
+        RecordingFrontend<String> frontend = new RecordingFrontend<>();
+        frontend.acceptsInput = false;
+        AtomicInteger waits = new AtomicInteger();
+        new TuiApplicationRunner<>(loop, nanos -> {
+            if (waits.incrementAndGet() == 2) frontend.acceptsInput = true;
+        }).run(frontend);
+        assertEquals(List.of("first", "second"), frontend.polls.stream()
+            .map(TuiEventLoop.Poll::event).filter(java.util.Objects::nonNull).toList());
+        assertEquals(2, waits.get());
+    }
+
     @Test
     void rendersInitialFullFrameThenEventFrameAndDeliversEndOfInput() throws Exception {
         ScriptedInput<String> input = new ScriptedInput<>(
@@ -297,6 +392,8 @@ class TuiApplicationRunnerTest {
         private final List<Boolean> endedFrames = new ArrayList<>();
         private final List<TuiEventLoop.Poll<E>> polls = new ArrayList<>();
         private boolean running = true;
+        private boolean acceptsInput = true;
+        private BooleanSupplier hasImmediateWork = () -> false;
         private Runnable onPrepare = () -> { };
         private Function<TuiEventLoop.FrameTicket, Boolean> onRender = ticket -> true;
         private Consumer<Boolean> onFrameEnded = rendered -> { };
@@ -308,6 +405,10 @@ class TuiApplicationRunnerTest {
             runningChecks++;
             return running;
         }
+
+        @Override public boolean acceptsInput() { return acceptsInput; }
+
+        @Override public boolean hasImmediateWork() { return hasImmediateWork.getAsBoolean(); }
 
         @Override
         public void prepareTurn() {

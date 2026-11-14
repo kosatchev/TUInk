@@ -17,6 +17,28 @@ from vt import Screen
 SAVE_PROGRESS_LABELS = ("Checking save target", "Checking file changes", "Preparing save", "Finishing save")
 
 
+def startup_ready(screen, document=None, directory=False):
+    """CLI admission follows the first blank frame, so wait for positive resource evidence."""
+    header, text = screen.lines[0], screen.text
+    if "File" not in header:
+        return False
+    if not document:
+        return "Ln " in text
+    if "Opening document" in text:
+        return False
+    if "Open failed:" in text:
+        return True
+    if directory:
+        root = Path(document).name
+        root_caption = "▼ " + (root + "/" if root else "/")
+        sidebar = screen.lines[1:5]
+        return (any("▾ Files" in row or "Folders" in row for row in sidebar)
+                and any(row.startswith(root_caption) for row in sidebar))
+    _, separator, caption = header.partition(" | ")
+    caption = caption.strip().lstrip("?* ")
+    return bool(separator and caption and not caption.startswith("--no name--"))
+
+
 def measured_pty_fork(baud):
     """Retain the slave so exit cannot destroy the terminal being compared."""
     master, slave = os.openpty()
@@ -104,7 +126,11 @@ class Session:
         if not wait_for_startup:
             return
         try:
-            self.expect(lambda: "File" in self.screen.lines[0] and "Ln " in self.screen.text,
+            requested = Path(document) if document else None
+            if requested is not None and not requested.is_absolute():
+                requested = self.root / requested
+            is_directory = requested is not None and requested.is_dir()
+            self.expect(lambda: startup_ready(self.screen, document, is_directory),
                         "editor startup", timeout=10)
         except BaseException:
             self.close()

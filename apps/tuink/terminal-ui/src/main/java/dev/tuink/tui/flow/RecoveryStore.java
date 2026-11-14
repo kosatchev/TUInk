@@ -2,6 +2,9 @@ package dev.tuink.tui.flow;
 
 import dev.tuink.editor.storage.BomKind;
 import dev.tuink.editor.storage.DocumentFileMetadata;
+import dev.tuink.editor.document.ImmutableLineSource;
+import dev.tuink.editor.document.ImmutableLineSources;
+import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.core.EditorState;
 import dev.tuink.storage.jvm.FileBaseline;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
@@ -55,6 +58,8 @@ public final class RecoveryStore implements AutoCloseable {
     private static final String LOCK_SUFFIX = ".lock";
     private static final String NAMESPACE_LOCK = ".namespace.lock";
     private static final String FORMAT = "8";
+    private static final String SEGMENTED_FORMAT = "9";
+    private static final String BLOBS_SUFFIX = ".blobs";
     private static final String PREVIOUS_FORMAT = "7";
     private static final String LEGACY_FORMAT = "6";
     private static final String DISPLAY_PATH_FORMAT = "5";
@@ -126,6 +131,8 @@ public final class RecoveryStore implements AutoCloseable {
     private final PublicationFiles publicationFiles;
     private Path physicalRecoveryDirectory;
     private final Map<String, EntryLock> entryLocks = new LinkedHashMap<>();
+    private final Map<String, EntryWork> activeWork = new HashMap<>();
+    private final Map<String, RecoverySegments> segments = new HashMap<>();
     private Path namespacePath;
     private boolean closed;
 
@@ -175,7 +182,17 @@ public final class RecoveryStore implements AutoCloseable {
         return physicalRecoveryDirectory == null ? recoveryDirectory : physicalRecoveryDirectory;
     }
 
-    public synchronized void save(String entryId, RecoverySnapshot snapshot) throws IOException {
+    public void save(String entryId, RecoverySnapshot snapshot) throws IOException {
+        if (entryId == null || entryId.isBlank() || snapshot == null) return;
+        ImmutableLineSource source = ImmutableLineSources.sourceOfStrings(snapshot.lines());
+        if (source != null && !ImmutableLineSources.isInMemory(source)) {
+            saveSegmented(entryId, snapshot, source);
+            return;
+        }
+        synchronized (this) { saveLegacy(entryId, snapshot); }
+    }
+
+    private void saveLegacy(String entryId, RecoverySnapshot snapshot) throws IOException {
         ensureOpen();
         if (entryId == null || entryId.isBlank() || snapshot == null) {
             return;
@@ -183,6 +200,7 @@ public final class RecoveryStore implements AutoCloseable {
         RecoveryLimits.requireDocument(snapshot.lines());
         Path dir = initializeDirectory();
         String id = sanitize(entryId);
+        if (activeWork.containsKey(id)) throw new IOException("Recovery entry is busy: " + id);
         requireClaim(id);
         Path meta = dir.resolve(id + META_SUFFIX);
         Path deletionMarker = dir.resolve(id + DELETE_SUFFIX);
@@ -226,6 +244,140 @@ public final class RecoveryStore implements AutoCloseable {
                 // The committed generation is authoritative; an orphan is harmless.
             }
         }
+        try { segments(id).prune(Set.of()); } catch (IOException ignored) { }
+    }
+
+    /** Only the small final metadata rename holds the owner-visible store monitor. */
+    private void saveSegmented(String entryId, RecoverySnapshot snapshot, ImmutableLineSource source)
+        throws IOException {
+        String id = sanitize(entryId);
+        EntryWork work;
+        Path meta;
+        Path nextText;
+        String generation = UUID.randomUUID().toString().replace("-", "");
+        RecoverySegments blobs;
+        synchronized (this) {
+            ensureOpen();
+            Path dir = initializeDirectory();
+            if (activeWork.containsKey(id)) throw new IOException("Recovery entry is busy: " + id);
+            requireClaim(id);
+            if (Files.exists(dir.resolve(id + DELETE_SUFFIX), LinkOption.NOFOLLOW_LINKS)) {
+                delete(id);
+                requireClaim(id);
+            }
+            work = beginWork(id);
+            meta = dir.resolve(id + META_SUFFIX);
+            nextText = textPath(id, generation);
+            blobs = segments(id);
+        }
+        Publication publication = new Publication();
+        RecoverySegments.Capture captured = null;
+        Path previousText = null;
+        Throwable failure = null;
+        try {
+            if (Files.exists(meta, LinkOption.NOFOLLOW_LINKS)) previousText = validateStoredSnapshot(id, meta);
+            captured = blobs.capture(source, snapshot.fileMetadata().lineSeparators(), work.operation);
+            work.operation.checkCancelled();
+            String manifest = captured.text();
+            writeAtomically(nextText, output -> output.write(manifest.getBytes(StandardCharsets.UTF_8)));
+            work.operation.checkCancelled();
+            writeSnapshotMeta(meta, snapshot, generation, publication, SEGMENTED_FORMAT, captured.separators(), work);
+            if (previousText != null && !previousText.equals(nextText)) {
+                try { publicationFiles.deleteIfExists(previousText); } catch (IOException ignored) { }
+            }
+        } catch (IOException | RuntimeException | Error error) {
+            failure = error;
+            throw error;
+        } finally {
+            try {
+                if (!publication.attempted()) publicationFiles.deleteIfExists(nextText);
+                // Unknown publication outcomes retain every blob possibly referenced by metadata.
+                if (publication.committed() && captured != null) blobs.prune(captured.blobs());
+                else if (!publication.attempted()) blobs.prune(authoritativeBlobs(id, meta));
+            } catch (IOException | RuntimeException | OutOfMemoryError cleanup) {
+                if (failure != null) suppressCleanupFailure(failure, cleanup);
+                // A committed checkpoint remains valid even when orphan cleanup fails.
+            } finally {
+                try { finishWork(work); } catch (IOException cleanup) {
+                    if (failure == null) throw cleanup;
+                    suppressCleanupFailure(failure, cleanup);
+                }
+            }
+        }
+    }
+
+    private synchronized RecoverySegments segments(String id) {
+        return segments.computeIfAbsent(id, key -> new RecoverySegments(directory().resolve(key + BLOBS_SUFFIX)));
+    }
+
+    private Set<String> authoritativeBlobs(String id, Path meta) throws IOException {
+        if (!Files.isRegularFile(meta, LinkOption.NOFOLLOW_LINKS)) return Set.of();
+        Properties properties = readMetadata(meta);
+        if (!SEGMENTED_FORMAT.equals(properties.getProperty(KEY_FORMAT))) return Set.of();
+        Path manifest = textPath(id, parseTextGeneration(properties, meta));
+        return segments(id).validate(readManifest(manifest), properties.getProperty(KEY_LINE_SEPARATORS));
+    }
+
+    private EntryWork beginWork(String id) throws IOException {
+        return beginWork(id, new StorageOperation(StorageOperation.Phase.STAGING));
+    }
+
+    private EntryWork beginWork(String id, StorageOperation operation) throws IOException {
+        if (activeWork.containsKey(id)) throw new IOException("Recovery entry is busy: " + id);
+        EntryWork work = new EntryWork(id, entryLocks.get(id), operation);
+        activeWork.put(id, work);
+        return work;
+    }
+
+    private void checkWork(EntryWork work) throws IOException {
+        ensureOpen();
+        if (activeWork.get(work.id) != work || entryLocks.get(work.id) != work.lease || work.releaseRequested) {
+            throw new IOException("Recovery entry operation is no longer current: " + work.id);
+        }
+        work.operation.checkCancelled();
+    }
+
+    private void finishWork(EntryWork work) throws IOException {
+        // Deletion and pruning run with the lease pinned, but without holding the UI-visible monitor.
+        IOException failure = null;
+        boolean deletionFinished = false;
+        while (true) {
+            synchronized (this) {
+                if (work.deleteRequested && !deletionFinished) {
+                    // A concurrent delete can still arrive until this monitor acquisition.
+                    // Keep its lease published while completing the tombstone outside it.
+                } else {
+                    activeWork.remove(work.id, work);
+                    if (work.releaseRequested || closed) {
+                        try { releaseClaim(work.id); } catch (IOException error) {
+                            if (failure == null) failure = error; else failure.addSuppressed(error);
+                        }
+                    }
+                    if (closed && entryLocks.isEmpty()) {
+                        try { releaseNamespaceGuard(); } catch (IOException error) {
+                            if (failure == null) failure = error; else failure.addSuppressed(error);
+                        }
+                    }
+                    break;
+                }
+            }
+            try { deletePayload(work.id, true); } catch (IOException error) { failure = error; }
+            deletionFinished = true;
+        }
+        if (failure != null) throw failure;
+    }
+
+    private static final class EntryWork {
+        private final String id;
+        private final EntryLock lease;
+        private final StorageOperation operation;
+        private volatile boolean releaseRequested;
+        private volatile boolean deleteRequested;
+        private EntryWork(String id, EntryLock lease, StorageOperation operation) {
+            this.id = id;
+            this.lease = lease;
+            this.operation = Objects.requireNonNull(operation, "operation");
+        }
     }
 
     /** Claims compatible snapshots without reading their document text. */
@@ -257,6 +409,7 @@ public final class RecoveryStore implements AutoCloseable {
         List<PendingSnapshot> out = new ArrayList<>();
         List<SkippedSnapshot> skipped = new ArrayList<>();
         retryPendingDeletions(dir, skipped);
+        collectOrphanBlobs(dir, skipped);
         List<Path> metadataFiles;
         try (var files = Files.list(dir)) {
             metadataFiles = files
@@ -324,16 +477,36 @@ public final class RecoveryStore implements AutoCloseable {
         }
         dir = initializeDirectory();
         requireClaim(id);
+        EntryWork work = activeWork.get(id);
+        if (work != null) {
+            work.deleteRequested = true;
+            work.releaseRequested = true;
+            work.operation.requestCancellation();
+            Path meta = dir.resolve(id + META_SUFFIX);
+            Path marker = dir.resolve(id + DELETE_SUFFIX);
+            if (Files.exists(meta, LinkOption.NOFOLLOW_LINKS) && !Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) {
+                moveCommitMarker(meta, marker);
+            } else if (!Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) {
+                Files.createFile(marker);
+                setPrivateFilePermissions(marker);
+            }
+            return;
+        }
+        deletePayload(id, false);
+        releaseClaim(id);
+    }
+
+    private void deletePayload(String id, boolean alreadyMarked) throws IOException {
+        Path dir = directory();
         Path meta = dir.resolve(id + META_SUFFIX);
         Path deletionMarker = dir.resolve(id + DELETE_SUFFIX);
         if (Files.exists(meta, LinkOption.NOFOLLOW_LINKS)) {
             if (Files.exists(deletionMarker, LinkOption.NOFOLLOW_LINKS)) {
-                throw invalid(
-                    meta,
-                    "live metadata and a pending deletion marker both exist"
-                );
+                if (!alreadyMarked) throw invalid(meta, "live metadata and a pending deletion marker both exist");
+                Files.deleteIfExists(meta);
+            } else {
+                moveCommitMarker(meta, deletionMarker);
             }
-            moveCommitMarker(meta, deletionMarker);
         }
         List<Path> generationTexts;
         try (var files = Files.list(dir)) {
@@ -345,11 +518,11 @@ public final class RecoveryStore implements AutoCloseable {
             // deleteIfExists removes a link itself; it never follows it to external data.
             Files.deleteIfExists(generationText);
         }
+        segments(id).delete();
         // The deletion marker is removed last. Any partial cleanup is therefore
         // visible on the next startup and retried without exposing a live snapshot
         // whose metadata points at already deleted text.
         Files.deleteIfExists(deletionMarker);
-        releaseClaim(id);
     }
 
     public synchronized void deleteAll(List<Entry> entries) throws IOException {
@@ -399,6 +572,30 @@ public final class RecoveryStore implements AutoCloseable {
         }
     }
 
+    /** A crashed first autosave may leave private blobs before its first metadata commit. */
+    private void collectOrphanBlobs(Path dir, List<SkippedSnapshot> skipped) throws IOException {
+        List<String> ids;
+        try (var paths = Files.list(dir)) {
+            ids = paths.map(path -> path.getFileName().toString())
+                .filter(name -> name.endsWith(BLOBS_SUFFIX))
+                .map(name -> name.substring(0, name.length() - BLOBS_SUFFIX.length()))
+                .filter(RecoveryStore::isCanonicalId).toList();
+        }
+        for (String id : ids) {
+            if (activeWork.containsKey(id) || Files.exists(dir.resolve(id + META_SUFFIX), LinkOption.NOFOLLOW_LINKS)
+                || Files.exists(dir.resolve(id + DELETE_SUFFIX), LinkOption.NOFOLLOW_LINKS)) continue;
+            boolean owned = entryLocks.containsKey(id);
+            try {
+                if (!tryClaim(id)) continue;
+                deletePayload(id, false);
+            } catch (IOException failure) {
+                skipped.add(new SkippedSnapshot(id, "orphan recovery cleanup failed: " + messageOf(failure)));
+            } finally {
+                if (!owned) releaseClaim(id);
+            }
+        }
+    }
+
     private void ensureOpen() throws IOException {
         if (closed) {
             throw new IOException("Recovery store is closed");
@@ -425,6 +622,8 @@ public final class RecoveryStore implements AutoCloseable {
     }
 
     private boolean tryClaim(String id) throws IOException {
+        EntryWork work = activeWork.get(id);
+        if (work != null && work.releaseRequested) return false;
         if (entryLocks.containsKey(id)) {
             return true;
         }
@@ -484,6 +683,15 @@ public final class RecoveryStore implements AutoCloseable {
     }
 
     private void releaseClaim(String id) throws IOException {
+        EntryWork work = activeWork.get(id);
+        if (work != null) {
+            work.releaseRequested = true;
+            work.operation.requestCancellation();
+            return;
+        }
+        // Active workers keep their own helper until pruning completes. Once the
+        // lease really ends, no closed draft's blob descriptors remain cached here.
+        segments.remove(id);
         EntryLock claimed = entryLocks.remove(id);
         if (claimed == null) {
             return;
@@ -606,7 +814,7 @@ public final class RecoveryStore implements AutoCloseable {
             }
         }
         try {
-            releaseNamespaceGuard();
+            if (entryLocks.isEmpty()) releaseNamespaceGuard();
         } catch (IOException error) {
             if (failure == null) failure = error;
             else failure.addSuppressed(error);
@@ -628,6 +836,10 @@ public final class RecoveryStore implements AutoCloseable {
     }
 
     private Entry readEntry(String id, Path metaPath) throws IOException {
+        return readEntry(id, metaPath, StorageOperation.untracked());
+    }
+
+    private Entry readEntry(String id, Path metaPath, StorageOperation operation) throws IOException {
         if (!Files.isRegularFile(metaPath, LinkOption.NOFOLLOW_LINKS)) {
             return null;
         }
@@ -636,6 +848,20 @@ public final class RecoveryStore implements AutoCloseable {
         Path textPath = textPath(id, parseTextGeneration(p, metaPath));
         if (!Files.isRegularFile(textPath, LinkOption.NOFOLLOW_LINKS)) {
             return null;
+        }
+        if (SEGMENTED_FORMAT.equals(p.getProperty(KEY_FORMAT))) {
+            RecoverySegments.Restored restored = segments(id).restore(readManifest(textPath),
+                fields.fileMetadata().separators().descriptor(), operation);
+            try {
+                RecoverySnapshot snapshot = RecoverySnapshot.fromSourceForRead(restored.text(), fields.cursor(),
+                    fields.viewport(), fields.selectionAnchor(), fields.dirty(),
+                    fields.currentFile() == null ? null : JvmDocumentStorage.resource(fields.currentFile()),
+                    fields.saveDisposition(), fields.fileMetadata().format().withLineSeparators(restored.separators()),
+                    fields.fileBaseline(), fields.createdAt(), operation);
+                return new Entry(id, snapshot);
+            } catch (IllegalArgumentException invalidSnapshot) {
+                throw invalid(metaPath, "invalid recovery snapshot: " + invalidSnapshot.getMessage());
+            }
         }
         requireRestoreFits(0, fields.fileMetadata().separators().count() + 1, textPath);
         TextShape shape = inspectStoredText(textPath, fields, metaPath);
@@ -676,8 +902,17 @@ public final class RecoveryStore implements AutoCloseable {
             throw invalid(metaPath, "existing snapshot text is missing or not a regular file and was left unchanged");
         }
         SnapshotFields fields = parseSnapshotFields(properties, metaPath);
-        inspectStoredText(textPath, fields, metaPath);
+        if (SEGMENTED_FORMAT.equals(properties.getProperty(KEY_FORMAT))) {
+            segments(id).validate(readManifest(textPath), fields.fileMetadata().separators().descriptor());
+        } else inspectStoredText(textPath, fields, metaPath);
         return textPath;
+    }
+
+    private static String readManifest(Path path) throws IOException {
+        int maximum = (int) Math.min(RecoveryLimits.MAX_METADATA_BYTES, availableHeap() / 16);
+        byte[] bytes = readBounded(path, maximum, "Recovery revision manifest is too large for the available memory");
+        return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(bytes)).toString();
     }
 
     private record TextShape(long codeUnits, int lines) {}
@@ -895,21 +1130,33 @@ public final class RecoveryStore implements AutoCloseable {
 
         @Override
         public RecoverySnapshot snapshot() throws IOException {
+            return snapshot(StorageOperation.untracked());
+        }
+
+        @Override
+        public RecoverySnapshot snapshot(StorageOperation operation) throws IOException {
+            Objects.requireNonNull(operation, "operation").checkCancelled();
+            EntryWork work;
+            Path meta;
             synchronized (RecoveryStore.this) {
                 ensureOpen();
                 if (!entryLocks.containsKey(id)) {
                     throw new IOException("Recovery snapshot is no longer claimed: " + id);
                 }
-                Path meta = directory().resolve(id + META_SUFFIX);
+                meta = directory().resolve(id + META_SUFFIX);
                 if (!generation.equals(readTextGeneration(meta))) {
                     throw new IOException("Recovery snapshot changed since discovery: " + id);
                 }
-                Entry entry = readEntry(id, meta);
+                work = beginWork(id, operation);
+            }
+            try {
+                Entry entry = readEntry(id, meta, work.operation);
                 if (entry == null) {
                     throw new IOException("Recovery snapshot is no longer available: " + id);
                 }
+                synchronized (RecoveryStore.this) { checkWork(work); }
                 return entry.snapshot();
-            }
+            } finally { finishWork(work); }
         }
     }
 
@@ -956,8 +1203,14 @@ public final class RecoveryStore implements AutoCloseable {
         String textGeneration,
         Publication publication
     ) throws IOException {
+        writeSnapshotMeta(target, snapshot, textGeneration, publication, FORMAT,
+            RecoverySeparators.encode(snapshot.fileMetadata().lineSeparators()), null);
+    }
+
+    private void writeSnapshotMeta(Path target, RecoverySnapshot snapshot, String textGeneration,
+        Publication publication, String format, String separators, EntryWork work) throws IOException {
         Properties p = new Properties();
-        p.setProperty(KEY_FORMAT, FORMAT);
+        p.setProperty(KEY_FORMAT, format);
         p.setProperty(KEY_PATH_PLATFORM, pathPlatform());
         p.setProperty(KEY_CREATED_AT, Long.toString(snapshot.createdAt().toEpochMilli()));
         p.setProperty(KEY_TEXT_GENERATION, textGeneration);
@@ -970,7 +1223,7 @@ public final class RecoveryStore implements AutoCloseable {
         p.setProperty(KEY_FILE_ENCODING, fileMetadata.charset().name());
         p.setProperty(KEY_BOM_KIND, fileMetadata.bomKind().name());
         p.setProperty(KEY_DEFAULT_LINE_SEPARATOR, encodeLineSeparator(fileMetadata.defaultLineSeparator()));
-        p.setProperty(KEY_LINE_SEPARATORS, RecoverySeparators.encode(fileMetadata.lineSeparators()));
+        p.setProperty(KEY_LINE_SEPARATORS, separators);
         if (snapshot.fileBaseline() != null && !(snapshot.fileBaseline() instanceof FileBaseline)) {
             throw new IOException("Recovery storage supports only local file versions");
         }
@@ -992,7 +1245,7 @@ public final class RecoveryStore implements AutoCloseable {
         p.setProperty(KEY_SELECTION_COL, Integer.toString(selection == null ? 0 : selection.col()));
         writeAtomically(target, out -> p.store(
             RecoveryLimits.boundedOutput(out, RecoveryLimits.MAX_METADATA_BYTES, "Recovery metadata exceeds its storage limit"),
-            "TUInk recovery snapshot"), publication);
+            "TUInk recovery snapshot"), publication, work);
     }
 
     private interface Writer {
@@ -1004,6 +1257,10 @@ public final class RecoveryStore implements AutoCloseable {
     }
 
     private void writeAtomically(Path target, Writer writer, Publication publication) throws IOException {
+        writeAtomically(target, writer, publication, null);
+    }
+
+    private void writeAtomically(Path target, Writer writer, Publication publication, EntryWork work) throws IOException {
         Path parent = target.getParent();
         if (parent != null) {
             ensurePrivateDirectory(parent);
@@ -1015,11 +1272,12 @@ public final class RecoveryStore implements AutoCloseable {
                 writer.write(out);
             }
             setPrivateFilePermissions(tmp);
-            publication.attempt();
-            publicationFiles.publish(tmp, target);
-            // The outer generation transaction must see this before cleanup can
-            // fail. It must never delete a payload now referenced by metadata.
-            publication.commit();
+            if (work == null) publish(tmp, target, publication);
+            else synchronized (this) {
+                checkWork(work);
+                work.operation.beginPublication();
+                publish(tmp, target, publication);
+            }
         } catch (IOException | RuntimeException | Error error) {
             failure = error;
             throw error;
@@ -1035,6 +1293,13 @@ public final class RecoveryStore implements AutoCloseable {
                 // harmless private temp orphan into a false failed-save signal.
             }
         }
+    }
+
+    private void publish(Path staged, Path target, Publication publication) throws IOException {
+        publication.attempt();
+        publicationFiles.publish(staged, target);
+        // Record the metadata outcome before any fallible cleanup.
+        publication.commit();
     }
 
     private static void suppressCleanupFailure(Throwable failure, Throwable cleanupFailure) {
@@ -1114,12 +1379,15 @@ public final class RecoveryStore implements AutoCloseable {
     }
 
     private static void requireExactSchema(Properties p, Path path) throws IOException {
-        if (!FORMAT.equals(p.getProperty(KEY_FORMAT)) && !PREVIOUS_FORMAT.equals(p.getProperty(KEY_FORMAT))
+        if (!SEGMENTED_FORMAT.equals(p.getProperty(KEY_FORMAT))
+            && !FORMAT.equals(p.getProperty(KEY_FORMAT)) && !PREVIOUS_FORMAT.equals(p.getProperty(KEY_FORMAT))
             && !LEGACY_FORMAT.equals(p.getProperty(KEY_FORMAT)) && !DISPLAY_PATH_FORMAT.equals(p.getProperty(KEY_FORMAT))) {
             throw invalid(path, "unsupported or missing format marker");
         }
         Set<String> requiredKeys = new java.util.HashSet<>(REQUIRED_KEYS);
-        if (FORMAT.equals(p.getProperty(KEY_FORMAT))) requiredKeys.add(KEY_FILE_BASELINE_BYTE_SIZE);
+        if (FORMAT.equals(p.getProperty(KEY_FORMAT)) || SEGMENTED_FORMAT.equals(p.getProperty(KEY_FORMAT))) {
+            requiredKeys.add(KEY_FILE_BASELINE_BYTE_SIZE);
+        }
         if (DISPLAY_PATH_FORMAT.equals(p.getProperty(KEY_FORMAT))) requiredKeys.remove(KEY_PATH_PLATFORM);
         if (!p.stringPropertyNames().equals(requiredKeys)) {
             Set<String> missing = new java.util.HashSet<>(requiredKeys);
@@ -1276,7 +1544,7 @@ public final class RecoveryStore implements AutoCloseable {
             path
         );
         RecoverySeparators separators = RecoverySeparators.parse(p.getProperty(KEY_LINE_SEPARATORS),
-            usesCsvSeparators(p));
+            usesCsvSeparators(p), SEGMENTED_FORMAT.equals(p.getProperty(KEY_FORMAT)));
         try {
             DocumentFileMetadata metadata = new DocumentFileMetadata(
                 charset,
@@ -1386,6 +1654,23 @@ public final class RecoveryStore implements AutoCloseable {
         String id();
 
         RecoverySnapshot snapshot() throws IOException;
+
+        /** Detached-worker materialization; implementations may stream immutable private backing. */
+        default RecoverySnapshot snapshot(StorageOperation operation) throws IOException {
+            Objects.requireNonNull(operation, "operation").checkCancelled();
+            RecoverySnapshot captured = snapshot();
+            operation.checkCancelled();
+            return captured;
+        }
+    }
+
+    /** Captures text on a worker; the returned envelope keeps the existing claim and has no I/O accessor. */
+    public static Entry materialize(PendingSnapshot pending, StorageOperation operation) throws IOException {
+        Objects.requireNonNull(pending, "pending");
+        Objects.requireNonNull(operation, "operation").checkCancelled();
+        RecoverySnapshot snapshot = pending.snapshot(operation);
+        operation.checkCancelled();
+        return new Entry(pending.id(), snapshot);
     }
 
     public record Entry(String id, RecoverySnapshot snapshot) implements PendingSnapshot {

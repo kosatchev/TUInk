@@ -19,6 +19,19 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class MarkdownPreviewBudgetTest {
+    @Test void hugePagedSourceIsRefusedUsingItsLogicalSizeBeforeReadingAnyPage() {
+        var text = DocumentSnapshot.fromSource(new DocumentId("huge"), 0, new dev.tuink.editor.document.ImmutableLineSource() {
+            @Override public int lineCount() { return 100_000_000; }
+            @Override public long utf16Length() { return 10_000_000_000L; }
+            @Override public long retainedBytes() { return 4096; }
+            @Override public ImmutableText lineText(int line) { fail("Preview admission must not read source pages"); return null; }
+        });
+        try (var budget = new MarkdownPreviewBudget(MarkdownPreviewBudget.Limits.DEFAULT)) {
+            assertThrows(MarkdownPreviewBudget.Refused.class, () -> budget.sourceText(text));
+            assertEquals(0, budget.usedBytes());
+        }
+    }
+
     @Test void syntaxRetentionIsChargedToTheSameLayoutBudgetAndReleased() {
         var document = new MarkdownDocument(new DocumentId("code"), 0, List.of(), List.of(),
             new TextProjection("return", List.of()));

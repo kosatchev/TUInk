@@ -71,6 +71,24 @@ undo entry.
 
 Both modules are internal/incubating until plugin compatibility fixtures exist.
 
+`ImmutableLineSource` represents validated immutable content without requiring
+one resident object per logical line. Owner reads are nonblocking: an absent
+page returns `TextReadPendingException` with detached preparation work. Explicit
+`readLine(..., TextReadOperation)` belongs to workers. This neutral cancellation
+and progress port keeps document values independent of storage transactions.
+The filesystem provider
+owns private backing files, sparse byte indices and bounded page caches; the
+engine owns persistent line-piece roots and history; the renderer owns terminal
+geometry and bounded observations of visible lines. TUIframe remains independent
+of editor storage and document identities.
+
+Prepared search and external comparison capture immutable roots and view
+positions. Workers return opaque results; the originating owner checks document,
+state, view and binding fences before one atomic publication. Workers never
+retain or mutate a live editor. The frontend owns page/input suspension,
+cancellation and bounded FIFO replay, including tab-switch ordering. These
+contracts preserve independent editor sessions and user-controlled tab lifetime.
+
 ## Current implementation
 
 The registry, argument schemas, revision gates, and workspace edit boundary are

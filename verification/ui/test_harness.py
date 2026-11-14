@@ -13,10 +13,43 @@ import test_monochrome_theme
 from unittest.mock import patch
 
 from run import expect_field_line, recovery_snapshot_present
-from terminal import Session
+from terminal import Session, startup_ready
 from vt import Screen
 from markdown_preview import (EDITING_CLASSES, editing_instance_counts, paired_captions_present,
                               rendered_preview_present, preview_selected, source_selected)
+
+
+class StartupObservationTest(unittest.TestCase):
+    @staticmethod
+    def screen(*rows):
+        screen = Screen(5, 120)
+        for index, row in enumerate(rows):
+            screen.feed((f"\x1b[{index + 1};1H" + row).encode("utf-8"))
+        return screen
+
+    def test_cli_file_waits_past_the_initial_unnamed_frame_and_loading(self):
+        for header, footer in (("File | --no name--", "Ln 1/1, Col 1/0"),
+                               ("File | --no name--", "Opening document: 0 MiB"),
+                               ("File | /tmp/large.txt", "Opening document: 10 MiB"),
+                               ("File | ", "Ln 1/1, Col 1/0")):
+            with self.subTest(header=header, footer=footer):
+                self.assertFalse(startup_ready(self.screen(header, "large.txt body text", footer), "/tmp/large.txt"))
+        self.assertTrue(startup_ready(self.screen("File | /tmp/large.txt", "Ln 1/100, Col 1/0"), "/tmp/large.txt"))
+
+    def test_named_empty_new_file_and_preview_are_admitted_by_the_resource_caption(self):
+        self.assertTrue(startup_ready(self.screen("File | ?/tmp/new.txt", "Ln 1/1, Col 1/0"), "/tmp/new.txt"))
+        self.assertTrue(startup_ready(self.screen("File | /tmp/note.md · Preview", "Preview (live)"), "/tmp/note.md"))
+        self.assertTrue(startup_ready(self.screen("File | /tmp/--no name--", "Ln 1/1, Col 1/0"), "/tmp/--no name--"))
+
+    def test_explicit_open_failure_and_no_document_keep_their_startup_contract(self):
+        self.assertTrue(startup_ready(self.screen("File | --no name--", "Open failed: invalid input"), "/tmp/bad.txt"))
+        self.assertTrue(startup_ready(self.screen("File | --no name--", "Ln 1/1, Col 1/0")))
+        self.assertFalse(startup_ready(self.screen("File | --no name--")))
+
+    def test_cli_directory_requires_its_open_sidebar_instead_of_a_blank_document(self):
+        self.assertFalse(startup_ready(self.screen("File | --no name--", "Ln 1/1, Col 1/0"), "/tmp/project", True))
+        self.assertFalse(startup_ready(self.screen("File | --no name--", "▾ Files", "▼ another/"), "/tmp/project", True))
+        self.assertTrue(startup_ready(self.screen("File | --no name--", "▾ Files", "▼ project/"), "/tmp/project", True))
 
 
 class ScreenTest(unittest.TestCase):

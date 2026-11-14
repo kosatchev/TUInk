@@ -417,9 +417,6 @@ public class TerminalEditorApp {
             );
         }
 
-        Path initialFolder = openInitialDocument(cli, sessionContext, notification);
-        if (initialFolder != null) initialOpenFileRoot = initialFolder;
-
         try (
             renderer;
             Explorer openFileTree = new Explorer(
@@ -476,7 +473,7 @@ public class TerminalEditorApp {
                         settingsSession,
                         new DocumentIoController()
                     ), ProcessClipboard.detect().orElse(null));
-                if (initialFolder != null) windowController.openFolder(initialFolder);
+                if (cli.file() != null) windowController.openInitialPath(cli.file(), cli.openMode());
                 runWithRecovery(
                     eventLoop,
                     windowController,
@@ -1647,6 +1644,23 @@ public class TerminalEditorApp {
             return renderPreviewFrame(composition, this);
         }
 
+        /** Recoverable content failure screen: painting never asks the document for a line. */
+        Frame renderUnavailableFrame(int rows, int cols, String prompt) {
+            CellBuffer cells = new CellBuffer(Math.max(1, rows), Math.max(1, cols));
+            Canvas canvas = new Canvas(cells);
+            CellStyle body = colorEnabled ? styles.windows().renderBody() : CellStyle.DEFAULT;
+            canvas.fill(new Rect(0, 0, cells.cols(), cells.rows()), body);
+            CellText.draw(canvas, 0, 0, "Visible lines exceed the page-cache limit", body.emphasis(true, false));
+            if (rows > 2) CellText.draw(canvas, 0, 2, "Reduce terminal height or visible wrapped rows. More heap may help.", body);
+            if (rows > 4) CellText.draw(canvas, 0, 4, "Navigate: Ctrl+Home / Ctrl+End. Esc retries. Ctrl+N opens a tab.", body);
+            CellText.drawClipped(canvas, 0, Math.max(0, rows - 1), prompt, body, cells.cols());
+            scrollTracker.invalidate(); previousTree = null;
+            Frame frame = new Frame(cells, ScreenCursor.hidden(), dev.tuiframe.screen.ScrollHint.none());
+            var presented = screenPresenter.present(frame, profileEnabled);
+            if (profileEnabled) frameProfiler.presented(presented);
+            return frame;
+        }
+
         /** Both surfaces publish through the same terminal session and diagnostics. */
         private Frame present(CellBuffer cells, ScreenCursor cursor, ViewportScrollPolicy.Viewport contentViewport,
             FrameComposition.Layers layers, boolean fullRedraw) {
@@ -1752,6 +1766,17 @@ public class TerminalEditorApp {
         RecoveryAutosaveManager recoveryAutosave,
         long nowNanos
     ) {
+        return restoreRecoveredTabs(entries, sessionContext, recoveryAutosave, nowNanos, true);
+    }
+
+    /** Owner publication accepts only cached Entry records; their snapshot access cannot read storage. */
+    RecoveryRestoreResult restorePreparedRecoveredTabs(List<RecoveryStore.Entry> entries,
+        SessionContext sessionContext, RecoveryAutosaveManager recoveryAutosave, long nowNanos, boolean activate) {
+        return restoreRecoveredTabs(entries, sessionContext, recoveryAutosave, nowNanos, activate);
+    }
+
+    private RecoveryRestoreResult restoreRecoveredTabs(List<? extends RecoveryStore.PendingSnapshot> entries,
+        SessionContext sessionContext, RecoveryAutosaveManager recoveryAutosave, long nowNanos, boolean activate) {
         List<EditorTab> tabs = sessionContext.tabs();
         if (entries == null || entries.isEmpty()) {
             return new RecoveryRestoreResult(0, List.of(), List.of());
@@ -1795,7 +1820,7 @@ public class TerminalEditorApp {
         List<EditorTab> restored = prepared.stream().map(PreparedRecoveredTab::tab).toList();
         var ownership = recoveryAutosave.prepareRestoration(
             prepared.stream().map(PreparedRecoveredTab::ownership).toList(), nowNanos);
-        boolean replacePlaceholder = sessionContext.presentations().size() == 1 && tabs.size() == 1
+        boolean replacePlaceholder = activate && sessionContext.presentations().size() == 1 && tabs.size() == 1
             && WorkspaceDocuments.isPristinePlaceholder(tabs.getFirst().tabSession());
         sessionContext.addAll(restored);
         // The registry commit allocates nothing; activation can fail without
@@ -1804,7 +1829,7 @@ public class TerminalEditorApp {
         if (replacePlaceholder) {
             sessionContext.workspace.remove(tabs.getFirst().documentSession().viewId());
         }
-        sessionContext.workspace.select(restored.getFirst().documentSession().viewId());
+        if (activate) sessionContext.workspace.select(restored.getFirst().documentSession().viewId());
         return result;
     }
 
@@ -2171,6 +2196,12 @@ public class TerminalEditorApp {
             update(active().withRenderPlanBuilder(nextRenderPlanBuilder));
         }
 
+        void replaceRenderPlanBuilder(ViewId viewId, RenderPlanBuilder nextRenderPlanBuilder) {
+            EditorTab source = source(viewId);
+            if (source == null) throw new IllegalArgumentException("Editing view has retired");
+            update(source.withRenderPlanBuilder(nextRenderPlanBuilder));
+        }
+
         int activeTabIndex() {
             ViewId view = activeViewId();
             return view == null ? -1 : workspace.indexOf(view);
@@ -2486,9 +2517,10 @@ public class TerminalEditorApp {
                 var captured = source.source();
                 boolean dirty = source.unsavedExternalChanges();
                 var createdAt = java.time.Instant.now();
-                return () -> new RecoverySnapshot(captured.text().lines(), new Position(0, 0),
+                return () -> RecoverySnapshot.fromSourceForRead(captured.text().source(), new Position(0, 0),
                     new ViewportState(0, 0, 0, 0), null, dirty, captured.binding().resource(),
-                    captured.binding().disposition(), captured.metadata(), captured.binding().version(), createdAt);
+                    captured.binding().disposition(), captured.metadata(), captured.binding().version(), createdAt,
+                    dev.tuink.editor.storage.StorageOperation.untracked());
             }
         }
 
@@ -2508,10 +2540,11 @@ public class TerminalEditorApp {
                 var viewport = topLine == liveViewport.topLine() ? liveViewport
                     : new ViewportState(topLine, 0, liveViewport.leftColumn(), liveViewport.leftVisualColumn());
                 return () -> {
-                    var draft = capture.materialize();
-                    return new RecoverySnapshot(draft.lines(), position(draft.caret()), viewport,
+                    var operation = dev.tuink.editor.storage.StorageOperation.untracked();
+                    var draft = capture.materialize(operation);
+                    return RecoverySnapshot.fromSourceForRead(draft.source(), position(draft.caret()), viewport,
                         position(draft.anchor()), draft.dirty(), draft.currentResource(), draft.saveDisposition(),
-                        draft.fileMetadata(), draft.fileBaseline(), draft.createdAt());
+                        draft.fileMetadata(), draft.fileBaseline(), draft.createdAt(), operation);
                 };
             }
         }

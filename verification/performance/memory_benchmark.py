@@ -9,6 +9,7 @@ import pty
 import re
 import select
 import signal
+import shutil
 import statistics
 import struct
 import tempfile
@@ -43,7 +44,7 @@ def create_fixture(path, size, kind):
     assert path.stat().st_size == size
 
 
-def run_case(binary, fixture, directory, cpu, heap=None, edit_repeats=1):
+def run_case(binary, fixture, directory, cpu, heap=None, edit_repeats=1, timeout=30, shutdown_timeout=3):
     home = directory / 'home'
     config = home / '.config/tuink'
     config.mkdir(parents=True)
@@ -62,7 +63,8 @@ def run_case(binary, fixture, directory, cpu, heap=None, edit_repeats=1):
             os.sched_setaffinity(0, {cpu})
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
             os.environ.update(TERM='xterm-256color', LANG='C.UTF-8', LC_ALL='C.UTF-8',
-                              XDG_CONFIG_HOME=str(home / '.config'), HOME=str(home))
+                              XDG_CONFIG_HOME=str(home / '.config'), HOME=str(home),
+                              XDG_CACHE_HOME=str(home / '.cache'))
             os.chdir(directory)
             os.execv(str(binary), args)
         except BaseException as error:
@@ -111,8 +113,8 @@ def run_case(binary, fixture, directory, cpu, heap=None, edit_repeats=1):
                     screen.feed(data)
             poll()
 
-    def until(predicate, timeout=30):
-        deadline = time.monotonic() + timeout
+    def until(predicate, limit=None):
+        deadline = time.monotonic() + (timeout if limit is None else limit)
         while not predicate():
             if status is not None:
                 raise RuntimeError('editor exited before acknowledgment')
@@ -125,6 +127,8 @@ def run_case(binary, fixture, directory, cpu, heap=None, edit_repeats=1):
         return int(match[1]) if match else None
 
     try:
+        until(lambda: bool(screen.text.strip()))
+        result['first_paint_ms'] = (time.monotonic() - start) * 1000
         until(lambda: ('MEMORY_BEGIN' in screen.text and cursor_line() == 1)
               or 'Open failed:' in screen.text)
         if 'Open failed:' in screen.text:
@@ -137,10 +141,14 @@ def run_case(binary, fixture, directory, cpu, heap=None, edit_repeats=1):
             pump(1)
             result['idle_cpu_percent'] = 100 * (used_cpu - idle_cpu) / (time.monotonic() - idle_start)
             result['open_rss_mib'] = rss
+            tick = time.monotonic()
             os.write(master, b'\x1b[1;5F')
             until(lambda: 'MEMORY_END' in screen.text and cursor_line() is not None and cursor_line() > 1)
+            result['jump_to_end_ms'] = (time.monotonic() - tick) * 1000
+            tick = time.monotonic()
             os.write(master, b'\x1b[1;5H')
             until(lambda: 'MEMORY_BEGIN' in screen.text and cursor_line() == 1)
+            result['jump_to_start_ms'] = (time.monotonic() - tick) * 1000
             latencies = []
             for line in range(2, 32):
                 tick = time.monotonic()
@@ -168,13 +176,13 @@ def run_case(binary, fixture, directory, cpu, heap=None, edit_repeats=1):
             result['outcome'] = 'opened'
     finally:
         measuring = False
+        shutdown_start = time.monotonic()
         try:
             if status is None:
                 os.write(master, b'\x11')
-                pump(.5)
-            if status is None:
-                os.write(master, b'\x11')
-                pump(.5)
+                deadline = time.monotonic() + shutdown_timeout
+                while status is None and time.monotonic() < deadline:
+                    pump(.05)
             if status is None:
                 os.kill(pid, signal.SIGTERM)
                 pump(.5)
@@ -183,7 +191,8 @@ def run_case(binary, fixture, directory, cpu, heap=None, edit_repeats=1):
                 _, status = os.waitpid(pid, 0)
         finally:
             os.close(master)
-        result.update(peak_mib=peak, exit_code=os.waitstatus_to_exitcode(status))
+        result.update(peak_mib=peak, exit_code=os.waitstatus_to_exitcode(status),
+                      shutdown_ms=(time.monotonic() - shutdown_start) * 1000)
         (directory / 'screen.txt').write_text(screen.text)
         (directory / 'result.json').write_text(json.dumps(result, indent=2))
     if result['exit_code']:
@@ -201,12 +210,20 @@ def main():
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--edits', type=int, default=1, help='insert/Undo pairs per process')
     parser.add_argument('--heap', default=None)
+    parser.add_argument('--large-files', action='store_true',
+                        help='allow opt-in disk-backed files up to 10 GiB; use a disk output root')
+    parser.add_argument('--timeout', type=float, default=30, help='acknowledgment deadline in seconds')
+    parser.add_argument('--shutdown-timeout', type=float, default=3,
+                        help='normal exit deadline; pending first recovery export may need more time')
+    parser.add_argument('--remove-fixtures', action='store_true', help='remove each corpus after its cases finish')
     args = parser.parse_args()
     binary = args.binary.resolve()
     sizes = [int(value) for value in args.sizes.split(',')]
     kinds = args.kinds.split(',')
-    if args.repeats < 1 or args.edits < 1 or min(sizes) < 4096 or max(sizes) > 128 << 20:
-        parser.error('positive repeats and sizes between 4096 and 128 MiB required')
+    maximum = 10 << 30 if args.large_files else 128 << 20
+    if (args.repeats < 1 or args.edits < 1 or not sizes or min(sizes) < 4096
+            or max(sizes) > maximum or args.timeout <= 0 or args.shutdown_timeout <= 0):
+        parser.error('positive repeats/deadlines and sizes within the selected range required')
     if set(kinds) - {'ascii', 'unicode', 'long-lines'}:
         parser.error('unknown fixture kind')
     args.output_root.mkdir(parents=True, exist_ok=True)
@@ -214,7 +231,8 @@ def main():
     project = Path(__file__).resolve().parents[2]
     digest = render.sha256(binary)
     metadata = {'binary': str(binary), 'sha256': digest, 'harness_sha256': render.sha256(Path(__file__)),
-                'cpu': min(os.sched_getaffinity(0)), 'cache': 'warm', 'terminal': '24x80', 'edit_repeats': args.edits,
+                'cpu': min(os.sched_getaffinity(0)), 'cache': 'pre-read; residency not guaranteed',
+                'terminal': '24x80', 'edit_repeats': args.edits,
                 'provenance': render.build_provenance(binary, digest, render.source_state(project))}
     (output / 'metadata.json').write_text(json.dumps(metadata, indent=2))
     print(str(output), flush=True)
@@ -224,16 +242,21 @@ def main():
             # Even the long-line small fixture has enough lines for the navigation probe.
             if kind == 'long-lines' and size < 1 << 20:
                 continue
+            if shutil.disk_usage(output).free < 3 * size + (256 << 20):
+                raise OSError('insufficient output-disk space for corpus and private text snapshots')
             fixture = output / f'{kind}-{size}.txt'
             create_fixture(fixture, size, kind)
             for repeat in range(args.repeats):
                 directory = output / f'{kind}-{size}-{repeat}'
                 directory.mkdir()
-                row = run_case(binary, fixture, directory, metadata['cpu'], args.heap, args.edits)
+                row = run_case(binary, fixture, directory, metadata['cpu'], args.heap, args.edits,
+                               args.timeout, args.shutdown_timeout)
                 row.update(kind=kind, repeat=repeat)
                 rows.append(row)
                 (output / 'results.json').write_text(json.dumps(rows, indent=2))
                 print(json.dumps({key: value for key, value in row.items() if key != 'args'}), flush=True)
+            if args.remove_fixtures:
+                fixture.unlink()
 
 
 if __name__ == '__main__':

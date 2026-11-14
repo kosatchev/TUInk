@@ -1,6 +1,8 @@
 package dev.tuink.tui;
 
 import dev.tuink.editor.document.DocumentSnapshot;
+import dev.tuink.editor.document.ImmutableLineSources;
+import dev.tuink.markdown.ParseLimits;
 import dev.tuink.editor.storage.FrozenDocumentSource;
 import dev.tuink.markdown.MarkdownBlock;
 import dev.tuink.markdown.MarkdownDocument;
@@ -98,14 +100,34 @@ final class MarkdownPreviewBudget implements AutoCloseable {
         return retain(sourceItems(source));
     }
     Lease sourceText(DocumentSnapshot text) { return retain(textItems(text)); }
-    private static List<Item> textItems(DocumentSnapshot text) {
+    private List<Item> textItems(DocumentSnapshot text) {
+        long units = text.source().utf16Length();
+        long separators = text.lineCount() - 1L;
+        if (separators > ParseLimits.DEFAULT.maxCodeUnits()
+                || units >= 0 && units > ParseLimits.DEFAULT.maxCodeUnits() - separators) {
+            throw new Refused("Markdown preview input exceeds its size budget");
+        }
+        if (!ImmutableLineSources.isInMemory(text.source())) {
+            // A cheap retained-byte figure for a paged root is not a parser-input
+            // allowance. Reserve bounded logical input without touching any page.
+            long inputUnits = units < 0 ? ParseLimits.DEFAULT.maxCodeUnits() : units;
+            long bytes = 128L + 136L * text.lineCount() + 4L * inputUnits;
+            long retained = text.source().retainedBytes();
+            if (retained >= 0) {
+                if (retained > limits.sourceBytes() - bytes)
+                    throw new Refused("Preview source snapshot memory budget exceeded");
+                bytes += retained;
+            }
+            return List.of(new Item(Kind.SOURCE, text, 96L),
+                new Item(Kind.SOURCE, text.source().contentIdentity(), bytes));
+        }
         var items = new ArrayList<Item>();
         items.add(new Item(Kind.SOURCE, text, 96L + 8L * text.lineCount()));
         for (var line : text.immutableLines())
             items.add(new Item(Kind.SOURCE, line, 64L + 4L * line.length() + 64L * Math.max(1, line.retainedNodes())));
         return unique(items);
     }
-    private static List<Item> sourceItems(FrozenDocumentSource source) {
+    private List<Item> sourceItems(FrozenDocumentSource source) {
         var items = new ArrayList<>(textItems(source.text()));
         items.add(new Item(Kind.SOURCE, source.metadata(), 96L + 16L * source.metadata().lineSeparators().size()));
         return unique(items);

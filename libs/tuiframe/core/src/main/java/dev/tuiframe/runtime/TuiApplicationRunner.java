@@ -1,7 +1,9 @@
 package dev.tuiframe.runtime;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Runs one terminal frontend on a {@link TuiEventLoop}.
@@ -15,18 +17,35 @@ import java.util.Objects;
  * @param <E> physical input event type
  */
 public final class TuiApplicationRunner<E> {
+    private static final long INPUT_BACKPRESSURE_WAIT_NANOS = 8_000_000L;
+    private static final int MAX_IMMEDIATE_TURNS = 8;
+    private static final long MAX_IMMEDIATE_NANOS = 8_000_000L;
     private final TuiEventLoop<E> eventLoop;
+    private final BackpressureWait backpressureWait;
+    private final TuiEventLoop.NanoClock clock;
 
     public TuiApplicationRunner(TuiEventLoop<E> eventLoop) {
+        this(eventLoop, TuiApplicationRunner::waitForInputCapacity);
+    }
+
+    TuiApplicationRunner(TuiEventLoop<E> eventLoop, BackpressureWait backpressureWait) {
+        this(eventLoop, backpressureWait, System::nanoTime);
+    }
+
+    TuiApplicationRunner(TuiEventLoop<E> eventLoop, BackpressureWait backpressureWait, TuiEventLoop.NanoClock clock) {
         this.eventLoop = Objects.requireNonNull(eventLoop, "eventLoop");
+        this.backpressureWait = Objects.requireNonNull(backpressureWait, "backpressure wait");
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     /**
      * Runs turns until either the frontend or event loop stops.
      *
      * <p>Each turn prepares frontend state, claims and completes a pending
-     * frame, polls once using the current frontend deadline, and delivers the
-     * complete poll result. Idle and end-of-input results are delivered too.
+     * frame, then polls using the current frontend deadline and delivers the
+     * complete poll result. Ready local work can request more preparation and
+     * rendering before polling, bounded to eight turns or eight milliseconds
+     * between input polls. Idle and end-of-input results are delivered too.
      * A stop during preparation skips the frame and input poll; a stop during
      * rendering completes the frame before returning without polling input.
      * If rendering fails, the active frame is completed as not rendered before
@@ -38,8 +57,11 @@ public final class TuiApplicationRunner<E> {
     public void run(Frontend<E> frontend) throws IOException {
         Objects.requireNonNull(frontend, "frontend");
         TuiEventLoop.Deadline deadline = frontend::nanosUntilWakeup;
+        int immediateTurns = 0;
+        long immediateStarted = 0L;
 
         while (eventLoop.running() && frontend.running()) {
+            long turnStarted = immediateTurns == 0 ? clock.nanoTime() : immediateStarted;
             frontend.prepareTurn();
             if (!eventLoop.running() || !frontend.running()) {
                 break;
@@ -61,10 +83,34 @@ public final class TuiApplicationRunner<E> {
             if (!eventLoop.running() || !frontend.running()) {
                 break;
             }
+            if (frontend.hasImmediateWork()) {
+                if (immediateTurns == 0) immediateStarted = turnStarted;
+                if (++immediateTurns < MAX_IMMEDIATE_TURNS
+                    && clock.nanoTime() - immediateStarted < MAX_IMMEDIATE_NANOS) continue;
+            }
+            if (!frontend.acceptsInput()) {
+                backpressureWait.pause(INPUT_BACKPRESSURE_WAIT_NANOS);
+                continue;
+            }
             TuiEventLoop.Poll<E> poll = eventLoop.poll(deadline);
+            immediateTurns = 0;
             frontend.handlePoll(poll);
         }
     }
+
+    private static void waitForInputCapacity(long nanos) throws IOException {
+        try {
+            TimeUnit.NANOSECONDS.sleep(nanos);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            var failure = new InterruptedIOException("Input backpressure wait was interrupted");
+            failure.initCause(interrupted);
+            throw failure;
+        }
+    }
+
+    @FunctionalInterface
+    interface BackpressureWait { void pause(long nanos) throws IOException; }
 
     /**
      * Owner-thread callbacks for one terminal application frontend.
@@ -77,6 +123,12 @@ public final class TuiApplicationRunner<E> {
     public interface Frontend<E> {
         /** Returns whether the application wants another turn. */
         boolean running();
+
+        /** False keeps physical input queued while preparation/rendering and stop checks continue. */
+        default boolean acceptsInput() { return true; }
+
+        /** True only for ready local work; pending asynchronous work must wait for a poll deadline. */
+        default boolean hasImmediateWork() { return false; }
 
         /** Prepares application state before the current turn claims a frame. */
         void prepareTurn();

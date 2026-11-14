@@ -100,6 +100,9 @@ final class DocumentIoController implements AutoCloseable {
 
     boolean busy() { requireOwner(); return pending != null; }
 
+    /** Reports a completed receipt without consuming it or invoking its owner callback. */
+    boolean ready() { requireOwner(); return pending != null && pending.task().isDone(); }
+
     Operation pendingOperation() { requireOwner(); return pending == null ? null : pending.operation; }
 
     /** Ready receipts win the deadline. A callback's replacement operation is never expired. */

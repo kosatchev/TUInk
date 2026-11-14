@@ -122,7 +122,9 @@ class Monitor:
         self.thread.join(timeout=2)
 
 
-def profile(editor, binary, directory, fixture):
+def profile(editor, binary, directory, fixture, resource_mode='auto'):
+    if resource_mode not in ('auto', 'memory', 'time'):
+        raise ValueError('unknown resource mode')
     home = directory / 'home'
     env = {'PATH': os.defpath, 'HOME': str(home), 'TERM': 'tmux-256color',
            'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8', 'DISPLAY': '', 'WAYLAND_DISPLAY': '',
@@ -145,6 +147,9 @@ def profile(editor, binary, directory, fixture):
                     'syntaxHighlighting', 'rainbowBrackets', 'autoSelectionHighlight'):
             text = re.sub(rf'ui\.{key}=.*', f'ui.{key}=false', text)
         text = text.replace('ui.gutterDiffMode=myers', 'ui.gutterDiffMode=disabled')
+        text = re.sub(r'(?m)^ui\.resourceMode=.*\n?', '', text)
+        if resource_mode != 'auto':
+            text += '\nui.resourceMode=' + resource_mode + '\n'
         config.write_text(text)
         args = [str(binary)] + (['-Xmx128m'] if editor == 'tuink128' else [])
         return args + [f'-Duser.home={home}', '--no-mouse', str(source)], env
@@ -183,6 +188,34 @@ def position(editor, screen):
     return tuple(map(int, match.groups())) if match else (None, None)
 
 
+class OpeningReadiness:
+    """Observed screen milestones; a bounded head/tail preview is never full readiness."""
+    def __init__(self, editor, expected_newlines):
+        self.editor, self.expected_newlines = editor, expected_newlines
+        self.first_head_ms = self.first_tail_ms = self.full_ready_ms = None
+        self.head_was_preview = self.tail_was_preview = False
+
+    def observe(self, screen, elapsed_ms):
+        text = '\n'.join(screen)
+        line, total = position(self.editor, screen)
+        sentinel = 'MEMORY_BEGIN' in text or 'MEMORY_END' in text
+        full = (sentinel and line is not None and 1 <= line <= total
+                and total in (self.expected_newlines, self.expected_newlines + 1))
+        if self.first_head_ms is None and 'MEMORY_BEGIN' in text:
+            self.first_head_ms = elapsed_ms
+            self.head_was_preview = self.editor.startswith('tuink') and not full
+        if self.first_tail_ms is None and 'MEMORY_END' in text:
+            self.first_tail_ms = elapsed_ms
+            self.tail_was_preview = self.editor.startswith('tuink') and not full
+        if self.full_ready_ms is None and full:
+            self.full_ready_ms = elapsed_ms
+
+    def metrics(self):
+        return {'first_head_ms': self.first_head_ms, 'first_tail_ms': self.first_tail_ms,
+                'full_ready_ms': self.full_ready_ms, 'head_was_preview': self.head_was_preview,
+                'tail_was_preview': self.tail_was_preview}
+
+
 def keys(editor):
     if editor.startswith('vim'):
         return dict(home=b'gg0', end=b'G0', down=b'j', up=b'k', edit=b'iZ\x1b', undo=b'u', quit=b':q!\r')
@@ -200,21 +233,24 @@ def keys(editor):
 def summarize(results):
     groups = {}
     for result in results:
-        groups.setdefault((result['kind'], result['bytes'], result['editor']), []).append(result)
+        mode = result.get('resource_mode', 'auto' if result['editor'].startswith('tuink') else None)
+        groups.setdefault((result['kind'], result['bytes'], result['editor'], mode), []).append(result)
     rows = []
-    for (kind, size, editor), runs in groups.items():
+    for (kind, size, editor, mode), runs in groups.items():
         row = {'kind': kind, 'bytes': size, 'editor': editor, 'runs': len(runs),
+               'resource_mode': mode,
                'outcomes': {value: sum(run['outcome'] == value for run in runs)
                             for value in sorted({run['outcome'] for run in runs})}}
         successful = [run for run in runs if run['outcome'] == 'ok']
-        for metric in ('open_ms', 'open_rss_mib', 'peak_rss_mib', 'edited_rss_mib',
+        for metric in ('first_head_ms', 'first_tail_ms', 'full_ready_ms', 'open_ms',
+                       'open_rss_mib', 'peak_rss_mib', 'edited_rss_mib', 'initial_tail_navigation_ms',
                        'jump_to_end_ms', 'jump_to_start_ms', 'shutdown_ms'):
-            values = [run[metric] for run in successful]
+            values = [run[metric] for run in successful if run.get(metric) is not None]
             if values:
                 row[metric + '_median'] = statistics.median(values)
                 row[metric + '_max'] = max(values)
-        for metric in ('navigation', 'edit', 'undo', 'edit_undo'):
-            values = [value for run in successful for value in run[metric + '_ms']]
+        for metric in ('navigation', 'edit', 'undo', 'edit_undo', 'preview_navigation'):
+            values = [value for run in successful for value in run.get(metric + '_ms', [])]
             if values:
                 row[metric + '_samples'] = len(values)
                 row[metric + '_p50_ms'] = statistics.median(values)
@@ -225,17 +261,21 @@ def summarize(results):
 
 def run_case(terminal, editor, binary, fixture, directory, args):
     directory.mkdir()
-    argv, env = profile(editor, binary, directory, fixture)
+    argv, env = profile(editor, binary, directory, fixture, args.resource_mode)
     before = signature(fixture)
     warm(fixture)
     result = {'editor': editor, 'argv': argv, 'directory': str(directory),
               'kind': fixture.stem.rsplit('-', 1)[0], 'bytes': fixture.stat().st_size,
+              'measurement_schema': 2, 'resource_mode': args.resource_mode if editor.startswith('tuink') else None,
               'cache_policy': 'full sequential pre-read; residency not guaranteed'}
     pane = terminal.launch(argv, directory, env, args.cpu)
     monitor = Monitor(pane, argv[0], args.rss_limit_mib, args.min_available_mib)
     key = keys(editor)
     screen = []
     warnings = []
+    readiness = OpeningReadiness(editor, args.fixture_newlines)
+    result.update(preview_navigation_ms=[], preview_navigation_attempts=[],
+                  preview_navigation_overlapped_preparation=False)
 
     def capture():
         nonlocal screen
@@ -244,6 +284,11 @@ def run_case(terminal, editor, binary, fixture, directory, args):
         if monitor.failure:
             raise RuntimeError('resource monitor failed: ' + monitor.failure)
         screen = pane.screen()
+        ready_before = readiness.full_ready_ms
+        readiness.observe(screen, (time.monotonic_ns() - pane.start_ns) / 1e6)
+        if ready_before is None and readiness.full_ready_ms is not None:
+            result['full_ready_cpu_seconds'] = monitor.cpu
+            result['full_ready_peak_rss_mib'] = monitor.peak
         return '\n'.join(screen)
 
     def until(predicate, timeout=None):
@@ -283,8 +328,42 @@ def run_case(terminal, editor, binary, fixture, directory, args):
         until(lambda text: 'MEMORY_BEGIN' in text)
         if editor == 'nano':
             pane.send(b'\x03')  # Show position only after loading, never interrupt a read.
-        until(lambda text: 'MEMORY_BEGIN' in text and line() == 1)
-        result['open_ms'] = (time.monotonic_ns() - pane.start_ns) / 1e6
+        if not editor.startswith('tuink'):
+            until(lambda text: 'MEMORY_BEGIN' in text and line() == 1)
+        # Exercise the same first tail request before waiting for complete admission.
+        # TUInk's bounded opening surface can answer this while its middle is still being prepared.
+        result['initial_tail_navigation_ms'] = acknowledged(key['end'], lambda text: 'MEMORY_END' in text
+            and ((editor.startswith('tuink') and line() is None)
+                 or line() is not None and line() == position(editor, screen)[1]))
+        if editor.startswith('tuink'):
+            for step in range(6):  # At most three head/tail pairs, without delaying full admission.
+                capture()
+                if readiness.full_ready_ms is not None:
+                    break
+                head = step % 2 == 0
+                marker, section = ('MEMORY_BEGIN', 'начало') if head else ('MEMORY_END', 'конец')
+                started, cpu_before = time.monotonic_ns(), monitor.cpu
+                pane.send(key['home'] if head else key['end'])
+                until(lambda text: readiness.full_ready_ms is not None
+                      or marker in text and 'Предпросмотр' in text and section in text and line() is None,
+                      timeout=min(args.open_timeout, 5))
+                elapsed = (time.monotonic_ns() - started) / 1e6
+                completed_as_preview = readiness.full_ready_ms is None
+                result['preview_navigation_attempts'].append(dict(
+                    direction='head' if head else 'tail', elapsed_ms=elapsed,
+                    started_ms=(started - pane.start_ns) / 1e6, preparation_pending_at_send=True,
+                    preparation_pending_at_ack=completed_as_preview,
+                    completed_as_preview=completed_as_preview, overlapped_preparation=completed_as_preview,
+                    process_cpu_seconds_at_send=cpu_before, process_cpu_seconds_at_ack=monitor.cpu))
+                if not completed_as_preview:
+                    break
+                result['preview_navigation_ms'].append(elapsed)
+                result['preview_navigation_overlapped_preparation'] = True
+                snapshot('preview-navigation')
+        until(lambda text: readiness.full_ready_ms is not None)
+        acknowledged(key['home'], lambda text: 'MEMORY_BEGIN' in text and line() == 1)
+        result.update(readiness.metrics())
+        result['open_ms'] = readiness.full_ready_ms  # Compatibility alias, never the first preview frame.
         snapshot('opened')
         # Verify actual navigation before measuring; a painted prefix alone is insufficient.
         acknowledged(key['down'], lambda text: line() == 2)
@@ -315,7 +394,8 @@ def run_case(terminal, editor, binary, fixture, directory, args):
         time.sleep(.02)  # Let the independent RSS sampler observe the last Undo.
         result.update(navigation_ms=navigation, edit_ms=edits, undo_ms=undos, edit_undo_ms=pairs,
                       edited_rss_mib=monitor.rss, outcome='ok')
-        for name, values in [('navigation', navigation), ('edit', edits), ('undo', undos), ('edit_undo', pairs)]:
+        for name, values in [('navigation', navigation), ('edit', edits), ('undo', undos), ('edit_undo', pairs),
+                             ('preview_navigation', result['preview_navigation_ms'])]:
             if values:
                 result[name + '_p50_ms'] = statistics.median(values)
                 result[name + '_p95_ms'] = render.percentile(values, .95)
@@ -344,6 +424,7 @@ def run_case(terminal, editor, binary, fixture, directory, args):
     except RuntimeError as error:
         result.update(outcome='failed', diagnostic=str(error))
     finally:
+        result.update(readiness.metrics())
         monitor.close()
         if monitor.reason:
             result.update(outcome='resource_guard', diagnostic=monitor.reason)
@@ -403,6 +484,8 @@ def main():
     parser.add_argument('--sizes', default='4096,1048576,10485760,52428800,104857600,1048576000,10485760000')
     parser.add_argument('--kinds', default='ascii')
     parser.add_argument('--editors', default=','.join(EDITORS))
+    parser.add_argument('--resource-mode', choices=('auto', 'memory', 'time'), default='auto',
+                        help='TUInk storage/cache policy for new opens; independent of the tuink128 heap budget')
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--large-repeats', type=int, default=1)
     parser.add_argument('--edits', type=int, default=12)
@@ -445,7 +528,11 @@ def main():
                                  capture_output=True, text=True, timeout=10)
         versions[name] = {'path': executable, 'realpath': str(Path(executable).resolve()),
                           'sha256': render.sha256(Path(executable)), 'version': version.stdout + version.stderr}
-    metadata = {'started': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'arguments': vars(args) | {'tuink': str(args.tuink), 'output_root': str(root)},
+    metadata = {'measurement_schema': 2,
+                'readiness_protocol': 'first visible head; immediate first CtrlEnd/tail; complete ordinary line-count status; '
+                    'up to three acknowledged head/tail preview pairs only while full readiness is absent; then BOF/editing. '
+                    'open_ms aliases full_ready_ms. Later jump_to_end is a revisit.',
+                'started': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'arguments': vars(args) | {'tuink': str(args.tuink), 'output_root': str(root)},
                 'platform': os.uname()._asdict() if hasattr(os.uname(), '_asdict') else list(os.uname()),
                 'cpuinfo': Path('/proc/cpuinfo').read_text(), 'meminfo': Path('/proc/meminfo').read_text(),
                 'versions': versions, 'tuink_sha256': render.sha256(args.tuink),
@@ -458,8 +545,10 @@ def main():
     suffix = ''
     if args.resume:
         prior = json.loads((root / 'metadata.json').read_text())
+        if prior.get('measurement_schema') != 2:
+            parser.error('readiness protocol changed; use a new output directory for schema 2')
         for key in ('sizes', 'kinds', 'editors', 'repeats', 'large_repeats', 'edits', 'cpu',
-                    'rss_limit_mib', 'min_available_mib', 'open_timeout', 'shutdown_timeout'):
+                    'rss_limit_mib', 'min_available_mib', 'open_timeout', 'shutdown_timeout', 'resource_mode'):
             if prior['arguments'][key] != vars(args)[key]:
                 parser.error(f'cannot resume with a changed {key}')
         if prior['tuink_sha256'] != metadata['tuink_sha256'] or prior['versions'] != metadata['versions']:

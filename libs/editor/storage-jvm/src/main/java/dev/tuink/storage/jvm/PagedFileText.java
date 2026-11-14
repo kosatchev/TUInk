@@ -14,6 +14,7 @@ import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.DocumentResource;
 import dev.tuink.editor.storage.ImmutableLineSeparatorSource;
 import dev.tuink.editor.storage.LineSeparatorSequence;
+import dev.tuink.editor.storage.ResourceMode;
 import dev.tuink.editor.storage.SaveDisposition;
 import dev.tuink.editor.storage.StorageOperation;
 import java.io.BufferedInputStream;
@@ -43,11 +44,12 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Immutable private disk snapshot with a sparse index and bounded decoded-page cache. */
 final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparatorSource {
     static final long MAXIMUM_BYTES = JvmDocumentStorage.MAX_DOCUMENT_BYTES;
-    private static final long NORMAL_CACHE_BYTES = 32L * 1024 * 1024;
+    private static final long SOURCE_OVERHEAD = 1024;
     private static final Cleaner CLEANER = Cleaner.create();
     private static final Set<Cleanup> LIVE = ConcurrentHashMap.newKeySet();
     private static final Set<Path> CLEANED_DIRECTORIES = ConcurrentHashMap.newKeySet();
@@ -63,16 +65,24 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
     private final Charset charset;
     private final Cleanup backing;
     @SuppressWarnings("unused") private final Cleaner.Cleanable cleanable;
+    private final LoadResourcePolicy policy;
     private final long cacheLimit;
     private final LinkedHashMap<Integer, Page> pages = new LinkedHashMap<>(16, .75f, true);
     // Sequential detached readers must not evict the editor's viewport cache.
     private final LinkedHashMap<Integer, Page> streamingPages = new LinkedHashMap<>(4, .75f, true);
+    private final AtomicLong interactiveHits = new AtomicLong(), interactiveMisses = new AtomicLong();
+    private final AtomicLong workerHits = new AtomicLong(), workerMisses = new AtomicLong();
+    private final AtomicLong decodedPages = new AtomicLong(), decodedUtf16Units = new AtomicLong();
+    private final AtomicLong pageReadBytes = new AtomicLong();
+    private final AtomicLong interactiveEvictions = new AtomicLong(), streamingEvictions = new AtomicLong();
     private long cachedBytes;
 
-    private PagedFileText(PagedTextIndex index, Charset charset, Cleanup backing, long cacheLimit) {
+    private PagedFileText(PagedTextIndex index, Charset charset, Cleanup backing,
+                          LoadResourcePolicy policy, long cacheLimit) {
         this.index = index;
         this.charset = charset;
         this.backing = backing;
+        this.policy = policy;
         this.cacheLimit = cacheLimit;
         LIVE.add(backing);
         cleanable = CLEANER.register(this, backing);
@@ -87,17 +97,25 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
 
     static DocumentLoad load(DocumentResource resource, Path original, DocumentOpenMode requested,
                              long observedSize, StorageOperation operation, Path cacheDirectory) throws IOException {
-        return load(resource, original, requested, observedSize, operation, cacheDirectory, false);
+        return load(resource, original, requested, observedSize, operation, cacheDirectory, ResourceMode.AUTO);
+    }
+
+    static DocumentLoad load(DocumentResource resource, Path original, DocumentOpenMode requested,
+                             long observedSize, StorageOperation operation, Path cacheDirectory,
+                             ResourceMode resourceMode) throws IOException {
+        return load(resource, original, requested, observedSize, operation, cacheDirectory, false,
+            LoadResourcePolicy.forMode(resourceMode));
     }
 
     static DocumentLoad loadCanonical(DocumentResource resource, Path original, long observedSize,
                                        StorageOperation operation, Path cacheDirectory) throws IOException {
-        return load(resource, original, DocumentOpenMode.UTF_8, observedSize, operation, cacheDirectory, true);
+        return load(resource, original, DocumentOpenMode.UTF_8, observedSize, operation, cacheDirectory, true,
+            LoadResourcePolicy.forMode(ResourceMode.AUTO));
     }
 
     private static DocumentLoad load(DocumentResource resource, Path original, DocumentOpenMode requested,
                                       long observedSize, StorageOperation operation, Path cacheDirectory,
-                                      boolean canonical) throws IOException {
+                                      boolean canonical, LoadResourcePolicy policy) throws IOException {
         long maximumBytes = canonical ? MAXIMUM_BYTES * 3 : MAXIMUM_BYTES;
         if (observedSize > maximumBytes) throw new IOException("File too large to open: exceeds the supported document size");
         long available = Runtime.getRuntime().maxMemory()
@@ -157,12 +175,8 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
                 bytes = backing.channel.size();
             }
             if (indexed.byteSize != bytes) throw new IOException("Document byte index does not match its source");
-            long cache = Math.max(Math.min(NORMAL_CACHE_BYTES, Math.max(1024 * 1024L, available / 8)),
-                Math.multiplyExact(indexed.largestPageWeight, 4));
-            if (cache + 2 * indexed.largestPageWeight + indexed.retainedBytes() > Math.max(0, available / 2)) {
-                throw new IOException("File too large to open with available memory: the longest lines need more working memory");
-            }
-            PagedFileText text = new PagedFileText(indexed, charset(mode), backing, cache);
+            long cache = policy.pageCacheBytes(available, indexed.largestPageWeight, indexed.retainedBytes());
+            PagedFileText text = new PagedFileText(indexed, charset(mode), backing, policy, cache);
             text.page(0, operation);
             if (indexed.offsets.length > 1) text.page(indexed.offsets.length - 1, operation);
             int common = 0;
@@ -222,18 +236,30 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
     @Override public int lineCount() { return index.lineCount; }
     @Override public Object contentIdentity() { return this; }
     @Override public long utf16Length() { return index.utf16Length; }
+    @Override public long retainedContentBytes() { return SOURCE_OVERHEAD + index.retainedBytes(); }
     @Override public long retainedBytes() {
         long bytes;
-        synchronized (pages) { bytes = index.retainedBytes() + cachedBytes; }
+        synchronized (pages) { bytes = retainedContentBytes() + cachedBytes; }
         synchronized (streamingPages) { for (Page page : streamingPages.values()) bytes += page.weight; }
         return bytes;
+    }
+
+    @Override public void releaseRebuildableCaches() {
+        synchronized (pages) {
+            interactiveEvictions.addAndGet(pages.size());
+            pages.clear();
+            cachedBytes = 0;
+        }
+        synchronized (streamingPages) {
+            streamingEvictions.addAndGet(streamingPages.size());
+            streamingPages.clear();
+        }
     }
     @Override public int size() { return lineCount() - 1; }
 
     @Override public ImmutableText lineText(int line) {
         int page = index.page(line);
-        Page resident = resident(page);
-        if (resident == null) throw new TextReadPendingException(new ReadPage(this, page));
+        Page resident = requireResident(page);
         return resident.lines[line - index.firstLines[page]];
     }
 
@@ -245,8 +271,7 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
     @Override public String get(int separator) {
         java.util.Objects.checkIndex(separator, size());
         int page = index.page(separator);
-        Page resident = resident(page);
-        if (resident == null) throw new TextReadPendingException(new ReadPage(this, page));
+        Page resident = requireResident(page);
         return SEPARATORS[resident.separators[separator - index.firstLines[page]]];
     }
 
@@ -257,6 +282,29 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
     }
 
     private Page resident(int page) { synchronized (pages) { return pages.get(page); } }
+
+    private Page requireResident(int page) {
+        Page resident = resident(page);
+        if (resident == null) {
+            interactiveMisses.incrementAndGet();
+            throw new TextReadPendingException(new ReadPage(this, page));
+        }
+        interactiveHits.incrementAndGet();
+        return resident;
+    }
+
+    PagedTextMetrics metrics() {
+        long interactive, streaming = 0;
+        synchronized (pages) { interactive = cachedBytes; }
+        synchronized (streamingPages) { for (Page page : streamingPages.values()) streaming += page.weight; }
+        return new PagedTextMetrics(policy.mode(), policy.cacheTarget(), cacheLimit,
+            interactive, streaming, index.retainedBytes(), interactiveHits.get(), interactiveMisses.get(),
+            workerHits.get(), workerMisses.get(), decodedPages.get(), decodedUtf16Units.get(), pageReadBytes.get(),
+            interactiveEvictions.get(), streamingEvictions.get());
+    }
+
+    /** The provider alone may abandon a result that has never escaped its load operation. */
+    void discardUnpublished() { cleanable.clean(); }
 
     private Page page(int number, TextReadOperation operation) throws IOException {
         operation.checkCancelled();
@@ -271,6 +319,7 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
                 var oldest = pages.entrySet().iterator();
                 cachedBytes -= oldest.next().getValue().weight;
                 oldest.remove();
+                interactiveEvictions.incrementAndGet();
             }
             pages.put(number, loaded);
             cachedBytes += loaded.weight;
@@ -281,9 +330,16 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
     private Page streamingPage(int number, TextReadOperation operation) throws IOException {
         operation.checkCancelled();
         Page resident = resident(number);
-        if (resident != null) return resident;
+        if (resident != null) {
+            workerHits.incrementAndGet();
+            return resident;
+        }
         synchronized (streamingPages) { resident = streamingPages.get(number); }
-        if (resident != null) return resident;
+        if (resident != null) {
+            workerHits.incrementAndGet();
+            return resident;
+        }
+        workerMisses.incrementAndGet();
         Page loaded = decodePage(number, operation);
         synchronized (streamingPages) {
             Page concurrent = streamingPages.get(number);
@@ -291,6 +347,7 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
             if (streamingPages.size() == 2) {
                 var oldest = streamingPages.keySet().iterator();
                 oldest.next(); oldest.remove();
+                streamingEvictions.incrementAndGet();
             }
             streamingPages.put(number, loaded);
         }
@@ -307,6 +364,7 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
                 operation.checkCancelled();
                 int count = input.read(bytes, position);
                 if (count < 0) throw new IOException("Private document snapshot is truncated");
+                pageReadBytes.addAndGet(count);
                 position += count;
             }
         } finally {
@@ -346,6 +404,8 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
             units += lines[count - 1].length();
         }
         if (count != expected) throw new IOException("Private document page has an inconsistent line index");
+        decodedPages.incrementAndGet();
+        decodedUtf16Units.addAndGet(decoded.length());
         return new Page(lines, separators, byteStarts, byteEnds, 4096L + units * 8 + expected * 256L);
     }
 

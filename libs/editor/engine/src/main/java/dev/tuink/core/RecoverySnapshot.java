@@ -104,7 +104,12 @@ public record RecoverySnapshot(
         }
         @Override public long utf16Length() { return source.utf16Length(); }
         @Override public long retainedBytes() {
-            long retained = source.retainedBytes();
+            return retained(false);
+        }
+        @Override public long retainedContentBytes() { return retained(true); }
+        @Override public void releaseRebuildableCaches() { source.releaseRebuildableCaches(); }
+        private long retained(boolean contentOnly) {
+            long retained = contentOnly ? source.retainedContentBytes() : source.retainedBytes();
             if (retained < 0) return -1L;
             long units = caretText.length() + (anchorText == null || anchorText == caretText ? 0L : anchorText.length());
             long positions = 512L + 8L * units;

@@ -99,6 +99,14 @@ final class EditorWindowFixture implements AutoCloseable {
             List.of(), null, documentExecutor, Runnable::run);
     }
 
+    /** Startup tests can queue work before the production controller has prepared its first geometry. */
+    EditorWindowFixture(Path directory, boolean reading, List<String> lines, Executor documentExecutor,
+                        boolean initialFrame) throws IOException {
+        this(directory, reading, lines,
+            new AppSettingsSession(AppSettings.defaults(), TuiCliOptions.parse(new String[0])),
+            List.of(), null, documentExecutor, Runnable::run, "document.txt", null, initialFrame);
+    }
+
     EditorWindowFixture(Path directory, boolean reading, List<String> lines,
                         Executor documentExecutor, Executor recoveryExecutor) throws IOException {
         this(directory, reading, lines,
@@ -205,6 +213,16 @@ final class EditorWindowFixture implements AutoCloseable {
                                 TerminalEditorApp.RecoveryPersistence recoveryPersistence,
                                 Executor documentExecutor, Executor recoveryExecutor, String documentName,
                                 dev.tuink.editor.clipboard.ClipboardPort clipboard) throws IOException {
+        this(directory, reading, lines, settingsSession, startupRecoveryEntries, recoveryPersistence,
+            documentExecutor, recoveryExecutor, documentName, clipboard, true);
+    }
+
+    private EditorWindowFixture(Path directory, boolean reading, List<String> lines,
+                                AppSettingsSession settingsSession,
+                                List<? extends RecoveryStore.PendingSnapshot> startupRecoveryEntries,
+                                TerminalEditorApp.RecoveryPersistence recoveryPersistence,
+                                Executor documentExecutor, Executor recoveryExecutor, String documentName,
+                                dev.tuink.editor.clipboard.ClipboardPort clipboard, boolean initialFrame) throws IOException {
         this.settingsSession = settingsSession;
         Files.createDirectories(directory);
         document = directory.resolve(documentName);
@@ -254,11 +272,13 @@ final class EditorWindowFixture implements AutoCloseable {
             new ArrayList<>(startupRecoveryEntries),
             new EditorWindowController.TerminalAccess(() -> width, () -> height, enabled -> {}, () -> mouseAvailable),
             menu, ui, settingsSession, documentIo), clipboard);
-        try {
-            frame();
-        } catch (RuntimeException | Error failure) {
-            tree.close();
-            throw failure;
+        if (initialFrame) {
+            try {
+                frame();
+            } catch (RuntimeException | Error failure) {
+                tree.close();
+                throw failure;
+            }
         }
     }
 

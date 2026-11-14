@@ -12,7 +12,8 @@ tasks.register('pgoHarnessTest', Exec) {
     group = 'verification'
     description = 'Validate the PGO training corpora and strict PTY protocol without a native build.'
     def trainingScript = rootProject.file('verification/performance/pgo_training.py')
-    inputs.files(trainingScript, benchmarkScript, rootProject.file('verification/performance/test_pgo_training.py'))
+    inputs.files(trainingScript, benchmarkScript, rootProject.file('verification/performance/test_pgo_training.py'),
+        rootProject.file('apps/tuink/terminal-ui/src/main/java/dev/tuink/tui/flow/AppSettingsStore.java'))
     commandLine('python3', trainingScript.absolutePath, '--self-test')
 }
 

@@ -27,6 +27,48 @@ class PagedDocumentMemoryTest {
     @TempDir Path directory;
 
     @Test
+    void modeThresholdsPageMediumDocumentsButKeepAdmittedUtf16LongLines() throws Exception {
+        Path six = directory.resolve("six.txt"), twelve = directory.resolve("twelve.txt");
+        byte[] block = ("x".repeat(99) + "\n").repeat(1024).getBytes(StandardCharsets.US_ASCII);
+        for (Path target : new Path[] {six, twelve}) {
+            try (var output = Files.newOutputStream(target)) {
+                for (int count = 0; count < (target.equals(six) ? 60 : 120); count++) output.write(block);
+            }
+        }
+        Path utf16 = directory.resolve("utf16-long.txt");
+        byte[] utf16Block = "Ċ".repeat(32 * 1024).getBytes(StandardCharsets.UTF_16LE);
+        try (var output = Files.newOutputStream(utf16)) {
+            output.write(new byte[] {(byte) 0xff, (byte) 0xfe});
+            for (int count = 0; count < 80; count++) output.write(utf16Block);
+        }
+        ProcessBuilder command = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-Xmx512m", "-XX:+UseSerialGC", "-cp", classpath(), ModeRoutingProbe.class.getName(),
+            six.toString(), twelve.toString(), utf16.toString());
+        command.environment().put("XDG_CACHE_HOME", directory.resolve("mode-cache").toString());
+        Process process = command.redirectErrorStream(true).start();
+        try {
+            assertTrue(process.waitFor(60, TimeUnit.SECONDS));
+            assertEquals(0, process.exitValue(), new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+        } finally { process.destroyForcibly(); }
+    }
+
+    @Test
+    void aTypedResidentLineBudgetFallsBackWhileMalformedInputAndCancellationDoNot() throws Exception {
+        Path manyLines = directory.resolve("many-empty-lines.txt"), malformed = directory.resolve("malformed.txt");
+        Files.write(manyLines, "\n".repeat(1024 * 1024).getBytes(StandardCharsets.US_ASCII));
+        Files.write(malformed, new byte[] {'a', (byte) 0xff});
+        ProcessBuilder command = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-Xmx128m", "-XX:+UseSerialGC", "-cp", classpath(), LateAdmissionProbe.class.getName(),
+            manyLines.toString(), malformed.toString());
+        command.environment().put("XDG_CACHE_HOME", directory.resolve("late-cache").toString());
+        Process process = command.redirectErrorStream(true).start();
+        try {
+            assertTrue(process.waitFor(60, TimeUnit.SECONDS));
+            assertEquals(0, process.exitValue(), new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+        } finally { process.destroyForcibly(); }
+    }
+
+    @Test
     void transientBootstrapGarbageDoesNotRejectPreviouslySupportedSmallHeapLongLines() throws Exception {
         for (int[] sample : new int[][] {{3, 64}, {11, 192}}) {
             Path input = directory.resolve("bootstrap-" + sample[0] + ".txt");
@@ -131,6 +173,66 @@ class PagedDocumentMemoryTest {
             if (loaded.source() instanceof PagedFileText || loaded.source().lineCount() != 1) {
                 throw new AssertionError("Bootstrap garbage changed resident long-line admission");
             }
+        }
+    }
+
+    public static final class LateAdmissionProbe {
+        public static void main(String[] args) throws Exception {
+            Path lines = Path.of(args[0]), malformed = Path.of(args[1]);
+            var resource = JvmDocumentStorage.resource(lines);
+            var loaded = resource.storage().load(resource, dev.tuink.editor.storage.DocumentOpenMode.UTF_8, false,
+                new dev.tuink.editor.storage.DocumentOpenContext(dev.tuink.editor.storage.ResourceMode.AUTO,
+                    StorageOperation.untracked()));
+            if (!(loaded.source() instanceof PagedFileText) || loaded.source().lineCount() != 1_048_577) {
+                throw new AssertionError("Resident line-count admission did not fall back to paging");
+            }
+            long originalFiles;
+            try (var files = Files.list(PagedFileText.cacheDirectory())) { originalFiles = files.count(); }
+            var invalid = JvmDocumentStorage.resource(malformed);
+            try {
+                invalid.storage().load(invalid, dev.tuink.editor.storage.DocumentOpenMode.UTF_8, false);
+                throw new AssertionError("Explicit malformed UTF-8 was accepted");
+            } catch (dev.tuink.editor.storage.DocumentLoadLimitException wrongFailure) {
+                throw new AssertionError("A decoder error became a memory admission error", wrongFailure);
+            } catch (java.io.IOException expected) { }
+            StorageOperation cancelled = StorageOperation.untracked();
+            cancelled.requestCancellation();
+            try {
+                resource.storage().load(resource, dev.tuink.editor.storage.DocumentOpenMode.UTF_8, false, cancelled);
+                throw new AssertionError("A cancelled load was accepted");
+            } catch (java.io.InterruptedIOException expected) { }
+            try (var files = Files.list(PagedFileText.cacheDirectory())) {
+                if (files.count() != originalFiles) throw new AssertionError("Failed eager loads started a paged retry");
+            }
+            if (loaded.source().readLine(500_000, StorageOperation.untracked()).length() != 0) {
+                throw new AssertionError("Paged fallback lost logical empty lines");
+            }
+        }
+    }
+
+    public static final class ModeRoutingProbe {
+        public static void main(String[] args) throws Exception {
+            Path six = Path.of(args[0]), twelve = Path.of(args[1]), utf16 = Path.of(args[2]);
+            check(six, dev.tuink.editor.storage.ResourceMode.MEMORY, true);
+            check(six, dev.tuink.editor.storage.ResourceMode.AUTO, false);
+            check(twelve, dev.tuink.editor.storage.ResourceMode.AUTO, true);
+            check(twelve, dev.tuink.editor.storage.ResourceMode.TIME, true);
+            var longLine = check(utf16, dev.tuink.editor.storage.ResourceMode.MEMORY, false);
+            if (longLine.source().lineCount() != 1 || longLine.source().lineText(0).length() != 80 * 32 * 1024
+                || longLine.source().lineText(0).charAt(0) != 'Ċ') {
+                throw new AssertionError("The UTF-16 prefix probe treated a low byte as a newline");
+            }
+        }
+
+        private static dev.tuink.editor.storage.DocumentLoad check(Path input,
+            dev.tuink.editor.storage.ResourceMode mode, boolean paged) throws Exception {
+            var resource = JvmDocumentStorage.resource(input);
+            var loaded = resource.storage().load(resource, dev.tuink.editor.storage.DocumentOpenMode.DETECT, false,
+                new dev.tuink.editor.storage.DocumentOpenContext(mode, StorageOperation.untracked()));
+            if ((loaded.source() instanceof PagedFileText) != paged) {
+                throw new AssertionError(mode + " chose the wrong storage for " + input.getFileName());
+            }
+            return loaded;
         }
     }
 

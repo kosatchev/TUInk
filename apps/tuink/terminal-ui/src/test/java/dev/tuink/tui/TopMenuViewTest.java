@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.tuink.core.GutterDiffMode;
 import dev.tuink.core.TabInsertMode;
+import dev.tuink.editor.storage.ResourceMode;
 import dev.tuink.editor.command.CommandInvocation;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellBuffer;
@@ -25,6 +26,35 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class TopMenuViewTest {
+    @Test
+    void resourceSubpageShowsExactlyOneCheckedModeOnEveryPresentation() {
+        var preferences = UiSessionState.from(dev.tuink.tui.flow.AppSettings.defaults());
+        var controller = new TopMenuController();
+        var commands = List.of(dev.tuink.tui.command.TuinkCommand.SETTINGS_RESOURCE_AUTO,
+            dev.tuink.tui.command.TuinkCommand.SETTINGS_RESOURCE_MEMORY,
+            dev.tuink.tui.command.TuinkCommand.SETTINGS_RESOURCE_TIME);
+        var labels = List.of("Auto", "Save memory", "Save time");
+        for (ResourceMode selected : ResourceMode.values()) for (var kind : ActiveSurface.Kind.values()) {
+            preferences.resourceModeSetting = selected;
+            controller.openResourceModes();
+            var menu = TopMenuView.buildForController(preferences, List.of(), -1, "Cyan", new CommandRouter(),
+                controller, TestSurfaces.source(preferences).withKind(kind));
+            for (int index = 0; index < commands.size(); index++) {
+                var choice = commandItem(menu, TopMenuController.SETTINGS_INDEX, commands.get(index));
+                assertEquals((selected.ordinal() == index ? "[x] " : "[ ] ") + labels.get(index), choice.label());
+                assertTrue(choice.enabled());
+            }
+            assertEquals("[<] Settings", commandItem(menu, TopMenuController.SETTINGS_INDEX,
+                dev.tuink.tui.command.TuinkCommand.MENU_SETTINGS).label());
+            controller.openFor(CommandInvocation.of(dev.tuink.tui.command.TuinkCommand.MENU_SETTINGS.id()));
+            var main = TopMenuView.buildForController(preferences, List.of(), -1, "Cyan", new CommandRouter(),
+                controller, TestSurfaces.source(preferences).withKind(kind));
+            assertEquals("[>] Resource mode: " + labels.get(selected.ordinal()),
+                commandItem(main, TopMenuController.SETTINGS_INDEX,
+                    dev.tuink.tui.command.TuinkCommand.SETTINGS_RESOURCE_MODE).label());
+        }
+    }
+
     @Test
     void markdownToggleIsTheFirstViewItemAndUsesTheCtrlPBinding() {
         var preferences = ui();
@@ -265,6 +295,7 @@ class TopMenuViewTest {
         assertEquals(
             List.of(
                 "tuink.settings.toggle-confirm-on-close",
+                "tuink.settings.resource-mode",
                 "tuink.project-search.settings",
                 "tuink.settings.toggle-auto-reload-unmodified",
                 "tuink.settings.toggle-mouse",
@@ -286,6 +317,14 @@ class TopMenuViewTest {
                 view(ui, MenuBar.State.open(TopMenuController.SETTINGS_INDEX)),
                 TopMenuController.SETTINGS_INDEX
             )
+        );
+        var resources = new TopMenuController();
+        resources.openResourceModes();
+        assertEquals(
+            List.of("tuink.settings.resource-auto", "tuink.settings.resource-memory",
+                "tuink.settings.resource-time", "tuink.menu.settings"),
+            commandIds(TopMenuView.buildForController(ui, List.of(), -1, "Cyan", new CommandRouter(),
+                resources, TestSurfaces.source(ui)), TopMenuController.SETTINGS_INDEX)
         );
         assertEquals(
             List.of("tuink.help.key-hints", "tuink.help.licenses", "tuink.help.author"),

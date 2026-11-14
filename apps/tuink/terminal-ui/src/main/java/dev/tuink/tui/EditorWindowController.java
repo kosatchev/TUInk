@@ -144,6 +144,19 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private FilePickerOpenWorkflow.OpenRequest initialOpenRequest;
     private ViewId initialOpenView;
     private dev.tuink.editor.storage.StorageOperation.Progress initialOpenProgress;
+    private OpeningUi openingUi;
+    private final class OpeningUi {
+        final FilePickerOpenWorkflow.OpenRequest request;
+        UiRecipient recipient;
+        ViewId createdView;
+        final OpeningPreviewView view = new OpeningPreviewView();
+        final TerminalEditorApp.NotificationState progress = host.new NotificationState();
+        long nextProgress;
+        Runnable deferred;
+        OpeningUi(FilePickerOpenWorkflow.OpenRequest request, UiRecipient recipient, ViewId createdView) {
+            this.request = request; this.recipient = recipient; this.createdView = createdView;
+        }
+    }
     private boolean disposed;
     private boolean closingFileOperations;
     private FolderInspection pendingFolderInspection;
@@ -798,29 +811,42 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     /** CLI admission starts only after the terminal/event loop exists; decoding belongs to its worker. */
     void openInitialPath(Path path, dev.tuink.editor.storage.DocumentOpenMode mode) {
+        openInitialPath(path, new dev.tuink.editor.session.document.PreparedDocumentOpen(
+            JvmDocumentStorage.resource(path), mode, mode == dev.tuink.editor.storage.DocumentOpenMode.DETECT,
+            uiSessionState.resourceModeSetting));
+    }
+
+    /** The host supplies a detached read; the window still owns admission, cancellation and preview input. */
+    void openInitialPath(Path path, dev.tuink.editor.session.document.PreparedDocumentOpen prepared) {
         if (disposed || documentIo.busy()) throw new IllegalStateException("Initial open is unavailable");
+        var mode = prepared.mode();
         UiRecipient recipient = currentRecipient();
         TerminalEditorApp.EditorTab target = sessionContext.active();
         ViewId view = target.documentSession().viewId();
         long revision = target.tabSession().model().revision();
         long intent = inputIntentRevision;
-        var prepared = new dev.tuink.editor.session.document.PreparedDocumentOpen(
-            JvmDocumentStorage.resource(path), mode, mode == dev.tuink.editor.storage.DocumentOpenMode.DETECT);
         var request = new FilePickerOpenWorkflow.OpenRequest(path, mode, prepared);
         initialOpenRequest = pendingOpen = request;
         initialOpenView = view;
         recipient.state().pendingOpen = request;
+        openingUi = new OpeningUi(request, recipient, null);
         notice(recipient).info("Opening document…");
         long noticeRevision = notice(recipient).revision();
         documentIo.submit(() -> java.nio.file.Files.isDirectory(path)
             ? new FilePickerOpenWorkflow.OpenTarget(null, path.toAbsolutePath().normalize())
-            : new FilePickerOpenWorkflow.OpenTarget(request.read(), null), completion -> {
+            : new FilePickerOpenWorkflow.OpenTarget(request.read(), null), completion -> finishOpeningWhenSafe(request, () -> {
+            OpeningPreviewView.Anchor openingAnchor = openingAnchor(request);
+            UiRecipient receiver = openingUi != null && openingUi.request == request ? openingUi.recipient : recipient;
+            ViewId destinationView = receiver.viewId();
+            boolean createdPreview = openingUi != null && openingUi.request == request && openingUi.createdView != null;
             boolean accepted = pendingOpen == request && initialOpenRequest == request;
             if (accepted) {
                 pendingOpen = initialOpenRequest = null; initialOpenView = null; initialOpenProgress = null;
+                openingUi = null;
                 recipient.state().pendingOpen = null;
+                receiver.state().pendingOpen = null;
             }
-            if (!accepted || disposed || !current(recipient) || request.operation().cancelled()) {
+            if (!accepted || disposed || !current(receiver) || request.operation().cancelled()) {
                 request.cancel(); afterDocumentIo(); return;
             }
             if (!completion.succeeded()) {
@@ -828,7 +854,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 String reason = completion.failure().getMessage();
                 if (completion.failure() instanceof dev.tuink.editor.storage.AmbiguousDocumentEncodingException)
                     reason += " Use --open-as-utf16le to select UTF-16LE.";
-                notice(recipient).error("Open failed: " + reason);
+                if (createdPreview && current(recipient) && sessionContext.source(destinationView) != null) {
+                    host.closeTab(sessionContext, destinationView, saveAsSuggestions);
+                    notice(recipient).error("Open failed: " + reason);
+                } else notice(receiver).error("Open failed: " + reason);
             } else if (completion.value().directory() != null) {
                 if (notice(recipient).revision() == noticeRevision) notice(recipient).clear();
                 request.cancel();
@@ -837,27 +866,28 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 if (notice(recipient).revision() == noticeRevision) notice(recipient).clear();
                 var loaded = request.operation().accept(completion.value().document());
                 if (loaded != null) {
-                    var destination = sessionContext.source(view);
-                    boolean pristine = destination != null && destination.tabSession().model().revision() == revision
+                    var destination = sessionContext.source(destinationView);
+                    boolean pristine = destination != null && (createdPreview || destination.tabSession().model().revision() == revision)
                         && destination.state().getCurrentResource() == null && !destination.state().isDirty();
                     if (pristine) {
                         destination.documentSession().openPrepared(loaded);
-                        sessionContext.replaceRenderPlanBuilder(view, destination.documentSession().newRenderPlanBuilder(
+                        sessionContext.replaceRenderPlanBuilder(destinationView, destination.documentSession().newRenderPlanBuilder(
                             host.resolveHighlighter(path, sourceSyntax())));
-                        destination = sessionContext.source(view);
+                        destination = sessionContext.source(destinationView);
                     } else {
                         TuiDocumentSession document = TuiDocumentSession.create(host.clipboard).openPrepared(loaded);
                         destination = new TerminalEditorApp.EditorTab(document,
                             document.newRenderPlanBuilder(host.resolveHighlighter(path, sourceSyntax())));
                         sessionContext.addAll(List.of(destination));
                     }
-                    boolean activate = inputIntentRevision == intent && !background(recipient) && windowModal.isNone();
+                    boolean activate = inputIntentRevision == intent && !background(receiver) && windowModal.isNone();
                     if (activate) activateTab(sessionContext.indexOf(destination.documentSession().viewId()));
                     applyMarkdownOpenPolicy(destination, activate);
+                    restoreOpeningAnchor(destination, openingAnchor);
                 }
             }
             afterDocumentIo();
-        });
+        }));
         eventLoop.invalidate();
     }
 
@@ -866,6 +896,113 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         long completed = progress.completedBytes() / (1024 * 1024);
         String total = progress.totalBytes() < 0 ? "" : " / " + progress.totalBytes() / (1024 * 1024);
         return "Opening document: " + completed + total + " MiB — Esc cancels";
+    }
+
+    private boolean openingActive() {
+        return openingOwnerActive() && openingUi.view.preview() != null;
+    }
+
+    private boolean openingOwnerActive() {
+        return openingUi != null && pendingOpen == openingUi.request
+            && Objects.equals(openingUi.recipient.presentationId(), sessionContext.activePresentation().presentationId())
+            && current(openingUi.recipient);
+    }
+
+    private static boolean openingChromeCommand(TuinkCommand command) {
+        return command != null && (command.name().startsWith("MENU_") || command.name().startsWith("SETTINGS_")
+            || command.name().startsWith("TAB_") || command == TuinkCommand.APP_QUIT
+            || command == TuinkCommand.VIEW_CYCLE_THEME || command == TuinkCommand.VIEW_TOGGLE_TAB_BAR
+            || command == TuinkCommand.VIEW_TOGGLE_DOCUMENT_PATH || command == TuinkCommand.EXPLORER_FOCUS
+            || command == TuinkCommand.EXPLORER_TOGGLE || command == TuinkCommand.PROJECT_SEARCH_OPEN);
+    }
+
+    private OpeningPreviewView.Anchor openingAnchor(FilePickerOpenWorkflow.OpenRequest request) {
+        if (openingUi == null || openingUi.request != request || openingUi.view.preview() == null) return null;
+        openingUi.view.adopt(request.operation().preview());
+        return openingUi.view.preview() == null ? null : openingUi.view.anchor();
+    }
+
+    private void finishOpeningWhenSafe(FilePickerOpenWorkflow.OpenRequest request, Runnable completion) {
+        if (openingUi != null && openingUi.request == request && openingUi.view.dragging()
+            && request.operation().preview() != null) {
+            openingUi.deferred = completion;
+            return;
+        }
+        completion.run();
+    }
+
+    private void collectDeferredOpening() {
+        if (openingUi == null || openingUi.view.dragging() || openingUi.deferred == null) return;
+        Runnable completion = openingUi.deferred;
+        openingUi.deferred = null;
+        completion.run();
+    }
+
+    private void restoreOpeningAnchor(TerminalEditorApp.EditorTab destination, OpeningPreviewView.Anchor anchor) {
+        if (destination == null || anchor == null) return;
+        int line = anchor.line(destination.tabSession().model().lineCount());
+        pagedText.executeInput(() -> {
+            var current = sessionContext.source(destination.documentSession().viewId());
+            if (disposed || current == null || current.documentSession() != destination.documentSession()) return;
+            // Navigation crosses the normal engine boundary; cold pages stay on its detached worker.
+            destination.documentSession().navigate(new Position(line, 0), false);
+            destination.state().setTopLine(line);
+            destination.state().setTopWrapSegment(0);
+            eventLoop.invalidate();
+        }, 128);
+    }
+
+    private void updateOpeningUi() {
+        if (openingUi == null) return;
+        if (!current(openingUi.recipient)) {
+            if (openingUi.view.preview() != null) cancelPendingOpen();
+            else { openingUi.request.cancel(); openingUi = null; }
+            return;
+        }
+        OpeningUi before = openingUi;
+        if (openingUi.view.dragging() && (!openingOwnerActive() || !uiSessionState.mouseModeSetting
+            || !terminal.mouseAvailable() || topMenu.isOpen() || !modalState().isNone())) {
+            openingUi.view.cancelDrag();
+            collectDeferredOpening();
+            if (openingUi != before) return;
+        }
+        var preview = openingUi.request.operation().preview();
+        if (preview != null && !preview.reconciled() && openingUi.view.preview() == null)
+            materializeOpeningView();
+        boolean changed = openingUi.view.adopt(preview);
+        long now = System.nanoTime();
+        if (now >= openingUi.nextProgress || changed) {
+            openingUi.nextProgress = now + 200_000_000L;
+            int notificationWidth = rows >= 2 && cols >= 1
+                ? WindowChrome.documentPane(chromeInput()).width() : terminal.width();
+            String text = OpeningPreviewView.progress(openingUi.request.operation().progress(),
+                openingUi.view.preview() != null, Math.max(1, notificationWidth));
+            if (!text.equals(openingUi.progress.message)) {
+                openingUi.progress.persistentWarning(text);
+                changed = true;
+            }
+        }
+        if (changed) eventLoop.invalidate();
+    }
+
+    /** Create a separate temporary view only when a real partial preview is available. */
+    private void materializeOpeningView() {
+        var old = openingUi.recipient;
+        var source = old.viewId() == null ? null : sessionContext.source(old.viewId());
+        boolean pristine = source != null && source.state().getCurrentResource() == null && !source.state().isDirty()
+            && source.tabSession().model().lineCount() == 1 && source.tabSession().model().getLine(0).isEmpty();
+        if (pristine) return;
+        boolean activate = !background(old) && windowModal.isNone() && modalState(old).isNone()
+            && !topMenu.isOpen() && !old.state().searchMode;
+        var view = host.newEditorTab();
+        sessionContext.addAll(List.of(view));
+        old.state().pendingOpen = null;
+        if ("Opening document…".equals(notice(old).message)) notice(old).clear();
+        openingUi.createdView = view.documentSession().viewId();
+        openingUi.recipient = UiRecipient.presentation(view, UiRecipient.Flow.LOCAL);
+        openingUi.recipient.state().pendingOpen = openingUi.request;
+        if (initialOpenRequest == openingUi.request) initialOpenView = view.documentSession().viewId();
+        if (activate) activateTab(sessionContext.indexOf(view.documentSession().viewId()));
     }
 
     private static boolean retainFrozenSource(PreviewTab preview) {
@@ -927,6 +1064,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var tab = (TerminalEditorApp.EditorTab) selected;
         int sourceIndex = sessionContext.indexOf(tab.documentSession().viewId());
         ViewId viewId = tab.documentSession().viewId();
+        if (openingUi != null && openingUi.view.preview() != null && Objects.equals(openingUi.recipient.viewId(), viewId)) {
+            boolean removedByCancellation = openingUi.createdView != null;
+            cancelPendingOpen();
+            if (removedByCancellation) { eventLoop.invalidate(); return; }
+        }
         if (formatWorkflow.affects(tab.documentSession())) {
             notice(UiRecipient.presentation(tab, UiRecipient.Flow.LOCAL)).info("A format operation is in progress; cancel it before closing");
             return;
@@ -1042,6 +1184,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         while (documentIo.collect()) {
             eventLoop.invalidate();
         }
+        collectDeferredOpening();
+        updateOpeningUi();
         var searchRevisions = new java.util.HashMap<dev.tuink.editor.document.DocumentId, Long>();
         var searchNames = new java.util.HashMap<dev.tuink.editor.document.DocumentId, dev.tuink.editor.storage.ResourceId>();
         for (var tab : tabs) {
@@ -1112,6 +1256,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (host.refreshFileAccess(state)) eventLoop.invalidate();
         engine = sessionContext.engine();
         renderPlanBuilder = sessionContext.renderPlanBuilder();
+        if (openingActive()) {
+            gutterPreparation.cancel();
+            plan = null;
+            syntaxRetryAtNanos = Long.MIN_VALUE;
+            prepareWindowChrome();
+            return;
+        }
         if (syntaxRetryAtNanos != Long.MIN_VALUE) {
             if (!renderPlanBuilder.hasPendingSyntaxWork()) {
                 syntaxRetryAtNanos = Long.MIN_VALUE;
@@ -1263,6 +1414,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (host.profileEnabled) {
             host.frameProfiler.beginFrame(sessionContext.activePresentation() instanceof PreviewTab ? "preview" : "source");
         }
+        if (openingActive()) {
+            var composition = prepareOpeningComposition(frameTicket.fullRedraw());
+            if (host.profileEnabled) host.frameProfiler.compositionFinished(false);
+            lastPreviewFrame = renderFrameController.renderOpeningFrameIfNeeded(composition);
+            lastPreviewPrompt = null;
+            plan = null;
+            return true;
+        }
         if (sessionContext.activePresentation() instanceof PreviewTab preview) {
             var composition = preparePreviewComposition(preview, frameTicket.fullRedraw());
             if (host.profileEnabled) host.frameProfiler.compositionFinished(preview.uiState().preview.ready());
@@ -1303,6 +1462,20 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         contentLeft = frame.preview().bounds().x();
         editorPointerRows = contentRows;
         return frame;
+    }
+
+    private OpeningFrameComposition prepareOpeningComposition(boolean fullRedraw) {
+        var prepared = WindowChrome.prepare(chromeInput(), null);
+        Rect bounds = prepared.contentBounds(true);
+        var content = openingUi.view.prepare(bounds, prepared.textLayout().notification().bounds(),
+            !notice().requiresAttention());
+        var chrome = prepared.finish(new WindowChrome.Content(activeSurface(), content.body(),
+            openingUi.view.status(), new boolean[sessionContext.presentations().size()]));
+        adoptChrome(chrome.layers());
+        searchBarPlacement = null;
+        statusBarPlacement = null;
+        contentTopRow = bounds.y(); contentRows = bounds.height(); contentCols = bounds.width(); contentLeft = bounds.x();
+        return new OpeningFrameComposition(chrome.surface(), chrome.layers(), content, rows, cols, fullRedraw);
     }
 
     /** Filename metadata is sufficient: capabilities never capture text or access storage. */
@@ -1346,7 +1519,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         else if (modal.isNone() && kind == ActiveSurface.Kind.SOURCE && ui().searchMode && !ui().searchEditorFocused)
             focus = SearchController.isSearchFieldFocus(host.currentSearchFocus())
                 ? ActiveSurface.Focus.EDITABLE_TEXT : ActiveSurface.Focus.CONTROL;
-        boolean locked = presentation instanceof TerminalEditorApp.EditorTab source
+        boolean locked = openingActive() || presentation instanceof TerminalEditorApp.EditorTab source
             && (source.documentSession().document().io().busy() || formatWorkflow.affects(source.documentSession()));
         return new ActiveSurface(presentation.presentationId(), kind, focus, scope,
             uiSessionState.readingModeSetting || kind != ActiveSurface.Kind.SOURCE, locked, documentIo.busy(),
@@ -1373,7 +1546,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private WindowChrome.Input chromeInput() {
-        return new WindowChrome.Input(host, sessionContext, uiSessionState, this::activeSurface, ui(), focusUi(), modalState(), notice(),
+        var notification = openingOwnerActive() && !notice().requiresAttention() ? openingUi.progress : notice();
+        return new WindowChrome.Input(host, sessionContext, uiSessionState, this::activeSurface, ui(), focusUi(), modalState(), notification,
             startupRecoveryEntries.size(), rows, cols, topMenu, commandRouter, tabStrip);
     }
 
@@ -2229,11 +2403,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     .filter(intent -> intent == TuinkCommand.UI_ESCAPE).isPresent()) {
             pagedText.resetPreparation(); unavailableFrame = null;
         }
-        if (initialOpenRequest != null && inputEvent instanceof KeyStroke stroke
+        if (openingOwnerActive() && modalState().isNone() && !topMenu.isOpen() && !ui().openFileMode
+            && inputEvent instanceof KeyStroke stroke
             && commandRouter.invocationFor(stroke).flatMap(binding -> TuinkCommand.fromId(binding.id()))
                 .filter(intent -> intent == TuinkCommand.UI_ESCAPE).isPresent()) {
             cancelPendingOpen();
             notice().info("Opening cancelled");
+            eventLoop.invalidate();
+            return;
         }
         pagedText.executeInput(() -> {
             try {
@@ -2249,6 +2426,30 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private WindowInput routeWindowInput(TuiInputEvent inputEvent) {
+        if (openingActive()) {
+            if (inputEvent instanceof ResizeEvent) {
+                openingUi.view.cancelDrag();
+                collectDeferredOpening();
+            } else if (inputEvent instanceof PointerEvent pointer) {
+                if (modalState().isNone() && !topMenu.isOpen() && openingUi.view.cancelPressed(pointer)) {
+                    cancelPendingOpen(); notice().info("Opening cancelled"); eventLoop.invalidate();
+                    return WindowInput.Consumed.INSTANCE;
+                }
+                if (uiSessionState.mouseModeSetting && terminal.mouseAvailable()
+                    && !topMenu.isOpen() && modalState().isNone() && openingUi.view.pointer(pointer)) {
+                    collectDeferredOpening(); eventLoop.invalidate();
+                    return WindowInput.Consumed.INSTANCE;
+                }
+            }
+            if (!(inputEvent instanceof PointerEvent) && !(inputEvent instanceof ResizeEvent)
+                && !topMenu.isOpen() && modalState().isNone() && !ui().openFileMode
+                && !uiSessionState.sidebar.focused) {
+                TuinkCommand command = inputEvent instanceof KeyStroke stroke
+                    ? commandRouter.invocationFor(stroke).flatMap(binding -> TuinkCommand.fromId(binding.id())).orElse(null) : null;
+                if (openingUi.view.navigate(command)) { eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE; }
+                if (command == null || !openingChromeCommand(command)) return WindowInput.Consumed.INSTANCE;
+            }
+        }
         if (unavailableFrame != null && pagedText.preparationBlocked() && inputEvent instanceof PointerEvent)
             return WindowInput.Consumed.INSTANCE;
         CommandInvocation binding = inputEvent instanceof KeyStroke stroke
@@ -3401,6 +3602,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         TuinkCommand availability = key.route() instanceof CommandRouter.ActivateTab ? TuinkCommand.TAB_ACTIVATE
             : ((CommandRouter.RoutedAction) key.route()).action();
         availability = previewSearchIntent(availability);
+        if (openingActive() && modalState().isNone() && !ui().openFileMode
+            && !uiSessionState.sidebar.focused) {
+            if (openingUi.view.navigate(availability)) return;
+            if (!openingChromeCommand(availability)) {
+                topMenu.close();
+                return;
+            }
+        }
         if (modalState().isProjectSearchSettings()) {
             var surface = activeSurface();
             if (readSystemClipboard && availability == TuinkCommand.EDIT_PASTE && surface.editableField()) {
@@ -4074,7 +4283,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         TabUiState owner = recipient.state();
         TuiDocumentSession document = activeDocument();
         long submittedNoticeRevision = notice(recipient).revision();
-        formatWorkflow.apply(document, draft,
+        formatWorkflow.apply(document, draft, uiSessionState.resourceModeSetting,
             () -> !disposed && current(recipient) && owner.formatDialog == draft,
             loaded -> WorkspaceDocuments.findOpenFile(tabs.stream()
                 .filter(tab -> tab.documentSession().document() != document.document())
@@ -4133,27 +4342,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 result.pendingOpen().cancel();
                 notice(recipient).info("A file operation is already in progress"); return;
             }
-            owner.deferredOpenResult = null;
-            owner.deferredOpenContext = null;
-            owner.encodingOpenContext = null;
-            var request = result.pendingOpen();
-            pendingOpen = request;
-            owner.pendingOpen = request;
-            owner.openFileMode = false;
-            owner.pickerNotice = null;
-            notice(recipient).info("Opening document…");
-            long noticeRevision = notice(recipient).revision();
-            documentIo.submit(request::inspect, completion -> {
-                boolean currentAttempt = pendingOpen == request && owner.pendingOpen == request;
-                if (currentAttempt) { pendingOpen = null; owner.pendingOpen = null; }
-                if (!disposed && currentAttempt && current(recipient)) {
-                    var completed = FilePickerOpenWorkflow.completeInspected(
-                        request, completion.value(), completion.failure(), host.toTabSessions(tabs), viewIndex(recipient),
-                        () -> TuiDocumentSession.create(host.clipboard));
-                    applyOpenFileResult(recipient, completed, noticeRevision, openContext);
-                } else request.cancel();
-                afterDocumentIo();
-            });
+            startPickerOpen(recipient, result.pendingOpen(), openContext);
             return;
         }
         boolean newerPickerActive = owner.openFileMode && context.intentRevision() != inputIntentRevision;
@@ -4181,7 +4370,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             RenderPlanBuilder builder = document.newRenderPlanBuilder(
                 host.resolveHighlighter(JvmDocumentStorage.pathOf(document.view().state().getCurrentResource()),
                     sourceSyntax()));
-            sessionContext.addAll(List.of(new TerminalEditorApp.EditorTab(document, builder)));
+            if (sessionContext.source(document.viewId()) == null)
+                sessionContext.addAll(List.of(new TerminalEditorApp.EditorTab(document, builder)));
+            else sessionContext.replaceRenderPlanBuilder(document.viewId(), builder);
             if (!documentPromptActive && publishToOpenedView) {
                 openedView = document.viewId();
                 activateTab(sessionContext.indexOf(openedView));
@@ -4228,6 +4419,47 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (context.fromExplorer() && openedView != null) focusDocument();
         if (context.search() != null && openedView != null && context.intentRevision() == inputIntentRevision)
             navigateProjectSearchResult(openedView, context.search());
+    }
+
+    /** Queued/opaque reads keep the old view usable; an actual preview gets its own owner. */
+    private void startPickerOpen(UiRecipient origin, FilePickerOpenWorkflow.OpenRequest selected, FileOpenContext context) {
+        origin.state().deferredOpenResult = null;
+        origin.state().deferredOpenContext = null;
+        origin.state().encodingOpenContext = null;
+        origin.state().openFileMode = false;
+        var request = new FilePickerOpenWorkflow.OpenRequest(selected.path(), selected.mode(),
+            new dev.tuink.editor.session.document.PreparedDocumentOpen(selected.operation().resource(), selected.mode(),
+                selected.operation().allowMissing(), uiSessionState.resourceModeSetting), selected.location());
+        pendingOpen = request;
+        origin.state().pendingOpen = request;
+        openingUi = new OpeningUi(request, origin, null);
+        notice(origin).info("Opening document…");
+        long noticeRevision = notice(origin).revision();
+        documentIo.submit(request::inspect, completion -> finishOpeningWhenSafe(request, () -> {
+            OpeningPreviewView.Anchor anchor = openingAnchor(request);
+            var opening = openingUi != null && openingUi.request == request ? openingUi : null;
+            UiRecipient recipient = opening == null ? origin : opening.recipient;
+            ViewId createdView = opening == null ? null : opening.createdView;
+            var destination = opening == null || opening.view.preview() == null || recipient.viewId() == null
+                ? null : sessionContext.source(recipient.viewId());
+            boolean currentAttempt = pendingOpen == request && recipient.state().pendingOpen == request;
+            if (currentAttempt) { pendingOpen = null; recipient.state().pendingOpen = null; openingUi = null; }
+            if (!disposed && currentAttempt && current(recipient)) {
+                var completed = FilePickerOpenWorkflow.completeInspected(request, completion.value(), completion.failure(),
+                    host.toTabSessions(tabs), viewIndex(recipient), () -> destination == null
+                        ? TuiDocumentSession.create(host.clipboard) : destination.documentSession());
+                UiRecipient receiver = recipient;
+                if (completed.openedDocument() == null && createdView != null && sessionContext.source(createdView) != null) {
+                    host.closeTab(sessionContext, createdView, saveAsSuggestions);
+                    receiver = current(origin) ? origin : currentRecipient();
+                }
+                applyOpenFileResult(receiver, completed, noticeRevision, context);
+                if (completed.openedDocument() != null)
+                    restoreOpeningAnchor(sessionContext.source(completed.openedDocument().viewId()), anchor);
+            } else request.cancel();
+            afterDocumentIo();
+        }));
+        eventLoop.invalidate();
     }
 
     private void completeOpenEncodingChoice(ConfirmChoice choice) {
@@ -4608,6 +4840,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         request.cancel();
         documentIo.cancelRead();
         pendingOpen = null;
+        OpeningUi cancelledOpening = openingUi;
+        openingUi = null;
         if (initialOpenRequest == request) {
             initialOpenRequest = null; initialOpenView = null; initialOpenProgress = null;
         }
@@ -4617,6 +4851,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         for (TerminalEditorApp.EditorTab tab : tabs) {
             if (tab.uiState().pendingOpen == request) tab.uiState().pendingOpen = null;
         }
+        if (cancelledOpening != null && cancelledOpening.createdView != null
+            && sessionContext.source(cancelledOpening.createdView) != null)
+            host.closeTab(sessionContext, cancelledOpening.createdView, saveAsSuggestions);
     }
 
     /** Cancel preparation and bound publication waiting before final recovery capture. */
@@ -4698,6 +4935,18 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private boolean handleApplicationCommand(TuinkCommand command) {
+        if (command == TuinkCommand.SETTINGS_RESOURCE_MODE) {
+            topMenu.openResourceModes(); eventLoop.invalidate(); return true;
+        }
+        if (command == TuinkCommand.SETTINGS_RESOURCE_AUTO || command == TuinkCommand.SETTINGS_RESOURCE_MEMORY
+            || command == TuinkCommand.SETTINGS_RESOURCE_TIME) {
+            uiSessionState.resourceModeSetting = command == TuinkCommand.SETTINGS_RESOURCE_MEMORY
+                ? dev.tuink.editor.storage.ResourceMode.MEMORY : command == TuinkCommand.SETTINGS_RESOURCE_TIME
+                ? dev.tuink.editor.storage.ResourceMode.TIME : dev.tuink.editor.storage.ResourceMode.AUTO;
+            topMenu.close(); reportTemporaryPreferencesChange();
+            notice().info("Resource mode applies to subsequently opened documents");
+            eventLoop.invalidate(); return true;
+        }
         boolean readingBefore = uiSessionState.readingModeSetting;
         boolean mouseBefore = uiSessionState.mouseModeSetting;
         var result = ApplicationCommandHandler.decide(command, uiSessionState, activeSurface(), topMenu,

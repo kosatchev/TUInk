@@ -86,7 +86,7 @@ public final class DocumentCodec {
     public static void requireLoadSize(long observedSize, LoadLimits limits, String displayName) throws IOException {
         Objects.requireNonNull(limits, "limits");
         if (observedSize > limits.maximumBytes()) {
-            throw new IOException("File too large to open: " + displayName
+            throw new dev.tuink.editor.storage.DocumentLoadLimitException("File too large to open: " + displayName
                 + ". Current limit: " + limits.maximumBytes()
                 + " bytes (at most 64 MiB, reduced by available memory).");
         }
@@ -232,7 +232,7 @@ public final class DocumentCodec {
         // A file made of short lines needs much more space than its byte count suggests.
         // Check before allocating the per-line strings, separator lists and view state.
         if (8L * encodedBytes + 128L * lineCount > budget) {
-            throw new IOException("File too large to open with available memory: " + target
+            throw new dev.tuink.editor.storage.DocumentLoadLimitException("File too large to open with available memory: " + target
                 + ". Too much text or too many lines.");
         }
     }

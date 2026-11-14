@@ -28,6 +28,12 @@ final class DocumentFormatWorkflow {
 
     void apply(TuiDocumentSession session, DocumentFormatDialogView.State state,
                BooleanSupplier live, Predicate<DocumentLoad> reopenAllowed, Consumer<Outcome> complete) {
+        apply(session, state, dev.tuink.editor.storage.ResourceMode.AUTO, live, reopenAllowed, complete);
+    }
+
+    void apply(TuiDocumentSession session, DocumentFormatDialogView.State state,
+               dev.tuink.editor.storage.ResourceMode resourceMode,
+               BooleanSupplier live, Predicate<DocumentLoad> reopenAllowed, Consumer<Outcome> complete) {
         if (io.busy()) {
             complete.accept(new Outcome(false, "A file operation is already in progress"));
             return;
@@ -51,7 +57,7 @@ final class DocumentFormatWorkflow {
                     }
                 });
             } else {
-                var prepared = session.document().prepareReopen(session.viewId(), state.openMode(), state.confirmDiscard);
+                var prepared = session.document().prepareReopen(session.viewId(), state.openMode(), state.confirmDiscard, resourceMode);
                 begin(session, state);
                 reopen = prepared;
                 io.submit(prepared::read, result -> {

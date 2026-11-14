@@ -328,6 +328,11 @@ public final class EditorDocumentSession implements DocumentSaveSubject {
 
     /** Explicit re-read of the current resource; unsaved text requires the host's prior approval. */
     public PreparedDocumentReopen prepareReopen(ViewId viewId, DocumentOpenMode mode, boolean discardUnsaved) {
+        return prepareReopen(viewId, mode, discardUnsaved, dev.tuink.editor.storage.ResourceMode.AUTO);
+    }
+
+    public PreparedDocumentReopen prepareReopen(ViewId viewId, DocumentOpenMode mode, boolean discardUnsaved,
+        dev.tuink.editor.storage.ResourceMode resourceMode) {
         requireOwnerThread();
         requireIoIdle();
         DocumentCommandTarget target = commandTarget(viewId);
@@ -336,7 +341,8 @@ public final class EditorDocumentSession implements DocumentSaveSubject {
         if (status.binding().resource() == null || status.binding().disposition() != SaveDisposition.REPLACE_EXISTING) {
             throw new IllegalStateException("Reopen requires an existing resource");
         }
-        return new PreparedDocumentReopen(this, target, status.binding().resource(), Objects.requireNonNull(mode, "mode"));
+        return new PreparedDocumentReopen(this, target, status.binding().resource(), Objects.requireNonNull(mode, "mode"),
+            Objects.requireNonNull(resourceMode, "resourceMode"));
     }
 
     /** False means a cancelled, retired, changed or busy document; its current draft is retained. */

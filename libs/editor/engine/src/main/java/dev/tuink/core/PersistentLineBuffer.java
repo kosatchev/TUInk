@@ -329,9 +329,18 @@ public final class PersistentLineBuffer implements TextBuffer {
         @Override public long utf16Length() { return root.units; }
         @Override public long retainedBytes() {
             try {
-                long bytes = retained(root, new IdentityHashMap<>(), new IdentityHashMap<>());
+                long bytes = retained(root, new IdentityHashMap<>(), new IdentityHashMap<>(), false);
                 return bytes < 0 ? -1L : Math.addExact(64L, bytes);
             } catch (ArithmeticException overflow) { return -1L; }
+        }
+        @Override public long retainedContentBytes() {
+            try {
+                long bytes = retained(root, new IdentityHashMap<>(), new IdentityHashMap<>(), true);
+                return bytes < 0 ? -1L : Math.addExact(64L, bytes);
+            } catch (ArithmeticException overflow) { return -1L; }
+        }
+        @Override public void releaseRebuildableCaches() {
+            releaseCaches(root, new IdentityHashMap<>(), new IdentityHashMap<>());
         }
         @Override public ImmutableText lineText(int line) { return text(root, line); }
         @Override public ImmutableText readLine(int line, dev.tuink.editor.document.TextReadOperation operation) throws IOException {
@@ -359,16 +368,28 @@ public final class PersistentLineBuffer implements TextBuffer {
     }
 
     private static long retained(Node node, IdentityHashMap<Node, Boolean> nodes,
-        IdentityHashMap<Object, Boolean> sources) {
+        IdentityHashMap<Object, Boolean> sources, boolean contentOnly) {
         if (nodes.put(node, Boolean.TRUE) != null) return 0L;
         if (node.leaf()) {
             if (sources.put(node.source.contentIdentity(), Boolean.TRUE) != null) return 96L;
-            long bytes = node.source.retainedBytes();
+            long bytes = contentOnly ? node.source.retainedContentBytes() : node.source.retainedBytes();
             return bytes < 0 ? -1L : Math.addExact(96L, bytes);
         }
-        long left = retained(node.left, nodes, sources);
+        long left = retained(node.left, nodes, sources, contentOnly);
         if (left < 0) return -1L;
-        long right = retained(node.right, nodes, sources);
+        long right = retained(node.right, nodes, sources, contentOnly);
         return right < 0 ? -1L : Math.addExact(96L, Math.addExact(left, right));
+    }
+
+    private static void releaseCaches(Node node, IdentityHashMap<Node, Boolean> nodes,
+        IdentityHashMap<Object, Boolean> sources) {
+        if (nodes.put(node, Boolean.TRUE) != null) return;
+        if (node.leaf()) {
+            if (sources.put(node.source.contentIdentity(), Boolean.TRUE) == null)
+                node.source.releaseRebuildableCaches();
+        } else {
+            releaseCaches(node.left, nodes, sources);
+            releaseCaches(node.right, nodes, sources);
+        }
     }
 }

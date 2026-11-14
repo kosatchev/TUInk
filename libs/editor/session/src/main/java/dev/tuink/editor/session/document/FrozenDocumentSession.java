@@ -60,7 +60,7 @@ public final class FrozenDocumentSession implements DocumentSaveSubject, AutoClo
             if (ImmutableLineSources.isInMemory(text) && units >= 0) {
                 return Math.addExact(128L + 16L * text.lineCount(), Math.multiplyExact(2L, units));
             }
-            long retained = text.retainedBytes();
+            long retained = text.retainedContentBytes();
             return retained < 0 ? Long.MAX_VALUE : Math.addExact(128L, retained);
         }
         @Override public boolean equals(Object other) {
@@ -157,6 +157,7 @@ public final class FrozenDocumentSession implements DocumentSaveSubject, AutoClo
             var binding = new ResourceBinding(expected.resource(), SaveDisposition.REPLACE_EXISTING, loaded.baseline());
             FrozenDocumentSource next = new FrozenDocumentSource(text, update ? disk.metadata() : source.metadata(), binding,
                 DocumentOpenMode.forMetadata(loaded.metadata()));
+            if (update && changed) releaseHistoricalCache(current, disk);
             source = next;
             acceptedDisk = disk;
             externalDirty = !update && changed;
@@ -245,6 +246,7 @@ public final class FrozenDocumentSession implements DocumentSaveSubject, AutoClo
             (undoing ? undo : redo).removeFirst();
             (undoing ? redo : undo).addFirst(entry);
             boolean dirty = source.binding().resource() == null || !content.equals(acceptedDisk);
+            releaseHistoricalCache(Content.of(source), content);
             source = next;
             externalDirty = dirty;
             externalUndo = undo;
@@ -252,6 +254,13 @@ public final class FrozenDocumentSession implements DocumentSaveSubject, AutoClo
             generation++;
             return true;
         } catch (OutOfMemoryError | ArithmeticException exhausted) { throw new DocumentEditLimitException(); }
+    }
+
+    private static void releaseHistoricalCache(Content historical, Content current) {
+        if (historical.text() != current.text()
+            && historical.text().contentIdentity() != current.text().contentIdentity()) {
+            historical.text().releaseRebuildableCaches();
+        }
     }
 
     private boolean editable() { return !io.busy() && io.state() != DocumentIoCoordinator.State.STOPPED; }

@@ -124,6 +124,10 @@ public enum TuinkCommand {
     SETTINGS_TOGGLE_MARKDOWN_VISUAL_COPY("tuink.settings.toggle-markdown-visual-copy", "Toggle copying Markdown Preview as displayed"),
     SETTINGS_TOGGLE_FILE_HISTORY_NOTIFICATIONS("tuink.settings.toggle-file-history-notifications", "Toggle file Undo/Redo notifications"),
     SETTINGS_CYCLE_TAB_INSERT_MODE("tuink.settings.cycle-tab-insert-mode", "Cycle tab insert mode"),
+    SETTINGS_RESOURCE_MODE("tuink.settings.resource-mode", "Choose resource mode for new opens"),
+    SETTINGS_RESOURCE_AUTO("tuink.settings.resource-auto", "Use automatic resource mode for new opens"),
+    SETTINGS_RESOURCE_MEMORY("tuink.settings.resource-memory", "Save memory for new opens"),
+    SETTINGS_RESOURCE_TIME("tuink.settings.resource-time", "Save time for new opens"),
 
     FOLDER_OPEN("tuink.folder.open", "Open folder"),
     FOLDER_CLOSE("tuink.folder.close", "Close folder"),

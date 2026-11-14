@@ -5,6 +5,7 @@ import dev.tuink.core.TabInsertMode;
 import dev.tuink.tui.flow.AppSettings;
 import dev.tuink.tui.style.UiStyles;
 import dev.tuink.project.search.SearchPreferences;
+import dev.tuink.editor.storage.ResourceMode;
 
 final class UiSessionState {
     final SidebarState sidebar = new SidebarState();
@@ -19,6 +20,7 @@ final class UiSessionState {
     boolean mouseModeSetting;
     boolean autoReloadUnmodifiedFilesSetting = true;
     boolean dragSelectedTextSetting;
+    ResourceMode resourceModeSetting = ResourceMode.AUTO;
     boolean rightClickClipboardSetting;
     boolean highlightActiveGutterSetting;
     boolean smartHomeEndSetting;
@@ -47,7 +49,8 @@ final class UiSessionState {
             markdownCodeHighlightingSetting,
             gutterDiffModeSetting, tabWidthSetting,
             tabInsertModeSetting, theme, rightClickClipboardSetting, markdownVisualCopySetting,
-            showFileHistoryNotificationsSetting, showDocumentPathSetting, searchPreferences, sidebar.preferences(), autoReloadUnmodifiedFilesSetting, dragSelectedTextSetting);
+            showFileHistoryNotificationsSetting, showDocumentPathSetting, searchPreferences, sidebar.preferences(),
+            autoReloadUnmodifiedFilesSetting, dragSelectedTextSetting, resourceModeSetting);
     }
 
     static UiSessionState from(AppSettings settings) {
@@ -69,6 +72,7 @@ final class UiSessionState {
         mouseModeSetting = settings.mouseMode();
         autoReloadUnmodifiedFilesSetting = settings.autoReloadUnmodifiedFiles();
         dragSelectedTextSetting = settings.dragSelectedText();
+        resourceModeSetting = settings.resourceMode();
         rightClickClipboardSetting = settings.rightClickClipboard();
         highlightActiveGutterSetting = settings.highlightActiveGutter();
         smartHomeEndSetting = settings.smartHomeEnd();

@@ -447,10 +447,19 @@ final class RecoverySegments {
         }
         @Override public List<Span> spans() { return spans; }
         @Override public long retainedBytes() {
+            return retained(false);
+        }
+        @Override public long retainedContentBytes() { return retained(true); }
+        @Override public void releaseRebuildableCaches() {
+            Set<Object> identities = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            for (Span span : spans) if (identities.add(span.source().contentIdentity()))
+                span.source().releaseRebuildableCaches();
+        }
+        private long retained(boolean contentOnly) {
             Set<Object> identities = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
             long bytes = 128L + 64L * spans.size();
             for (Span span : spans) if (identities.add(span.source().contentIdentity())) {
-                long retained = span.source().retainedBytes();
+                long retained = contentOnly ? span.source().retainedContentBytes() : span.source().retainedBytes();
                 if (retained < 0 || Long.MAX_VALUE - bytes < retained) return -1;
                 bytes += retained;
             }

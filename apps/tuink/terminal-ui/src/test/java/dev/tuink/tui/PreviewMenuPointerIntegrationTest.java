@@ -170,8 +170,14 @@ class PreviewMenuPointerIntegrationTest {
 
     private static Point menuItem(EditorWindowFixture window, String label) {
         assertTrue(window.menu.isOpen());
-        int row = visibleRow(window, label);
-        return new Point(window.screenRow(row).indexOf(label) + 2, row);
+        for (int step = 0; step < 40; step++) {
+            for (int row = 0; row < window.height; row++) {
+                int column = window.screenRow(row).indexOf(label);
+                if (column >= 0) return new Point(column + 2, row);
+            }
+            window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+        }
+        throw new AssertionError("Missing menu label after scrolling: " + label);
     }
 
     private static int visibleRow(EditorWindowFixture window, String label) {

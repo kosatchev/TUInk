@@ -264,6 +264,7 @@ class TopMenuViewTest {
                 "tuink.project-search.open",
                 "tuink.explorer.toggle",
                 "tuink.settings.toggle-reading-mode",
+                "tuink.view.toggle-log",
                 "tuink.view.toggle-line-wrap",
                 "tuink.view.toggle-word-wrap",
                 "tuink.view.toggle-tab-bar",
@@ -296,6 +297,7 @@ class TopMenuViewTest {
             List.of(
                 "tuink.settings.toggle-confirm-on-close",
                 "tuink.settings.resource-mode",
+                "tuink.settings.log-mode",
                 "tuink.project-search.settings",
                 "tuink.settings.toggle-auto-reload-unmodified",
                 "tuink.settings.toggle-mouse",

@@ -23,8 +23,10 @@ final class TopMenuController {
     static final int SETTINGS_INDEX = 5;
     static final int HELP_INDEX = 6;
 
+    enum SettingsPage { MAIN, RESOURCE_MODES, LOG_OPTIONS, LOG_AUTO_THRESHOLDS, LOG_REFRESH_INTERVALS }
+
     private MenuBar.State state = MenuBar.State.closed();
-    private boolean resourceModes;
+    private SettingsPage settingsPage = SettingsPage.MAIN;
 
     MenuBar.State state() {
         return state;
@@ -36,21 +38,42 @@ final class TopMenuController {
 
     void adopt(MenuBar.State nextState) {
         state = Objects.requireNonNull(nextState, "nextState");
-        if (!state.isOpen() || state.openMenuIndex() != SETTINGS_INDEX) resourceModes = false;
+        if (!state.isOpen() || state.openMenuIndex() != SETTINGS_INDEX) settingsPage = SettingsPage.MAIN;
     }
 
     void close() {
         state = MenuBar.State.closed();
-        resourceModes = false;
+        settingsPage = SettingsPage.MAIN;
     }
 
     void openResourceModes() {
-        resourceModes = true;
-        state = MenuBar.State.open(SETTINGS_INDEX);
+        openSettingsPage(SettingsPage.RESOURCE_MODES);
     }
 
     boolean resourceModesOpen() {
-        return resourceModes && state.isOpen() && state.openMenuIndex() == SETTINGS_INDEX;
+        return settingsPage == SettingsPage.RESOURCE_MODES && state.isOpen()
+            && state.openMenuIndex() == SETTINGS_INDEX;
+    }
+
+    SettingsPage settingsPage() {
+        return settingsPage;
+    }
+
+    void openLogOptions() {
+        openSettingsPage(SettingsPage.LOG_OPTIONS);
+    }
+
+    void openLogAutoThresholds() {
+        openSettingsPage(SettingsPage.LOG_AUTO_THRESHOLDS);
+    }
+
+    void openLogRefreshIntervals() {
+        openSettingsPage(SettingsPage.LOG_REFRESH_INTERVALS);
+    }
+
+    private void openSettingsPage(SettingsPage page) {
+        settingsPage = page;
+        state = MenuBar.State.open(SETTINGS_INDEX);
     }
 
     /**
@@ -65,7 +88,7 @@ final class TopMenuController {
         if (menuIndex < 0) {
             return false;
         }
-        resourceModes = false;
+        settingsPage = SettingsPage.MAIN;
         state = MenuBar.State.open(menuIndex);
         return true;
     }

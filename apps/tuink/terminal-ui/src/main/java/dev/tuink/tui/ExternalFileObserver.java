@@ -177,6 +177,15 @@ final class ExternalFileObserver implements AutoCloseable {
 
     boolean busy() { requireOwner(); return !closed && (pending != null || queued != null); }
 
+    /** A live-log view has its own incremental reader and must not start full-file verification. */
+    void suspend() {
+        requireOwner();
+        selected = null;
+        queued = null;
+        cache = null;
+        if (pending != null) { pending.task().cancel(true); pending = null; }
+    }
+
     private Request capture(DocumentSaveSubject subject, boolean force) {
         if (subject == null || !subject.isOwnerThread() || subject.io().busy()
             || subject.io().state() == DocumentIoCoordinator.State.STOPPED) return null;

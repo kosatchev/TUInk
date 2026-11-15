@@ -37,12 +37,39 @@ public record AppSettings(
     PalettePreferences palettes,
     boolean autoReloadUnmodifiedFiles,
     boolean dragSelectedText,
-    ResourceMode resourceMode
+    ResourceMode resourceMode,
+    int logAutoThresholdMiB,
+    int logRefreshIntervalMs
 ) {
     public AppSettings {
         java.util.Objects.requireNonNull(projectSearch, "projectSearch");
         java.util.Objects.requireNonNull(palettes, "palettes");
         java.util.Objects.requireNonNull(resourceMode, "resourceMode");
+        if (logAutoThresholdMiB != 0 && logAutoThresholdMiB != 100 && logAutoThresholdMiB != 250
+            && logAutoThresholdMiB != 500 && logAutoThresholdMiB != 1000) {
+            throw new IllegalArgumentException("Unsupported automatic Log mode threshold");
+        }
+        if (logRefreshIntervalMs != 100 && logRefreshIntervalMs != 250 && logRefreshIntervalMs != 500
+            && logRefreshIntervalMs != 1000 && logRefreshIntervalMs != 2000) {
+            throw new IllegalArgumentException("Unsupported Log mode refresh interval");
+        }
+    }
+
+    public AppSettings(boolean showTabBar, boolean wrapLines, boolean wrapWords, boolean readingMode,
+        boolean confirmOnClose, boolean mouseMode, boolean highlightActiveGutter, boolean smartHomeEnd,
+        boolean autoIndent, boolean autoPairs, boolean autoList, boolean visibleWhitespace,
+        boolean syntaxHighlighting, boolean rainbowBrackets, boolean autoSelectionHighlight,
+        boolean markdownOpenBothTabs, boolean markdownOpenInPreview, boolean markdownCodeHighlighting,
+        GutterDiffMode gutterDiffMode, int tabWidth, TabInsertMode tabInsertMode, UiStyles.Theme theme,
+        boolean rightClickClipboard, boolean markdownVisualCopy, boolean showFileHistoryNotifications,
+        boolean showDocumentPath, SearchPreferences projectSearch, PalettePreferences palettes,
+        boolean autoReloadUnmodifiedFiles, boolean dragSelectedText, ResourceMode resourceMode) {
+        this(showTabBar, wrapLines, wrapWords, readingMode, confirmOnClose, mouseMode, highlightActiveGutter,
+            smartHomeEnd, autoIndent, autoPairs, autoList, visibleWhitespace, syntaxHighlighting, rainbowBrackets,
+            autoSelectionHighlight, markdownOpenBothTabs, markdownOpenInPreview, markdownCodeHighlighting,
+            gutterDiffMode, tabWidth, tabInsertMode, theme, rightClickClipboard, markdownVisualCopy,
+            showFileHistoryNotifications, showDocumentPath, projectSearch, palettes, autoReloadUnmodifiedFiles,
+            dragSelectedText, resourceMode, 0, 250);
     }
 
     public AppSettings(boolean showTabBar, boolean wrapLines, boolean wrapWords, boolean readingMode,

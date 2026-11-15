@@ -1513,6 +1513,32 @@ public class TerminalEditorApp {
             null, layers, composition.fullRedraw());
     }
 
+    private Frame renderLogFrame(LogFrameComposition composition, RenderFrameController services) {
+        int rows = composition.rows(), cols = composition.cols();
+        var surface = composition.surface();
+        var layers = composition.layers();
+        CellBuffer current = new CellBuffer(rows, cols);
+        Canvas canvas = frameCanvas(current, rows, cols);
+        var body = services.colorEnabled ? styles.windows().renderBody() : CellStyle.DEFAULT;
+        canvas.fill(new Rect(0, 0, cols, rows), body);
+        LogTailView.paint(canvas, composition.content(), styles, services.colorEnabled);
+        if (!composition.searchBounds().isEmpty()) {
+            canvas.fill(composition.searchBounds(), body);
+            dev.tuiframe.cell.CellText.drawClipped(canvas, composition.searchBounds().x(), composition.searchBounds().y(),
+                "Поиск в хвосте: " + composition.searchText() + "  Enter — дальше · Esc — закрыть", body,
+                composition.searchBounds().width());
+        }
+        WindowTextPainter.paint(canvas, rows, cols,
+            new WindowTextPainter.Text(surface.topBar().text(), surface.bottomBar(),
+                surface.inlinePrompt().text(), surface.inlinePrompt().style(),
+                surface.notification().text(), surface.notification().style()), styles, surface.textLayout());
+        paintFrameOverlays(current, canvas, rows, cols, surface, layers, null, services.colorEnabled);
+        if (profileEnabled) { frameProfiler.buildNanos = 0L; frameProfiler.rasterNanos = 0L; }
+        return services.present(current, selectionCursor(current,
+            frameCursor(rows, cols, layers, null, false, ScreenCursor.hidden()), false, services.colorEnabled),
+            null, layers, composition.fullRedraw());
+    }
+
     private RenderFrameResult renderFrame(
         FrameComposition composition,
         RenderFrameController services
@@ -1667,6 +1693,10 @@ public class TerminalEditorApp {
 
         Frame renderOpeningFrameIfNeeded(OpeningFrameComposition composition) {
             return renderOpeningFrame(composition, this);
+        }
+
+        Frame renderLogFrameIfNeeded(LogFrameComposition composition) {
+            return renderLogFrame(composition, this);
         }
 
         /** Recoverable content failure screen: painting never asks the document for a line. */
@@ -1942,11 +1972,13 @@ public class TerminalEditorApp {
                 : ((PreviewTab) tab).source() instanceof PreviewTab.LiveSource live ? context.source(live.viewId()) : null;
             var resource = source == null ? ((PreviewTab.ClosedSnapshot) ((PreviewTab) tab).source()).source().binding().resource()
                 : source.state().getCurrentResource();
+            if (source != null && source.uiState().log != null) resource = source.uiState().log.resource;
             int index = source == null ? -1 : context.indexOf(source.documentSession().viewId());
             boolean match = tab instanceof EditorTab && sourceMatchFlags != null && index >= 0
                 && index < sourceMatchFlags.length && sourceMatchFlags[index];
             String qualifier = tab instanceof PreviewTab ? "Preview"
                 : context.previewFor(source.documentSession().viewId()) == null ? "" : "Source";
+            if (tab.uiState().log != null) qualifier = "Log";
             Path file = JvmDocumentStorage.pathOf(resource);
             boolean deletedDraft = file == null && deletedDraftCaption(tab) != null;
             if (deletedDraft) {

@@ -20,6 +20,31 @@ import org.junit.jupiter.api.Test;
 
 class TopMenuControllerTest {
     @Test
+    void typedLogPagesKeepSelectionWithinSettingsAndResetOnBackCloseOrAnotherMenu() {
+        TopMenuController controller = new TopMenuController();
+        controller.openLogOptions();
+        assertEquals(TopMenuController.SettingsPage.LOG_OPTIONS, controller.settingsPage());
+        controller.openLogAutoThresholds();
+        assertEquals(TopMenuController.SettingsPage.LOG_AUTO_THRESHOLDS, controller.settingsPage());
+        controller.adopt(new MenuBar.State(TopMenuController.SETTINGS_INDEX, 2, 0));
+        assertEquals(TopMenuController.SettingsPage.LOG_AUTO_THRESHOLDS, controller.settingsPage());
+        controller.openLogRefreshIntervals();
+        assertEquals(TopMenuController.SettingsPage.LOG_REFRESH_INTERVALS, controller.settingsPage());
+        assertEquals(MenuBar.State.open(TopMenuController.SETTINGS_INDEX), controller.state());
+        controller.openLogOptions();
+        assertEquals(TopMenuController.SettingsPage.LOG_OPTIONS, controller.settingsPage());
+        controller.openFor(CommandInvocation.of(MENU_SETTINGS.id()));
+        assertEquals(TopMenuController.SettingsPage.MAIN, controller.settingsPage());
+        controller.openLogOptions();
+        controller.adopt(MenuBar.State.open(TopMenuController.VIEW_INDEX));
+        assertEquals(TopMenuController.SettingsPage.MAIN, controller.settingsPage());
+        controller.openLogAutoThresholds();
+        controller.close();
+        assertEquals(TopMenuController.SettingsPage.MAIN, controller.settingsPage());
+        assertFalse(controller.isOpen());
+    }
+
+    @Test
     void resourceSubpageKeepsItsLifetimeOnlyInsideTheSettingsMenu() {
         TopMenuController controller = new TopMenuController();
         controller.openResourceModes();

@@ -17,6 +17,8 @@ import java.util.Objects;
 /** Retained controls, dialog state, and Help reflow anchor for one terminal view. */
 final class TabUiState implements AutoCloseable {
     final MarkdownPreviewState preview = new MarkdownPreviewState();
+    LogModeController log;
+    TerminalEditorApp.NotificationState logNotification;
     TextField searchQueryInput;
     TextField searchReplaceInput;
     TextField saveAsInput;
@@ -87,6 +89,7 @@ final class TabUiState implements AutoCloseable {
     @Override public void close() {
         if (closed) return;
         closed = true;
+        if (log != null) { log.close(); log = null; }
         searchPresentation.close();
         preview.close();
         try {

@@ -125,7 +125,7 @@ def settings_text(*, mouse: bool, wrap: bool) -> str:
         "ui.mouseMode": str(mouse).lower(), "ui.rightClickClipboard": "false",
         "ui.autoReloadUnmodifiedFiles": "true", "ui.dragSelectedText": "false",
 
-        "ui.resourceMode": "auto", 
+        "ui.resourceMode": "auto", "ui.logAutoThresholdMiB": "0", "ui.logRefreshIntervalMs": "250",
         "ui.highlightActiveLineNumber": "true",
         "ui.markdownOpenBothTabs": "false", "ui.markdownOpenInPreview": "false",
 

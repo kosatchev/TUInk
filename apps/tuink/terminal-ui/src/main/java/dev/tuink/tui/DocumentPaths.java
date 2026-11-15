@@ -25,7 +25,8 @@ final class DocumentPaths {
         WindowTab presentation = context.activePresentation();
         Path path;
         if (presentation instanceof TerminalEditorApp.EditorTab editor)
-            path = JvmDocumentStorage.pathOf(editor.documentSession().document().binding().resource());
+            path = JvmDocumentStorage.pathOf(editor.uiState().log != null ? editor.uiState().log.resource
+                : editor.documentSession().document().binding().resource());
         else if (((PreviewTab) presentation).source() instanceof PreviewTab.ClosedSnapshot frozen)
             path = JvmDocumentStorage.pathOf(frozen.source().binding().resource());
         else {

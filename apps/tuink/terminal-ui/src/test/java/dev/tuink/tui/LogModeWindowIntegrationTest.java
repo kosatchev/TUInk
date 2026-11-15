@@ -1,0 +1,377 @@
+package dev.tuink.tui;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import dev.tuiframe.input.KeyStroke;
+import dev.tuiframe.input.PointerEvent;
+import dev.tuiframe.input.TextInput;
+import dev.tuink.editor.session.document.PreparedDocumentOpen;
+import dev.tuink.editor.storage.*;
+import dev.tuink.editor.storage.log.*;
+import dev.tuink.storage.jvm.JvmDocumentStorage;
+import dev.tuink.tui.command.TuinkCommand;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Real window routing and file-backed workers; no log controller shortcuts replace user input. */
+class LogModeWindowIntegrationTest {
+    @TempDir Path directory;
+
+    @Test void manuallyEnablingLogDuringAnEmptyFilesPendingOpenIgnoresTheAutomaticThreshold() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add)) {
+            window.command(TuinkCommand.TAB_NEW);
+            Path path = Files.createFile(directory.resolve("empty-pending.log"));
+            window.controller.openInitialPath(path, DocumentOpenMode.DETECT);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            while (!jobs.isEmpty()) {
+                Thread worker = new Thread(jobs.removeFirst(), "test-pending-log");
+                worker.start(); worker.join(5000);
+                assertFalse(worker.isAlive());
+            }
+            window.frame();
+            LogModeController log = awaitLog(window);
+            assertTrue(log.view.following());
+            assertEquals(0, Files.size(path));
+            window.event(new TextInput("BLOCKED"));
+            assertFalse(window.active().state().isDirty());
+            assertEquals(0, Files.size(path));
+        }
+    }
+
+    @Test void anUnchangedLogRoundTripPreservesTheCleanDocumentsRedoHistory() throws Exception {
+        List<String> original = List.of("base", "tail");
+        try (var window = new EditorWindowFixture(directory, "redo.log", false, original)) {
+            var session = window.active().documentSession();
+            byte[] bytes = Files.readAllBytes(window.document);
+            window.event(new TextInput("edited "));
+            List<String> edited = window.active().tabSession().model().snapshotLines();
+            assertEquals(List.of("edited base", "tail"), edited);
+            assertTrue(window.active().state().isDirty());
+            window.command(TuinkCommand.EDIT_UNDO);
+            assertEquals(original, window.active().tabSession().model().snapshotLines());
+            assertFalse(window.active().state().isDirty());
+
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            awaitLog(window);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            pump(window, () -> window.selected().uiState().log == null);
+            assertSame(session, window.active().documentSession());
+            assertEquals(original, window.active().tabSession().model().snapshotLines());
+            assertFalse(window.active().state().isDirty());
+            window.command(TuinkCommand.EDIT_REDO);
+            assertEquals(edited, window.active().tabSession().model().snapshotLines(),
+                "unchanged log preparation and admission must preserve the existing Redo branch");
+            assertTrue(window.active().state().isDirty());
+            window.command(TuinkCommand.EDIT_UNDO);
+            assertEquals(original, window.active().tabSession().model().snapshotLines());
+            assertFalse(window.active().state().isDirty());
+            assertArrayEquals(bytes, Files.readAllBytes(window.document));
+        }
+    }
+
+    @Test void repeatedLogSearchNextVisitsTheThirdMatchAndWrapsWithoutRestartingAtTheFirst() throws Exception {
+        List<String> original = List.of("row0 Needle", "row1 NEEDLE", "row2 nEeDlE");
+        try (var window = new EditorWindowFixture(directory, "search.log", false, original)) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            LogModeController log = awaitLog(window);
+            byte[] bytes = Files.readAllBytes(window.document);
+            window.command(TuinkCommand.SEARCH_OPEN);
+            window.event(new TextInput("needle"));
+            assertTrue(log.searchOpen);
+            assertEquals("Needle", log.view.selectedText());
+            window.command(TuinkCommand.SEARCH_NEXT);
+            assertEquals("NEEDLE", log.view.selectedText());
+            window.command(TuinkCommand.SEARCH_NEXT);
+            assertEquals("nEeDlE", log.view.selectedText(), "Next must advance from the second to the third hit");
+            window.command(TuinkCommand.SEARCH_NEXT);
+            assertEquals("Needle", log.view.selectedText());
+            window.command(TuinkCommand.SEARCH_PREVIOUS);
+            assertEquals("nEeDlE", log.view.selectedText());
+            assertFalse(log.view.following());
+            assertEquals(original, window.active().tabSession().model().snapshotLines());
+            assertFalse(window.active().state().isDirty());
+            assertArrayEquals(bytes, Files.readAllBytes(window.document));
+        }
+    }
+
+    @Test void manualLogStartsAtEofBlocksWritesAndPinsTheVisibleFrameUntilCtrlEnd() throws Exception {
+        List<String> original = lines(80);
+        try (var window = new EditorWindowFixture(directory, "service.log", false, original)) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            LogModeController log = awaitLog(window);
+            assertTrue(screen(window).contains("ROW0079|"));
+            assertTrue(screen(window).contains("только чтение"));
+            assertTrue(screen(window).contains("[Disable log]"));
+            assertTrue(log.view.following());
+            byte[] initialBytes = Files.readAllBytes(window.document);
+            window.event(new TextInput("MUST NOT MODIFY LOG"));
+            window.command(TuinkCommand.EDIT_PASTE);
+            window.command(TuinkCommand.EDIT_CUT);
+            window.command(TuinkCommand.DOCUMENT_SAVE);
+            window.command(TuinkCommand.DOCUMENT_SAVE_AS);
+            assertTrue(window.selected().uiState().modalState.isNone());
+            assertEquals(original, window.active().tabSession().model().snapshotLines());
+            assertFalse(window.active().state().isDirty());
+            assertArrayEquals(initialBytes, Files.readAllBytes(window.document));
+
+            append(window.document, "APPEND-ONE");
+            pump(window, () -> log.view.snapshot().lines().contains("APPEND-ONE"));
+            assertTrue(screen(window).contains("APPEND-ONE"));
+            window.command(TuinkCommand.CURSOR_PAGE_UP);
+            assertFalse(log.view.following());
+            LogFrame pinned = log.view.snapshot();
+            append(window.document, "APPEND-TWO");
+            pump(window, () -> log.view.latest().lines().contains("APPEND-TWO"));
+            assertSame(pinned, log.view.snapshot());
+            assertFalse(screen(window).contains("APPEND-TWO"));
+            window.event(KeyStroke.of(KeyStroke.Key.END, KeyStroke.Modifier.CTRL));
+            pump(window, () -> log.view.following() && log.view.snapshot().lines().contains("APPEND-TWO"));
+            assertTrue(screen(window).contains("APPEND-TWO"));
+            assertEquals(original, window.active().tabSession().model().snapshotLines(),
+                "tail updates must not mutate the separately prepared editing model");
+        }
+    }
+
+    @Test void visibleDisableAdmitsAFreshFiniteSnapshotAndLogCanBeEnabledAgain() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "disable.log", false, lines(40))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            LogModeController first = awaitLog(window);
+            append(window.document, "SEEN-BEFORE-DISABLE");
+            pump(window, () -> first.view.snapshot().lines().contains("SEEN-BEFORE-DISABLE"));
+            byte[] bytes = Files.readAllBytes(window.document);
+            int row = rowContaining(window, "[Disable log]");
+            int column = window.screenRow(row).indexOf("[Disable log]") + 3;
+            window.pointer(PointerEvent.Kind.PRESS, row, column);
+            pump(window, () -> window.selected().uiState().log == null);
+            assertTrue(window.active().tabSession().model().snapshotLines().contains("SEEN-BEFORE-DISABLE"));
+            assertFalse(window.active().state().isDirty());
+            assertFalse(screen(window).contains("[Disable log]"));
+            assertEquals(-1, first.nanosUntilWakeup(System.nanoTime()));
+            assertArrayEquals(bytes, Files.readAllBytes(window.document));
+
+            window.event(new TextInput("EDITABLE"));
+            assertTrue(String.join("\n", window.active().tabSession().model().snapshotLines()).contains("EDITABLE"));
+            window.command(TuinkCommand.EDIT_UNDO);
+            assertFalse(window.active().state().isDirty());
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            LogModeController again = awaitLog(window);
+            assertNotSame(first, again);
+            List<String> unchanged = window.active().tabSession().model().snapshotLines();
+            window.event(new TextInput("BLOCKED AGAIN"));
+            assertEquals(unchanged, window.active().tabSession().model().snapshotLines());
+            assertTrue(screen(window).contains("только чтение"));
+            assertArrayEquals(bytes, Files.readAllBytes(window.document));
+        }
+    }
+
+    @Test void preparedFullHistoryHasPositiveCoordinatesAndRemainsReadOnly() throws Exception {
+        List<String> original = lines(2500);
+        try (var window = new EditorWindowFixture(directory, "history.log", false, original)) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            LogModeController log = awaitLog(window);
+            assertEquals(2000, log.view.snapshot().lines().size());
+            assertTrue(screen(window).contains("ROW2499|"));
+            window.event(KeyStroke.of(KeyStroke.Key.HOME, KeyStroke.Modifier.CTRL));
+            pump(window, () -> log.history);
+            assertTrue(screen(window).contains("ROW0000|"));
+            assertEquals(0, window.active().state().getCursor().line());
+            assertTrue(screen(window).contains("только чтение"));
+            assertTrue(screen(window).contains("[Disable log]"));
+            byte[] bytes = Files.readAllBytes(window.document);
+            window.event(new TextInput("HISTORY MUST STAY READONLY"));
+            window.command(TuinkCommand.DOCUMENT_SAVE_AS);
+            assertTrue(window.selected().uiState().modalState.isNone());
+            assertEquals(original, window.active().tabSession().model().snapshotLines());
+            assertArrayEquals(bytes, Files.readAllBytes(window.document));
+            window.event(KeyStroke.of(KeyStroke.Key.END, KeyStroke.Modifier.CTRL));
+            assertFalse(log.history);
+            assertTrue(log.view.following());
+            assertTrue(screen(window).contains("ROW2499|"));
+        }
+    }
+
+    @Test void backgroundLogKeepsFollowingWhileAnotherTabEditsAndClosingItPreservesThatTab() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "background.log", false, lines(60))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            LogModeController log = awaitLog(window);
+            var logSession = window.active().documentSession();
+            window.command(TuinkCommand.TAB_NEW);
+            var ordinarySession = window.active().documentSession();
+            assertNotSame(logSession, ordinarySession);
+            assertNull(window.selected().uiState().log);
+            window.event(new TextInput("independent ordinary tab"));
+            assertEquals(List.of("independent ordinary tab"), window.active().tabSession().model().snapshotLines());
+            append(window.document, "BACKGROUND-APPEND");
+            pump(window, () -> log.view.latest().lines().contains("BACKGROUND-APPEND"));
+            assertSame(ordinarySession, window.active().documentSession());
+            assertEquals(List.of("independent ordinary tab"), window.active().tabSession().model().snapshotLines());
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            assertSame(logSession, window.active().documentSession());
+            assertTrue(screen(window).contains("BACKGROUND-APPEND"));
+            window.command(TuinkCommand.TAB_CLOSE);
+            assertEquals(1, window.tabs.size());
+            assertSame(ordinarySession, window.active().documentSession());
+            assertEquals(-1, log.nanosUntilWakeup(System.nanoTime()));
+            window.event(new TextInput(" still editable"));
+            assertEquals(List.of("independent ordinary tab still editable"), window.active().tabSession().model().snapshotLines());
+        }
+    }
+
+    @Test void automaticLogAppearsBeforeFullPreparationOnTheFirstFrameAndClosesItsClaimedLeaseOnAWorker() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add, false);
+             var automatic = new AutomaticOpen(directory.resolve("automatic.log"))) {
+            var originalSession = window.active().documentSession();
+            window.controller.openInitialPath(automatic.path, automatic.prepared);
+            assertEquals(1, jobs.size());
+            automatic.start(jobs.removeFirst());
+            assertTrue(automatic.freezeEntered.await(5, TimeUnit.SECONDS));
+            assertDoesNotThrow(window::frame, "automatic log progress must work before initial geometry");
+            pump(window, () -> window.selected().uiState().log != null);
+            LogModeController log = window.selected().uiState().log;
+            assertTrue(screen(window).contains("ROW0079|"));
+            assertTrue(screen(window).contains("только чтение"));
+            assertFalse(automatic.finished());
+            assertEquals(2, window.tabs.size());
+            assertEquals(List.of(""), window.active().tabSession().model().snapshotLines());
+            assertEquals(100L * 1024 * 1024 + 1, automatic.syntheticSize);
+            assertTrue(Files.size(automatic.path) < 4096, "the threshold test must not allocate a large corpus");
+            automatic.finish();
+            pump(window, () -> !window.documentIo.busy() && log.baseReady());
+            assertSame(log, window.selected().uiState().log);
+            assertEquals(lines(80), window.active().tabSession().model().snapshotLines());
+            assertEquals(automatic.path, JvmDocumentStorage.pathOf(window.active().state().getCurrentResource()));
+            window.event(KeyStroke.of(KeyStroke.Key.HOME, KeyStroke.Modifier.CTRL));
+            assertDoesNotThrow(window::frame, "early auto-log history must bind its own viewport and navigation");
+            assertTrue(log.history);
+            assertTrue(screen(window).contains("ROW0000|"));
+            assertEquals(0, window.active().state().getCursor().line());
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            window.command(TuinkCommand.TAB_NEXT);
+            window.command(TuinkCommand.CURSOR_DOWN);
+            assertEquals(1, window.active().state().getCursor().line(), "history navigation belongs to the log tab");
+            assertEquals(0, originalSession.view().state().getCursor().line());
+            window.command(TuinkCommand.TAB_CLOSE);
+            pump(window, () -> automatic.closedReaders.get() == 1);
+            assertEquals(1, window.tabs.size());
+            assertSame(originalSession, window.active().documentSession());
+            assertEquals(0, automatic.writes.get());
+        }
+    }
+
+    private static LogModeController awaitLog(EditorWindowFixture window) {
+        pump(window, () -> window.selected().uiState().log != null
+            && window.selected().uiState().log.view.snapshot() != null && window.selected().uiState().log.baseReady());
+        return window.selected().uiState().log;
+    }
+
+    private static void pump(EditorWindowFixture window, BooleanSupplier ready) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        do {
+            window.frame();
+            if (ready.getAsBoolean()) return;
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+        } while (System.nanoTime() < deadline);
+        fail("Log window did not reach its expected state:\n" + screen(window));
+    }
+
+    private static List<String> lines(int count) {
+        return IntStream.range(0, count).mapToObj(index -> "ROW%04d|entry".formatted(index)).toList();
+    }
+    private static void append(Path path, String line) throws IOException {
+        Files.writeString(path, "\n" + line, StandardOpenOption.APPEND);
+    }
+    private static String screen(EditorWindowFixture window) {
+        return IntStream.range(0, window.height).mapToObj(window::screenRow).collect(Collectors.joining("\n"));
+    }
+    private static int rowContaining(EditorWindowFixture window, String token) {
+        for (int row = 0; row < window.height; row++) if (window.screenRow(row).contains(token)) return row;
+        throw new AssertionError("No visible " + token + " in\n" + screen(window));
+    }
+
+    /** Synthetic size selects auto-log; all real text and capture bytes remain tiny and file-backed. */
+    private static final class AutomaticOpen implements AutoCloseable {
+        final Path path;
+        final long syntheticSize = 100L * 1024 * 1024 + 1;
+        final CountDownLatch freezeEntered = new CountDownLatch(1), release = new CountDownLatch(1);
+        final AtomicInteger closedReaders = new AtomicInteger(), writes = new AtomicInteger();
+        final PreparedDocumentOpen prepared;
+        private Thread worker;
+
+        AutomaticOpen(Path path) throws IOException {
+            this.path = path.toAbsolutePath().normalize();
+            Files.writeString(this.path, String.join("\n", lines(80)));
+            DocumentResource physical = JvmDocumentStorage.resource(this.path);
+            Thread owner = Thread.currentThread();
+            class Storage implements DocumentStorage, LogDocumentStorage {
+                private void workerOnly() { assertNotSame(owner, Thread.currentThread(), "log provider I/O belongs to a worker"); }
+                @Override public long size(DocumentResource resource, StorageOperation operation) throws IOException {
+                    workerOnly(); operation.checkCancelled(); return syntheticSize;
+                }
+                @Override public LogTailReader openLog(DocumentResource resource, LogReadOptions options, StorageOperation operation)
+                    throws IOException {
+                    workerOnly();
+                    assertEquals(DocumentOpenMode.DETECT, options.openMode());
+                    LogTailReader live = ((LogDocumentStorage) physical.storage()).openLog(physical, options, operation);
+                    return new LogTailReader() {
+                        @Override public DocumentResource resource() { return physical; }
+                        @Override public LogReadOptions options() { return options; }
+                        @Override public LogFrame poll(StorageOperation operation) throws IOException {
+                            workerOnly(); return live.poll(operation);
+                        }
+                        @Override public FrozenLogSnapshot freeze(StorageOperation operation) throws IOException {
+                            workerOnly(); freezeEntered.countDown();
+                            try {
+                                if (!release.await(10, TimeUnit.SECONDS)) throw new IOException("Initial capture was not released");
+                            } catch (InterruptedException interruption) {
+                                Thread.currentThread().interrupt(); throw new IOException(interruption);
+                            }
+                            operation.checkCancelled();
+                            return live.freeze(operation);
+                        }
+                        @Override public void close() throws IOException {
+                            workerOnly(); live.close(); closedReaders.incrementAndGet();
+                        }
+                    };
+                }
+                @Override public DocumentLoad load(DocumentResource resource, DocumentOpenMode mode, boolean missing) {
+                    throw new AssertionError("Automatic log must prepare its finite capture");
+                }
+                @Override public SaveTarget inspect(DocumentResource resource, ResourceBinding current) { throw new AssertionError("Log cannot save"); }
+                @Override public boolean isCurrentTarget(DocumentResource resource, ResourceBinding current) { throw new AssertionError("Log cannot save"); }
+                @Override public SavedDocument write(DocumentSave request, SaveAuthorization authorization) {
+                    writes.incrementAndGet(); throw new AssertionError("Log cannot save");
+                }
+            }
+            var storage = new Storage();
+            DocumentResource input = new DocumentResource() {
+                @Override public ResourceId id() { return physical.id(); }
+                @Override public String displayName() { return physical.displayName(); }
+                @Override public String nameHint() { return physical.nameHint(); }
+                @Override public DocumentStorage storage() { return storage; }
+            };
+            prepared = new PreparedDocumentOpen(input, DocumentOpenMode.DETECT, false, ResourceMode.MEMORY,
+                100L * 1024 * 1024);
+        }
+        void start(Runnable read) { worker = new Thread(read, "automatic-log-test-read"); worker.start(); }
+        boolean finished() { return worker == null || !worker.isAlive(); }
+        void finish() throws InterruptedException {
+            release.countDown(); worker.join(5000); assertFalse(worker.isAlive(), "finite log capture must finish");
+        }
+        @Override public void close() throws InterruptedException { if (worker != null) finish(); }
+    }
+}

@@ -4,6 +4,13 @@ plugins {
 
 sourceSets.test.java.srcDir(rootProject.file('verification/fixtures/java'))
 
+// File-backed UI scenarios must never inspect or reap the developer's editor cache.
+tasks.named('test') {
+    def cacheRoot = layout.buildDirectory.dir('tmp/test-cache').get().asFile.absolutePath
+    environment 'XDG_CACHE_HOME', cacheRoot
+    inputs.property('isolatedEditorCache', cacheRoot)
+}
+
 dependencies {
     implementation project(':markdown-preview')
     implementation project(':markdown-commonmark')

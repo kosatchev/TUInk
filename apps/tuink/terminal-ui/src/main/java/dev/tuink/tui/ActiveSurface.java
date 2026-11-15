@@ -9,7 +9,7 @@ import java.util.Objects;
 record ActiveSurface(PresentationId presentationId, Kind kind, Focus focus, ModalScope modalScope,
     boolean reading, boolean documentLocked, boolean windowIoBusy, boolean mouseAvailable,
     boolean syntaxDecorationsAvailable, boolean wrapLines, LanguageId language,
-    boolean externalBound, boolean externalNotice, boolean frozenCanUndo, boolean frozenCanRedo) {
+    boolean externalBound, boolean externalNotice, boolean frozenCanUndo, boolean frozenCanRedo, boolean logMode) {
     enum Kind { SOURCE, LIVE_PREVIEW, FROZEN_PREVIEW }
     enum Focus { CONTENT, EDITABLE_TEXT, CONTROL }
     enum ModalScope { NONE, PRESENTATION, WINDOW }
@@ -17,39 +17,54 @@ record ActiveSurface(PresentationId presentationId, Kind kind, Focus focus, Moda
     ActiveSurface {
         Objects.requireNonNull(presentationId); Objects.requireNonNull(kind);
         Objects.requireNonNull(focus); Objects.requireNonNull(modalScope); Objects.requireNonNull(language);
-        reading = reading || kind != Kind.SOURCE;
+        reading = reading || kind != Kind.SOURCE || logMode;
+    }
+
+    ActiveSurface(PresentationId presentationId, Kind kind, Focus focus, ModalScope modalScope,
+        boolean reading, boolean documentLocked, boolean windowIoBusy, boolean mouseAvailable,
+        boolean syntaxDecorationsAvailable, boolean wrapLines, LanguageId language,
+        boolean externalBound, boolean externalNotice, boolean frozenCanUndo, boolean frozenCanRedo) {
+        this(presentationId, kind, focus, modalScope, reading, documentLocked, windowIoBusy,
+            mouseAvailable, syntaxDecorationsAvailable, wrapLines, language, externalBound, externalNotice,
+            frozenCanUndo, frozenCanRedo, false);
     }
 
     ActiveSurface(PresentationId presentationId, Kind kind, Focus focus, ModalScope modalScope,
         boolean reading, boolean documentLocked, boolean windowIoBusy, boolean mouseAvailable,
         boolean syntaxDecorationsAvailable, boolean wrapLines, LanguageId language) {
         this(presentationId, kind, focus, modalScope, reading, documentLocked, windowIoBusy,
-            mouseAvailable, syntaxDecorationsAvailable, wrapLines, language, false, false, false, false);
+            mouseAvailable, syntaxDecorationsAvailable, wrapLines, language, false, false, false, false, false);
     }
 
     ActiveSurface withExternal(boolean bound, boolean notice, boolean undo, boolean redo) {
         return new ActiveSurface(presentationId, kind, focus, modalScope, reading, documentLocked,
-            windowIoBusy, mouseAvailable, syntaxDecorationsAvailable, wrapLines, language, bound, notice, undo, redo);
+            windowIoBusy, mouseAvailable, syntaxDecorationsAvailable, wrapLines, language, bound, notice, undo, redo, logMode);
     }
 
     ActiveSurface withRuntime(boolean mouse, boolean syntaxDecorations) {
         return new ActiveSurface(presentationId, kind, focus, modalScope, reading, documentLocked,
-            windowIoBusy, mouse, syntaxDecorations, wrapLines, language, externalBound, externalNotice, frozenCanUndo, frozenCanRedo);
+            windowIoBusy, mouse, syntaxDecorations, wrapLines, language, externalBound, externalNotice, frozenCanUndo, frozenCanRedo, logMode);
     }
 
     ActiveSurface withKind(Kind next) {
         return new ActiveSurface(presentationId, next, focus, modalScope, reading, documentLocked,
-            windowIoBusy, mouseAvailable, syntaxDecorationsAvailable, wrapLines, language, externalBound, externalNotice, frozenCanUndo, frozenCanRedo);
+            windowIoBusy, mouseAvailable, syntaxDecorationsAvailable, wrapLines, language, externalBound, externalNotice, frozenCanUndo, frozenCanRedo, logMode);
     }
 
     ActiveSurface withFocus(Focus next) {
         return new ActiveSurface(presentationId, kind, next, modalScope, reading, documentLocked,
-            windowIoBusy, mouseAvailable, syntaxDecorationsAvailable, wrapLines, language, externalBound, externalNotice, frozenCanUndo, frozenCanRedo);
+            windowIoBusy, mouseAvailable, syntaxDecorationsAvailable, wrapLines, language, externalBound, externalNotice, frozenCanUndo, frozenCanRedo, logMode);
+    }
+
+    ActiveSurface withLogMode(boolean enabled) {
+        return new ActiveSurface(presentationId, kind, focus, modalScope, reading, documentLocked,
+            windowIoBusy, mouseAvailable, syntaxDecorationsAvailable, wrapLines, language,
+            externalBound, externalNotice, frozenCanUndo, frozenCanRedo, enabled);
     }
 
     boolean preview() { return kind != Kind.SOURCE; }
     boolean editableField() { return focus == Focus.EDITABLE_TEXT; }
-    boolean documentEditable() { return !preview() && !reading && !documentLocked && modalScope == ModalScope.NONE; }
+    boolean documentEditable() { return !preview() && !reading && !logMode && !documentLocked && modalScope == ModalScope.NONE; }
     boolean documentWritable() { return documentEditable() && focus == Focus.CONTENT; }
 
     record Availability(boolean enabled, String reason) {
@@ -63,6 +78,9 @@ record ActiveSurface(PresentationId presentationId, Kind kind, Focus focus, Moda
             default -> false;
         }) return new Availability(false, "Syntax styles are unavailable");
         boolean enabled = switch (command) {
+            case VIEW_TOGGLE_LOG -> kind == Kind.SOURCE && modalScope == ModalScope.NONE;
+            case DOCUMENT_SAVE, DOCUMENT_SAVE_AS -> !logMode;
+            case DOCUMENT_FORMAT, DOCUMENT_REOPEN_ENCODING -> !logMode && !preview();
             case EDIT_UNDO -> documentWritable() || frozenHistoryReady() && frozenCanUndo;
             case EDIT_REDO -> documentWritable() || frozenHistoryReady() && frozenCanRedo;
             case EDIT_TOGGLE_LINE_COMMENT -> documentWritable();
@@ -73,8 +91,7 @@ record ActiveSurface(PresentationId presentationId, Kind kind, Focus focus, Moda
                 focus == Focus.CONTROL || editableField() || documentWritable();
             case TAB_NEW, TAB_CLOSE, TAB_NEXT, TAB_PREVIOUS, TAB_ACTIVATE -> modalScope != ModalScope.WINDOW;
             case VIEW_TOGGLE_MARKDOWN_PREVIEW -> modalScope != ModalScope.WINDOW
-                && (preview() || language == LanguageId.MARKDOWN);
-            case DOCUMENT_FORMAT, DOCUMENT_REOPEN_ENCODING -> !preview();
+                && !logMode && (preview() || language == LanguageId.MARKDOWN);
             case VIEW_PREVIEW_COPY_SOURCE, VIEW_PREVIEW_COPY_TABLE_TSV,
                  VIEW_PREVIEW_FOLLOW_LINK, VIEW_PREVIEW_NEXT_HEADING, VIEW_PREVIEW_PREVIOUS_HEADING -> preview();
             case VIEW_TOGGLE_WORD_WRAP -> wrapLines;
@@ -93,6 +110,7 @@ record ActiveSurface(PresentationId presentationId, Kind kind, Focus focus, Moda
     private boolean frozenHistoryReady() { return kind == Kind.FROZEN_PREVIEW && focus == Focus.CONTENT && externalReady(); }
 
     private String refusalReason(TuinkCommand command) {
+        if (logMode) return "Log mode: return to View → Log to enable editing";
         if (command == TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW && !preview() && language != LanguageId.MARKDOWN)
             return "Preview is available for Markdown files";
         if (command == TuinkCommand.VIEW_TOGGLE_WORD_WRAP) return "Enable line wrapping before changing word wrapping";

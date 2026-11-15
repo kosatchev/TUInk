@@ -8,9 +8,14 @@ import dev.tuink.editor.storage.DocumentOpenContext;
 import dev.tuink.editor.storage.DocumentOpenPreview;
 import dev.tuink.editor.storage.ResourceMode;
 import dev.tuink.editor.document.ImmutableLineSources;
+import dev.tuink.editor.storage.log.LogDocumentStorage;
+import dev.tuink.editor.storage.log.LogFrame;
+import dev.tuink.editor.storage.log.LogReadOptions;
+import dev.tuink.editor.storage.log.LogTailReader;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * One detached read followed by owner admission. The host resolves workspace
@@ -34,6 +39,16 @@ public final class PreparedDocumentOpen {
     private final StorageOperation operation = new StorageOperation(StorageOperation.Phase.STAGING);
     private final DocumentOpenContext context;
     private volatile DocumentLoad observed;
+    private final long autoLogThresholdBytes;
+    private final boolean forceLog;
+    private volatile LogOpening logOpening;
+    private final AtomicBoolean logClaimed = new AtomicBoolean();
+    private volatile long logBaseGeneration = -1, logBaseBytes = -1;
+
+    /** A detached reader lease; the host claims it once and closes it on its I/O worker. */
+    public record LogOpening(LogTailReader reader, LogFrame firstFrame) {
+        public LogOpening { Objects.requireNonNull(reader); Objects.requireNonNull(firstFrame); }
+    }
 
     public PreparedDocumentOpen(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing) {
         this(resource, mode, allowMissing, ResourceMode.AUTO);
@@ -41,10 +56,24 @@ public final class PreparedDocumentOpen {
 
     public PreparedDocumentOpen(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing,
         ResourceMode resourceMode) {
+        this(resource, mode, allowMissing, resourceMode, 0);
+    }
+
+    public PreparedDocumentOpen(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing,
+        ResourceMode resourceMode, long autoLogThresholdBytes) {
+        this(resource, mode, allowMissing, resourceMode, autoLogThresholdBytes, false);
+    }
+
+    /** Explicit Log requests bypass automatic size admission when the provider supports live logs. */
+    public PreparedDocumentOpen(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing,
+        ResourceMode resourceMode, long autoLogThresholdBytes, boolean forceLog) {
+        if (autoLogThresholdBytes < 0) throw new IllegalArgumentException("Negative automatic log threshold");
         this.resource = Objects.requireNonNull(resource, "resource");
         this.mode = Objects.requireNonNull(mode, "mode");
         this.allowMissing = allowMissing;
         this.context = new DocumentOpenContext(resourceMode, operation, true);
+        this.autoLogThresholdBytes = autoLogThresholdBytes;
+        this.forceLog = forceLog;
     }
 
     public DocumentResource resource() { return resource; }
@@ -56,6 +85,14 @@ public final class PreparedDocumentOpen {
     }
     public StorageOperation operation() { return operation; }
     public StorageOperation.Progress progress() { return operation.snapshot(); }
+    public LogOpening claimLogOpening() {
+        requireOwner();
+        LogOpening value = logOpening;
+        return value != null && !cancelled() && logClaimed.compareAndSet(false, true) ? value : null;
+    }
+    public long logBaseGeneration() { return logBaseGeneration; }
+    public long logBaseBytes() { return logBaseBytes; }
+    public boolean hasUnclaimedLogOpening() { return logOpening != null && !logClaimed.get(); }
 
     /** Runs on the host's I/O worker; reads no mutable document or view. */
     public DocumentLoad read() throws IOException {
@@ -65,8 +102,30 @@ public final class PreparedDocumentOpen {
         }
         try {
             operation.checkCancelled();
-            DocumentLoad loaded = Objects.requireNonNull(resource.storage().load(resource, mode, allowMissing, context),
-                "Storage returned no document");
+            DocumentLoad loaded;
+            LogDocumentStorage logs = resource.storage() instanceof LogDocumentStorage capable ? capable : null;
+            boolean useLog = forceLog && logs != null;
+            if (!useLog && autoLogThresholdBytes > 0 && logs != null) {
+                try { useLog = logs.size(resource, operation) > autoLogThresholdBytes; }
+                catch (IOException unavailable) {
+                    operation.checkCancelled();
+                    if (!allowMissing) throw unavailable;
+                }
+            }
+            if (useLog) {
+                LogTailReader reader = logs.openLog(resource, LogReadOptions.DEFAULT.withOpenMode(mode), operation);
+                try { logOpening = new LogOpening(reader, reader.poll(operation)); }
+                catch (IOException | RuntimeException | Error failure) {
+                    try { reader.close(); } catch (IOException close) { failure.addSuppressed(close); }
+                    throw failure;
+                }
+                try (var frozen = reader.freeze(operation)) {
+                    logBaseGeneration = frozen.generation();
+                    logBaseBytes = frozen.byteCount();
+                    loaded = frozen.prepare(mode, context);
+                }
+            } else loaded = resource.storage().load(resource, mode, allowMissing, context);
+            loaded = Objects.requireNonNull(loaded, "Storage returned no document");
             operation.checkCancelled();
             if (ImmutableLineSources.sourceOfStrings(loaded.lines()) == null) {
                 loaded = DocumentLoad.fromSource(loaded.resource(), ImmutableLineSources.fromStringBacked(loaded.lines()),
@@ -81,6 +140,9 @@ public final class PreparedDocumentOpen {
             return loaded;
         } catch (IOException | RuntimeException | Error failure) {
             state.compareAndSet(READING, operation.cancelled() ? CANCELLED : FAILED);
+            // A valid live tail remains useful even if full editor preparation fails.
+            // The owner claims it in its failure callback, or disposes it on abandonment.
+            if (operation.cancelled()) releaseUnclaimedLog();
             throw failure;
         }
     }
@@ -113,7 +175,20 @@ public final class PreparedDocumentOpen {
 
     public boolean cancelled() { return state.get() == CANCELLED; }
 
+    /** Worker disposal of a cancelled/unclaimed reader; a claimed lease belongs to its host. */
+    public void disposeLogOpening() {
+        if (Thread.currentThread() == owner) throw new IllegalStateException("Log disposal belongs to a worker");
+        releaseUnclaimedLog();
+    }
+
     private void requireOwner() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("Open admission belongs to its owner thread");
+    }
+
+    private void releaseUnclaimedLog() {
+        LogOpening value = logOpening;
+        if (value != null && logClaimed.compareAndSet(false, true)) {
+            try { value.reader().close(); } catch (IOException ignored) { }
+        }
     }
 }

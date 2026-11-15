@@ -1,6 +1,6 @@
 # ADR 0006 Markdown preview ownership
 
-- Status: accepted for implementation
+- Status: accepted
 - Date: 2026-11-04
 
 Markdown preview derives immutable semantic content from the current document

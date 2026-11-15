@@ -94,9 +94,10 @@ tree selection rather than the selected document presentation.
 Escape and the existing per-dialog Ctrl+Q actions continue through the dialog's
 cancellation policy.
 
-Quit and close-tab confirmations map `Y` to Save and `N`, Escape, or Ctrl+Q
-to Cancel. Discard requires explicitly activating its button. These choices
-use the existing save continuations, including Save As and multi-tab saves.
+Quit and close-tab confirmations use `ConfirmationShortcuts` with separate
+policies. The [editor interaction contract](../editor-interaction.md) contains
+the current Save/Discard/Cancel shortcut matrix. These choices use the existing
+save continuations, including Save As and multi-tab saves.
 
 Recovery offers Restore, Delete, and Later, with Later initially focused.
 `Y` chooses Restore and `D` chooses Delete, case-insensitively. The recovery

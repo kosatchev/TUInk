@@ -25,14 +25,9 @@ Esc returns to the editor.
 
 Source and Preview use the same mode dropdown. Case, Word, All tabs, ignore and
 hidden-file flags use shared check buttons. Encoding selectors in Filters and
-Settings use the same dropdown behavior. Palette and dialog inputs have an inverse
-gray background with dark text, including empty space. Inline Source/Preview
-Find and Replace use the ordinary notification-row colors, following the shared
-exception for notification containers. Closed dropdowns and
-check buttons use ordinary button styling; focus supplies the color highlight.
-Open dropdowns invert the colors of their own containing surface. Status rows
-above the results and help below them use full-width semantic color bands. These are
-[shared TUIframe control contracts](controls.md).
+Settings use the same dropdown behavior. Input, focus and dropdown colors follow
+the [shared control contracts](controls.md). Search status above the results and
+help below them use full-width semantic color bands.
 
 **Search** becomes **Stop** while a run is pending or active, and **Refresh**
 for outdated results. The result heading distinguishes pending/running work,
@@ -80,9 +75,9 @@ their own local Find.
 An open Source buffer takes precedence over its file on disk, including
 unsaved edits and named files not yet created. A `*` after a result group
 identifies a buffer source. Linked Source/Preview presentations produce one
-source. Untitled documents and independent frozen Preview snapshots remain
-available through the existing all-tabs Find; project search reads Markdown
-source rather than rendered Preview text.
+source. Untitled documents remain available through the existing all-tabs Find;
+independent frozen Preview snapshots use their own local Find. Project search
+reads Markdown source rather than rendered Preview text.
 
 Results describe the versions actually searched. Editing or closing a captured
 Source marks the results outdated (`!` on its group). Use Refresh to update.

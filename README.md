@@ -195,7 +195,7 @@ appear in the bottom status row. Only an active Find input uses a separate row.
 `Ctrl+W` closes the selected tab. Closing Source uses the usual Save / Discard /
 Cancel decision; Preview may remain with its accepted immutable raw snapshot.
 The closed editor and its earlier Undo history are released. Closing an unchanged
-snapshot has no second dirty prompt. A later external Keep or Undo can leave
+snapshot has no second dirty prompt. Undo of a later external Update can leave
 unsaved frozen text; that draft participates in close/quit confirmation and recovery.
 Preview layout and its session history are not restored at startup. During publication the snapshot
 stays open while TUInk waits for the result; an unconfirmed outcome keeps the app
@@ -257,9 +257,11 @@ the window status. Match highlighting and zero-width markers also work without c
 
 ### File safety
 
-Opening a file is limited to 64 MiB and may have a lower limit when available
-heap memory is small or the file contains many lines. An oversized file reports
-an error without changing open documents. Reads remain bounded if the file grows.
+Resident decoding uses a 64 MiB threshold that can decrease with available heap.
+The JVM filesystem adapter opens larger files through private immutable disk
+copies and bounded decoded caches, with a 10 GiB input cap. This requires
+additional temporary disk space; search and Preview retain their own limits.
+A rejected open preserves existing documents, and reads remain bounded if the file grows.
 
 - Save As validation and overwrite confirmation;
 - explicit handling of read-only files and dirty tabs;
@@ -1041,6 +1043,7 @@ diagnostic material. These local directories are outside the source layout.
 
 ## Development and documentation
 
+- [Documentation index and implementation order](docs/README.md)
 - [Перенос на другой компьютер, сборка и запуск (русский)](docs/setup-ru.md)
 - [Build, test, and native targets](docs/building.md)
 - [Release archives and Debian packaging](docs/packaging.md)
@@ -1049,7 +1052,7 @@ diagnostic material. These local directories are outside the source layout.
 - [TUInk 0.19.0 release notes](docs/releases/0.19.0.md)
 - [TUInk 0.18.0 release notes](docs/releases/0.18.0.md)
 - [Markdown preview (русский)](docs/markdown-preview.md)
-- [Architecture](docs/architecture-roadmap.md)
+- [Architecture](docs/00-architecture.md)
 - [Architecture decisions](docs/adr/)
 - [Compatibility policy](docs/compatibility.md)
 - [Render-loop profiling](docs/profiling.md)

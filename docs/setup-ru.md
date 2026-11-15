@@ -449,7 +449,7 @@ $env:JAVA_HOME = 'C:\path\to\jdk-25'
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 .\gradlew.bat --version
 .\gradlew.bat :app:dist
-.\app\build\install\tuink\bin\tuink.bat README.md
+.\apps\tuink\launcher\build\install\tuink\bin\tuink.bat README.md
 ```
 
 Замените путь на фактический. На macOS используются `./gradlew` и Unix-скрипт

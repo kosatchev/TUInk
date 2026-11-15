@@ -1,8 +1,9 @@
 # TUInk Compatibility Policy
 
-TUInk supports the current release and installation layout. Storage uses the
-current write formats, with one explicit recovery-reading exception for formats
-5 through 8 described below. Other obsolete contracts are not supported.
+TUInk supports the current release and installation layout. Recovery writers use
+formats 8 and 9 for resident and provider-backed text respectively. The bounded
+reading exception for older recovery schemas is described below. Other obsolete
+contracts are not supported.
 
 This policy governs application storage and installation contracts. It does not
 define compatibility for future published Java toolkit APIs, plugin APIs, or an
@@ -91,13 +92,18 @@ window to select the longest match.
 
 ## Document opening
 
-TUInk loads a document into memory and accepts files up to 64 MiB. A conservative
-budget based on remaining JVM heap can reduce that limit; the decoded line count
-is checked before allocating per-line document state. This is an admission limit,
-not a guarantee that every operation on an accepted file will fit any heap.
-The stream is bounded independently of its initial size, so a file growing during
-the read cannot bypass the byte limit. A rejected load reports an I/O error and
-preserves the existing document, file metadata, baseline, revision and undo history.
+Resident decoding accepts files up to 64 MiB; a conservative budget based on
+remaining JVM heap can reduce that threshold. The JVM filesystem adapter uses
+private immutable disk copies, sparse indices and bounded decoded caches when
+the file's byte size exceeds the resident threshold. Regular filesystem input is capped at
+10 GiB. Logical line counts and per-line UTF-16 positions remain int-bounded.
+
+The disk-backed representation requires additional temporary disk space and
+bounded worker reads; it does not retain the original file as mutable snapshot
+backing. Admission does not guarantee that every later operation will fit the
+available memory. Project search and Markdown Preview retain their own lower
+input and result limits. Reads are bounded independently of the initial size;
+a rejected load preserves the existing document, metadata, baseline and history.
 
 Interactive opening reads into an independent immutable result in a worker;
 the owner thread attaches the document only after successful completion. Quit
@@ -441,7 +447,8 @@ after its final check.
 ### Recovery snapshots
 
 Recovery snapshots are stored under the same configuration base in
-`tuink/recovery/` (`~/.config/tuink/recovery/` by default). The current schema is:
+`tuink/recovery/` (`~/.config/tuink/recovery/` by default). Resident snapshots use
+format 8 with the following metadata:
 
 ```properties
 format=8
@@ -470,6 +477,19 @@ selection.present=false
 selection.line=0
 selection.col=0
 ```
+
+Provider-backed snapshots use `format=9` with the same document, binding and view
+fields. Their generation file holds a `TUINK-RECOVERY-SEGMENTS-1` manifest that
+references immutable UTF-8 LF text blobs; `lineSeparators` uses `segments1:`
+with separator ranges. Unchanged bases are exported once and edited fragments
+separately. A leading U+FEFF in a canonical text blob is literal text, not a BOM.
+
+Materialization and restore run on workers. Referenced blobs remain protected
+until publication or cleanup completes; restored private copies remain valid
+after the durable draft is deleted. Initial export and restore require a
+sequential pass and additional disk space. Canonical UTF-8 can expand legacy
+input up to three times. The representation and ownership contract is described
+in [document file fidelity](adr/0004-document-file-fidelity.md).
 
 `bomKind` is one of `NONE`, `UTF_8`, `UTF_16_LE`, or `UTF_16_BE` and must be
 compatible with `fileEncoding`. Formats 7 and 8 store `lineSeparators` as
@@ -515,13 +535,13 @@ Automatic and manual Update do not change the recovery schema. Update changes
 text/format as one session Undo step. Explicit overwrite confirmation uses a
 fresh inspected disk version without changing the draft before publication. Undo does not roll the accepted disk baseline back.
 Unsaved frozen Preview text after Undo is checkpointed with the same
-format 8 fields as live drafts. Recovery retains that current text, format and
+document fields as live drafts. Recovery retains that current text, format and
 baseline, while Undo/Redo entries, external notice scopes and the original-open
 text used for historical gutter markers remain current-session state.
 
 `textGeneration` selects `<entry>.<generation>.txt`; the stable
-`<entry>.meta.properties` file is the commit point. Text is written to a new
-generation before metadata is replaced. Where atomic move is supported,
+`<entry>.meta.properties` file is the commit point. The resident text or segmented
+manifest and its blobs are prepared before metadata is replaced. Where atomic move is supported,
 interruption of the editor process between those writes can therefore leave
 only an unreferenced orphan, never a hybrid of two snapshots. The portable
 non-atomic fallback and this protocol generally do not claim power-loss
@@ -533,13 +553,15 @@ removes generation files. Partial cleanup is retried on startup (and before the
 same runtime id is reused), so live metadata never points at text already
 removed by the discard operation.
 
-Recovery writers use `format=8`; readers accept the exact schemas for formats
-5, 6, 7 and 8. This bounded exception protects unfinished work from format-5
+Recovery writers use `format=8` or `format=9` according to the text representation;
+readers accept their exact schemas and formats 5, 6 and 7. This bounded exception
+protects unfinished work from format-5
 writers from `v0.13` through `v0.15`, as well as formats 6 and 7.
 It does not authorize general historical readers or migration chains. Format 8 also
 retains `fileBaseline.byteSize` so an externally grown file can be rejected before
 reading its content during Save. Discovery and Restore leave compatible older
-metadata and text unchanged; a later ordinary autosave writes format 8. Older baselines have an
+metadata and text unchanged; a later ordinary autosave uses the current format
+for its text representation. Older baselines have an
 unknown byte count (`-1`); their conflict checks use the observed file size
 plus one byte, with streaming progress and cancellation.
 
@@ -560,7 +582,7 @@ with `CREATE_NEW` disposition and no file baseline. Use Save As to choose a new
 filename. This conservative rule also applies when U+FFFD was a literal filename
 character. Neither the original file nor a file matching its display spelling
 is written during recovery. An ordinary autosave records the unnamed draft in
-format 8.
+the current format for its text representation.
 
 Earlier schemas, missing or unknown markers and incomplete metadata are rejected
 before restoration. There is no automatic
@@ -568,9 +590,11 @@ migration for incompatible schemas; rejected metadata and text remain unchanged
 and cannot be replaced by autosave.
 
 Startup discovers and claims snapshot descriptors without loading their text.
-Text is decoded only after Restore is selected. Writer and reader share hard
+Text is decoded only after Restore is selected. Resident formats share hard
 limits of 64 Mi UTF-16 code units, 192 MiB of UTF-8 text, and 8 MiB of encoded
-metadata. A rejected write retains the previous committed snapshot.
+metadata. Format 9 uses bounded manifests and streamed blobs instead of the
+resident text limit; metadata remains bounded at 8 MiB and each canonical blob
+at 30 GiB. A rejected write retains the previous committed snapshot.
 Formats 5 and 6 metadata have a separate 24 MiB read limit, subject to available
 memory, to recover snapshots produced by old writers beyond their 8 MiB limit.
 Compact separator descriptors are validated without expanding their per-line lists

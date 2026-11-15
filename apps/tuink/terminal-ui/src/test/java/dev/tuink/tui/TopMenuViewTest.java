@@ -300,6 +300,7 @@ class TopMenuViewTest {
                 "tuink.settings.log-mode",
                 "tuink.project-search.settings",
                 "tuink.settings.toggle-auto-reload-unmodified",
+                "tuink.settings.toggle-auto-refresh-explorer",
                 "tuink.settings.toggle-mouse",
                 "tuink.settings.toggle-drag-selected-text",
                 "tuink.settings.toggle-right-click-clipboard",

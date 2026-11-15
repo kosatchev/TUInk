@@ -19,6 +19,7 @@ final class UiSessionState {
     boolean confirmOnCloseSetting;
     boolean mouseModeSetting;
     boolean autoReloadUnmodifiedFilesSetting = true;
+    boolean autoRefreshExplorerSetting = true;
     boolean dragSelectedTextSetting;
     ResourceMode resourceModeSetting = ResourceMode.AUTO;
     int logAutoThresholdMiBSetting;
@@ -53,7 +54,7 @@ final class UiSessionState {
             tabInsertModeSetting, theme, rightClickClipboardSetting, markdownVisualCopySetting,
             showFileHistoryNotificationsSetting, showDocumentPathSetting, searchPreferences, sidebar.preferences(),
             autoReloadUnmodifiedFilesSetting, dragSelectedTextSetting, resourceModeSetting,
-            logAutoThresholdMiBSetting, logRefreshIntervalMsSetting);
+            logAutoThresholdMiBSetting, logRefreshIntervalMsSetting, autoRefreshExplorerSetting);
     }
 
     static UiSessionState from(AppSettings settings) {
@@ -74,6 +75,7 @@ final class UiSessionState {
         confirmOnCloseSetting = settings.confirmOnClose();
         mouseModeSetting = settings.mouseMode();
         autoReloadUnmodifiedFilesSetting = settings.autoReloadUnmodifiedFiles();
+        autoRefreshExplorerSetting = settings.autoRefreshExplorer();
         dragSelectedTextSetting = settings.dragSelectedText();
         resourceModeSetting = settings.resourceMode();
         logAutoThresholdMiBSetting = settings.logAutoThresholdMiB();

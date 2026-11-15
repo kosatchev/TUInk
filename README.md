@@ -600,6 +600,8 @@ An empty panel offers an **Open folder...** action. With the tree focused:
 - A single click selects an entry; double-click opens a file or toggles a folder.
 - **Esc** returns focus to the document. Tab in the document keeps inserting indentation.
 - **Alt+.** or a distinct **Ctrl+H** toggles hidden files; **Shift+Left/Right** scrolls long names.
+- **Delete** opens Move to Trash; **Shift+Delete** opens Delete permanently. Both use
+  the same confirmation and document handling as their Explorer menu commands.
 
 File trees inherit their containing surface. The sidebar uses the editor's
 background; unselected directory names are bold, including the selectable root
@@ -710,11 +712,17 @@ the neighbouring tree. Quit confirmation spans the full window.
 Drag the divider to resize the panel. When the terminal is too narrow for both
 regions, the explorer temporarily disappears; enlarging the terminal restores
 it with the preferred width. **Explorer → Width** cycles 24, 30 and 40 columns.
-**Explorer → Refresh explorer** reloads folder contents
-after external changes. The first version has one root, no OS filesystem
-watcher, and keeps explorer state only for the current run. Its loading uses the
-same background scanning and bounded tree model as the file picker. File actions
-refresh the affected directories; saving existing content does not rescan the tree.
+**Settings → Auto refresh explorer** is enabled by default. The explorer and file
+pickers collect filesystem notifications for their root and expanded folders,
+checking for changes at most once per second. External creations, deletions and
+renames reload affected branches in the background, preserving selection and
+expanded folders. Collapsed branches load fresh contents when expanded.
+**Explorer → Refresh explorer** reloads contents manually, including when automatic
+refresh is disabled or filesystem notifications are unavailable. Re-enabling the
+setting also reloads changes missed while it was off. There is one root, and
+explorer state lasts for the current run. Loading uses the same background scanning
+and bounded tree model as the file picker. File actions refresh affected directories
+immediately.
 
 Document reads and writes run in the background. During a save, the document
 being written allows navigation and copying; text edits and closing that tab

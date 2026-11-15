@@ -190,15 +190,19 @@ class ExplorerFileActionsIntegrationTest {
         }
     }
 
-    @Test
-    void deletingAnOpenDirtyFileKeepsItsBufferAndRequiresSaveAs() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void deletingAnOpenDirtyFileKeepsItsBufferAndRequiresSaveAs(boolean keyboard) throws Exception {
         try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
             window.event(new TextInput("draft "));
             var original = window.active();
             openTree(window);
             select(window, window.document);
-            window.command(TuinkCommand.EXPLORER_DELETE);
+            if (keyboard) window.event(KeyStroke.of(KeyStroke.Key.DELETE, KeyStroke.Modifier.SHIFT));
+            else window.command(TuinkCommand.EXPLORER_DELETE);
             awaitDialog(window);
+            assertEquals(dev.tuiframe.explorer.file.ExplorerFileService.Action.DELETE, window.controller.explorerFileDialog().action);
+            assertTrue(Files.exists(window.document));
             assertEquals(ExplorerFileDialogView.Target.CANCEL,
                 window.controller.explorerFileDialog().focus.focused().orElseThrow());
             chooseApply(window);
@@ -220,6 +224,48 @@ class ExplorerFileActionsIntegrationTest {
             window.await(() -> !window.documentIo.busy() && original.uiState().modalState.isNone());
             assertEquals("draft original", Files.readString(copy));
             assertFalse(Files.exists(window.document));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void removalShortcutsRequireTheFileTreeAndKeepRootAndCancelledTargets(boolean permanent) throws Exception {
+        KeyStroke shortcut = permanent ? KeyStroke.of(KeyStroke.Key.DELETE, KeyStroke.Modifier.SHIFT)
+            : KeyStroke.of(KeyStroke.Key.DELETE);
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
+            openTree(window);
+            select(window, directory);
+            window.event(shortcut);
+            assertNull(window.controller.explorerFileDialog());
+            assertTrue(Files.isDirectory(directory));
+
+            select(window, window.document);
+            window.ui.sidebar.headerFocused = true;
+            window.frame();
+            window.event(shortcut);
+            assertNull(window.controller.explorerFileDialog());
+            window.ui.sidebar.headerFocused = false;
+            window.frame();
+
+            window.event(shortcut);
+            awaitDialog(window);
+            assertEquals(permanent ? dev.tuiframe.explorer.file.ExplorerFileService.Action.DELETE
+                : dev.tuiframe.explorer.file.ExplorerFileService.Action.TRASH, window.controller.explorerFileDialog().action);
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertNull(window.controller.explorerFileDialog());
+            assertEquals("original", Files.readString(window.document));
+
+            window.command(TuinkCommand.DOCUMENT_OPEN);
+            window.await(() -> !window.tree.loading());
+            window.event(shortcut);
+            assertNull(window.controller.explorerFileDialog());
+            assertTrue(window.active().uiState().openFileMode);
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertFalse(window.ui.sidebar.focused);
+            window.event(shortcut);
+            assertNull(window.controller.explorerFileDialog());
+            assertEquals("original", Files.readString(window.document));
         }
     }
 

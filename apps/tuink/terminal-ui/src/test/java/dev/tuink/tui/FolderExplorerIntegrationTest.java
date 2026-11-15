@@ -246,7 +246,6 @@ class FolderExplorerIntegrationTest {
             window.host.clipboard.setText("clipboard input");
             window.event(new TextInput("tree input"));
             window.event(new PasteEvent("pasted input"));
-            window.event(KeyStroke.of(KeyStroke.Key.DELETE));
             window.event(KeyStroke.of(KeyStroke.Key.BACKSPACE));
             window.event(KeyStroke.of(KeyStroke.Key.V, KeyStroke.Modifier.CTRL));
             window.event(KeyStroke.of(KeyStroke.Key.X, KeyStroke.Modifier.CTRL));

@@ -60,6 +60,7 @@ public final class AppSettingsStore {
     private static final String KEY_MARKDOWN_CODE_HIGHLIGHTING = "ui.markdownCodeHighlighting";
     private static final String KEY_MARKDOWN_VISUAL_COPY = "ui.markdownVisualCopy";
     private static final String KEY_AUTO_RELOAD_UNMODIFIED = "ui.autoReloadUnmodifiedFiles";
+    private static final String KEY_AUTO_REFRESH_EXPLORER = "ui.autoRefreshExplorer";
     private static final String KEY_DRAG_SELECTED_TEXT = "ui.dragSelectedText";
     private static final String KEY_RESOURCE_MODE = "ui.resourceMode";
     private static final String KEY_LOG_AUTO_THRESHOLD = "ui.logAutoThresholdMiB";
@@ -209,7 +210,8 @@ public final class AppSettingsStore {
             setting(repair, defaults.logAutoThresholdMiB(), () -> parseOptionalChoice(p, KEY_LOG_AUTO_THRESHOLD,
                 defaults.logAutoThresholdMiB(), path, 0, 100, 250, 500, 1000)),
             setting(repair, defaults.logRefreshIntervalMs(), () -> parseOptionalChoice(p, KEY_LOG_REFRESH_INTERVAL,
-                defaults.logRefreshIntervalMs(), path, 100, 250, 500, 1000, 2000))
+                defaults.logRefreshIntervalMs(), path, 100, 250, 500, 1000, 2000)),
+            setting(repair, defaults.autoRefreshExplorer(), () -> parseOptionalBoolean(p, KEY_AUTO_REFRESH_EXPLORER, true, path))
         );
     }
 
@@ -316,6 +318,7 @@ public final class AppSettingsStore {
         }
         if (settings.markdownVisualCopy()) p.setProperty(KEY_MARKDOWN_VISUAL_COPY, "true");
         p.setProperty(KEY_AUTO_RELOAD_UNMODIFIED, Boolean.toString(settings.autoReloadUnmodifiedFiles()));
+        p.setProperty(KEY_AUTO_REFRESH_EXPLORER, Boolean.toString(settings.autoRefreshExplorer()));
         p.setProperty(KEY_DRAG_SELECTED_TEXT, Boolean.toString(settings.dragSelectedText()));
         p.setProperty(KEY_RESOURCE_MODE, canonical(settings.resourceMode()));
         p.setProperty(KEY_LOG_AUTO_THRESHOLD, Integer.toString(settings.logAutoThresholdMiB()));
@@ -609,6 +612,7 @@ public final class AppSettingsStore {
         unknown.remove(KEY_MARKDOWN_VISUAL_COPY);
         unknown.remove(KEY_FILE_HISTORY_NOTIFICATIONS);
         unknown.remove(KEY_AUTO_RELOAD_UNMODIFIED);
+        unknown.remove(KEY_AUTO_REFRESH_EXPLORER);
         unknown.remove(KEY_DRAG_SELECTED_TEXT);
         unknown.remove(KEY_RESOURCE_MODE);
         unknown.remove(KEY_LOG_AUTO_THRESHOLD);

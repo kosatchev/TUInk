@@ -319,8 +319,9 @@ class ExplorerHistoryIntegrationTest {
         }
     }
 
-    @Test
-    void trashUsesAnInjectedPrivateProviderAndKeepsTheOpenTextAsADraft() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void trashUsesAnInjectedPrivateProviderAndKeepsTheOpenTextAsADraft(boolean keyboard) throws Exception {
         assumeTrue(Files.getFileStore(directory).supportsFileAttributeView("posix"));
         long uid = ((Number) Files.getAttribute(directory, "unix:uid")).longValue();
         Path data = directory.resolve("isolated-system-data");
@@ -334,8 +335,12 @@ class ExplorerHistoryIntegrationTest {
             window.ui.sidebar.placement = null;
             window.await(() -> !window.ui.sidebar.tree.loading());
             select(window, window.document);
-            window.command(TuinkCommand.EXPLORER_TRASH);
+            if (keyboard) window.event(KeyStroke.of(KeyStroke.Key.DELETE));
+            else window.command(TuinkCommand.EXPLORER_TRASH);
             inspected(window);
+            assertEquals(ExplorerFileService.Action.TRASH, window.controller.explorerFileDialog().action);
+            assertEquals(ExplorerFileDialogView.Target.CANCEL, window.controller.explorerFileDialog().focus.focused().orElseThrow());
+            assertTrue(Files.exists(window.document));
             apply(window);
             completed(window);
             assertFalse(Files.exists(window.document));

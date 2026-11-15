@@ -3,6 +3,7 @@ package dev.tuink.tui;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.tuiframe.input.PointerEvent;
+import dev.tuiframe.input.KeyStroke;
 import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.tui.style.UiStyles;
 import java.nio.file.Path;
@@ -104,7 +105,10 @@ class MonochromeMenuAvailabilityIntegrationTest {
         return window;
     }
     private static int row(EditorWindowFixture window, String text) {
-        for (int row = 0; row < window.height; row++) if (window.screenRow(row).contains(text)) return row;
+        for (int attempt = 0; attempt < 40; attempt++) {
+            for (int row = 0; row < window.height; row++) if (window.screenRow(row).contains(text)) return row;
+            window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+        }
         throw new AssertionError("Menu label is missing: " + text);
     }
 }

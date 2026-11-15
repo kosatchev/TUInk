@@ -1462,6 +1462,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (notice().expireIfNeeded()) {
             eventLoop.invalidate();
         }
+        for (WindowTab tab : sessionContext.presentations()) {
+            if (tab.uiState().openFileTree != null)
+                tab.uiState().openFileTree.setAutoRefresh(uiSessionState.autoRefreshExplorerSetting);
+        }
+        if (uiSessionState.sidebar.tree != null)
+            uiSessionState.sidebar.tree.setAutoRefresh(uiSessionState.autoRefreshExplorerSetting);
+        if (explorerFiles.dialog() != null && explorerFiles.dialog().tree != null)
+            explorerFiles.dialog().tree.setAutoRefresh(uiSessionState.autoRefreshExplorerSetting);
         if (ui().openFileMode && openFileTree().consumeMetadataChanged()) {
             var failure = openFileTree().directoryFailure();
             if (failure != null && !failure.equals(ui().lastPickerDirectoryFailure)) {
@@ -3697,6 +3705,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var placement = explorer.placement;
         if (routeSidebarHeader(event, binding)) return true;
         if (event instanceof PointerEvent) return false;
+        if (explorer.focused && !explorer.headerFocused && event instanceof KeyStroke stroke
+            && stroke.key() == KeyStroke.Key.DELETE
+            && (stroke.modifiers().isEmpty() || stroke.modifiers().equals(Set.of(KeyStroke.Modifier.SHIFT)))) {
+            handleExplorerCommand(stroke.has(KeyStroke.Modifier.SHIFT)
+                ? TuinkCommand.EXPLORER_DELETE : TuinkCommand.EXPLORER_TRASH);
+            eventLoop.invalidate();
+            return true;
+        }
         if (!explorer.focused || binding != null) return false;
         if (event instanceof KeyStroke stroke && stroke.equals(KeyStroke.of(KeyStroke.Key.PERIOD, KeyStroke.Modifier.ALT))) {
             if (explorer.tree != null) explorer.tree.toggleHiddenFiles();

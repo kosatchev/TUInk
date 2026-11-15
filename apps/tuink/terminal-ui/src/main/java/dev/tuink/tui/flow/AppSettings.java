@@ -39,7 +39,8 @@ public record AppSettings(
     boolean dragSelectedText,
     ResourceMode resourceMode,
     int logAutoThresholdMiB,
-    int logRefreshIntervalMs
+    int logRefreshIntervalMs,
+    boolean autoRefreshExplorer
 ) {
     public AppSettings {
         java.util.Objects.requireNonNull(projectSearch, "projectSearch");
@@ -69,7 +70,7 @@ public record AppSettings(
             autoSelectionHighlight, markdownOpenBothTabs, markdownOpenInPreview, markdownCodeHighlighting,
             gutterDiffMode, tabWidth, tabInsertMode, theme, rightClickClipboard, markdownVisualCopy,
             showFileHistoryNotifications, showDocumentPath, projectSearch, palettes, autoReloadUnmodifiedFiles,
-            dragSelectedText, resourceMode, 0, 250);
+            dragSelectedText, resourceMode, 0, 250, true);
     }
 
     public AppSettings(boolean showTabBar, boolean wrapLines, boolean wrapWords, boolean readingMode,

@@ -297,6 +297,8 @@ ui.confirmOnClose=true
 ui.mouseMode=true
 # Optional; omission means true.
 ui.autoReloadUnmodifiedFiles=true
+# Optional; omission means true.
+ui.autoRefreshExplorer=true
 # Optional; omission means false.
 ui.dragSelectedText=false
 # Optional; omission means false.
@@ -365,6 +367,13 @@ bound files reload on external changes while preserving bounded cursor/viewport.
 Dirty files retain their drafts and warning. `ui.dragSelectedText` defaults to
 `false` and enables stationary 500 ms selection moves within Source. Both values
 round-trip in format 2; malformed values follow the incompatible-profile rules.
+
+The optional Boolean `ui.autoRefreshExplorer` defaults to `true` and is written
+explicitly. It enables filesystem notifications for explorer and picker listings,
+processed at most once per second. Disabling it closes their watchers; manual
+refresh and refresh after file operations remain available. Re-enabling it reloads
+missed changes. Its absence keeps the current format 2 profile valid, and malformed
+values reject the profile without rewriting it.
 
 Project search adds optional current-format `search.*` preferences. Omitted
 fields use the [documented defaults](project-search.md#defaults-and-limits).

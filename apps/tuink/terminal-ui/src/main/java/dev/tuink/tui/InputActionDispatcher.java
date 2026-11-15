@@ -149,6 +149,11 @@ final class InputActionDispatcher {
                 return DispatchResult.handled(ui.autoReloadUnmodifiedFilesSetting
                     ? "Automatic reload of unmodified files enabled" : "Automatic reload of unmodified files disabled");
             }
+            case SETTINGS_TOGGLE_AUTO_REFRESH_EXPLORER -> {
+                ui.autoRefreshExplorerSetting = !ui.autoRefreshExplorerSetting;
+                return DispatchResult.handled(ui.autoRefreshExplorerSetting
+                    ? "Automatic explorer refresh enabled (once per second)" : "Automatic explorer refresh disabled");
+            }
             case SETTINGS_TOGGLE_DRAG_SELECTED_TEXT -> {
                 ui.dragSelectedTextSetting = !ui.dragSelectedTextSetting;
                 return DispatchResult.handled(ui.dragSelectedTextSetting

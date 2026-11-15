@@ -37,6 +37,7 @@ public final class FileTreeModel implements AutoCloseable {
     private static final String PENDING_META = "...";
     private static final int MIN_METADATA_BATCH_SIZE = 16;
     private static final int MAX_METADATA_PUBLICATIONS = 8;
+    private static final long WATCH_POLL_INTERVAL_NANOS = 1_000_000_000L;
     private static final DateTimeFormatter DATE_FORMATTER =
         DateTimeFormatter.ofPattern("dd.MM.yy HH:mm", Locale.ROOT);
 
@@ -51,6 +52,10 @@ public final class FileTreeModel implements AutoCloseable {
     private Map<Path, CachedDirectory> directoryCache = Map.of();
 
     private Path root;
+    private FileTreeWatcher watcher;
+    private boolean autoRefresh = true;
+    private boolean watchPolled;
+    private long lastWatchPollNanos;
     private boolean showSizeColumn;
     private boolean showDateColumn;
     private boolean showHiddenFiles;
@@ -138,9 +143,29 @@ public final class FileTreeModel implements AutoCloseable {
         return showDateColumn;
     }
 
+    public boolean autoRefresh() {
+        return autoRefresh;
+    }
+
+    /** Stops watching when disabled; re-enabling reloads changes missed while observation was off. */
+    public void setAutoRefresh(boolean enabled) {
+        ensureOpen();
+        if (autoRefresh == enabled) return;
+        autoRefresh = enabled;
+        watcher.close();
+        if (enabled) {
+            watcher = new FileTreeWatcher(root);
+            rebuildFresh();
+        }
+    }
+
     public void setRoot(Path root) {
         ensureOpen();
         this.root = Objects.requireNonNull(root, "root").toAbsolutePath().normalize();
+        if (watcher != null) watcher.close();
+        watcher = new FileTreeWatcher(this.root);
+        if (!autoRefresh) watcher.close();
+        watchPolled = false;
         expandedDirectories.clear();
         if (includeRootEntry) expandedDirectories.add(this.root);
         rebuildFresh();
@@ -230,8 +255,31 @@ public final class FileTreeModel implements AutoCloseable {
         return changed;
     }
 
-    /** Returns true when loading, structural or metadata snapshots changed since the previous call. */
+    /** Polls external directory changes and reports loading, structural or metadata snapshot changes. */
     public boolean consumeMetadataChanged() {
+        return consumeMetadataChanged(System.nanoTime());
+    }
+
+    boolean consumeMetadataChanged(long nowNanos) {
+        synchronized (loaderLock) {
+            // Let an in-flight scan finish. WatchService coalesces bursts while it runs, and
+            // the subsequent load sees every invalidated branch without cancelling useful work.
+            if (!closed && autoRefresh && loadWorker == null
+                && (!watchPolled || nowNanos - lastWatchPollNanos >= WATCH_POLL_INTERVAL_NANOS)) {
+                watchPolled = true;
+                lastWatchPollNanos = nowNanos;
+                Set<Path> changed = watcher.pollChanges();
+                if (!changed.isEmpty()) {
+                    var next = new HashMap<>(directoryCache);
+                    for (Path directory : changed) {
+                        next.remove(directory);
+                        if (showSizeColumn || showDateColumn) next.remove(directory.getParent());
+                    }
+                    directoryCache = Map.copyOf(next);
+                    rebuild();
+                }
+            }
+        }
         long current = snapshotSignal.get();
         if (current == consumedSnapshotSignal) {
             return false;
@@ -255,6 +303,7 @@ public final class FileTreeModel implements AutoCloseable {
         if (previous != null) {
             previous.interrupt();
         }
+        watcher.close();
     }
 
     private void rebuildFresh() {
@@ -270,13 +319,14 @@ public final class FileTreeModel implements AutoCloseable {
         LoadRequest request;
         synchronized (loaderLock) {
             long generation = ++loadGeneration;
+            watcher.beginLoad(generation);
             long loadingRevision = ++revision;
             // Reserve a revision after every possible progressive publication. The worker can
             // then publish a preallocated terminal snapshot even if it cannot allocate anymore.
             revision += MAX_METADATA_PUBLICATIONS + 2L;
             request = new LoadRequest(
                 root, Set.copyOf(expandedDirectories), showHiddenFiles, showSizeColumn, showDateColumn, generation,
-                Map.copyOf(directoryCache),
+                Map.copyOf(directoryCache), watcher,
                 failureSnapshot(root, revision, "not enough memory to load directory", FailureKind.MEMORY),
                 failureSnapshot(root, revision, "directory listing failed", FailureKind.READ),
                 failureSnapshot(root, revision, "directory loading cancelled", FailureKind.CANCELLED)
@@ -363,8 +413,11 @@ public final class FileTreeModel implements AutoCloseable {
     private void load(LoadRequest request) {
         try {
             LoadState state = new LoadState(initialEntries(request.root(), request.expanded()), loadLimits);
+            // The parent detects deletion/recreation of the root, including a failed root scan.
+            request.watcher().watch(request.root().getParent(), request.generation());
             appendTreeEntries(state, request);
             checkCurrentGeneration(request.generation());
+            request.watcher().finishLoad(request.generation());
             synchronized (loaderLock) {
                 if (!closed && loadGeneration == request.generation()) directoryCache = Map.copyOf(state.directories);
             }
@@ -427,6 +480,7 @@ public final class FileTreeModel implements AutoCloseable {
                                      LoadState state, LoadRequest request) {
         List<ScannedEntry> children = new ArrayList<>();
         try {
+            request.watcher().watch(directory, request.generation());
             CachedDirectory cached = request.directories().get(directory);
             if (cached != null && Objects.equals(cached.identity(), identity)) {
                 for (ScannedEntry child : cached.children()) {
@@ -699,7 +753,7 @@ public final class FileTreeModel implements AutoCloseable {
     private record LoadRequest(
         Path root, Set<Path> expanded, boolean showHiddenFiles,
         boolean showSizeColumn, boolean showDateColumn, long generation,
-        Map<Path, CachedDirectory> directories,
+        Map<Path, CachedDirectory> directories, FileTreeWatcher watcher,
         Snapshot memoryFailure, Snapshot readFailure, Snapshot cancelled
     ) {
     }

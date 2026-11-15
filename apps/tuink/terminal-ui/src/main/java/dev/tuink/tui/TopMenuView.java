@@ -494,6 +494,7 @@ final class TopMenuView {
             item(TuinkCommand.PROJECT_SEARCH_SETTINGS, "Project search...", 'j'),
             separator(),
             item(TuinkCommand.SETTINGS_TOGGLE_AUTO_RELOAD_UNMODIFIED, checked(ui.autoReloadUnmodifiedFilesSetting) + " Auto reload unmodified files"),
+            item(TuinkCommand.SETTINGS_TOGGLE_AUTO_REFRESH_EXPLORER, checked(ui.autoRefreshExplorerSetting) + " Auto refresh explorer"),
             item(SETTINGS_TOGGLE_MOUSE, checked(ui.mouseModeSetting && surface.mouseAvailable()) + " Mouse mode"),
             item(TuinkCommand.SETTINGS_TOGGLE_DRAG_SELECTED_TEXT, checked(ui.dragSelectedTextSetting) + " Drag selected text"),
             item(SETTINGS_TOGGLE_RIGHT_CLICK_CLIPBOARD, checked(ui.rightClickClipboardSetting) + " Right-click: copy/paste"),
@@ -612,8 +613,13 @@ final class TopMenuView {
             int mnemonic = enabled
                 ? mnemonicGraphemeIndex(spec.label(), usedMnemonics, spec.preferredMnemonic())
                 : -1;
+            String shortcut = switch (TuinkCommand.fromId(spec.value().id()).orElse(null)) {
+                case EXPLORER_TRASH -> "Delete";
+                case EXPLORER_DELETE -> "Shift+Delete";
+                case null, default -> commandRouter.shortcutFor(spec.value());
+            };
             result.add(new MenuBar.Item<>(spec.value(), spec.label(), mnemonic, enabled,
-                PathPresentation.LABEL_POLICY, commandRouter.shortcutFor(spec.value())));
+                PathPresentation.LABEL_POLICY, shortcut));
         }
         return List.copyOf(result);
     }

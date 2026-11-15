@@ -59,6 +59,28 @@ class TabBarTest {
     };
 
     @Test
+    void reorderingIsAnInstanceCapabilityAndDoesNotDisableActivationClosingOrScrolling() {
+        var items = List.of(new TabBar.Item("a", true), new TabBar.Item("b", true), new TabBar.Item("c", true));
+        assertTrue(new TabBar(items, 0, TabBar.State.initial()).reorderable());
+        var bar = new TabBar(items, 0, TabBar.State.initial(), false);
+        assertFalse(bar.reorderable());
+        var placement = bar.layout(new Rect(0, 1, 14, 1));
+        assertFalse(placement.reorderable());
+        assertEquals(new TabBar.TabPressed(0, placement.state()), placement.handle(press(1, 2), POINTER_CONTEXT).output().orElseThrow());
+        assertEquals(new TabBar.ClosePressed(0, placement.state()), placement.handle(press(1, 4), POINTER_CONTEXT).output().orElseThrow());
+        assertEquals(new TabBar.StateChanged(new TabBar.State(1)),
+            placement.handle(scroll(1, 2, PointerEvent.Kind.SCROLL_DOWN), POINTER_CONTEXT).output().orElseThrow());
+        assertEquals(-1, placement.insertionIndex(new Point(8, 1)));
+        var buffer = filled(3, 14);
+        placement.paint(new Canvas(buffer), THEME, WidgetState.NORMAL);
+        String before = cellText(buffer, 1, 0, 14);
+        placement.paintInsertion(new Canvas(buffer), THEME, 1);
+        assertEquals(before, cellText(buffer, 1, 0, 14), "A disabled instance cannot show a stale insertion marker");
+        assertFalse(bar.layoutRevealingActive(new Rect(0, 1, 14, 1)).reorderable());
+        assertFalse(bar.layoutKeepingActiveVisible(new Rect(0, 1, 14, 1), placement).reorderable());
+    }
+
+    @Test
     void validatesAndCopiesTheGenericModelAndMeasuresOneRow() {
         List<TabBar.Item> source = new ArrayList<>();
         source.add(new TabBar.Item("alpha", true));
@@ -152,7 +174,7 @@ class TabBarTest {
         assertEquals(" ", buffer.get(0, 0).grapheme());
         assertEquals("[a x]", cellText(buffer, 0, 1, 5));
         assertEquals("[b x]", cellText(buffer, 0, 7, 5));
-        assertEquals(">", buffer.get(0, 13).grapheme());
+        assertEquals("▶", buffer.get(0, 13).grapheme());
         assertEquals(ACTIVE, buffer.get(0, 1).style());
         assertEquals(ITEM, buffer.get(0, 7).style());
 
@@ -178,7 +200,7 @@ class TabBarTest {
         ).layout(new Rect(0, 0, 14, 1));
         CellBuffer scrolledBuffer = filled(2, 16);
         scrolled.paint(new Canvas(scrolledBuffer), THEME, WidgetState.NORMAL);
-        assertEquals("<", scrolledBuffer.get(0, 0).grapheme());
+        assertEquals("◀", scrolledBuffer.get(0, 0).grapheme());
         assertEquals("[b x]", cellText(scrolledBuffer, 0, 1, 5));
         assertEquals("[c x]", cellText(scrolledBuffer, 0, 7, 5));
         assertEquals(" ", scrolledBuffer.get(0, 13).grapheme());
@@ -506,7 +528,7 @@ class TabBarTest {
         right.paint(new Canvas(buffer), THEME, WidgetState.NORMAL);
 
         assertEquals(new TabBar.State(2), right.state());
-        assertEquals("<[c x] [d x]  ", cellText(buffer, 0, 0, 14));
+        assertEquals("◀[c x] [d x]  ", cellText(buffer, 0, 0, 14));
         assertEquals(ACTIVE, buffer.get(0, 7).style());
 
         TabBar.Placement left = new TabBar(items, 1, right.state())

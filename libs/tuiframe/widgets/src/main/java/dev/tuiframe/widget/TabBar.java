@@ -24,8 +24,8 @@ import java.util.Objects;
  */
 public final class TabBar implements InteractiveWidget<TabBar.Action> {
     private static final int TAB_WIDTH = 4;
-    private static final String LEFT_ARROW = "<";
-    private static final String RIGHT_ARROW = ">";
+    private static final String LEFT_ARROW = "◀";
+    private static final String RIGHT_ARROW = "▶";
     private static final String OPEN = "[";
     private static final String CLOSE = "]";
     private static final String CLOSE_SUFFIX = " x]";
@@ -35,15 +35,23 @@ public final class TabBar implements InteractiveWidget<TabBar.Action> {
     private final List<Item> items;
     private final int activeIndex;
     private final State state;
+    private final boolean reorderable;
 
     public TabBar(List<Item> items, int activeIndex, State state) {
+        this(items, activeIndex, state, true);
+    }
+
+    public TabBar(List<Item> items, int activeIndex, State state, boolean reorderable) {
         this.items = List.copyOf(Objects.requireNonNull(items, "items"));
         if (activeIndex < -1 || activeIndex >= this.items.size()) {
             throw new IllegalArgumentException("activeIndex must identify an item or be -1");
         }
         this.activeIndex = activeIndex;
         this.state = Objects.requireNonNull(state, "state");
+        this.reorderable = reorderable;
     }
+
+    public boolean reorderable() { return reorderable; }
 
     @Override
     public Size measure(Size available) {
@@ -98,7 +106,8 @@ public final class TabBar implements InteractiveWidget<TabBar.Action> {
                 null,
                 null,
                 false,
-                false
+                false,
+                reorderable
             );
         }
 
@@ -115,7 +124,8 @@ public final class TabBar implements InteractiveWidget<TabBar.Action> {
                 null,
                 null,
                 false,
-                false
+                false,
+                reorderable
             );
         }
 
@@ -150,7 +160,8 @@ public final class TabBar implements InteractiveWidget<TabBar.Action> {
             leftControl,
             rightControl,
             canScrollLeft,
-            canScrollRight
+            canScrollRight,
+            reorderable
         );
     }
 
@@ -367,6 +378,7 @@ public final class TabBar implements InteractiveWidget<TabBar.Action> {
         private final Point rightControl;
         private final boolean canScrollLeft;
         private final boolean canScrollRight;
+        private final boolean reorderable;
 
         private Placement(
             Rect bounds,
@@ -377,7 +389,8 @@ public final class TabBar implements InteractiveWidget<TabBar.Action> {
             Point leftControl,
             Point rightControl,
             boolean canScrollLeft,
-            boolean canScrollRight
+            boolean canScrollRight,
+            boolean reorderable
         ) {
             this.bounds = bounds;
             this.itemCount = itemCount;
@@ -388,6 +401,7 @@ public final class TabBar implements InteractiveWidget<TabBar.Action> {
             this.rightControl = rightControl;
             this.canScrollLeft = canScrollLeft;
             this.canScrollRight = canScrollRight;
+            this.reorderable = reorderable;
         }
 
         @Override
@@ -397,6 +411,57 @@ public final class TabBar implements InteractiveWidget<TabBar.Action> {
 
         public State state() {
             return state;
+        }
+
+        public int itemCount() { return itemCount; }
+
+        public boolean reorderable() { return reorderable; }
+
+        boolean reorderStart(int index, Point point) {
+            if (!reorderable || !bounds.contains(point)) return false;
+            for (PreparedItem item : items) if (item.index() == index && item.contains(point)) return !item.isClose(point);
+            return false;
+        }
+
+        /** Insertion boundary in the complete item list, or -1 outside the bar. */
+        public int insertionIndex(Point point) {
+            Objects.requireNonNull(point, "point");
+            if (!reorderable || !bounds.contains(point) || items.isEmpty()) return -1;
+            for (PreparedItem item : items) {
+                if (point.x() < item.x() + (item.width() + 1) / 2) return item.index();
+            }
+            return items.get(items.size() - 1).index() + 1;
+        }
+
+        /** Scrolls one item without changing the active item. */
+        public State scrollState(int direction) {
+            return direction < 0 && canScrollLeft ? previousState()
+                : direction > 0 && canScrollRight ? nextState() : state;
+        }
+
+        public int edgeScrollDirection(Point point) {
+            if (!reorderable || bounds.isEmpty() || point.y() != bounds.y()) return 0;
+            if (point.x() <= bounds.x() && canScrollLeft) return -1;
+            return point.x() >= bounds.rightExclusive() - 1 && canScrollRight ? 1 : 0;
+        }
+
+        /** Paints a drop boundary using this exact frame's geometry. */
+        public void paintInsertion(Canvas canvas, Theme theme, int insertionIndex) {
+            if (!reorderable || insertionIndex < 0 || items.isEmpty() || bounds.isEmpty()) return;
+            int column = -1;
+            for (PreparedItem item : items) {
+                if (item.index() == insertionIndex) { column = item.x(); break; }
+                if (item.index() + 1 == insertionIndex) column = item.x() + item.width();
+            }
+            if (column < 0) return;
+            // Keep the scroll controls visible, even with a truncated first item.
+            int right = bounds.rightExclusive() - (rightControl == null ? 1 : 2);
+            column = Math.min(column, right);
+            int mark = canvas.save();
+            try {
+                if (canvas.clip(bounds)) canvas.put(column, bounds.y(), "│",
+                    theme.resolveStyle(WidgetThemeKeys.TAB_ITEM_ACTIVE, theme.resolveStyle(WidgetThemeKeys.TAB_BAR)));
+            } finally { canvas.restore(mark); }
         }
 
         private boolean activeItemVisible() {

@@ -22,6 +22,9 @@ class ToolPaletteTest {
     private ToolPalette.Placement place(ToolPalette.State state) {
         return new ToolPalette("Search", true, false, true, state, Set.of()).layout(bounds, viewport);
     }
+    private ToolPalette.Placement place(ToolPalette.State state, boolean reorderable) {
+        return new ToolPalette("Search", true, false, true, state, Set.of(), reorderable).layout(bounds, viewport);
+    }
     private PointerEvent pointer(int row, int column, PointerEvent.Kind kind) {
         return new PointerEvent(row, column, kind, PointerEvent.Button.LEFT, Set.of());
     }
@@ -159,12 +162,15 @@ class ToolPaletteTest {
             var press = place(ToolPalette.State.initial()).handle(pointer(8, 16, PointerEvent.Kind.PRESS), context, 0L).output().orElseThrow();
             var moved = place(press.state()).handle(pointer(point[0], point[1], PointerEvent.Kind.DRAG), context, 499_999_999L).output().orElseThrow();
             assertEquals(ToolPalette.Action.NONE, moved.action()); assertFalse(moved.state().dragging());
+            assertEquals(6, moved.state().column()); assertEquals(3, moved.state().row());
             assertEquals(-1L, moved.state().nanosUntilWakeup(1_000_000_000L));
             assertTrue(moved.state().tick(1_000_000_000L).isEmpty());
             var returned = place(moved.state()).handle(pointer(8, 16, PointerEvent.Kind.DRAG), context, 1_100_000_000L).output().orElseThrow();
-            var release = place(returned.state()).handle(pointer(8, 16, PointerEvent.Kind.RELEASE), context, 1_200_000_000L).output().orElseThrow();
-            assertEquals(ToolPalette.Action.NONE, release.action()); assertFalse(release.state().pressed());
-            assertEquals(PointerCaptureRequest.RELEASE, place(returned.state()).handle(pointer(8, 16, PointerEvent.Kind.RELEASE), context, 1_200_000_000L).pointerCaptureRequest());
+            assertEquals(ToolPalette.Action.NONE, returned.action());
+            var release = place(returned.state()).handle(pointer(8, 16, PointerEvent.Kind.RELEASE), context, 1_200_000_000L);
+            assertEquals(ToolPalette.Action.NONE, release.output().orElseThrow().action());
+            assertFalse(release.output().orElseThrow().state().pressed());
+            assertEquals(PointerCaptureRequest.RELEASE, release.pointerCaptureRequest());
         }
     }
     @Test void aStationaryHoldOrDisclosureDragNeverStartsAReorder() {
@@ -181,5 +187,94 @@ class ToolPaletteTest {
                     .handle(pointer(8, column, PointerEvent.Kind.RELEASE), context, 510_000_000L).output().orElseThrow().action());
             }
         }
+    }
+    @Test void disclosureMotionCannotStartAReorderOrBecomeAClickAfterReturning() {
+        for (long now : new long[] {1L, 1_000_000_000L}) {
+            var press = place(ToolPalette.State.initial()).handle(pointer(8, 12, PointerEvent.Kind.PRESS), context, 0L).output().orElseThrow();
+            var moved = place(press.state()).handle(pointer(12, 12, PointerEvent.Kind.DRAG), context, now).output().orElseThrow();
+            assertEquals(ToolPalette.Action.NONE, moved.action()); assertFalse(moved.state().dragging());
+            assertTrue(moved.state().tick(2_000_000_000L).isEmpty());
+            var returned = place(moved.state()).handle(pointer(8, 12, PointerEvent.Kind.DRAG), context, now + 1L).output().orElseThrow();
+            var release = place(returned.state()).handle(pointer(8, 12, PointerEvent.Kind.RELEASE), context, now + 2L);
+            assertEquals(ToolPalette.Action.NONE, release.output().orElseThrow().action());
+            assertEquals(PointerCaptureRequest.RELEASE, release.pointerCaptureRequest());
+        }
+    }
+
+    @Test void cancellationOfAnActualDragReleasesCaptureWithoutDropOrCollapse() {
+        for (var reason : PointerCaptureCancellation.values()) {
+            var press = place(ToolPalette.State.initial()).handle(pointer(8, 16, PointerEvent.Kind.PRESS), context, 0L).output().orElseThrow();
+            var moved = place(press.state()).handle(pointer(16, 16, PointerEvent.Kind.DRAG), context, 500_000_000L).output().orElseThrow();
+            assertTrue(moved.state().dragging());
+            var cancelled = place(moved.state()).cancelPointerCapture(reason);
+            assertEquals(ToolPalette.Action.NONE, cancelled.output().orElseThrow().action());
+            assertEquals(PointerCaptureRequest.RELEASE, cancelled.pointerCaptureRequest());
+            assertFalse(cancelled.output().orElseThrow().state().pressed());
+            assertTrue(place(cancelled.output().orElseThrow().state())
+                .handle(pointer(8, 16, PointerEvent.Kind.RELEASE), context, 600_000_000L).output().isEmpty());
+        }
+    }
+
+    @Test void aNonreorderableInstanceRetainsClicksButNeverEmitsDragOrDrop() {
+        assertTrue(place(ToolPalette.State.initial()).reorderable());
+        assertFalse(place(ToolPalette.State.initial(), false).reorderable());
+        for (int column : new int[] {12, 16}) {
+            var pressed = place(ToolPalette.State.initial(), false).handle(pointer(8, column, PointerEvent.Kind.PRESS), context, 0L);
+            assertEquals(PointerCaptureRequest.ACQUIRE, pressed.pointerCaptureRequest());
+            var click = place(pressed.output().orElseThrow().state(), false).handle(pointer(8, column, PointerEvent.Kind.RELEASE), context, 1L);
+            assertEquals(ToolPalette.Action.TOGGLE, click.output().orElseThrow().action());
+            assertEquals(PointerCaptureRequest.RELEASE, click.pointerCaptureRequest());
+
+            var moved = place(pressed.output().orElseThrow().state(), false).handle(pointer(16, column, PointerEvent.Kind.DRAG), context, 1L).output().orElseThrow();
+            assertEquals(ToolPalette.Action.NONE, moved.action()); assertFalse(moved.state().dragging());
+            var released = place(moved.state(), false).handle(pointer(8, column, PointerEvent.Kind.RELEASE), context, 2L);
+            assertEquals(ToolPalette.Action.NONE, released.output().orElseThrow().action());
+            assertEquals(PointerCaptureRequest.RELEASE, released.pointerCaptureRequest());
+        }
+        var sibling = place(ToolPalette.State.initial()).handle(pointer(8, 16, PointerEvent.Kind.PRESS), context, 0L).output().orElseThrow();
+        assertEquals(ToolPalette.Action.DRAG, place(sibling.state()).handle(pointer(9, 16, PointerEvent.Kind.DRAG), context, 500_000_000L)
+            .output().orElseThrow().action(), "The capability belongs to this instance, not the shared component class");
+    }
+
+    @Test void aNonreorderableHeaderDoesNotReserveAHoldAndKeepsAStationaryLongClick() {
+        var press = place(ToolPalette.State.initial(), false).handle(pointer(8, 16, PointerEvent.Kind.PRESS), context, 0L).output().orElseThrow();
+        assertEquals(-1L, press.state().nanosUntilWakeup(100_000_000L));
+        assertTrue(press.state().tick(500_000_000L).isEmpty());
+        var released = place(press.state(), false).handle(pointer(8, 16, PointerEvent.Kind.RELEASE), context, 1_000_000_000L);
+        assertEquals(ToolPalette.Action.TOGGLE, released.output().orElseThrow().action());
+        assertEquals(PointerCaptureRequest.RELEASE, released.pointerCaptureRequest());
+    }
+
+    @Test void disablingReorderingDuringAPressOrDragCancelsCaptureWithoutPerformingThePendingAction() {
+        for (int phase = 0; phase < 3; phase++) {
+            var press = place(ToolPalette.State.initial()).handle(pointer(8, 16, PointerEvent.Kind.PRESS), context, 0L).output().orElseThrow();
+            var state = phase == 1 ? press.state().tick(500_000_000L).orElseThrow().state()
+                : phase == 2 ? place(press.state()).handle(pointer(16, 16, PointerEvent.Kind.DRAG), context, 500_000_000L)
+                    .output().orElseThrow().state() : press.state();
+            var result = place(state, false).handle(pointer(8, 16, PointerEvent.Kind.RELEASE), context, 600_000_000L);
+            assertEquals(ToolPalette.Action.NONE, result.output().orElseThrow().action());
+            assertFalse(result.output().orElseThrow().state().pressed());
+            assertEquals(PointerCaptureRequest.RELEASE, result.pointerCaptureRequest());
+        }
+    }
+
+    @Test void disablingReorderingBlocksMoveMenuAndAltActionsButPreservesMenuSizingAndHints() {
+        ToolPalette.Action[] actions = {ToolPalette.Action.TOGGLE, ToolPalette.Action.MAXIMIZE, ToolPalette.Action.MOVE_UP,
+            ToolPalette.Action.MOVE_DOWN, ToolPalette.Action.TALLER, ToolPalette.Action.SHORTER, ToolPalette.Action.WIDER,
+            ToolPalette.Action.NARROWER, ToolPalette.Action.TOGGLE_HINTS};
+        for (int index = 0; index < actions.length; index++) {
+            var opened = place(new ToolPalette.State(null, true, index), false);
+            var action = opened.handle(KeyStroke.of(KeyStroke.Key.ENTER), context).output().orElseThrow().action();
+            assertEquals(index == 2 || index == 3 ? ToolPalette.Action.NONE : actions[index], action);
+        }
+        for (var key : new KeyStroke.Key[] {KeyStroke.Key.ARROW_UP, KeyStroke.Key.ARROW_DOWN}) {
+            var event = new KeyStroke(key, Set.of(KeyStroke.Modifier.ALT));
+            assertEquals(ToolPalette.Action.NONE, place(ToolPalette.State.initial(), false).handle(event, context).output().orElseThrow().action());
+        }
+        var wider = new KeyStroke(KeyStroke.Key.ARROW_RIGHT, Set.of(KeyStroke.Modifier.CTRL));
+        assertEquals(ToolPalette.Action.WIDER,
+            place(ToolPalette.State.initial(), false).handle(wider, context).output().orElseThrow().action());
+        var rightClick = new PointerEvent(8, 16, PointerEvent.Kind.PRESS, PointerEvent.Button.RIGHT, Set.of());
+        assertTrue(place(ToolPalette.State.initial(), false).handle(rightClick, context).output().orElseThrow().state().menuOpen());
     }
 }

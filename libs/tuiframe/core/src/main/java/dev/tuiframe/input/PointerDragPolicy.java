@@ -2,7 +2,15 @@ package dev.tuiframe.input;
 
 import java.util.Objects;
 
-/** A stationary half-second hold before object movement; selection and resizing remain immediate. */
+/**
+ * Shared TUIframe hold contract for moving palette headers, tabs, files and selected text.
+ * Hold the left button at the exact press cell for {@link #HOLD_NANOS}, then move to drag.
+ * Any cell change before that deadline cancels this press permanently: returning to the
+ * origin or waiting longer cannot re-arm it. A new press starts a new gesture.
+ * Selection, scrollbar interaction and resizing do not use this policy.
+ * Capture delivery/cancellation belongs to the widget capture manager, independently of
+ * whether this gesture is still waiting, ready, dragging or cancelled.
+ */
 public final class PointerDragPolicy {
     public static final long HOLD_NANOS = 500_000_000L;
 

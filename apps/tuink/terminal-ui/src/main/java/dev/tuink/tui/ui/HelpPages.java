@@ -14,6 +14,8 @@ public final class HelpPages {
             "Ctrl+B                  Show / hide folder explorer",
             "Ctrl+E                  Show and focus folder explorer",
             "Ctrl+N                  New tab",
+            "Hold tab 500 ms + drag  Reorder tabs; edges scroll the strip",
+            "Moving before 500 ms cancels reordering for that press.",
             "Ctrl+S                  Save",
             "Ctrl+K                  Save As",
             "Ctrl+Shift+S            Save As",

@@ -101,7 +101,7 @@ final class TopMenuView {
         String themeLabel,
         CommandRouter commandRouter,
         MenuBar.State state,
-        boolean resourceModes,
+        TopMenuController.SettingsPage settingsPage,
         ActiveSurface surface
     ) {
         Objects.requireNonNull(ui, "ui");
@@ -144,7 +144,7 @@ final class TopMenuView {
                 " Settings ",
                 1,
                 openMenuIndex == TopMenuController.SETTINGS_INDEX
-                    ? resourceModes ? resourceModeEntries(ui) : settingsEntries(ui, surface) : List.of()
+                    ? settingsEntries(ui, surface, settingsPage) : List.of()
             ),
             menu(" Help ", 1, openMenuIndex == TopMenuController.HELP_INDEX ? helpEntries() : List.of())
         );
@@ -153,14 +153,15 @@ final class TopMenuView {
 
     static TopMenuView build(UiSessionState ui, List<TabItem> tabs, int activeTabIndex,
         String themeLabel, CommandRouter commandRouter, MenuBar.State state, ActiveSurface surface) {
-        return new TopMenuView(ui, tabs, activeTabIndex, themeLabel, commandRouter, state, false, surface);
+        return new TopMenuView(ui, tabs, activeTabIndex, themeLabel, commandRouter, state,
+            TopMenuController.SettingsPage.MAIN, surface);
     }
 
     static TopMenuView buildForController(UiSessionState ui, List<TabItem> tabs, int activeTabIndex,
         String themeLabel, CommandRouter commandRouter, TopMenuController controller, ActiveSurface surface) {
         Objects.requireNonNull(controller, "controller");
         return new TopMenuView(ui, tabs, activeTabIndex, themeLabel, commandRouter,
-            controller.state(), controller.resourceModesOpen(), surface);
+            controller.state(), controller.settingsPage(), surface);
     }
 
     Placement place(Rect fullLayerBounds) {
@@ -386,6 +387,7 @@ final class TopMenuView {
             item(TuinkCommand.PROJECT_SEARCH_OPEN, "Project search", 'j'),
             item(TuinkCommand.EXPLORER_TOGGLE, checked(ui.sidebar.visible) + " Show sidebar", 'o'),
             item(SETTINGS_TOGGLE_READING_MODE, checked(ui.readingModeSetting) + " Reading mode"),
+            item(TuinkCommand.VIEW_TOGGLE_LOG, checked(surface.logMode()) + " Log"),
             separator(),
             item(VIEW_TOGGLE_LINE_WRAP, checked(wrapLines) + " Wrap Lines"),
             item(VIEW_TOGGLE_WORD_WRAP, checked(ui.wrapWordsSetting) + " Wrap by words", wrapLines),
@@ -472,11 +474,23 @@ final class TopMenuView {
         return List.copyOf(entries);
     }
 
+    private static List<EntrySpec> settingsEntries(UiSessionState ui, ActiveSurface surface,
+        TopMenuController.SettingsPage page) {
+        return switch (page) {
+            case MAIN -> settingsEntries(ui, surface);
+            case RESOURCE_MODES -> resourceModeEntries(ui);
+            case LOG_OPTIONS -> logOptionsEntries(ui);
+            case LOG_AUTO_THRESHOLDS -> logAutoThresholdEntries(ui);
+            case LOG_REFRESH_INTERVALS -> logRefreshIntervalEntries(ui);
+        };
+    }
+
     private static List<EntrySpec> settingsEntries(UiSessionState ui, ActiveSurface surface) {
         TabInsertMode insertMode = ui.tabInsertModeSetting == null ? TabInsertMode.AUTO : ui.tabInsertModeSetting;
         return List.of(
             item(SETTINGS_TOGGLE_CONFIRM_ON_CLOSE, checked(ui.confirmOnCloseSetting) + " Confirm on close"),
             item(TuinkCommand.SETTINGS_RESOURCE_MODE, "[>] Resource mode: " + resourceModeLabel(ui.resourceModeSetting)),
+            item(TuinkCommand.SETTINGS_LOG_MODE, "[>] Log mode"),
             item(TuinkCommand.PROJECT_SEARCH_SETTINGS, "Project search...", 'j'),
             separator(),
             item(TuinkCommand.SETTINGS_TOGGLE_AUTO_RELOAD_UNMODIFIED, checked(ui.autoReloadUnmodifiedFilesSetting) + " Auto reload unmodified files"),
@@ -516,6 +530,42 @@ final class TopMenuView {
             case MEMORY -> "Save memory";
             case TIME -> "Save time";
         };
+    }
+
+    private static List<EntrySpec> logOptionsEntries(UiSessionState ui) {
+        String threshold = ui.logAutoThresholdMiBSetting == 0 ? "Disabled" : ui.logAutoThresholdMiBSetting + " MiB";
+        return List.of(
+            item(TuinkCommand.SETTINGS_LOG_AUTO_THRESHOLD, "[>] Auto above: " + threshold),
+            item(TuinkCommand.SETTINGS_LOG_REFRESH_INTERVAL, "[>] Refresh: " + ui.logRefreshIntervalMsSetting + " ms"),
+            separator(),
+            item(TuinkCommand.MENU_SETTINGS, "[<] Settings")
+        );
+    }
+
+    private static List<EntrySpec> logAutoThresholdEntries(UiSessionState ui) {
+        int threshold = ui.logAutoThresholdMiBSetting;
+        return List.of(
+            item(TuinkCommand.SETTINGS_LOG_AUTO_DISABLED, checked(threshold == 0) + " Disabled"),
+            item(TuinkCommand.SETTINGS_LOG_AUTO_100_MIB, checked(threshold == 100) + " 100 MiB"),
+            item(TuinkCommand.SETTINGS_LOG_AUTO_250_MIB, checked(threshold == 250) + " 250 MiB"),
+            item(TuinkCommand.SETTINGS_LOG_AUTO_500_MIB, checked(threshold == 500) + " 500 MiB"),
+            item(TuinkCommand.SETTINGS_LOG_AUTO_1000_MIB, checked(threshold == 1000) + " 1000 MiB"),
+            separator(),
+            item(TuinkCommand.SETTINGS_LOG_MODE, "[<] Log mode")
+        );
+    }
+
+    private static List<EntrySpec> logRefreshIntervalEntries(UiSessionState ui) {
+        int interval = ui.logRefreshIntervalMsSetting;
+        return List.of(
+            item(TuinkCommand.SETTINGS_LOG_REFRESH_100_MS, checked(interval == 100) + " 100 ms"),
+            item(TuinkCommand.SETTINGS_LOG_REFRESH_250_MS, checked(interval == 250) + " 250 ms"),
+            item(TuinkCommand.SETTINGS_LOG_REFRESH_500_MS, checked(interval == 500) + " 500 ms"),
+            item(TuinkCommand.SETTINGS_LOG_REFRESH_1000_MS, checked(interval == 1000) + " 1000 ms"),
+            item(TuinkCommand.SETTINGS_LOG_REFRESH_2000_MS, checked(interval == 2000) + " 2000 ms"),
+            separator(),
+            item(TuinkCommand.SETTINGS_LOG_MODE, "[<] Log mode")
+        );
     }
 
     private static List<EntrySpec> helpEntries() {

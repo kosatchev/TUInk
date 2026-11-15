@@ -139,8 +139,8 @@ final class WindowChrome {
         Rect documentPane = new Rect(allocated.x(), 1, allocated.width(), Math.max(0, input.rows() - 1));
         PathBar.Placement pathBar = null;
         var pathDocument = TerminalEditorApp.documentId(input.context().activePresentation());
-        var pathDeleted = host.deletedNotices.banner(pathDocument);
-        var pathExternal = host.externalNoticeBanner(pathDocument);
+        var pathDeleted = input.surface().logMode() ? null : host.deletedNotices.banner(pathDocument);
+        var pathExternal = input.surface().logMode() ? null : host.externalNoticeBanner(pathDocument);
         int pathNoticeRows = windowPrompt ? 0
             : (pathDeleted == null ? 0 : pathDeleted.preferredHeight(documentPane.width()))
                 + (pathExternal == null ? 0 : pathExternal.preferredHeight(documentPane.width()));
@@ -166,8 +166,8 @@ final class WindowChrome {
         var statusSurface = document.child(new Rect(0, input.rows() - 1 - document.bounds().y(), document.bounds().width(), 1));
         var textLayout = new WindowTextPainter.Layout(statusSurface, promptSurface, noticeSurface);
         var documentId = TerminalEditorApp.documentId(input.context().activePresentation());
-        var deletedBanner = host.deletedNotices.banner(documentId);
-        var externalBanner = host.externalNoticeBanner(documentId);
+        var deletedBanner = input.surface().logMode() ? null : host.deletedNotices.banner(documentId);
+        var externalBanner = input.surface().logMode() ? null : host.externalNoticeBanner(documentId);
         NoticeBanner.Placement deletedNotice = null;
         NoticeBanner.Placement externalNotice = null;
         int bannerRows = Math.max(0, input.rows() - 1 - top - prompt.height() - notification.height());
@@ -269,6 +269,13 @@ final class WindowChrome {
             }
         }
         String status = content.status();
+        if (tab.log != null) {
+            Rect notification = prepared.textLayout().notification().bounds();
+            tab.log.disableBounds = input.notice() == tab.logNotification && notification.width() >= 14
+                ? new Rect(notification.rightExclusive() - 13, notification.y(), 13, notification.height())
+                : new Rect(0, 0, 0, 0);
+            if (tab.log.history) status = "Лог · история снимка · Ctrl+End — хвост · " + status;
+        }
         var sidebar = input.preferences().sidebar;
         if (explorer != null && explorer.focused() && !explorer.headerFocused() && sidebar.content == SidebarState.Content.SEARCH
             && sidebar.search.focus.focused().orElse(null) == ProjectSearchPanel.Target.RESULTS

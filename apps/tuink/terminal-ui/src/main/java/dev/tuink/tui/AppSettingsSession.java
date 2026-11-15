@@ -134,6 +134,7 @@ final class AppSettingsSession {
             base.gutterDiffMode(), base.tabWidth(),
             base.tabInsertMode(), theme, base.rightClickClipboard(), base.markdownVisualCopy(),
             base.showFileHistoryNotifications(), base.showDocumentPath(), base.projectSearch(), base.palettes(),
-            base.autoReloadUnmodifiedFiles(), base.dragSelectedText(), base.resourceMode());
+            base.autoReloadUnmodifiedFiles(), base.dragSelectedText(), base.resourceMode(),
+            base.logAutoThresholdMiB(), base.logRefreshIntervalMs());
     }
 }

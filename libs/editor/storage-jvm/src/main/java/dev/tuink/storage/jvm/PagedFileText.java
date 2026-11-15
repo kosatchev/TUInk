@@ -116,12 +116,25 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
     private static DocumentLoad load(DocumentResource resource, Path original, DocumentOpenMode requested,
                                       long observedSize, StorageOperation operation, Path cacheDirectory,
                                       boolean canonical, LoadResourcePolicy policy) throws IOException {
+        return load(resource, original, requested, observedSize, operation, cacheDirectory, canonical, policy, null, null);
+    }
+
+    static DocumentLoad adoptFrozen(DocumentResource resource, Path original, DocumentOpenMode requested,
+        long bytes, StorageOperation operation, ResourceMode resourceMode, Cleanup frozen, String fingerprint)
+        throws IOException {
+        return load(resource, original, requested, bytes, operation, null, false,
+            LoadResourcePolicy.forMode(resourceMode), frozen, fingerprint);
+    }
+
+    private static DocumentLoad load(DocumentResource resource, Path original, DocumentOpenMode requested,
+        long observedSize, StorageOperation operation, Path cacheDirectory, boolean canonical,
+        LoadResourcePolicy policy, Cleanup frozen, String fingerprint) throws IOException {
         long maximumBytes = canonical ? MAXIMUM_BYTES * 3 : MAXIMUM_BYTES;
         if (observedSize > maximumBytes) throw new IOException("File too large to open: exceeds the supported document size");
         long available = Runtime.getRuntime().maxMemory()
             - (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory());
         long lineLimit = Math.min((Integer.MAX_VALUE - 8L) / 2, Math.max(1, available / 24));
-        Cleanup backing = createBacking(cacheDirectory);
+        Cleanup backing = frozen == null ? createBacking(cacheDirectory) : frozen;
         boolean accepted = false;
         try {
             MessageDigest digest = sha256();
@@ -129,9 +142,10 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
             DocumentOpenMode mode = requested;
             byte[] prefix;
             long bytes;
-            try (InputStream originalInput = Files.newInputStream(original);
-                 InputStream copied = new BufferedInputStream(new CopyingInput(originalInput, backing.channel,
-                     digest, operation, observedSize, maximumBytes), 64 * 1024)) {
+            try (InputStream originalInput = Files.newInputStream(frozen == null ? original : backing.path);
+                 InputStream copied = new BufferedInputStream(frozen == null
+                     ? new CopyingInput(originalInput, backing.channel, digest, operation, observedSize, maximumBytes)
+                     : originalInput, 64 * 1024)) {
                 copied.mark(8);
                 prefix = copied.readNBytes(4);
                 copied.reset();
@@ -192,7 +206,8 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
             var metadata = indexed.separatorCounts[common] == separators
                 ? DocumentFileMetadata.canonical(text.charset, bom, SEPARATORS[common], indexed.lineCount)
                 : new DocumentFileMetadata(text.charset, bom, SEPARATORS[common], LineSeparatorSequence.fromSource(text));
-            var baseline = new FileBaseline(original, HexFormat.of().formatHex(digest.digest()), bytes);
+            var baseline = new FileBaseline(original,
+                frozen == null ? HexFormat.of().formatHex(digest.digest()) : fingerprint, bytes);
             DocumentLoad loaded = DocumentLoad.fromSource(resource, text, metadata, baseline, SaveDisposition.REPLACE_EXISTING);
             accepted = true;
             return loaded;
@@ -484,7 +499,9 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
         catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
     }
 
-    private static Cleanup createBacking(Path directory) throws IOException {
+    static Cleaner.Cleanable registerCleanup(Object owner, Runnable cleanup) { return CLEANER.register(owner, cleanup); }
+
+    static Cleanup createBacking(Path directory) throws IOException {
         try { Files.createDirectories(directory, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))); }
         catch (UnsupportedOperationException unavailable) { Files.createDirectories(directory); }
         if (CLEANED_DIRECTORIES.add(directory)) cleanupStale(directory);
@@ -496,7 +513,11 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
         catch (UnsupportedOperationException unavailable) { path = Files.createTempFile(directory, prefix, ".text"); }
         try {
             FileChannel channel = FileChannel.open(path, StandardOpenOption.READ, StandardOpenOption.WRITE);
-            try { return new Cleanup(path, channel, channel.lock()); }
+            try {
+                Cleanup cleanup = new Cleanup(path, channel, channel.lock());
+                LIVE.add(cleanup);
+                return cleanup;
+            }
             catch (IOException | RuntimeException | Error failure) { channel.close(); throw failure; }
         } catch (IOException | RuntimeException | Error failure) {
             Files.deleteIfExists(path);
@@ -534,7 +555,7 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
         }
     }
 
-    private static final class Cleanup implements Runnable {
+    static final class Cleanup implements Runnable {
         final Path path;
         final FileChannel channel;
         @SuppressWarnings("unused") final FileLock lock;

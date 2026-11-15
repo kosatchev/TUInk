@@ -1,0 +1,312 @@
+package dev.tuink.tui;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import dev.tuink.editor.storage.DocumentFileMetadata;
+import dev.tuink.editor.storage.DocumentLoad;
+import dev.tuink.editor.storage.DocumentOpenContext;
+import dev.tuink.editor.storage.DocumentOpenMode;
+import dev.tuink.editor.storage.DocumentResource;
+import dev.tuink.editor.storage.DocumentSave;
+import dev.tuink.editor.storage.DocumentStorage;
+import dev.tuink.editor.storage.ResourceBinding;
+import dev.tuink.editor.storage.ResourceId;
+import dev.tuink.editor.storage.ResourceMode;
+import dev.tuink.editor.storage.ResourceVersion;
+import dev.tuink.editor.storage.SaveAuthorization;
+import dev.tuink.editor.storage.SaveDisposition;
+import dev.tuink.editor.storage.SaveTarget;
+import dev.tuink.editor.storage.SavedDocument;
+import dev.tuink.editor.storage.StorageOperation;
+import dev.tuink.editor.storage.log.FrozenLogSnapshot;
+import dev.tuink.editor.storage.log.LogDocumentStorage;
+import dev.tuink.editor.storage.log.LogFrame;
+import dev.tuink.editor.storage.log.LogReadOptions;
+import dev.tuink.editor.storage.log.LogTailReader;
+import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+
+class LogModeControllerTest {
+    private static final long LATER = Long.MAX_VALUE / 4;
+
+    @Test void manualEnablePreparesTheBaseOnItsOwnWorkerAndSerializesTailPolls() throws Exception {
+        try (var fixture = new Fixture()) {
+            fixture.controller.tick(0, 250);
+            assertEquals(1, fixture.tail.size());
+            assertEquals(0, fixture.storage.opens);
+            assertNull(fixture.controller.view.snapshot());
+            fixture.runTail();
+            assertEquals(1, fixture.storage.opens);
+            assertEquals(1, fixture.storage.reader.polls);
+            assertNull(fixture.controller.view.snapshot(), "A worker must not publish directly into the owner view");
+
+            fixture.controller.tick(0, 250);
+            assertSame(fixture.storage.reader.next, fixture.controller.view.snapshot());
+            assertEquals(1, fixture.preparation.size());
+            assertEquals(0, fixture.storage.reader.freezes);
+            assertNotNull(fixture.controller.progress());
+            fixture.runPreparation();
+            assertEquals(1, fixture.storage.reader.freezes);
+            assertEquals(1, fixture.storage.reader.prepares);
+            assertEquals(1, fixture.storage.reader.captureCloses);
+            fixture.controller.tick(0, 250);
+            assertFalse(fixture.controller.busy());
+            assertNull(fixture.controller.progress());
+
+            var appended = frame(1, 2, 200);
+            fixture.storage.reader.next = appended;
+            fixture.controller.tick(LATER, 250);
+            fixture.controller.tick(LATER, 250);
+            assertEquals(1, fixture.tail.size(), "Only one tail poll may be in flight");
+            assertEquals(1, fixture.storage.reader.polls);
+            fixture.runTail();
+            assertNotSame(appended, fixture.controller.view.snapshot());
+            fixture.controller.tick(LATER, 250);
+            assertSame(appended, fixture.controller.view.snapshot());
+            assertEquals(2, fixture.storage.reader.polls);
+            assertEquals(1, fixture.storage.reader.freezes, "Following must not recopy the full base on every update");
+        }
+    }
+
+    @Test void disablingAnUnchangedLogReusesItsValidatedBaseWithoutAnotherFreeze() throws Exception {
+        try (var fixture = new Fixture()) {
+            DocumentLoad original = fixture.openAndPrepare();
+            AtomicReference<DocumentLoad> published = new AtomicReference<>();
+            fixture.controller.disable(published::set);
+            assertTrue(fixture.controller.exiting());
+            fixture.controller.tick(0, 250);
+            assertEquals(1, fixture.preparation.size());
+            assertNull(published.get());
+            fixture.runPreparation();
+            assertEquals(1, fixture.storage.reader.freezes);
+            assertEquals(1, fixture.storage.reader.prepares);
+            assertNull(published.get(), "Admission belongs to the owner collection turn");
+            fixture.controller.tick(0, 250);
+            assertSame(original, published.get());
+            assertEquals(1, fixture.storage.reader.freezes);
+        }
+    }
+
+    @Test void changedSizeOrGenerationRequiresANewFiniteCaptureBeforeEditorPublication() throws Exception {
+        for (LogFrame changed : List.of(frame(1, 2, 200), frame(2, 1, 100))) {
+            try (var fixture = new Fixture()) {
+                DocumentLoad original = fixture.openAndPrepare();
+                fixture.storage.reader.next = changed;
+                AtomicReference<DocumentLoad> published = new AtomicReference<>();
+                fixture.controller.disable(published::set);
+                fixture.controller.tick(0, 250);
+                fixture.runPreparation();
+                assertEquals(2, fixture.storage.reader.freezes);
+                assertEquals(2, fixture.storage.reader.prepares);
+                assertNull(published.get());
+                fixture.controller.tick(0, 250);
+                assertNotNull(published.get());
+                assertNotSame(original, published.get());
+                assertEquals("capture-2", published.get().lines().getFirst());
+            }
+        }
+    }
+
+    @Test void disableRetriesAFailedInitialPreparationAndPublishesOnlyItsSuccessfulFreshCapture() throws Exception {
+        try (var fixture = new Fixture()) {
+            fixture.storage.reader.failNextPrepare = true;
+            fixture.controller.tick(0, 250);
+            fixture.runTail();
+            fixture.controller.tick(0, 250);
+            fixture.runPreparation();
+            fixture.controller.tick(0, 250);
+            assertNotNull(fixture.controller.failure());
+            assertTrue(fixture.controller.failure().contains("capture refused"));
+            assertFalse(fixture.controller.busy());
+
+            AtomicReference<DocumentLoad> published = new AtomicReference<>();
+            fixture.controller.disable(published::set);
+            fixture.controller.tick(0, 250);
+            fixture.runPreparation();
+            fixture.controller.tick(0, 250);
+            assertNotNull(published.get());
+            assertEquals("capture-2", published.get().lines().getFirst());
+            assertEquals(2, fixture.storage.reader.captureCloses);
+            assertNull(fixture.controller.failure());
+        }
+    }
+
+    @Test void closeDisposesAnAdoptedReaderOnlyOnItsWorkerAndSuppressesQueuedWork() throws Exception {
+        var fixture = new Fixture();
+        try {
+            fixture.openAndPrepare();
+            fixture.controller.tick(LATER, 250);
+            assertEquals(1, fixture.tail.size());
+            fixture.controller.close();
+            assertEquals(0, fixture.storage.reader.closes, "Owner close must not perform provider I/O");
+            assertEquals(-1, fixture.controller.nanosUntilWakeup(0));
+            fixture.drainTail();
+            fixture.drainPreparation();
+            assertEquals(1, fixture.storage.reader.closes);
+            assertEquals(1, fixture.storage.reader.polls, "A queued cancelled poll must not run");
+            fixture.controller.tick(LATER, 250);
+            assertTrue(fixture.tail.isEmpty());
+            assertTrue(fixture.preparation.isEmpty());
+            fixture.controller.close();
+            assertEquals(1, fixture.storage.reader.closes);
+        } finally { fixture.close(); }
+    }
+
+    @Test void closeDisposesAReadyButUnadmittedOpenReceiptAndNeverPublishesItsFrame() throws Exception {
+        var fixture = new Fixture();
+        try {
+            fixture.controller.tick(0, 250);
+            fixture.runTail();
+            assertEquals(1, fixture.storage.opens);
+            assertNull(fixture.controller.view.snapshot());
+            fixture.controller.close();
+            assertEquals(0, fixture.storage.reader.closes);
+            fixture.drainTail();
+            assertEquals(1, fixture.storage.reader.closes);
+            fixture.controller.tick(LATER, 250);
+            assertNull(fixture.controller.view.snapshot());
+            assertTrue(fixture.preparation.isEmpty());
+        } finally { fixture.close(); }
+    }
+
+    @Test void closingBeforeTheQueuedOpenStartsNeverCreatesAReader() throws Exception {
+        var fixture = new Fixture();
+        try {
+            fixture.controller.tick(0, 250);
+            fixture.controller.close();
+            fixture.drainTail();
+            fixture.drainPreparation();
+            assertEquals(0, fixture.storage.opens);
+            assertEquals(0, fixture.storage.reader.closes);
+            assertNull(fixture.controller.view.snapshot());
+        } finally { fixture.close(); }
+    }
+
+    private static LogFrame frame(long generation, long sequence, long bytes) {
+        return new LogFrame(generation, sequence, 0, bytes, bytes,
+            List.of("tail-" + sequence), false, true, false, LogFrame.Change.APPEND);
+    }
+
+    private static final class Fixture implements AutoCloseable {
+        final Queue<Runnable> tail = new ArrayDeque<>();
+        final Queue<Runnable> preparation = new ArrayDeque<>();
+        final FakeStorage storage = new FakeStorage(Thread.currentThread());
+        final AtomicInteger wakeups = new AtomicInteger();
+        final LogModeController controller = new LogModeController(storage.resource, DocumentOpenMode.UTF_8,
+            ResourceMode.MEMORY, wakeups::incrementAndGet, new DocumentIoController(tail::add),
+            new DocumentIoController(preparation::add));
+
+        DocumentLoad openAndPrepare() throws Exception {
+            controller.tick(0, 250);
+            runTail();
+            controller.tick(0, 250);
+            runPreparation();
+            controller.tick(0, 250);
+            assertNull(controller.failure());
+            assertNotNull(storage.reader.lastPrepared);
+            return storage.reader.lastPrepared;
+        }
+
+        void runTail() throws Exception { run(tail); }
+        void runPreparation() throws Exception { run(preparation); }
+        void drainTail() throws Exception { while (!tail.isEmpty()) runTail(); }
+        void drainPreparation() throws Exception { while (!preparation.isEmpty()) runPreparation(); }
+
+        private static void run(Queue<Runnable> jobs) throws Exception {
+            assertFalse(jobs.isEmpty(), "Expected one detached operation");
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            Thread worker = new Thread(jobs.remove(), "log-controller-test-worker");
+            worker.setUncaughtExceptionHandler((thread, error) -> failure.set(error));
+            worker.start();
+            worker.join(5000);
+            assertFalse(worker.isAlive(), "The finite test operation must finish");
+            if (failure.get() != null) throw new AssertionError("Detached log operation failed", failure.get());
+        }
+
+        @Override public void close() throws Exception {
+            controller.close();
+            drainTail();
+            drainPreparation();
+        }
+    }
+
+    private static final class FakeStorage implements DocumentStorage, LogDocumentStorage {
+        final Thread owner;
+        final ResourceId id = () -> "log-controller-test";
+        final DocumentResource resource = new DocumentResource() {
+            @Override public ResourceId id() { return id; }
+            @Override public String displayName() { return "test.log"; }
+            @Override public String nameHint() { return "test.log"; }
+            @Override public DocumentStorage storage() { return FakeStorage.this; }
+        };
+        final Reader reader = new Reader();
+        int opens;
+
+        FakeStorage(Thread owner) { this.owner = owner; }
+        void workerOnly() { assertNotSame(owner, Thread.currentThread(), "Log provider I/O must stay off its UI owner"); }
+
+        @Override public long size(DocumentResource resource, StorageOperation operation) throws IOException {
+            workerOnly(); operation.checkCancelled(); return reader.next.observedBytes();
+        }
+        @Override public LogTailReader openLog(DocumentResource resource, LogReadOptions options, StorageOperation operation)
+            throws IOException {
+            workerOnly(); operation.checkCancelled();
+            assertSame(this.resource, resource);
+            assertEquals(DocumentOpenMode.UTF_8, options.openMode());
+            opens++;
+            return reader;
+        }
+        @Override public DocumentLoad load(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing) {
+            throw new AssertionError("Log preparation must use its finite frozen snapshot");
+        }
+        @Override public SaveTarget inspect(DocumentResource resource, ResourceBinding current) { throw new AssertionError("No saves"); }
+        @Override public boolean isCurrentTarget(DocumentResource resource, ResourceBinding current) { throw new AssertionError("No owner inspection"); }
+        @Override public SavedDocument write(DocumentSave request, SaveAuthorization authorization) { throw new AssertionError("Log is read-only"); }
+
+        private final class Reader implements LogTailReader {
+            LogFrame next = frame(1, 1, 100);
+            int polls, freezes, prepares, captureCloses, closes;
+            boolean failNextPrepare;
+            DocumentLoad lastPrepared;
+
+            @Override public DocumentResource resource() { return resource; }
+            @Override public LogReadOptions options() { return LogReadOptions.DEFAULT.withOpenMode(DocumentOpenMode.UTF_8); }
+            @Override public LogFrame poll(StorageOperation operation) throws IOException {
+                workerOnly(); operation.checkCancelled();
+                assertEquals(0, closes);
+                polls++;
+                return next;
+            }
+            @Override public FrozenLogSnapshot freeze(StorageOperation operation) throws IOException {
+                workerOnly(); operation.checkCancelled();
+                assertEquals(0, closes);
+                LogFrame captured = next;
+                int capture = ++freezes;
+                return new FrozenLogSnapshot() {
+                    @Override public DocumentResource resource() { return resource; }
+                    @Override public long generation() { return captured.generation(); }
+                    @Override public long byteCount() { return captured.observedBytes(); }
+                    @Override public DocumentLoad prepare(DocumentOpenMode mode, DocumentOpenContext context) throws IOException {
+                        workerOnly(); context.operation().checkCancelled();
+                        assertEquals(DocumentOpenMode.UTF_8, mode);
+                        assertEquals(ResourceMode.MEMORY, context.resourceMode());
+                        prepares++;
+                        if (failNextPrepare) { failNextPrepare = false; throw new IOException("capture refused"); }
+                        context.operation().progress(StorageOperation.Phase.STAGING, captured.observedBytes(), captured.observedBytes());
+                        ResourceVersion version = () -> id;
+                        lastPrepared = new DocumentLoad(resource, List.of("capture-" + capture),
+                            DocumentFileMetadata.newDocument(1), version, SaveDisposition.REPLACE_EXISTING);
+                        return lastPrepared;
+                    }
+                    @Override public void close() { workerOnly(); captureCloses++; }
+                };
+            }
+            @Override public void close() { workerOnly(); closes++; }
+        }
+    }
+}

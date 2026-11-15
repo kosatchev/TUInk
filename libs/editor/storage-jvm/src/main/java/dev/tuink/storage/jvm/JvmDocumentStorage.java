@@ -22,6 +22,9 @@ import dev.tuink.editor.storage.SavedDocument;
 import dev.tuink.editor.storage.StorageCapability;
 import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.editor.storage.StorageWriteException;
+import dev.tuink.editor.storage.log.LogDocumentStorage;
+import dev.tuink.editor.storage.log.LogReadOptions;
+import dev.tuink.editor.storage.log.LogTailReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -43,7 +46,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /** Filesystem transactions for JVM hosts. Handles and receipts retain native path identity. */
-public final class JvmDocumentStorage implements DocumentStorage {
+public final class JvmDocumentStorage implements DocumentStorage, LogDocumentStorage {
     public static final long MAX_DOCUMENT_BYTES = 10L * 1024 * 1024 * 1024;
     static final int MAX_LOAD_BYTES = DocumentCodec.MAX_LOAD_BYTES;
     private static final JvmDocumentStorage INSTANCE = new JvmDocumentStorage(new PublicationFiles() {});
@@ -157,6 +160,22 @@ public final class JvmDocumentStorage implements DocumentStorage {
             throw new IOException("Resource belongs to another storage provider");
         }
         return file.path;
+    }
+
+    @Override public long size(DocumentResource resource, StorageOperation operation) throws IOException {
+        Objects.requireNonNull(operation, "operation").checkCancelled();
+        Path path = resolveDocumentPath(ownPath(resource));
+        BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class);
+        if (!attributes.isRegularFile()) throw new IOException("Not a regular file: " + path);
+        operation.checkCancelled();
+        return attributes.size();
+    }
+
+    @Override public LogTailReader openLog(DocumentResource resource, LogReadOptions options,
+        StorageOperation operation) throws IOException {
+        Path requested = resolveDocumentPath(ownPath(resource));
+        return new JvmLogTailReader(fileResource(requested), requested,
+            Objects.requireNonNull(options, "options"), Objects.requireNonNull(operation, "operation"));
     }
 
     @Override public DocumentLoad load(DocumentResource resource, DocumentOpenMode mode, boolean allowMissing)

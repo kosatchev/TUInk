@@ -27,6 +27,14 @@ pseudo-terminal.
 Native compiler tasks write a binary-adjacent `<binary>.build.json` receipt
 after a successful build. This adds no Python prerequisite to native compilation.
 
+The separate [Log follow experiment](../../docs/log-mode.md#воспроизводимый-эксперимент)
+measures append-to-visible latency during full-file preparation, RSS, pinned
+history, and the transition back to editing on 100–10000 MiB inputs. Its pure
+self-tests run with `python3 -B -m unittest discover -s verification/performance
+-p test_log_follow_benchmark.py -v`; they are separate from `perfHarnessTest`.
+See the [2026-11-12 Log results](log-mode-results-20261112.md) for the measured
+100/1000 MiB runs, reproduction commands, and limits of those measurements.
+
 | Task | Events per scenario | Repeats | Scenarios |
 |---|---:|---:|---|
 | `perfSmoke` | 120 | 1 | `down`, `shift-down`, `mouse-drag` |

@@ -21,6 +21,8 @@ final class UiSessionState {
     boolean autoReloadUnmodifiedFilesSetting = true;
     boolean dragSelectedTextSetting;
     ResourceMode resourceModeSetting = ResourceMode.AUTO;
+    int logAutoThresholdMiBSetting;
+    int logRefreshIntervalMsSetting = 250;
     boolean rightClickClipboardSetting;
     boolean highlightActiveGutterSetting;
     boolean smartHomeEndSetting;
@@ -50,7 +52,8 @@ final class UiSessionState {
             gutterDiffModeSetting, tabWidthSetting,
             tabInsertModeSetting, theme, rightClickClipboardSetting, markdownVisualCopySetting,
             showFileHistoryNotificationsSetting, showDocumentPathSetting, searchPreferences, sidebar.preferences(),
-            autoReloadUnmodifiedFilesSetting, dragSelectedTextSetting, resourceModeSetting);
+            autoReloadUnmodifiedFilesSetting, dragSelectedTextSetting, resourceModeSetting,
+            logAutoThresholdMiBSetting, logRefreshIntervalMsSetting);
     }
 
     static UiSessionState from(AppSettings settings) {
@@ -73,6 +76,8 @@ final class UiSessionState {
         autoReloadUnmodifiedFilesSetting = settings.autoReloadUnmodifiedFiles();
         dragSelectedTextSetting = settings.dragSelectedText();
         resourceModeSetting = settings.resourceMode();
+        logAutoThresholdMiBSetting = settings.logAutoThresholdMiB();
+        logRefreshIntervalMsSetting = settings.logRefreshIntervalMs();
         rightClickClipboardSetting = settings.rightClickClipboard();
         highlightActiveGutterSetting = settings.highlightActiveGutter();
         smartHomeEndSetting = settings.smartHomeEnd();

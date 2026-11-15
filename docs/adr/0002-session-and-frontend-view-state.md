@@ -35,8 +35,8 @@ terminal text cache. A GUI or another TUI view may use a different layout policy
 same document snapshot. Recovery distinguishes document/file data from the
 target view's saved position instead of treating viewport geometry as portable
 editor state. Recovery checkpoints remain an application storage contract;
-the current writer uses format 8 and the supported readers are described in
-[the compatibility policy](../compatibility.md).
+current writer formats and supported readers are described in
+[the compatibility policy](../compatibility.md#recovery-snapshots).
 
 Within a TUInk view, one coordinate service owns text-to-screen and
 screen-to-text mapping, wrap boundaries, EOF hit testing, and the textual anchor

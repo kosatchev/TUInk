@@ -38,16 +38,16 @@ def broken = { String label, Map archive, List locations ->
 
 // The actual regression: root README links resolve, but four nested links do not.
 def shipped = [
-    'README.md': '[Build](docs/building.md)\n[Architecture](docs/architecture-roadmap.md)\n'
+    'README.md': '[Build](docs/building.md)\n[Architecture](docs/00-architecture.md)\n'
         + '[Compatibility](docs/compatibility.md)\n',
     'docs/building.md': '[Engine probe](../verification/android/README.md)\n'
         + '[UI regressions](../ui-regression/README.md)\n',
-    'docs/architecture-roadmap.md': '[Android probe](../verification/android/README.md)\n',
+    'docs/00-architecture.md': '[Android probe](../verification/android/README.md)\n',
     'docs/compatibility.md': '[Engine probe](../verification/android/README.md)\n'
 ]
 broken('the four missing links behind the release README', bundle(shipped), [
     ['docs/building.md', 1], ['docs/building.md', 2],
-    ['docs/architecture-roadmap.md', 1], ['docs/compatibility.md', 1]
+    ['docs/00-architecture.md', 1], ['docs/compatibility.md', 1]
 ])
 def completed = shipped + [
     'verification/android/README.md': '# External engine probe\n',

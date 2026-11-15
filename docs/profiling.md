@@ -41,7 +41,7 @@ frame=30 build=3.10ms raster=0.67ms diff=1.09ms search=0.00ms total=5.80ms compo
 - `response`: first associated decoded event delivery to frame completion, including application maintenance. This is not physical keypress or terminal display latency. `events=0` has no input association and is excluded from input/response distributions.
 - `chars`: presenter-emitted UTF-16 character count; it is not an encoded byte count.
 - `heap`: current runtime used-heap snapshot, including uncollected garbage; it is not retained-cache memory.
-- `surface` and `ready`: the active surface and whether it has accepted current content; Source is always ready.
+- `surface` and `ready`: the active surface and whether it has accepted drawable content. Ordinary Source frames are ready; an unavailable-content placeholder, such as a page-cache limit, can report `ready=0`.
 - `total`: complete frame time. Logs still sample every 30 rendered frames.
 
 The original `frame/build/raster/diff/search/total` prefix remains readable by

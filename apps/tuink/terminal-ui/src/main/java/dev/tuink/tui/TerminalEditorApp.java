@@ -2125,6 +2125,20 @@ public class TerminalEditorApp {
             if (workspace.find(id) == null) return false;
             workspace.select(id); return true;
         }
+
+        /** Reorders presentations without changing document/view identity or active selection. */
+        boolean movePresentation(PresentationId source, int insertionIndex) {
+            int from = workspace.indexOf(source);
+            int size = workspace.presentations().size();
+            if (from < 0 || insertionIndex < 0 || insertionIndex > size) return false;
+            int destination = insertionIndex > from ? insertionIndex - 1 : insertionIndex;
+            if (from == destination) return false;
+            var next = new ArrayList<>(workspace.presentations());
+            var moved = next.remove(from);
+            next.add(destination, moved);
+            workspace.replacePresentations(next, workspace.activePresentation().id());
+            return true;
+        }
         EditorTab source(ViewId viewId) {
             var entry = workspace.find(viewId);
             return entry == null ? null : (EditorTab) entry.attachment();

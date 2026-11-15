@@ -21,26 +21,29 @@ public final class ToolPalette implements InteractiveWidget<ToolPalette.Change> 
     public enum Action { NONE, TOGGLE, MAXIMIZE, MOVE_UP, MOVE_DOWN, TALLER, SHORTER, WIDER, NARROWER, TOGGLE_HINTS, DRAG, DROP }
     private static final List<Action> MENU = List.of(Action.TOGGLE, Action.MAXIMIZE, Action.MOVE_UP, Action.MOVE_DOWN,
         Action.TALLER, Action.SHORTER, Action.WIDER, Action.NARROWER, Action.TOGGLE_HINTS);
-    public record Press(PointerDragPolicy.Gesture gesture, Point current, boolean disclosure) {
+    public record Press(PointerDragPolicy.Gesture gesture, Point current, boolean disclosure, boolean reorderable) {
         public Press {
             Objects.requireNonNull(gesture); Objects.requireNonNull(current);
+        }
+        public Press(PointerDragPolicy.Gesture gesture, Point current, boolean disclosure) {
+            this(gesture, current, disclosure, true);
         }
         public Point start() { return new Point(gesture.startColumn(), gesture.startRow()); }
         public long startedAt() { return gesture.pressedAt(); }
         private Press move(Point point, long now) {
-            return new Press(gesture.move(point.y(), point.x(), now), point, disclosure);
+            return new Press(gesture.move(point.y(), point.x(), now), point, disclosure, reorderable);
         }
-        private boolean waiting() { return !disclosure && gesture.waiting(); }
+        private boolean waiting() { return reorderable && !disclosure && gesture.waiting(); }
         private Press arm(long now) {
-            var next = disclosure ? gesture : gesture.tick(now);
-            return next == gesture ? this : new Press(next, current, disclosure);
+            var next = reorderable && !disclosure ? gesture.tick(now) : gesture;
+            return next == gesture ? this : new Press(next, current, disclosure, reorderable);
         }
     }
     public record State(Press press, boolean menuOpen, int menuIndex) {
         public static State initial() { return new State(null, false, 0); }
         public State idle() { return new State(null, menuOpen, menuIndex); }
         public boolean pressed() { return press != null; }
-        public boolean dragging() { return pressed() && !press.disclosure() && press.gesture().dragging(); }
+        public boolean dragging() { return pressed() && press.reorderable() && !press.disclosure() && press.gesture().dragging(); }
         public int column() { return pressed() ? press.start().x() : 0; }
         public int row() { return pressed() ? press.start().y() : 0; }
         public long nanosUntilWakeup(long now) {
@@ -55,13 +58,18 @@ public final class ToolPalette implements InteractiveWidget<ToolPalette.Change> 
     }
     public record Change(Action action, State state, int row, int column) {}
     private final String title;
-    private final boolean expanded, maximized, hintsVisible;
+    private final boolean expanded, maximized, hintsVisible, reorderable;
     private final State state;
     private final Set<Action> disabled;
 
     public ToolPalette(String title, boolean expanded, boolean maximized, boolean hintsVisible, State state, Set<Action> disabled) {
+        this(title, expanded, maximized, hintsVisible, state, disabled, true);
+    }
+    public ToolPalette(String title, boolean expanded, boolean maximized, boolean hintsVisible, State state, Set<Action> disabled,
+                       boolean reorderable) {
         this.title = TerminalPlainText.singleLine(Objects.requireNonNull(title));
         this.expanded = expanded; this.maximized = maximized; this.hintsVisible = hintsVisible;
+        this.reorderable = reorderable;
         this.state = Objects.requireNonNull(state); this.disabled = Set.copyOf(disabled);
     }
     @Override public Size measure(Size available) { return new Size(available.width(), Math.min(1, available.height())); }
@@ -121,6 +129,7 @@ public final class ToolPalette implements InteractiveWidget<ToolPalette.Change> 
         @Override public Rect bounds() { return bounds; }
         public Rect menuBounds() { return menu; }
         public State state() { return state; }
+        public boolean reorderable() { return reorderable; }
         public boolean menuOpen() { return state.menuOpen(); }
         @Override public boolean pointerCaptureActive() { return state.pressed(); }
         @Override public InteractionResult<Change> cancelPointerCapture(PointerCaptureCancellation reason) {
@@ -143,7 +152,7 @@ public final class ToolPalette implements InteractiveWidget<ToolPalette.Change> 
             for (int line = 0; line < menu.height(); line++) {
                 int index = firstMenuRow + line;
                 Action action = MENU.get(index);
-                var style = disabled.contains(action) ? theme.resolveStyle(WidgetThemeKeys.MENU_ITEM_DISABLED, normal)
+                var style = disabled(action) ? theme.resolveStyle(WidgetThemeKeys.MENU_ITEM_DISABLED, normal)
                     : index == state.menuIndex() ? ControlStyles.popupSelected(theme) : normal;
                 canvas.fill(new Rect(menu.x(), menu.y() + line, menu.width(), 1), style);
                 CellText.drawClipped(canvas, menu.x(), menu.y() + line, (index == state.menuIndex() ? "> " : "  ") + label(action), style, menu.width());
@@ -167,13 +176,18 @@ public final class ToolPalette implements InteractiveWidget<ToolPalette.Change> 
             return change(Action.NONE, new State(null, true, 0), 0);
         }
         private InteractionResult<Change> activate(Action action) {
-            return change(disabled.contains(action) ? Action.NONE : action, State.initial(), 0);
+            return change(disabled(action) ? Action.NONE : action, State.initial(), 0);
+        }
+        private boolean disabled(Action action) {
+            return disabled.contains(action) || !reorderable && (action == Action.MOVE_UP || action == Action.MOVE_DOWN);
         }
         @Override public InteractionResult<Change> handle(TuiInputEvent event, FocusContext context) {
             return handle(event, context, System.nanoTime());
         }
         public InteractionResult<Change> handle(TuiInputEvent event, FocusContext context, long now) {
             if (!context.enabled()) return InteractionResult.ignored();
+            if (!reorderable && state.pressed() && state.press().reorderable())
+                return cancelPointerCapture(PointerCaptureCancellation.DISABLED);
             if (event instanceof TextInput text && " ".equals(text.text())) event = KeyStroke.of(KeyStroke.Key.SPACE);
             if (event instanceof PointerEvent pointer) {
                 Point point = new Point(pointer.column() - context.space().terminalOrigin().x(), pointer.row() - context.space().terminalOrigin().y());
@@ -183,8 +197,8 @@ public final class ToolPalette implements InteractiveWidget<ToolPalette.Change> 
                         // Activating a compressed palette can move its header between press and release.
                         boolean samePress = point.x() == state.column() && point.y() == state.row();
                         boolean click = !completed.gesture().cancelled() && !completed.gesture().dragging()
-                            && (completed.disclosure() || !completed.gesture().armed());
-                        Action action = !completed.disclosure() && completed.gesture().dragging() ? Action.DROP
+                            && (completed.disclosure() || !completed.reorderable() || !completed.gesture().armed());
+                        Action action = completed.reorderable() && !completed.disclosure() && completed.gesture().dragging() ? Action.DROP
                             : click && (bounds.contains(point) || samePress) ? Action.TOGGLE : Action.NONE;
                         return InteractionResult.output(new Change(action, State.initial(), point.y(), point.x()))
                             .withPointerCapture(PointerCaptureRequest.RELEASE);
@@ -212,7 +226,7 @@ public final class ToolPalette implements InteractiveWidget<ToolPalette.Change> 
                         || pointer.button() == PointerEvent.Button.LEFT && point.x() >= bounds.rightExclusive() - 3) return openMenu();
                     if (pointer.button() == PointerEvent.Button.LEFT)
                         return change(Action.NONE, new State(new Press(PointerDragPolicy.Gesture.begin(point.y(), point.x(), now), point,
-                            point.x() < bounds.x() + 2), false, 0), point.y())
+                            point.x() < bounds.x() + 2, reorderable), false, 0), point.y())
                             .withPointerCapture(PointerCaptureRequest.ACQUIRE);
                 }
                 return InteractionResult.handled();

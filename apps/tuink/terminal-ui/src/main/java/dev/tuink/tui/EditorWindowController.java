@@ -1264,11 +1264,20 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             || !uiSessionState.mouseModeSetting || !terminal.mouseAvailable() || topMenu.isOpen()
             || !modalState().isNone() && blockingBounds().contains(pointer.column(), pointer.row())) return false;
         var policy = TerminalEditorApp.tabBarInputPolicy(true, true, !windowModal.isNone(), false);
+        boolean canDrag = modalState().isNone() && !ui().openFileMode && windowModal.isNone();
         var result = TabBarInputRouter.route(tabBarPlacement, policy, pointer);
         tabStrip.adopt(result.state());
         if (result.blocked()) rejectDialogInput();
-        if (result.activateIndex() != null && result.activateIndex() < sessionContext.presentations().size())
+        if (result.activateIndex() != null && result.activateIndex() < sessionContext.presentations().size()) {
             invokeCommand(commandRouter.tabActivationInvocation(result.activateIndex()), currentRecipient());
+            if (canDrag && modalState().isNone() && !ui().openFileMode) {
+                tabStrip.drag.begin(sessionContext.activePresentation().presentationId(),
+                    sessionContext.presentations().stream().map(WindowTab::presentationId).toList(),
+                    tabBarPlacement.widgetPlacement(), pointer, System.nanoTime());
+                pointerCapture.observe(this, tabPointerScope(), "tabs", InteractionResult.<Void>handled()
+                    .withPointerCapture(PointerCaptureRequest.ACQUIRE));
+            }
+        }
         if (result.closeIndex() != null && result.closeIndex() < sessionContext.presentations().size())
             invokeCommand(new CommandInvocation(TuinkCommand.TAB_CLOSE.id(),
                 java.util.Map.of("index", Integer.toString(result.closeIndex()))), currentRecipient());
@@ -1387,7 +1396,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             return;
         }
         if (state != sessionContext.state()) {
-            cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+            // A tab-body press activates its source before acquiring the window-owned drag.
+            if (!Objects.equals(tabStrip.drag.source(), sessionContext.activePresentation().presentationId()))
+                cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
             cancelDocumentPointerInteraction();
         }
         activeTabIndex = sessionContext.activeTabIndex();
@@ -1439,6 +1450,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     /** Shared dialog/recovery/chrome preparation does not require an editing session. */
     private void prepareWindowChrome() {
+        if (tabStrip.tick(tabBarPlacement, System.nanoTime())) eventLoop.invalidate();
         uiSessionState.sidebar.mutating = explorerFiles.mutating();
         Object nextBlockingOwner = TerminalEditorApp.modalInputOwner(modalState(), ui().openFileMode);
         if (!Objects.equals(focusUi().blockingFocusOwner, nextBlockingOwner)) {
@@ -1917,7 +1929,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     ? SYNTAX_RETRY_DELAY_NANOS : -1L))));
         for (var tab : tabs) if (tab.uiState().log != null)
             deadline = TerminalEditorApp.earlierDeadline(deadline, tab.uiState().log.nanosUntilWakeup(nowNanos));
-        return deadline;
+        return TerminalEditorApp.earlierDeadline(deadline, tabStrip.drag.nanosUntilWakeup(nowNanos));
     }
 
     private long contentWakeup(long nowNanos) {
@@ -2008,6 +2020,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     private WindowPointerCapture.Frame pointerFrame() {
         WindowPointerCapture.Frame frame = WindowPointerCapture.frame(this);
+        frame.addScope(tabPointerScope(), ignored -> {});
         var explorer = uiSessionState.sidebar;
         var explorerCapture = explorer.placement != null ? explorer.placement : explorer.capturePlacement;
         if (explorerCapture != null) {
@@ -2074,6 +2087,37 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             frame.addScope(documentPointerScope(), ignored -> {});
         }
         return frame;
+    }
+
+    private FocusScope<String, Void> tabPointerScope() {
+        Rect bounds = tabBarPlacement == null ? new Rect(0, 1, 0, 0) : tabBarPlacement.bounds();
+        boolean enabled = tabBarPlacement != null && tabBarPlacement.enabled() && uiSessionState.mouseModeSetting
+            && terminal.mouseAvailable() && !topMenu.isOpen() && windowModal.isNone()
+            && modalState().isNone() && !ui().openFileMode;
+        return FocusScope.single("tab-drag", FocusResetPolicy.CLEARED,
+            new RoutedTarget<>("tabs", new TabPointerTarget(bounds),
+                FocusSpace.root(new Rect(0, 0, cols, rows)), false, enabled));
+    }
+
+    private final class TabPointerTarget implements PlacedPointerCapture<Void> {
+        private final Rect bounds;
+        TabPointerTarget(Rect bounds) { this.bounds = bounds; }
+        @Override public Rect bounds() { return bounds; }
+        @Override public void paint(Canvas canvas, Theme theme, WidgetState state) {}
+        @Override public boolean pointerCaptureActive() { return tabStrip.drag.active(); }
+        @Override public InteractionResult<Void> cancelPointerCapture(PointerCaptureCancellation reason) {
+            tabStrip.drag.cancel();
+            return InteractionResult.<Void>handled().withPointerCapture(PointerCaptureRequest.RELEASE);
+        }
+        @Override public InteractionResult<Void> handle(TuiInputEvent event, FocusContext context) {
+            if (!(event instanceof PointerEvent pointer) || !context.enabled()) return InteractionResult.ignored();
+            tabStrip.drag.synchronize(tabBarPlacement.widgetPlacement(),
+                sessionContext.presentations().stream().map(WindowTab::presentationId).toList());
+            var drop = tabStrip.drag.handle(tabBarPlacement.widgetPlacement(), pointer, System.nanoTime());
+            if (drop != null) sessionContext.movePresentation(drop.source(), drop.insertionIndex());
+            return InteractionResult.<Void>handled().withPointerCapture(tabStrip.drag.active()
+                ? PointerCaptureRequest.ACQUIRE : PointerCaptureRequest.RELEASE);
+        }
     }
 
     /** A refused pointer command ends its gesture without terminating the editor loop. */

@@ -29,6 +29,31 @@ class ExplorerDragTest {
     @TempDir Path root;
 
     @Test
+    void settingHiddenVisibilityIsIdempotentAndCancelsCaptureOnlyWhenTheSurfaceChanges() throws Exception {
+        Path visible = Files.writeString(root.resolve("visible.txt"), "visible");
+        Path hidden = Files.writeString(root.resolve(".hidden.txt"), "hidden");
+        try (var explorer = Explorer.sidebar(root)) {
+            loaded(explorer); place(explorer);
+            assertFalse(explorer.showHiddenFiles());
+            assertFalse(explorer.snapshot().entries().stream().anyMatch(entry -> entry.path().equals(hidden)));
+            explorer.handle(pointer(row(explorer, visible), PointerEvent.Kind.PRESS), 0L, DOUBLE_CLICK);
+            assertTrue(explorer.pointerCaptureActive());
+            long revision = explorer.snapshot().revision();
+            explorer.setShowHiddenFiles(false);
+            assertTrue(explorer.pointerCaptureActive(), "An unchanged preference must not disturb a live pointer gesture");
+            assertEquals(revision, explorer.snapshot().revision());
+            explorer.setShowHiddenFiles(true);
+            assertFalse(explorer.pointerCaptureActive());
+            loaded(explorer); place(explorer);
+            assertTrue(explorer.snapshot().entries().stream().anyMatch(entry -> entry.path().equals(hidden)));
+            revision = explorer.snapshot().revision();
+            explorer.setShowHiddenFiles(true);
+            assertFalse(explorer.loading()); assertEquals(revision, explorer.snapshot().revision());
+            assertEquals(visible, explorer.selectedEntry().path());
+        }
+    }
+
+    @Test
     void holdAndMovementProduceOneDropIntentWithoutTouchingTheFilesystem() throws Exception {
         Path destination = Files.createDirectory(root.resolve("destination"));
         Path file = Files.writeString(root.resolve("source.txt"), "contents");

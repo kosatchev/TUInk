@@ -4,6 +4,7 @@ import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.widget.DialogFocusTraversal;
 import dev.tuiframe.widget.SplitPane;
 import dev.tuiframe.widget.TabBar;
+import dev.tuiframe.widget.TabBarDrag;
 import dev.tuiframe.widget.SurfaceContext;
 import dev.tuiframe.widget.NoticeBanner;
 import dev.tuiframe.widget.PathBar;
@@ -75,6 +76,7 @@ final class WindowChrome {
 
     /** Shared strip lifetime uses presentation identity, never a retained editing state. */
     static final class TabStrip {
+        final TabBarDrag<PresentationId> drag = new TabBarDrag<>();
         private TabBar.State state;
         private PresentationId active;
         private int activeIndex = -1;
@@ -86,17 +88,26 @@ final class WindowChrome {
         void adopt(TabBar.State next) { state = Objects.requireNonNull(next); }
         void invalidateLayout() { placedBounds = null; }
 
+        boolean tick(TabBarView.Placement placement, long now) {
+            if (placement == null) return false;
+            var update = drag.tick(placement.widgetPlacement(), now);
+            if (update.changed()) state = update.state();
+            return update.changed();
+        }
+
         private TabBarView.Placement place(Input input, List<TabBarView.TabItem> items, boolean show, Rect pane) {
-            if (!show) { previous = null; active = null; return null; }
+            if (!show) { drag.cancel(); previous = null; active = null; return null; }
             int nextIndex = input.context().activePresentationIndex();
             PresentationId nextActive = input.context().activePresentation().presentationId();
             var view = TabBarView.build(items, nextIndex, state);
             Rect bounds = new Rect(pane.x(), 1, pane.width(), 1), clip = new Rect(0, 0, input.cols(), input.rows());
             var placement = !Objects.equals(active, nextActive) || activeIndex != nextIndex || !bounds.equals(placedBounds)
                 ? view.placeRevealingActive(bounds, clip) : view.placeKeepingActiveVisible(bounds, clip, previous);
+            drag.synchronize(placement.enabled() ? placement.widgetPlacement() : null,
+                input.context().presentations().stream().map(WindowTab::presentationId).toList());
             active = nextActive; activeIndex = nextIndex; placedBounds = bounds;
             state = placement.state(); previous = placement;
-            return placement;
+            return placement.withInsertionMarker(drag.insertionIndex(placement.widgetPlacement()));
         }
     }
 

@@ -127,11 +127,21 @@ public final class TabBarView {
     public static final class Placement {
         private final TabBar.Placement widgetPlacement;
         private final FocusContext context;
+        private final int insertionIndex;
 
         private Placement(TabBar.Placement widgetPlacement, FocusContext context) {
+            this(widgetPlacement, context, -1);
+        }
+
+        private Placement(TabBar.Placement widgetPlacement, FocusContext context, int insertionIndex) {
             this.widgetPlacement = Objects.requireNonNull(widgetPlacement, "widgetPlacement");
             this.context = Objects.requireNonNull(context, "context");
+            this.insertionIndex = insertionIndex;
         }
+
+        public TabBar.Placement widgetPlacement() { return widgetPlacement; }
+
+        public Placement withInsertionMarker(int index) { return new Placement(widgetPlacement, context, index); }
 
         public Rect bounds() {
             return widgetPlacement.bounds();
@@ -152,6 +162,7 @@ public final class TabBarView {
                 Objects.requireNonNull(theme, "theme"),
                 context.widgetState()
             );
+            widgetPlacement.paintInsertion(canvas, theme, insertionIndex);
         }
 
         /** Routes through the same placement and parent-local mapping used by paint. */

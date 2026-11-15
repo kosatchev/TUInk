@@ -446,6 +446,14 @@ application.
 Tab titles and the Tab menu show `?` for a pending dialog, `/` for open search,
 `#` for search matches, and `*` for unsaved changes, including on inactive tabs.
 
+To reorder tabs, hold the left mouse button on a tab without moving for 500 ms,
+then drag it to the insertion line and release. Moving before the hold finishes
+cancels reordering for that press. The strip scrolls while the dragged pointer
+stays at its left or right edge, and the ◀ / ▶ controls scroll tabs when clicked.
+Esc, other keyboard input and resizing cancel the drag; releasing outside the
+strip leaves the order unchanged. Source and Preview tabs move independently,
+preserving their document, edits and pairing.
+
 With line wrapping enabled, Up/Down and Page Up/Page Down navigate displayed
 rows; Shift+Up/Down extend the selection by displayed rows. A fully filled
 final wrap segment has an extra empty row for the cursor after the text.

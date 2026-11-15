@@ -95,8 +95,13 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
     public void setAutoRefresh(boolean enabled) { model.setAutoRefresh(enabled); }
 
     public void toggleHiddenFiles() {
+        setShowHiddenFiles(!model.showHiddenFiles());
+    }
+
+    public void setShowHiddenFiles(boolean enabled) {
+        if (model.showHiddenFiles() == enabled) return;
         cancelPointerInteraction(PointerCaptureCancellation.SURFACE_CHANGED);
-        model.setShowHiddenFiles(!model.showHiddenFiles());
+        model.setShowHiddenFiles(enabled);
     }
 
     public void setRoot(Path root) {

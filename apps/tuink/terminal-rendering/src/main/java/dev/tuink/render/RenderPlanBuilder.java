@@ -87,6 +87,13 @@ public class RenderPlanBuilder {
     private String highlightQuery;
     private SearchOptions highlightOptions;
     private SearchMatcher highlightMatcher;
+    private long highlightIdentity = Long.MIN_VALUE, highlightRevision = Long.MIN_VALUE, highlightEpoch = Long.MIN_VALUE;
+    private final Map<Integer, SearchMatcher.WindowScanner> searchWindows = new LinkedHashMap<>(64, 0.75f, true);
+    private boolean pendingSearchWork;
+    private boolean searchHighlightLimited;
+    private int remainingSearchCodePoints;
+    private static final int MAX_SEARCH_FRAME_CODE_POINTS = 65_536;
+    private static final long MAX_SEARCH_SCANNER_BYTES = 1_048_576L;
 
     private record SearchFailure(String query, SearchOptions options, long identity, long revision) {}
 
@@ -94,9 +101,28 @@ public class RenderPlanBuilder {
     private final class SearchHighlights {
         private final SearchFailure key;
         private SearchMatcher matcher;
+        private final Map<Integer, List<SearchMatcher.Match>> visible = new HashMap<>();
 
         private SearchHighlights(TextModel model, String query, SearchOptions options) {
             key = new SearchFailure(query, options, model.cacheIdentity(), model.revision());
+            pendingSearchWork = false;
+            searchHighlightLimited = false;
+            remainingSearchCodePoints = MAX_SEARCH_FRAME_CODE_POINTS;
+            if (highlightIdentity != model.cacheIdentity() || highlightRevision != model.revision()
+                || highlightEpoch != model.contentEpoch()) {
+                searchWindows.clear();
+                highlightIdentity = model.cacheIdentity();
+                highlightRevision = model.revision();
+                highlightEpoch = model.contentEpoch();
+            }
+            if (query == null || query.isEmpty()) {
+                searchWindows.clear();
+                highlightMatcher = null;
+                highlightQuery = null;
+                highlightOptions = null;
+                failedSearch = null;
+                return;
+            }
             if (key.equals(failedSearch)) return;
             try {
                 if (highlightMatcher == null || !Objects.equals(query, highlightQuery)
@@ -105,6 +131,7 @@ public class RenderPlanBuilder {
                     highlightQuery = query;
                     highlightOptions = options;
                     highlightMatcher = compiled;
+                    searchWindows.clear();
                 }
                 matcher = highlightMatcher;
                 failedSearch = null;
@@ -113,24 +140,40 @@ public class RenderPlanBuilder {
             }
         }
 
-        private List<SearchMatcher.Match> findIntersecting(CharSequence source, int start, int end) {
+        private List<SearchMatcher.Match> findIntersecting(int line, CharSequence source, int start, int end) {
             if (matcher == null) return List.of();
+            if (remainingSearchCodePoints <= 0) {
+                pendingSearchWork = true;
+                return List.of();
+            }
             try {
-                return matcher.findIntersecting(source, start, end);
+                var scanner = searchWindows.computeIfAbsent(line, ignored -> matcher.windowScanner());
+                long before = scanner.scannedCodePoints();
+                var matches = scanner.findIntersecting(source, start, end, remainingSearchCodePoints);
+                remainingSearchCodePoints -= (int) Math.min(Integer.MAX_VALUE, scanner.scannedCodePoints() - before);
+                pendingSearchWork |= scanner.pending();
+                searchHighlightLimited |= scanner.refused();
+                visible.put(line, matches);
+                long retained = 0;
+                for (var window : searchWindows.values()) retained += window.retainedBytes();
+                var oldest = searchWindows.entrySet().iterator();
+                long allowance = MAX_SEARCH_SCANNER_BYTES + 4L * highlightQuery.length();
+                while ((searchWindows.size() > 64 || retained > allowance) && oldest.hasNext()) {
+                    var removed = oldest.next();
+                    retained -= removed.getValue().retainedBytes();
+                    oldest.remove();
+                }
+                return matches;
             } catch (SearchException limit) {
                 refuse();
                 return List.of();
             }
         }
 
-        private boolean matchesRange(CharSequence source, int start, int end) {
-            if (matcher == null) return false;
-            try {
-                return matcher.matchesRange(source, start, end);
-            } catch (SearchException limit) {
-                refuse();
-                return false;
-            }
+        private boolean matchesRange(int line, int start, int end) {
+            for (var match : visible.getOrDefault(line, List.of()))
+                if (match.startUtf16() == start && match.endUtf16() == end) return true;
+            return false;
         }
 
         private void refuse() {
@@ -178,6 +221,12 @@ public class RenderPlanBuilder {
     public boolean hasPendingSyntaxWork() {
         return pendingSyntaxWork;
     }
+
+    /** A literal viewport may need another bounded frame to reach a canonical checkpoint. */
+    public boolean hasPendingSearchWork() { return pendingSearchWork; }
+
+    /** Optional complex-pattern decoration exceeded its per-frame work allowance. */
+    public boolean searchHighlightLimited() { return searchHighlightLimited; }
 
     public void setTabWidth(int tabWidth) {
         int normalized = tabWidth <= 2 ? 2 : 4;
@@ -556,7 +605,7 @@ public class RenderPlanBuilder {
                     spans.addAll(
                         clipSpans(
                             searchMatchSpans(
-                                line, searchMatcher, searchMatchStyle,
+                                lineIndex, line, searchMatcher, searchMatchStyle,
                                 lineLeftColumn, lineLeftColumn + visibleText.length()
                             ),
                             lineLeftColumn,
@@ -632,7 +681,7 @@ public class RenderPlanBuilder {
                     lineSpans.addAll(bracketSpansForLine(bracketPair, lineIndex, 0, line.length()));
                 }
                 lineSpans.addAll(searchMatchSpans(
-                    line, searchMatcher, searchMatchStyle, starts.get(segStart), visibleEnd
+                    lineIndex, line, searchMatcher, searchMatchStyle, starts.get(segStart), visibleEnd
                 ));
                 StyleSpan selection = selectionSpanForLine(state, model, lineIndex, 0, line.length());
                 if (selection != null) {
@@ -1010,9 +1059,9 @@ public class RenderPlanBuilder {
     }
 
     private List<StyleSpan> searchMatchSpans(
-        CharSequence line, SearchHighlights matcher, Style style, int start, int end
+        int lineIndex, CharSequence line, SearchHighlights matcher, Style style, int start, int end
     ) {
-        return matcher.findIntersecting(line, start, end).stream()
+        return matcher.findIntersecting(lineIndex, line, start, end).stream()
             .map(m -> new StyleSpan(m.startUtf16(), m.endUtf16(), style))
             .toList();
     }
@@ -1146,8 +1195,7 @@ public class RenderPlanBuilder {
             return null;
         }
 
-        CharSequence line = model.lineText(lineIndex);
-        if (!matcher.matchesRange(line, a.col(), b.col())) {
+        if (!matcher.matchesRange(lineIndex, a.col(), b.col())) {
             return null;
         }
 

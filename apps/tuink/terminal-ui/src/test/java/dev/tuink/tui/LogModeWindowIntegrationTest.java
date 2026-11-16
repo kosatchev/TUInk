@@ -92,15 +92,15 @@ class LogModeWindowIntegrationTest {
             window.command(TuinkCommand.SEARCH_OPEN);
             window.event(new TextInput("needle"));
             assertTrue(log.searchOpen);
-            assertEquals("Needle", log.view.selectedText());
+            pump(window, () -> "Needle".equals(selectedText(log)));
             window.command(TuinkCommand.SEARCH_NEXT);
-            assertEquals("NEEDLE", log.view.selectedText());
+            pump(window, () -> "NEEDLE".equals(selectedText(log)));
             window.command(TuinkCommand.SEARCH_NEXT);
-            assertEquals("nEeDlE", log.view.selectedText(), "Next must advance from the second to the third hit");
+            pump(window, () -> "nEeDlE".equals(selectedText(log)));
             window.command(TuinkCommand.SEARCH_NEXT);
-            assertEquals("Needle", log.view.selectedText());
+            pump(window, () -> "Needle".equals(selectedText(log)));
             window.command(TuinkCommand.SEARCH_PREVIOUS);
-            assertEquals("nEeDlE", log.view.selectedText());
+            pump(window, () -> "nEeDlE".equals(selectedText(log)));
             assertFalse(log.view.following());
             assertEquals(original, window.active().tabSession().model().snapshotLines());
             assertFalse(window.active().state().isDirty());
@@ -221,7 +221,7 @@ class LogModeWindowIntegrationTest {
             assertEquals(List.of("independent ordinary tab"), window.active().tabSession().model().snapshotLines());
             window.command(TuinkCommand.TAB_PREVIOUS);
             assertSame(logSession, window.active().documentSession());
-            assertTrue(screen(window).contains("BACKGROUND-APPEND"));
+            pump(window, () -> screen(window).contains("BACKGROUND-APPEND"));
             window.command(TuinkCommand.TAB_CLOSE);
             assertEquals(1, window.tabs.size());
             assertSame(ordinarySession, window.active().documentSession());
@@ -263,7 +263,7 @@ class LogModeWindowIntegrationTest {
             window.command(TuinkCommand.TAB_PREVIOUS);
             window.command(TuinkCommand.TAB_NEXT);
             window.command(TuinkCommand.CURSOR_DOWN);
-            assertEquals(1, window.active().state().getCursor().line(), "history navigation belongs to the log tab");
+            assertEquals(1, log.ranges.first(), "history navigation belongs to the log tab");
             assertEquals(0, originalSession.view().state().getCursor().line());
             window.command(TuinkCommand.TAB_CLOSE);
             pump(window, () -> automatic.closedReaders.get() == 1);
@@ -271,6 +271,14 @@ class LogModeWindowIntegrationTest {
             assertSame(originalSession, window.active().documentSession());
             assertEquals(0, automatic.writes.get());
         }
+    }
+
+    private static String selectedText(LogModeController log) {
+        var hit = log.search.selected();
+        var scope = log.search.scope();
+        if (hit == null || scope == null) return "";
+        var source = hit.tail() ? scope.tail : scope.prefix;
+        return source.lineText(hit.line()).subSequence(hit.start(), hit.end()).toString();
     }
 
     private static LogModeController awaitLog(EditorWindowFixture window) {

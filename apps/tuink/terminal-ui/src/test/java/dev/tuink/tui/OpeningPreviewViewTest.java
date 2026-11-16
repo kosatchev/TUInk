@@ -64,7 +64,7 @@ class OpeningPreviewViewTest {
         assertEquals(0, view.prepare(bounds, notification, true).first());
     }
 
-    @Test void draggingTheTwoScrollbarHalvesVisitsHeadAndTailWithoutPretendingTheMiddleIsLoaded() {
+    @Test void draggingTheThreeScrollbarRangesVisitsHeadAndTailWhileTheMiddleIsUnavailable() {
         var view = view(200, 200);
         Rect bounds = new Rect(4, 3, 48, 10);
         var frame = view.prepare(bounds, new Rect(4, 13, 48, 1), true);
@@ -73,10 +73,12 @@ class OpeningPreviewViewTest {
         assertTrue(view.pointer(pointer(bounds.y(), bar, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
         assertTrue(view.dragging());
         assertEquals(new OpeningPreviewView.Anchor(false, 0), view.anchor());
-        assertTrue(view.pointer(pointer(bounds.y() + 4, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
+        assertTrue(view.pointer(pointer(bounds.y() + 2, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
         assertEquals(new OpeningPreviewView.Anchor(false, 190), view.anchor());
         assertTrue(view.status().contains("начало"));
-        assertTrue(view.pointer(pointer(bounds.y() + 5, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
+        assertTrue(view.pointer(pointer(bounds.y() + 4, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
+        assertEquals(new OpeningPreviewView.Anchor(false, 190), view.anchor(), "Unavailable middle keeps the loaded position");
+        assertTrue(view.pointer(pointer(bounds.y() + 7, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
         assertEquals(new OpeningPreviewView.Anchor(true, -200), view.anchor());
         assertTrue(view.status().contains("конец"));
         assertTrue(view.pointer(pointer(bounds.bottomExclusive() - 1, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));

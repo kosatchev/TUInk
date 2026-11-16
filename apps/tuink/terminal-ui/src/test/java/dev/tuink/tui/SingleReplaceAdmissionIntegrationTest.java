@@ -80,9 +80,17 @@ class SingleReplaceAdmissionIntegrationTest {
                 long revision = tab.model().revision();
 
                 window.command(TuinkCommand.SEARCH_REPLACE);
+                require(tab.model().revision() == revision && tab.model().snapshotLines().equals(original),
+                    "Detached Replace must not publish before its owner accepts the outcome");
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while ((window.notification.message == null || !window.notification.message.startsWith("Replacement result is too large"))
+                        && System.nanoTime() < deadline) {
+                    window.frame();
+                    java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
+                }
 
-                require(window.notification.message.startsWith("Replacement result is too large"),
-                    "Missing single-replacement admission error");
+                require(window.notification.message != null && window.notification.message.startsWith("Replacement result is too large"),
+                    "Missing single-replacement admission error: " + window.notification.message);
                 require(window.notification.style().equals(window.host.styles.windows().notifyError()), "Wrong error style");
                 require(window.notification.nanosUntilExpire(System.nanoTime()) == -1, "Error must persist");
                 require(tab.model().snapshotLines().equals(original), "Rejected Replace changed the document");

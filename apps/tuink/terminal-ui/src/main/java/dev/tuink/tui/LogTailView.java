@@ -427,16 +427,32 @@ final class LogTailView {
      * Sparse source-coordinate checkpoints, extended only as far as a requested cell/offset.
      * Normal frames segment their visible slice and reuse it; no full-line metric arrays exist.
      */
-    private static final class LineGeometry {
+    static final class LineGeometry {
         private static final int CHECKPOINT_UNITS = 4096;
         private record Point(int offset, int column) {}
         private record Location(int offset, int column, int previous, int next, int nextColumn) {}
-        private final String text;
+        private final CharSequence text;
         private final ArrayList<Point> points = new ArrayList<>();
         private int cachedLeft = -1, cachedWidth = -1;
         private VisibleLine cached;
 
-        LineGeometry(String text) { this.text = text; points.add(new Point(0, 0)); }
+        private Runnable workCheck = () -> {};
+        private int preparedThrough;
+
+        LineGeometry(CharSequence text) { this.text = text; points.add(new Point(0, 0)); }
+
+        /** Capture on the UI owner, extend only the detached copy on its worker. */
+        LineGeometry copy(Runnable check) {
+            var copy = new LineGeometry(text);
+            copy.points.clear(); copy.points.addAll(points);
+            copy.preparedThrough = preparedThrough;
+            copy.cachedLeft = cachedLeft; copy.cachedWidth = cachedWidth; copy.cached = cached;
+            copy.workCheck = check;
+            return copy;
+        }
+        void prepared() { workCheck = () -> {}; }
+        boolean preparedOffset(int offset) { return Math.min(text.length(), Math.max(0, offset)) <= preparedThrough; }
+
 
         private Point checkpoint(int target, boolean byColumn) {
             int low = 0, high = points.size();
@@ -450,6 +466,7 @@ final class LogTailView {
         }
 
         private void remember(int offset, int column) {
+            preparedThrough = Math.max(preparedThrough, offset);
             Point last = points.get(points.size() - 1);
             if (offset > last.offset() && (offset - last.offset() >= CHECKPOINT_UNITS || offset == text.length()))
                 points.add(new Point(offset, column));
@@ -468,7 +485,9 @@ final class LogTailView {
             Point start = checkpoint(safe, false);
             var cursor = cursor(start);
             int column = start.column(), previous = start.offset();
+            int checked = 0;
             while (cursor.advance()) {
+                if ((checked++ & 1023) == 0) workCheck.run();
                 int from = start.offset() + cursor.start(), to = start.offset() + cursor.end();
                 int nextColumn = column + advance(cursor, column);
                 remember(to, nextColumn);
@@ -497,7 +516,9 @@ final class LogTailView {
             Point start = checkpoint(safe, true);
             var cursor = cursor(start);
             int column = start.column();
+            int checked = 0;
             while (cursor.advance()) {
+                if ((checked++ & 1023) == 0) workCheck.run();
                 int from = start.offset() + cursor.start(), to = start.offset() + cursor.end();
                 int nextColumn = column + advance(cursor, column);
                 remember(to, nextColumn);
@@ -522,7 +543,9 @@ final class LogTailView {
                 var cursor = cursor(start);
                 int column = start.column(), offset = start.offset();
                 long right = (long) left + width;
+                int checked = 0;
                 while (column < right && cursor.advance()) {
+                    if ((checked++ & 1023) == 0) workCheck.run();
                     int from = start.offset() + cursor.start(), to = start.offset() + cursor.end();
                     int cells = advance(cursor, column);
                     if ((long) column + cells > left) glyphs.add(new Glyph(from, to, column, cells, cursor.isTab(),

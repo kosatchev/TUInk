@@ -59,6 +59,31 @@ class DocumentEditBudgetTest {
     }
 
     @Test
+    void smallSingleLineEditsKeepAnAdmittedHugeLineEditableWithATightHeapEstimate() {
+        DocumentEditBudget tight = new DocumentEditBudget(1, 0);
+        tight.requireStagedReplacement(4L * LineText.BLOCK_SIZE + 1, 1, 1,
+            DocumentEditBudget.MAX_LINE_CODE_UNITS, 0, true);
+        tight.requireStagedReplacement(DocumentEditBudget.MAX_UNCHECKED_SINGLE_LINE_UNITS, 1, 1,
+            DocumentEditBudget.MAX_LINE_CODE_UNITS, 0, true);
+        assertThrows(DocumentEditLimitException.class, () -> tight.requireStagedReplacement(
+            DocumentEditBudget.MAX_UNCHECKED_SINGLE_LINE_UNITS + 1, 1, 1, 1, 0, true));
+        assertThrows(DocumentEditLimitException.class, () -> tight.requireStagedReplacement(
+            1, 1, 1, DocumentEditBudget.MAX_LINE_CODE_UNITS + 1, 0, true));
+        assertThrows(DocumentEditLimitException.class, () -> tight.requireStagedReplacement(
+            1, 2, 2, 1, 0, false));
+    }
+
+    @Test
+    void largeSingleLineEditsReserveTheirBulkPeakWithoutChargingTheUntouchedLine() {
+        long copiedUnits = DocumentEditBudget.MAX_UNCHECKED_SINGLE_LINE_UNITS + 1;
+        long peak = 128 * 1024L + 8 * copiedUnits + 256 + 8 * 3;
+        new DocumentEditBudget(1, peak).requireStagedReplacement(copiedUnits, 1, 1,
+            DocumentEditBudget.MAX_LINE_CODE_UNITS, 3, true);
+        assertThrows(DocumentEditLimitException.class, () -> new DocumentEditBudget(1, peak - 1)
+            .requireStagedReplacement(copiedUnits, 1, 1, DocumentEditBudget.MAX_LINE_CODE_UNITS, 3, true));
+    }
+
+    @Test
     void cachedMultilineShapeAndMaterializationAgreeOnNormalizedOutput() {
         ReplacementBuilder counter = ReplacementBuilder.counting(new DocumentEditBudget(1, 1024 * 1024));
         ReplacementText replacement = new ReplacementText("\r\nĀ\r\n\rX");

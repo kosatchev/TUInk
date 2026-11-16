@@ -2,6 +2,9 @@ package dev.tuink.core;
 
 import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.editor.document.DocumentView;
+import dev.tuink.editor.document.DocumentSnapshot;
+import dev.tuink.editor.document.DocumentId;
+import dev.tuink.editor.document.TextReadOperation;
 import dev.tuink.editor.document.TextPosition;
 import dev.tuink.editor.document.ViewSnapshot;
 
@@ -50,6 +53,108 @@ public final class TabSearch {
             if (match != null) return match;
         }
         return scanView(active, activeIndex, matcher, from, next, true, context);
+    }
+
+    /**
+     * Reusable read-only navigation for one serialized worker. Snapshot keys
+     * protect its one-line cache across owner-side view/engine recreation.
+     */
+    public static final class Navigator {
+        private String query;
+        private SearchOptions options;
+        private SearchMatcher matcher;
+        private DocumentId lineDocument;
+        private Object lineSource;
+        private long lineRevision = -1;
+        private int lineIndex = -1;
+        private SearchMatcher.LineNavigator line;
+        private long completedSteps;
+
+        public ViewMatch findAcrossSnapshots(List<DocumentSnapshot> documents, int activeIndex,
+                ViewSnapshot activeView, String query, SearchOptions options, boolean next,
+                TextReadOperation read, SearchOperationContext context) {
+            Objects.requireNonNull(read, "read");
+            Objects.requireNonNull(context, "context");
+            if (documents == null || documents.isEmpty() || query == null || query.isEmpty()) return null;
+            SearchOptions safe = options == null ? SearchOptions.DEFAULT : options;
+            if (safe.matchMode() == null)
+                safe = new SearchOptions(safe.caseInsensitive(), SearchOptions.MatchMode.SUBSTRING, safe.wholeWord());
+            if (matcher == null || !query.equals(this.query) || !safe.equals(this.options)) {
+                clearLine();
+                matcher = SearchMatcher.compile(query, safe, context);
+                this.query = query;
+                this.options = safe;
+            }
+            activeIndex = Math.max(0, Math.min(activeIndex, documents.size() - 1));
+            DocumentSnapshot active = documents.get(activeIndex);
+            TextPosition from = activeView.cursor(), anchor = activeView.selectionAnchor();
+            if (anchor != null) {
+                TextPosition start = compare(anchor, from) <= 0 ? anchor : from;
+                TextPosition end = compare(anchor, from) <= 0 ? from : anchor;
+                if (start.line() == end.line()) {
+                    SearchMatcher.Match selected = line(active, start.line(), read).firstAtOrAfter(start.utf16Offset(), context);
+                    if (selected != null && selected.startUtf16() == start.utf16Offset()
+                        && selected.endUtf16() == end.utf16Offset())
+                        from = next ? new TextPosition(end.line(), end.utf16Offset() + (start.equals(end) ? 1 : 0)) : start;
+                }
+            }
+            ViewMatch match = scan(active, activeIndex, from, next, false, read, context);
+            if (match != null) return match;
+            for (int step = 1; step < documents.size(); step++) {
+                int index = Math.floorMod(activeIndex + (next ? step : -step), documents.size());
+                DocumentSnapshot document = documents.get(index);
+                TextPosition edge = next ? new TextPosition(0, 0)
+                    : new TextPosition(document.lineCount() - 1, Integer.MAX_VALUE);
+                match = scan(document, index, edge, next, false, read, context);
+                if (match != null) return match;
+            }
+            return scan(active, activeIndex, from, next, true, read, context);
+        }
+
+        private ViewMatch scan(DocumentSnapshot document, int index, TextPosition from, boolean next,
+                               boolean wrapped, TextReadOperation read, SearchOperationContext context) {
+            int first = wrapped ? next ? 0 : document.lineCount() - 1 : from.line();
+            int last = wrapped ? from.line() : next ? document.lineCount() - 1 : 0;
+            for (int at = first; next ? at <= last : at >= last; at += next ? 1 : -1) {
+                context.checkpoint();
+                SearchMatcher.LineNavigator navigation = line(document, at, read);
+                int offset = !wrapped && at == from.line() ? from.utf16Offset() : next ? 0 : Integer.MAX_VALUE;
+                SearchMatcher.Match match = next ? navigation.firstAtOrAfter(offset, context)
+                    : navigation.lastBefore(offset, context);
+                if (match != null && (!wrapped || at != from.line()
+                    || (next ? match.startUtf16() < from.utf16Offset() : match.startUtf16() >= from.utf16Offset())))
+                    return new ViewMatch(index, new TextPosition(at, match.endUtf16()), new TextPosition(at, match.startUtf16()));
+            }
+            return null;
+        }
+
+        private SearchMatcher.LineNavigator line(DocumentSnapshot document, int index, TextReadOperation read) {
+            Object identity = document.source().contentIdentity();
+            if (line == null || !document.documentId().equals(lineDocument) || document.revision() != lineRevision
+                || identity != lineSource || index != lineIndex) {
+                clearLine();
+                line = matcher.lineNavigator(document.forRead(read).lineText(index));
+                lineDocument = document.documentId();
+                lineRevision = document.revision();
+                lineSource = identity;
+                lineIndex = index;
+            }
+            return line;
+        }
+
+        private void clearLine() {
+            if (line != null) completedSteps += line.scanSteps();
+            line = null;
+            lineSource = null;
+            lineDocument = null;
+            lineRevision = lineIndex = -1;
+        }
+
+        /** Worker-only release when the owning source or window retires. */
+        public void clear() { clearLine(); matcher = null; query = null; options = null; }
+        public long scanSteps() { return completedSteps + (line == null ? 0 : line.scanSteps()); }
+        public int retainedResults() { return line == null ? 0 : line.retainedResults(); }
+        public int retainedCheckpoints() { return line == null ? 0 : line.retainedCheckpoints(); }
     }
 
     private static ViewMatch scanView(DocumentView document, int index, SearchMatcher matcher,
@@ -123,6 +228,40 @@ public final class TabSearch {
             total += matcher.countMatches(model.lineText(i), context);
         }
         return total;
+    }
+
+    /** Streaming 64-bit count; result storage is independent of the number of matches. */
+    public static long countMatchesLong(List<TabSession> tabs, String query, SearchOptions options) {
+        return countMatchesLong(tabs, query, options, SearchWorkBudget.current());
+    }
+
+    public static long countMatchesLong(List<TabSession> tabs, String query, SearchOptions options,
+                                         SearchOperationContext context) {
+        Objects.requireNonNull(context, "context");
+        if (tabs == null || query == null || query.isEmpty()) return 0;
+        SearchMatcher matcher = SearchMatcher.compile(query, options, context);
+        long count = 0;
+        for (TabSession tab : tabs) {
+            TextModel model = tab.model();
+            for (int line = 0; line < model.lineCount(); line++)
+                count += matcher.countMatchesLong(model.lineText(line), context);
+        }
+        return count;
+    }
+
+    public static long countMatchesInModelLong(TextModel model, String query, SearchOptions options) {
+        return countMatchesInModelLong(model, query, options, SearchWorkBudget.current());
+    }
+
+    public static long countMatchesInModelLong(TextModel model, String query, SearchOptions options,
+                                                SearchOperationContext context) {
+        Objects.requireNonNull(context, "context");
+        if (model == null || query == null || query.isEmpty()) return 0;
+        SearchMatcher matcher = SearchMatcher.compile(query, options, context);
+        long count = 0;
+        for (int line = 0; line < model.lineCount(); line++)
+            count += matcher.countMatchesLong(model.lineText(line), context);
+        return count;
     }
 
     public static int[] findMatchTabs(List<TabSession> tabs, String query, SearchOptions options) {

@@ -2,7 +2,9 @@ package dev.tuink.tui;
 
 import dev.tuink.editor.command.DocumentCommand;
 import dev.tuink.editor.command.DocumentCommandResult;
+import dev.tuink.editor.backend.PreparedDocumentEdit;
 import dev.tuink.editor.document.TextPosition;
+import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.core.DocumentEditLimitException;
 import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.core.SearchException;
@@ -13,6 +15,8 @@ import dev.tuink.core.TextModel;
 import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.tui.ui.ViewportController.CursorPolicy;
 import java.util.List;
+import java.io.IOException;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
 /** Search operations on documents; field editing stays in the control router. */
@@ -33,6 +37,22 @@ final class SearchCommandHandler {
 
     record Result(int activeTabIndex, int matchedCount, boolean documentChanged, CursorPolicy cursorPolicy, String status,
         InputActionDispatcher.StatusLevel statusLevel) {}
+
+    /** A domain refusal is a safe search outcome, independent of provider I/O failure. */
+    record PreparedOutcome(PreparedDocumentEdit.Completion completion, String refusal) {
+        PreparedOutcome {
+            if ((completion == null) == (refusal == null)) throw new IllegalArgumentException("Invalid prepared search outcome");
+        }
+    }
+
+    static PreparedOutcome performPrepared(PreparedDocumentEdit prepared, StorageOperation operation) throws IOException {
+        Objects.requireNonNull(prepared);
+        Objects.requireNonNull(operation).checkCancelled();
+        try { return new PreparedOutcome(prepared.perform(operation), null); }
+        catch (DocumentEditLimitException | SearchException refused) {
+            return new PreparedOutcome(null, refused.getMessage());
+        }
+    }
 
     static Result execute(TuinkCommand command, Context context, BooleanSupplier revealCurrentSelection) {
         try {
@@ -80,12 +100,13 @@ final class SearchCommandHandler {
 
     static boolean requiresDetached(Context context) {
         if (context.query() == null || context.query().isEmpty()) return false;
-        return context.documents().stream().anyMatch(document -> {
-            TextModel model = document.view().model();
-            if (!model.hasPersistentStorage()) return false;
-            long units = model.captureLineSource().utf16Length();
-            return model.lineCount() > 10_000 || units < 0 || units > 1_000_000L;
-        });
+        int start = context.options().allTabs() ? 0 : context.activeTabIndex();
+        int end = context.options().allTabs() ? context.documents().size() : start + 1;
+        for (int index = start; index < end; index++) {
+            TextModel model = context.documents().get(index).view().model();
+            if (SearchPresentation.requiresDetachedModel(model)) return true;
+        }
+        return false;
     }
 
     static boolean revealSelectedMatch(Context context, BooleanSupplier revealCurrentSelection) {

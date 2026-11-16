@@ -56,7 +56,14 @@ class ActiveSearchMarkerBudgetIntegrationTest {
             window.event(new TextInput(" "));
 
             assertEquals(query, window.query.text());
-            assertTrue(window.notification.message.startsWith("Search is too complex"));
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while ((window.notification.message == null || !window.notification.message.startsWith("Search is too complex"))
+                    && System.nanoTime() < deadline) {
+                window.frame();
+                java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
+            }
+            assertTrue(window.notification.message != null && window.notification.message.startsWith("Search is too complex"),
+                "The detached all-tabs count must preserve the complex-pattern work limit");
             assertTrue(window.screenRow(window.height - 1).contains("Search is too complex"));
 
             window.event(new TextInput(" "));

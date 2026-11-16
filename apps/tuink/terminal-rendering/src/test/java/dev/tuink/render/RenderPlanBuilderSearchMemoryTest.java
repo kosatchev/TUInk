@@ -103,6 +103,12 @@ class RenderPlanBuilderSearchMemoryTest {
             require(cached.lines().getFirst().spans().isEmpty(), "An unchanged refused fingerprint must stay cached");
             SearchOptions changed = new SearchOptions(true, SearchOptions.MatchMode.SUBSTRING);
             RenderPlan options = builder.build(model, state, 4, 20, "top", "bottom", query, changed);
+            int frames = 0;
+            while (builder.hasPendingSearchWork()) {
+                require(!options.lines().getFirst().text().isEmpty(), "Bounded preparation must keep the frame visible");
+                require(++frames < 64, "Long-literal highlighting must retain progress within its query-sized budget");
+                options = builder.build(model, state, 4, 20, "top", "bottom", query, changed);
+            }
             require(!options.lines().getFirst().spans().isEmpty(), "Changed options must retry highlighting");
             RenderPlan simpler = builder.build(model, state, 4, 20, "top", "bottom", "a", SearchOptions.DEFAULT);
             require(!simpler.lines().getFirst().spans().isEmpty(), "Changing the query must restore highlighting");

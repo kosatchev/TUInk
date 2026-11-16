@@ -22,9 +22,112 @@ import dev.tuink.editor.document.ImmutableText;
 import dev.tuink.editor.document.TextReadPendingException;
 import java.util.ArrayDeque;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 
 class SearchPresentationTest {
+    @Test
+    void residentLargeCountsDebounceToTheLatestQueryAndPublishOnlyOnTheOwner() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        AtomicLong now = new AtomicLong();
+        TabSession tab = tab("a".repeat(2_097_154));
+        try (var presentation = new SearchPresentation(SearchPresentation.INTERACTIVE_SEARCH_WORK_LIMIT,
+                () -> new DocumentIoController(jobs::add), now::get, 150)) {
+            assertEquals(-1, presentation.resolve(true, "a", SearchController.SearchUiOptions.DEFAULT,
+                List.of(tab), 0).matchCount());
+            assertEquals(150, presentation.nanosUntilWakeup(0));
+            now.set(100);
+            presentation.resolve(true, "aa", SearchController.SearchUiOptions.DEFAULT, List.of(tab), 0);
+            assertTrue(jobs.isEmpty(), "Replaced queries must not queue a whole-document scan");
+            now.set(249);
+            presentation.collect();
+            assertTrue(jobs.isEmpty());
+            now.set(250);
+            presentation.collect();
+            assertEquals(1, jobs.size());
+            Thread worker = new Thread(jobs.removeFirst());
+            worker.start(); worker.join(5000);
+            assertFalse(worker.isAlive());
+            var completed = presentation.resolve(true, "aa", SearchController.SearchUiOptions.DEFAULT,
+                List.of(tab), 0);
+            assertEquals(1_048_577L, completed.matchCount());
+            assertEquals("Find 1048577", completed.summary());
+            assertEquals(-1, presentation.nanosUntilWakeup(250));
+        }
+    }
+
+    @Test
+    void knownScopesUpToTwoMiUtf16StartOnTheWorkerWithoutTheLargeFileDelay() throws Exception {
+        Thread owner = Thread.currentThread();
+        for (int units : new int[] {1_048_576, 2_097_152}) {
+            var jobs = new ArrayDeque<Runnable>();
+            var reads = new AtomicInteger();
+            TabSession tab = providerTab(units, true, reads, owner);
+            try (var presentation = new SearchPresentation(SearchPresentation.INTERACTIVE_SEARCH_WORK_LIMIT,
+                    () -> new DocumentIoController(jobs::add), () -> 0L, 150_000_000L)) {
+                var pending = presentation.resolve(true, "a", SearchController.SearchUiOptions.DEFAULT, List.of(tab), 0);
+                assertEquals(-1, pending.matchCount());
+                assertEquals(1, jobs.size(), "A cheap known scope must start before its debounce deadline");
+                assertEquals(0, reads.get(), "Immediate scheduling must retain worker-only text access");
+                Thread worker = new Thread(jobs.removeFirst());
+                worker.start(); worker.join(5000);
+                assertFalse(worker.isAlive());
+                var completed = presentation.resolve(true, "a", SearchController.SearchUiOptions.DEFAULT, List.of(tab), 0);
+                assertEquals(units, completed.matchCount());
+                assertEquals(1, reads.get());
+                assertEquals(-1, presentation.nanosUntilWakeup(0));
+            }
+        }
+    }
+
+    @Test
+    void unknownAndLargeAggregateScopesKeepTheConfiguredDebounceWithoutReadingTheirProviders() {
+        Thread owner = Thread.currentThread();
+        var reads = new AtomicInteger();
+        List<List<TabSession>> scopes = List.of(
+            List.of(providerTab(1_048_576, false, reads, owner)),
+            List.of(providerTab(1_048_577, true, reads, owner), providerTab(1_048_577, true, reads, owner)));
+        var allTabs = new SearchController.SearchUiOptions(true, SearchOptions.MatchMode.SUBSTRING, true);
+        for (var tabs : scopes) {
+            var jobs = new ArrayDeque<Runnable>();
+            var now = new AtomicLong();
+            try (var presentation = new SearchPresentation(SearchPresentation.INTERACTIVE_SEARCH_WORK_LIMIT,
+                    () -> new DocumentIoController(jobs::add), now::get, 150)) {
+                presentation.resolve(true, "a", allTabs, tabs, 0);
+                assertEquals(150, presentation.nanosUntilWakeup(0));
+                now.set(149); presentation.collect();
+                assertTrue(jobs.isEmpty());
+                now.set(150); presentation.collect();
+                assertEquals(1, jobs.size());
+                assertEquals(0, reads.get());
+            }
+        }
+    }
+
+    @Test
+    void aLocalQueryDoesNotReadOrCaptureAnUnrelatedLargeDiskDocument() {
+        AtomicInteger reads = new AtomicInteger();
+        TabSession inactive = tab("initial");
+        inactive.model().replaceLineSource(new ImmutableLineSource() {
+            @Override public int lineCount() { return 100_000; }
+            @Override public ImmutableText lineText(int line) {
+                reads.incrementAndGet();
+                throw new AssertionError("A local query must not scan an unrelated disk document");
+            }
+        }, dev.tuink.editor.storage.DocumentFileMetadata.newDocument(100_000));
+        TabSession active = tab("needle");
+        var jobs = new ArrayDeque<Runnable>();
+        try (var presentation = new SearchPresentation(SearchPresentation.INTERACTIVE_SEARCH_WORK_LIMIT,
+                () -> new DocumentIoController(jobs::add))) {
+            var result = presentation.resolve(true, "needle", SearchController.SearchUiOptions.DEFAULT,
+                List.of(active, inactive), 0);
+            assertEquals(1, result.matchCount());
+            assertArrayEquals(new boolean[] {true, false}, result.tabMatchFlags());
+            assertEquals(0, reads.get());
+            assertTrue(jobs.isEmpty());
+        }
+    }
+
     @Test
     void pagedCountScansOnceOnWorkerEvenWhenEveryLineEvictsThePreviousPage() throws Exception {
         Thread owner = Thread.currentThread();
@@ -265,6 +368,23 @@ class SearchPresentationTest {
         TabSession session = TabSession.createEmpty(TerminalEditorTextLayout::new, new EditorClipboard());
         session.engine().insertInput(text);
         return session;
+    }
+
+    private static TabSession providerTab(int units, boolean knownLength, AtomicInteger reads, Thread owner) {
+        ImmutableText line = ImmutableText.of("a".repeat(units));
+        ImmutableLineSource source = new ImmutableLineSource() {
+            @Override public int lineCount() { return 1; }
+            @Override public long utf16Length() { return knownLength ? units : -1; }
+            @Override public ImmutableText lineText(int index) {
+                assertFalse(Thread.currentThread() == owner, "Count providers must remain worker-only");
+                java.util.Objects.checkIndex(index, 1);
+                reads.incrementAndGet();
+                return line;
+            }
+        };
+        TabSession tab = tab("initial");
+        tab.model().replaceLineSource(source, tab.model().fileMetadata());
+        return tab;
     }
 
     private static TabSession tab(TextModel model) {

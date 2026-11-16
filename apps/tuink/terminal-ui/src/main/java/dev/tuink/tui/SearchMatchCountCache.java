@@ -10,11 +10,11 @@ final class SearchMatchCountCache {
     private boolean allTabs;
     private long sourceIdentity;
     private long sourceRevision;
-    private int count;
+    private long count;
     private boolean valid;
 
     /** Returns the cached/non-active value, or {@code -1} when it must be recomputed. */
-    int lookup(
+    long lookup(
         boolean searchActive,
         String query,
         SearchOptions options,
@@ -43,7 +43,7 @@ final class SearchMatchCountCache {
         boolean allTabs,
         long sourceIdentity,
         long sourceRevision,
-        int count
+        long count
     ) {
         this.query = Objects.requireNonNull(query, "query");
         this.options = options == null ? SearchOptions.DEFAULT : options;

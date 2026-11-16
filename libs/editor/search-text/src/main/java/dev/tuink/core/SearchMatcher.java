@@ -281,6 +281,95 @@ public final class SearchMatcher {
         }
     }
 
+    /** Counts without narrowing a dense result at the source or aggregate boundary. */
+    public long countMatchesLong(CharSequence source) {
+        return countMatchesLong(source, SearchWorkBudget.current());
+    }
+
+    public long countMatchesLong(CharSequence source, SearchOperationContext context) {
+        Objects.requireNonNull(context, "context");
+        context.checkpoint();
+        try {
+            if (literal != null && literal.tokens.length == 1)
+                return countSingleCodePoint(source, context, null);
+            long[] count = {0};
+            scanMatches(source, (start, end) -> { count[0]++; return true; }, context);
+            return count[0];
+        } catch (OutOfMemoryError exhausted) {
+            throw MEMORY_LIMIT;
+        }
+    }
+
+    /** Count and first exact UTF-16 range in a single streaming pass. */
+    public record CountSummary(long count, Match first) {
+        public CountSummary {
+            if (count < 0 || (count == 0) != (first == null))
+                throw new IllegalArgumentException("Invalid search count summary");
+        }
+    }
+
+    public CountSummary countSummary(CharSequence source) {
+        return countSummary(source, SearchWorkBudget.current());
+    }
+
+    public CountSummary countSummary(CharSequence source, SearchOperationContext context) {
+        Objects.requireNonNull(context, "context");
+        context.checkpoint();
+        try {
+            if (literal != null && literal.tokens.length == 1) {
+                int[] first = {-1, 0};
+                long count = countSingleCodePoint(source, context, first);
+                return new CountSummary(count, first[0] < 0 ? null : new Match(first[0], first[1]));
+            }
+            long[] found = {0, -1, -1};
+            scanMatches(source, (start, end) -> {
+                if (found[0]++ == 0) { found[1] = start; found[2] = end; }
+                return true;
+            }, context);
+            return new CountSummary(found[0], found[1] < 0 ? null : new Match((int) found[1], (int) found[2]));
+        } catch (OutOfMemoryError exhausted) {
+            throw MEMORY_LIMIT;
+        }
+    }
+
+    /**
+     * Dense first-symbol counts need no KMP cursor, offset ring, visitor or
+     * per-result object. ASCII folding avoids Unicode table lookups on the hot
+     * path; non-ASCII text retains the same simple Unicode fold and boundaries.
+     */
+    private long countSingleCodePoint(CharSequence source, SearchOperationContext context, int[] first) {
+        if (source == null) return 0;
+        int target = literal.tokens[0];
+        int asciiUpper = literal.caseInsensitive && target >= 'a' && target <= 'z' ? target - ('a' - 'A') : target;
+        long count = 0;
+        int checked = 0;
+        for (int offset = 0; offset < source.length();) {
+            if ((checked++ & 4095) == 0) context.checkpoint();
+            int start = offset;
+            char c = source.charAt(offset++);
+            boolean matches;
+            if (c < 0x80) {
+                matches = c == target || c == asciiUpper;
+            } else {
+                int cp = c;
+                if (Character.isHighSurrogate(c) && offset < source.length()) {
+                    char low = source.charAt(offset);
+                    if (Character.isLowSurrogate(low)) { cp = Character.toCodePoint(c, low); offset++; }
+                }
+                matches = literal.fold(cp) == target;
+            }
+            if (matches && (!wholeWord || isWholeWord(source, start, offset))) {
+                count++;
+                if (first != null) {
+                    first[0] = start;
+                    first[1] = offset;
+                    first = null;
+                }
+            }
+        }
+        return count;
+    }
+
     /**
      * Returns whether the supplied source range is exactly one of this
      * matcher's results. The range is expressed in original-source UTF-16
@@ -847,6 +936,320 @@ public final class SearchMatcher {
         return type == Character.NON_SPACING_MARK
             || type == Character.COMBINING_SPACING_MARK
             || type == Character.ENCLOSING_MARK;
+    }
+
+    /** Reuse this object across Next/Previous while line contents and query are unchanged. */
+    public LineNavigator lineNavigator(CharSequence source) {
+        Objects.requireNonNull(source, "source");
+        return new LineNavigator(source);
+    }
+
+    /** Bounded canonical navigation state for one immutable line, confined to its search worker. */
+    public final class LineNavigator {
+        private static final int RESULT_CAPACITY = 256;
+        private static final int CHECKPOINT_CAPACITY = 64;
+        private final CharSequence source;
+        private final int[] starts = new int[RESULT_CAPACITY];
+        private final int[] ends = new int[RESULT_CAPACITY];
+        private final int[] checkpointStarts = new int[CHECKPOINT_CAPACITY];
+        private final int[] checkpointEnds = new int[CHECKPOINT_CAPACITY];
+        private int checkpointCount;
+        private long checkpointStride = 4096;
+        private int head;
+        private int size;
+        private int coveredFrom;
+        private boolean exhausted;
+        private SearchMatcher.Cursor cursor;
+        private long previousScanSteps;
+
+        private LineNavigator(CharSequence source) {
+            this.source = source;
+            cursor = SearchMatcher.this.cursor(source, 0);
+        }
+
+        public SearchMatcher.Match firstAtOrAfter(int from, SearchOperationContext context) {
+            from = Math.max(0, from);
+            if (from < coveredFrom) restart(from);
+            int cached = lowerBound(from);
+            if (cached < size) return match(slot(cached));
+            SearchMatcher.Match next;
+            while ((next = advance(context)) != null) {
+                if (next.startUtf16() >= from) return next;
+            }
+            return null;
+        }
+
+        public SearchMatcher.Match lastBefore(int before, SearchOperationContext context) {
+            if (before <= 0) return null;
+            if (before <= coveredFrom || (size > 0 && starts[head] >= before && coveredFrom > 0)) restart(before);
+            // Scan at most one result beyond the limit. Retaining it also makes
+            // a direction change continue without a second prefix traversal.
+            while (!exhausted && (size == 0 || starts[slot(size - 1)] < before)) advance(context);
+            int cached = lowerBound(before) - 1;
+            return cached < 0 ? null : match(slot(cached));
+        }
+
+        private SearchMatcher.Match advance(SearchOperationContext context) {
+            if (exhausted) return null;
+            if (cursor == null) cursor = SearchMatcher.this.cursor(source, 0);
+            final SearchMatcher.Match next;
+            try { next = cursor.next(context); }
+            catch (RuntimeException failure) {
+                previousScanSteps += cursor.scannedCodePoints;
+                cursor = null;
+                head = size = checkpointCount = coveredFrom = 0;
+                exhausted = false;
+                throw failure;
+            }
+            if (next == null) {
+                exhausted = true;
+                return null;
+            }
+            append(next.startUtf16(), next.endUtf16());
+            checkpoint(next.startUtf16(), next.endUtf16());
+            return next;
+        }
+
+        private void append(int start, int end) {
+            if (size == RESULT_CAPACITY) {
+                coveredFrom = ends[head] + (starts[head] == ends[head] ? 1 : 0);
+                head = (head + 1) % RESULT_CAPACITY;
+                size--;
+            }
+            int slot = slot(size++);
+            starts[slot] = start;
+            ends[slot] = end;
+        }
+
+        private void checkpoint(int start, int end) {
+            int latest = checkpointCount == 0 ? 0 : checkpointEnds[checkpointCount - 1];
+            if ((long) end - latest < checkpointStride) return;
+            if (checkpointCount == CHECKPOINT_CAPACITY) {
+                // Thin the sparse index rather than retaining one entry per
+                // match or per fixed-size source interval indefinitely.
+                for (int offset = 0; offset < CHECKPOINT_CAPACITY / 2; offset++) {
+                    checkpointStarts[offset] = checkpointStarts[offset * 2];
+                    checkpointEnds[offset] = checkpointEnds[offset * 2];
+                }
+                checkpointCount /= 2;
+                checkpointStride *= 2;
+            }
+            checkpointStarts[checkpointCount] = start;
+            checkpointEnds[checkpointCount++] = end;
+        }
+
+        private void restart(int from) {
+            int checkpoint = checkpointCount - 1;
+            while (checkpoint >= 0 && checkpointEnds[checkpoint] > from) checkpoint--;
+            previousScanSteps += cursor == null ? 0 : cursor.scannedCodePoints;
+            // Release the old query-sized scanner before allocating another.
+            cursor = null;
+            coveredFrom = checkpoint < 0 ? 0 : checkpointEnds[checkpoint];
+            head = 0;
+            size = 0;
+            exhausted = false;
+            cursor = SearchMatcher.this.cursor(source, coveredFrom,
+                checkpoint >= 0 && checkpointStarts[checkpoint] == checkpointEnds[checkpoint]);
+            if (checkpoint >= 0) append(checkpointStarts[checkpoint], checkpointEnds[checkpoint]);
+        }
+
+        public int retainedResults() { return size; }
+        public int retainedCheckpoints() { return checkpointCount; }
+
+        private int slot(int offset) { return (head + offset) % RESULT_CAPACITY; }
+
+        private int lowerBound(int start) {
+            int low = 0;
+            int high = size;
+            while (low < high) {
+                int middle = (low + high) >>> 1;
+                if (starts[slot(middle)] < start) low = middle + 1;
+                else high = middle;
+            }
+            return low;
+        }
+
+        private SearchMatcher.Match match(int slot) { return new SearchMatcher.Match(starts[slot], ends[slot]); }
+        public long scanSteps() { return previousScanSteps + (cursor == null ? 0 : cursor.scannedCodePoints); }
+    }
+
+    /**
+     * Bounded display search for one immutable logical line. The caller owns
+     * line/version identity and discards this scanner when that identity changes.
+     * It retains query-sized state and bounded offsets, never the source text.
+     */
+    public WindowScanner windowScanner() { return new WindowScanner(); }
+
+    public final class WindowScanner {
+        private static final int CHECKPOINTS = 64;
+        private final int[] checkpoints = new int[CHECKPOINTS];
+        private int checkpointCount;
+        private long checkpointStride = 4096;
+        private int length = -1, offset, matched, ordinal;
+        private int[] offsets;
+        private int previousStart = -1, previousEnd = -1;
+        private int windowCheckpoint;
+        private boolean pending, refused;
+        private long scannedCodePoints;
+        private List<Match> accepted = List.of();
+        private List<Match> result = List.of();
+
+        public boolean pending() { return pending; }
+        public boolean refused() { return refused; }
+        public long scannedCodePoints() { return scannedCodePoints; }
+        public long retainedBytes() {
+            return 768L + (offsets == null ? 0 : 4L * offsets.length) + 32L * accepted.size();
+        }
+
+        /**
+         * Exact canonical literal matches, with resumable prefix work for
+         * overlapping patterns. Other modes are work-bounded and may refuse
+         * optional decoration; source anchors/lookarounds retain full semantics.
+         */
+        public List<Match> findIntersecting(CharSequence source, int start, int end, int maximumCodePoints) {
+            return findIntersecting(source, start, end, maximumCodePoints, SearchWorkBudget.current());
+        }
+
+        public List<Match> findIntersecting(CharSequence source, int start, int end,
+                                           int maximumCodePoints, SearchOperationContext context) {
+            Objects.requireNonNull(context, "context");
+            context.checkpoint();
+            if (maximumCodePoints <= 0) throw new IllegalArgumentException("Non-positive viewport work budget");
+            if (source == null || end <= start || start >= source.length()) return List.of();
+            start = Math.max(0, start);
+            end = Math.min(source.length(), end);
+            if (length != source.length()) reset(source.length());
+            if (start == previousStart && end == previousEnd && !pending) return result;
+            if (literal == null) return otherModes(source, start, end, maximumCodePoints, context);
+            refused = false;
+            if (literal.tokens.length > source.length()) {
+                previousStart = start;
+                previousEnd = end;
+                pending = false;
+                return result = List.of();
+            }
+            // A borderless literal cannot overlap any earlier occurrence.
+            // Its canonical results can therefore be found directly near the
+            // viewport, including a result crossing its left edge.
+            boolean independent = literal.prefix[literal.prefix.length - 1] == 0;
+            boolean same = start == previousStart && end == previousEnd;
+            if (!same && (independent || previousStart < 0 || start < previousStart)) {
+                int near = (int) Math.max(0L, (long) start - 2L * literal.tokens.length);
+                if (near > 0 && Character.isLowSurrogate(source.charAt(near))
+                    && Character.isHighSurrogate(source.charAt(near - 1))) near--;
+                restart(independent ? near : checkpointBefore(near));
+                windowCheckpoint = offset;
+            } else if (!same) {
+                var retained = new ArrayList<Match>();
+                for (Match match : accepted) if (match.endUtf16() > start) retained.add(match);
+                accepted = retained;
+            }
+            previousStart = start;
+            previousEnd = end;
+            int scanEnd = (int) Math.min(source.length(), (long) end + 2L * literal.tokens.length);
+            if (offsets == null && offset < scanEnd) {
+                SearchMemoryBudget.requireScratch(768L + 4L * literal.tokens.length);
+                offsets = new int[literal.tokens.length];
+            }
+            int remaining = maximumCodePoints;
+            var found = new ArrayList<Match>(accepted);
+            while (offset < scanEnd && remaining-- > 0) {
+                if ((scannedCodePoints++ & 1023L) == 0) context.checkpoint();
+                offsets[ordinal % offsets.length] = offset;
+                int cp = Character.codePointAt(source, offset);
+                offset += Character.charCount(cp);
+                int token = literal.fold(cp);
+                while (matched > 0 && token != literal.tokens[matched]) matched = literal.prefix[matched - 1];
+                if (token == literal.tokens[matched]) matched++;
+                ordinal++;
+                if (matched != literal.tokens.length) continue;
+                int from = offsets[(ordinal - literal.tokens.length) % offsets.length];
+                if (wholeWord && !isWholeWord(source, from, offset)) {
+                    matched = literal.prefix[matched - 1];
+                    continue;
+                }
+                matched = 0;
+                checkpoint(offset);
+                if (offset <= start) windowCheckpoint = offset;
+                if (offset > start) {
+                    if (found.size() >= 16_384) throw new SearchLimitException();
+                    found.add(new Match(from, offset));
+                }
+            }
+            pending = offset < scanEnd;
+            accepted = List.copyOf(found);
+            var visible = new ArrayList<Match>();
+            for (Match match : found)
+                if (match.startUtf16() < end && match.endUtf16() > start) visible.add(match);
+            result = List.copyOf(visible);
+            // Retain the nearest canonical frontier for a return to this window.
+            if (!pending && windowCheckpoint > 0) checkpointEdge(windowCheckpoint);
+            if (offset >= source.length()) offsets = null;
+            return result;
+        }
+
+        private List<Match> otherModes(CharSequence source, int start, int end, int maximum,
+                                      SearchOperationContext context) {
+            previousStart = start;
+            previousEnd = end;
+            pending = false;
+            refused = false;
+            if (wildcard == null && regex == null) return result = List.of();
+            SearchOperationContext bounded = context.child(maximum);
+            int[] reads = {0};
+            CharSequence measured = new CharSequence() {
+                @Override public int length() { return source.length(); }
+                @Override public char charAt(int index) {
+                    if (++reads[0] > maximum) throw new SearchLimitException();
+                    return source.charAt(index);
+                }
+                @Override public CharSequence subSequence(int from, int to) {
+                    return java.nio.CharBuffer.wrap(this, from, to);
+                }
+            };
+            try { result = SearchMatcher.this.findIntersecting(measured, start, end, bounded); }
+            catch (SearchLimitException exhausted) { refused = true; result = List.of(); }
+            finally { scannedCodePoints += reads[0]; }
+            accepted = result;
+            return result;
+        }
+
+        private void reset(int nextLength) {
+            length = nextLength;
+            offset = matched = ordinal = checkpointCount = 0;
+            checkpointStride = 4096;
+            previousStart = previousEnd = -1;
+            accepted = result = List.of();
+            pending = refused = false;
+        }
+
+        private void restart(int from) {
+            offset = from;
+            matched = ordinal = 0;
+            accepted = List.of();
+        }
+
+        private int checkpointBefore(int target) {
+            int found = 0;
+            for (int i = 0; i < checkpointCount; i++) if (checkpoints[i] <= target) found = Math.max(found, checkpoints[i]);
+            return found;
+        }
+
+        private void checkpoint(int end) {
+            int latest = checkpointCount == 0 ? 0 : checkpoints[checkpointCount - 1];
+            if ((long) end - latest < checkpointStride) return;
+            checkpointEdge(end);
+        }
+
+        private void checkpointEdge(int end) {
+            if (checkpointCount > 0 && checkpoints[checkpointCount - 1] == end) return;
+            if (checkpointCount == CHECKPOINTS) {
+                for (int i = 0; i < CHECKPOINTS / 2; i++) checkpoints[i] = checkpoints[i * 2];
+                checkpointCount /= 2;
+                checkpointStride *= 2;
+            }
+            checkpoints[checkpointCount++] = end;
+        }
     }
 
     public record Match(int startUtf16, int endUtf16) {

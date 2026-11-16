@@ -1502,6 +1502,23 @@ public class TerminalEditorApp {
         canvas.fill(new Rect(0, 0, cols, rows), services.colorEnabled
             ? styles.windows().renderBody() : CellStyle.DEFAULT);
         OpeningPreviewView.paint(canvas, composition.content(), styles, services.colorEnabled);
+        ScreenCursor queryCursor = ScreenCursor.hidden();
+        if (composition.searchLine() != null) {
+            var search = composition.searchLine();
+            var bodyStyle = services.colorEnabled ? styles.windows().renderBody() : CellStyle.DEFAULT;
+            CellText.drawClipped(canvas, search.labelBounds().x(), search.labelBounds().y(), "Find: ",
+                bodyStyle, search.labelBounds().width());
+            search.field().paint(canvas, surface.textLayout().prompt().theme(), new WidgetState(search.focused(), true));
+            CellText.drawClipped(canvas, search.hintBounds().x(), search.hintBounds().y(), search.hint(),
+                bodyStyle, search.hintBounds().width());
+            queryCursor = search.field().cursorPosition(new FocusContext(search.focused(), true,
+                FocusSpace.root(new Rect(0, 0, cols, rows))))
+                .map(point -> new ScreenCursor(point, true)).orElseGet(ScreenCursor::hidden);
+        } else if (!composition.searchBounds().isEmpty()) {
+            var search = composition.searchBounds();
+            CellText.drawClipped(canvas, search.x(), search.y(), "Find: " + composition.searchText(),
+                services.colorEnabled ? styles.windows().renderBody() : CellStyle.DEFAULT, search.width());
+        }
         WindowTextPainter.paint(canvas, rows, cols,
             new WindowTextPainter.Text(surface.topBar().text(), surface.bottomBar(),
                 surface.inlinePrompt().text(), surface.inlinePrompt().style(),
@@ -1509,7 +1526,7 @@ public class TerminalEditorApp {
         paintFrameOverlays(current, canvas, rows, cols, surface, layers, null, services.colorEnabled);
         if (profileEnabled) { frameProfiler.buildNanos = 0L; frameProfiler.rasterNanos = 0L; }
         return services.present(current, selectionCursor(current,
-            frameCursor(rows, cols, layers, null, false, ScreenCursor.hidden()), false, services.colorEnabled),
+            frameCursor(rows, cols, layers, null, false, queryCursor), false, services.colorEnabled),
             null, layers, composition.fullRedraw());
     }
 

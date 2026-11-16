@@ -5,6 +5,7 @@ final class DocumentEditBudget {
     // A String may widen to two bytes per code unit; all backing arrays use int indices.
     static final long MAX_LINE_CODE_UNITS = (Integer.MAX_VALUE - 8L) / 2;
     static final long MAX_LINES = Integer.MAX_VALUE - 8L;
+    static final long MAX_UNCHECKED_SINGLE_LINE_UNITS = 128 * 1024L;
     private static final long FIXED_OVERHEAD = 128 * 1024L;
     private final int sourceLines;
     private final long additionalPeakLimit;
@@ -67,12 +68,13 @@ final class DocumentEditBudget {
         if (resultLines > MAX_LINES || longestLine > MAX_LINE_CODE_UNITS) {
             throw new DocumentEditLimitException();
         }
-        // A same-line keyboard edit copies small boundary blocks and tree paths
+        // A small same-line keyboard edit copies boundary blocks and tree paths
         // in an isolated command. Used heap includes reclaimable garbage, so a
         // free-heap estimate can reject a small edit to an admitted line.
-        // Keep the hard bounds above; an actual allocation failure aborts the
-        // command before text, history or views are published.
-        if (singleLine) return;
+        // Bulk inserts/deletions still need headroom for concurrent UI work,
+        // including when a detached editor uses persistent storage for a
+        // previously resident document. Only bounded edits bypass this estimate.
+        if (singleLine && copiedUnits <= MAX_UNCHECKED_SINGLE_LINE_UNITS) return;
         long peak = add(FIXED_OVERHEAD, add(multiply(copiedUnits, 8),
             add(multiply(changedLines, 256), multiply(capacityReferences, 8))));
         if (peak > additionalPeakLimit) throw new DocumentEditLimitException();

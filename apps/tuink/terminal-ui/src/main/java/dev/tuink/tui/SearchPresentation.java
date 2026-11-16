@@ -14,13 +14,22 @@ import dev.tuink.editor.document.TextReadPendingException;
 import dev.tuink.editor.storage.StorageOperation;
 import java.util.List;
 import java.util.function.Supplier;
+import java.util.function.LongSupplier;
+import java.util.concurrent.CancellationException;
 
 /** Derived search count and tab markers; the controls remain the owners of query values. */
 final class SearchPresentation implements AutoCloseable {
     static final long INTERACTIVE_SEARCH_WORK_LIMIT = 8_000_000L;
+    static final long IMMEDIATE_COUNT_MAX_UTF16 = 2L * 1024 * 1024;
     private final SearchMatchCountCache matchCountCache = new SearchMatchCountCache();
     private final TabMatchCache tabMatchCache = new TabMatchCache();
     private final long maximumWork;
+    private final LongSupplier clock;
+    private final long debounceNanos;
+    private long startAtNanos;
+    private boolean submitted;
+    private long sizeIdentity = Long.MIN_VALUE, sizeRevision = Long.MIN_VALUE;
+    private boolean largeScope;
     private FailureKey failedKey;
     private Snapshot failedSnapshot;
     private final Supplier<DocumentIoController> workerFactory;
@@ -33,16 +42,30 @@ final class SearchPresentation implements AutoCloseable {
     private Runnable wakeup = () -> {};
 
     SearchPresentation() {
-        this(INTERACTIVE_SEARCH_WORK_LIMIT);
+        this(INTERACTIVE_SEARCH_WORK_LIMIT, DocumentIoController::new, System::nanoTime, 150_000_000L);
     }
 
     SearchPresentation(long maximumWork) {
-        this(maximumWork, DocumentIoController::new);
+        this(maximumWork, DocumentIoController::new, System::nanoTime, 150_000_000L);
     }
 
+    /** Deterministic injected workers run without a wall-clock debounce. */
     SearchPresentation(long maximumWork, Supplier<DocumentIoController> workerFactory) {
+        this(maximumWork, workerFactory, System::nanoTime, 0);
+    }
+
+    SearchPresentation(long maximumWork, Supplier<DocumentIoController> workerFactory,
+                       LongSupplier clock, long debounceNanos) {
+        if (debounceNanos < 0) throw new IllegalArgumentException("Negative search debounce");
         this.maximumWork = maximumWork;
         this.workerFactory = workerFactory;
+        this.clock = clock;
+        this.debounceNanos = debounceNanos;
+    }
+
+    long nanosUntilWakeup(long now) {
+        if (pending == null) return -1;
+        return submitted ? 100_000_000L : Math.max(0, startAtNanos - now);
     }
 
     void wakeup(Runnable wakeup) { this.wakeup = wakeup; }
@@ -51,6 +74,7 @@ final class SearchPresentation implements AutoCloseable {
 
     /** Collect even while this tab is inactive, so completed scans release their captured roots. */
     boolean collect() {
+        if (pending != null && !submitted && clock.getAsLong() - startAtNanos >= 0) submitPending();
         boolean changed = worker != null && worker.collect();
         if (pending != null && publishedLines != pending.linesDone) {
             publishedLines = pending.linesDone;
@@ -59,11 +83,11 @@ final class SearchPresentation implements AutoCloseable {
         return changed;
     }
 
-    record Snapshot(String query, SearchOptions options, int matchCount, String summary, boolean[] tabMatchFlags,
+    record Snapshot(String query, SearchOptions options, long matchCount, String summary, boolean[] tabMatchFlags,
         String error) {}
 
     private record FailureKey(String query, SearchOptions options, boolean allTabs, long sourceIdentity,
-        long sourceRevision) {}
+        long sourceRevision, int activeIndex) {}
 
     Snapshot resolve(boolean active, String query, SearchController.SearchUiOptions ui,
         List<TabSession> tabs, int activeIndex) {
@@ -82,21 +106,29 @@ final class SearchPresentation implements AutoCloseable {
         TextModel model = tabs.get(activeIndex).model();
         long identity = allTabs ? tabsIdentity(tabs) : model.cacheIdentity();
         long revision = allTabs ? tabsRevision(tabs) : model.revision();
-        FailureKey key = new FailureKey(query, options, allTabs, identity, revision);
+        FailureKey key = new FailureKey(query, options, allTabs, identity, revision, allTabs ? -1 : activeIndex);
         long tabsRevision = tabsRevision(tabs);
-        if (key.equals(detachedKey) && detachedTabsRevision == tabsRevision) {
+        if (key.equals(detachedKey) && (!allTabs || detachedTabsRevision == tabsRevision)) {
             collect();
+            if (pending == null && detachedSnapshot.tabMatchFlags().length != tabs.size()) {
+                boolean[] flags = new boolean[tabs.size()];
+                if (!allTabs) flags[activeIndex] = detachedSnapshot.matchCount() > 0;
+                detachedSnapshot = new Snapshot(detachedSnapshot.query(), options, detachedSnapshot.matchCount(),
+                    detachedSnapshot.summary(), flags, detachedSnapshot.error());
+            }
             return pending == null ? detachedSnapshot : pending.snapshot();
         }
         cancelDetached();
-        for (TabSession tab : tabs) {
-            TextModel candidate = tab.model();
-            if (!candidate.hasPersistentStorage()) continue;
-            long units = candidate.captureLineSource().utf16Length();
-            if (candidate.lineCount() > 10_000 || units < 0 || units > 1_000_000L) {
-                return startDetached(key, tabsRevision, tabs, activeIndex);
+        if (sizeIdentity != identity || sizeRevision != revision) {
+            sizeIdentity = identity;
+            sizeRevision = revision;
+            largeScope = false;
+            for (int index = 0; index < tabs.size(); index++) {
+                if (!allTabs && index != activeIndex) continue;
+                if (requiresDetachedModel(tabs.get(index).model())) { largeScope = true; break; }
             }
         }
+        if (largeScope) return startDetached(key, tabsRevision, tabs, activeIndex);
         if (key.equals(failedKey)) {
             if (failedSnapshot.tabMatchFlags().length != tabs.size()) {
                 failedSnapshot = new Snapshot("", options, -1, failedSnapshot.summary(), new boolean[tabs.size()],
@@ -104,7 +136,7 @@ final class SearchPresentation implements AutoCloseable {
             }
             return failedSnapshot;
         }
-        int count;
+        long count;
         boolean[] flags;
         try {
             count = SearchWorkBudget.run(maximumWork,
@@ -113,7 +145,7 @@ final class SearchPresentation implements AutoCloseable {
             // Markers share the same detached fallback: a cache miss in an inactive
             // tab must never force the rendering owner to read its backing file.
             flags = tabMatchCache.resolve(tabs.size(), query, options, tabsRevision, maximumWork,
-                allTabs ? -1 : activeIndex, count > 0, () -> findTabsWithMatches(tabs, query, options));
+                allTabs ? -1 : activeIndex, count > 0, () -> findTabsWithMatches(tabs, query, options, allTabs, activeIndex));
         } catch (TextReadPendingException missing) {
             return startDetached(key, tabsRevision, tabs, activeIndex);
         } catch (SearchException limit) {
@@ -130,18 +162,48 @@ final class SearchPresentation implements AutoCloseable {
         return new Snapshot(query, options, count, summary, flags, "");
     }
 
+    /** Metadata for provider-backed sources, bounded length inspection for resident buffers. */
+    static boolean requiresDetachedModel(TextModel model) {
+        if (model.lineCount() > 10_000) return true;
+        if (model.hasPersistentStorage()) {
+            long units = model.captureLineSource().utf16Length();
+            return units < 0 || units > 1_000_000L;
+        }
+        long units = 0;
+        for (int line = 0; line < model.lineCount(); line++) {
+            units += model.lineLength(line);
+            if (units > 1_000_000L) return true;
+        }
+        return false;
+    }
+
     private Snapshot startDetached(FailureKey key, long tabsRevision, List<TabSession> tabs, int activeIndex) {
         var snapshots = new java.util.ArrayList<DocumentSnapshot>(tabs.size());
-        for (TabSession tab : tabs) {
-            TextModel model = tab.model();
+        for (int index = 0; index < tabs.size(); index++) {
+            if (!key.allTabs && index != activeIndex) { snapshots.add(null); continue; }
+            TextModel model = tabs.get(index).model();
             snapshots.add(DocumentSnapshot.fromSource(new DocumentId("search-" + model.cacheIdentity()),
                 model.revision(), model.captureLineSource()));
         }
-        DetachedScan scan = new DetachedScan(key, List.copyOf(snapshots), activeIndex);
+        DetachedScan scan = new DetachedScan(key, java.util.Collections.unmodifiableList(snapshots), activeIndex, maximumWork);
         detachedKey = key;
         detachedTabsRevision = tabsRevision;
         pending = scan;
         publishedLines = 0;
+        submitted = false;
+        // Keep cheap, known scopes responsive while coalescing large or unknown
+        // scans. The captured aggregate already has metadata for the chosen tabs;
+        // choosing a delay must never read another document's text.
+        long delay = scan.totalUnits >= 0 && scan.totalUnits <= IMMEDIATE_COUNT_MAX_UTF16 ? 0 : debounceNanos;
+        startAtNanos = clock.getAsLong() + delay;
+        if (delay == 0) submitPending();
+        return pending == null ? detachedSnapshot : scan.snapshot();
+    }
+
+    private void submitPending() {
+        DetachedScan scan = pending;
+        if (scan == null || submitted) return;
+        submitted = true;
         Runnable signal = wakeup;
         try {
             if (worker == null) worker = workerFactory.get();
@@ -152,16 +214,15 @@ final class SearchPresentation implements AutoCloseable {
                 if (pending != scan) return;
                 pending = null;
                 detachedSnapshot = completion.succeeded() ? completion.value()
-                    : new Snapshot("", key.options, -1, "Search failed", new boolean[tabs.size()],
+                    : new Snapshot("", scan.key.options, -1, "Search failed", new boolean[scan.documents.size()],
                         completion.failure().getMessage());
                 wakeup.run();
             });
         } catch (RuntimeException | OutOfMemoryError unavailable) {
             pending = null;
-            detachedSnapshot = new Snapshot("", key.options, -1, "Search failed", new boolean[tabs.size()],
+            detachedSnapshot = new Snapshot("", scan.key.options, -1, "Search failed", new boolean[scan.documents.size()],
                 "Cannot start detached search preparation");
         }
-        return pending == null ? detachedSnapshot : scan.snapshot();
     }
 
     private void cancelDetached() {
@@ -187,12 +248,24 @@ final class SearchPresentation implements AutoCloseable {
         private final StorageOperation operation = new StorageOperation(StorageOperation.Phase.STAGING);
         private volatile long linesDone;
         private final long totalLines;
+        private final long totalUnits;
+        private final long maximumWork;
+        private final long requestId = SearchMetrics.nextRequestId();
 
-        private DetachedScan(FailureKey key, List<DocumentSnapshot> documents, int activeIndex) {
+        private DetachedScan(FailureKey key, List<DocumentSnapshot> documents, int activeIndex, long maximumWork) {
             this.key = key; this.documents = documents; this.activeIndex = activeIndex;
-            long total = 0;
-            for (var document : documents) total += document.lineCount();
+            this.maximumWork = maximumWork;
+            long total = 0, units = 0;
+            for (int index = 0; index < documents.size(); index++) {
+                if (!key.allTabs && index != activeIndex) continue;
+                var document = documents.get(index);
+                total += document.lineCount();
+                long length = document.source().utf16Length();
+                if (length < 0 || units < 0) units = -1;
+                else units += length;
+            }
             totalLines = total;
+            totalUnits = units;
         }
 
         private Snapshot snapshot() {
@@ -201,32 +274,39 @@ final class SearchPresentation implements AutoCloseable {
         }
 
         private Snapshot perform() throws java.io.IOException {
-            SearchOperationContext context = SearchOperationContext.cancellable(Long.MAX_VALUE, operation::cancelled);
+            SearchOperationContext context = SearchOperationContext.cancellable(maximumWork, operation::cancelled);
+            long count = 0, units = 0;
             try {
                 SearchMatcher matcher = SearchMatcher.compile(key.query, key.options, context);
                 boolean[] flags = new boolean[documents.size()];
-                long count = 0;
-                long bytes = 0;
+                SearchMetrics.publish(requestId, key.query, "fixed", key.sourceRevision, "utf16",
+                    totalUnits, totalUnits, 0, 0, false, false);
                 for (int tab = 0; tab < documents.size(); tab++) {
+                    if (!key.allTabs && tab != activeIndex) continue;
                     var document = documents.get(tab).forRead(operation);
-                    boolean countTab = key.allTabs || tab == activeIndex;
                     for (int line = 0; line < document.lineCount(); line++) {
                         operation.checkCancelled();
                         CharSequence text = document.lineText(line);
-                        int matches = countTab ? matcher.countMatches(text, context)
-                            : matcher.findFirstAtOrAfter(text, 0, context) == null ? 0 : 1;
+                        long matches = matcher.countMatchesLong(text, context);
                         flags[tab] |= matches > 0;
-                        if (countTab) count += matches;
+                        count += matches;
                         linesDone++;
-                        bytes += 2L * text.length();
-                        operation.progress(StorageOperation.Phase.STAGING, bytes, -1);
-                        if (!countTab && matches > 0) break;
+                        units += text.length();
+                        operation.progress(StorageOperation.Phase.STAGING, 2L * units, -1);
+                        if ((linesDone & 255L) == 0)
+                            SearchMetrics.publish(requestId, key.query, "fixed", key.sourceRevision, "utf16",
+                                totalUnits, totalUnits, units, count, false, false);
                     }
                 }
+                SearchMetrics.publish(requestId, key.query, "fixed", key.sourceRevision, "utf16",
+                    totalUnits, totalUnits, units, count, true, false);
                 String summary = "Find " + count + (key.allTabs && documents.size() > 1
                     ? " in " + documents.size() + " tabs" : "");
-                return new Snapshot(key.query, key.options, count <= Integer.MAX_VALUE ? (int) count : -1,
-                    summary, flags, "");
+                return new Snapshot(key.query, key.options, count, summary, flags, "");
+            } catch (CancellationException cancelled) {
+                SearchMetrics.publish(requestId, key.query, "fixed", key.sourceRevision, "utf16",
+                    totalUnits, totalUnits, units, count, false, true);
+                throw cancelled;
             } catch (SearchException limit) {
                 return new Snapshot("", key.options, -1, limit.summary(), new boolean[documents.size()], limit.getMessage());
             } catch (java.io.UncheckedIOException failure) {
@@ -235,12 +315,12 @@ final class SearchPresentation implements AutoCloseable {
         }
     }
 
-    private int resolveCount(String query, SearchOptions options, List<TabSession> tabs, TextModel model,
+    private long resolveCount(String query, SearchOptions options, List<TabSession> tabs, TextModel model,
         boolean allTabs, long identity, long revision) {
-        int count = matchCountCache.lookup(true, query, options, allTabs, identity, revision);
+        long count = matchCountCache.lookup(true, query, options, allTabs, identity, revision);
         if (count < 0) {
-            count = allTabs ? TabSearch.countMatches(tabs, query, options)
-                : TabSearch.countMatchesInModel(model, query, options);
+            count = allTabs ? TabSearch.countMatchesLong(tabs, query, options)
+                : TabSearch.countMatchesInModelLong(model, query, options);
             matchCountCache.store(query, options, allTabs, identity, revision, count);
         }
         return count;
@@ -266,11 +346,22 @@ final class SearchPresentation implements AutoCloseable {
         return hash ^ tabs.size();
     }
 
-    private static boolean[] findTabsWithMatches(List<TabSession> tabs, String query, SearchOptions options) {
-        int[] matches = TabSearch.findMatchTabs(tabs, query, options);
+    private static boolean[] findTabsWithMatches(List<TabSession> tabs, String query, SearchOptions options,
+                                                  boolean allTabs, int activeIndex) {
         boolean[] flags = new boolean[tabs.size()];
-        for (int index = 0; index < flags.length && index < matches.length; index++) {
-            flags[index] = matches[index] != 0;
+        SearchMatcher matcher = SearchMatcher.compile(query, options);
+        for (int index = 0; index < tabs.size(); index++) {
+            TextModel candidate = tabs.get(index).model();
+            // Inactive disk-backed documents are optional decoration. Reading
+            // them would turn one local query into unrelated file-wide I/O.
+            if (!allTabs && index != activeIndex
+                && (candidate.hasPersistentStorage() || requiresDetachedModel(candidate))) continue;
+            for (int line = 0; line < candidate.lineCount(); line++) {
+                if (matcher.findFirstAtOrAfter(candidate.lineText(line), 0) != null) {
+                    flags[index] = true;
+                    break;
+                }
+            }
         }
         return flags;
     }

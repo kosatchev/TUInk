@@ -6,6 +6,7 @@ import dev.tuink.editor.storage.DocumentFileMetadata;
 import dev.tuink.editor.storage.DocumentLoad;
 import dev.tuink.editor.storage.DocumentOpenContext;
 import dev.tuink.editor.storage.DocumentOpenMode;
+import dev.tuink.editor.storage.DocumentReadyRange;
 import dev.tuink.editor.storage.DocumentResource;
 import dev.tuink.editor.storage.DocumentSave;
 import dev.tuink.editor.storage.DocumentStorage;
@@ -88,6 +89,7 @@ class LogModeControllerTest {
             assertNull(published.get(), "Admission belongs to the owner collection turn");
             fixture.controller.tick(0, 250);
             assertSame(original, published.get());
+            assertEquals(1, fixture.storage.reader.editingChecks, "An unchanged size still requires provider verification");
             assertEquals(1, fixture.storage.reader.freezes);
         }
     }
@@ -133,6 +135,45 @@ class LogModeControllerTest {
             assertEquals("capture-2", published.get().lines().getFirst());
             assertEquals(2, fixture.storage.reader.captureCloses);
             assertNull(fixture.controller.failure());
+        }
+    }
+
+    @Test void aRotationDetectedInsideExtensionKeepsTheActualGenerationForTheNextDecoderContinuation() throws Exception {
+        try (var fixture = new Fixture()) {
+            fixture.openAndPrepare();
+            var reader = fixture.storage.reader;
+            reader.syntheticExtensions = true;
+            reader.rotateDuringNextExtension = true;
+            reader.next = frame(1, 2, 200);
+            fixture.controller.tick(LATER, 250);
+            fixture.runTail();
+            fixture.controller.tick(LATER, 250);
+            fixture.runPreparation();
+            fixture.controller.tick(LATER, 250);
+            assertEquals(1, reader.extensions);
+            assertNull(fixture.controller.failure());
+
+            // The worker discovered generation 2 after the owner had captured generation 1.
+            // Bring the live mailbox to that same generation before appending again.
+            fixture.controller.refreshNow();
+            fixture.controller.tick(LATER, 250);
+            fixture.runTail();
+            fixture.controller.tick(LATER, 250);
+            assertEquals(2, fixture.controller.ranges.available().generation);
+
+            reader.next = frame(2, 2, 400);
+            long subsequent = LATER + 1_000_000_000L;
+            fixture.controller.refreshNow();
+            fixture.controller.tick(subsequent, 250);
+            fixture.runTail();
+            fixture.controller.tick(subsequent, 250);
+            fixture.runPreparation();
+            fixture.controller.tick(subsequent, 250);
+            assertNull(fixture.controller.failure(), "a valid generation-2 range must resume its own decoder epoch");
+            assertEquals(2, reader.extensions);
+            assertEquals(List.of(1L, 1L), reader.extensionDecoderRevisions);
+            assertEquals("extension-2", reader.lastPrepared.lines().getFirst());
+            assertEquals(1, reader.freezes, "an extension-discovered rotation must not force another full capture afterwards");
         }
     }
 
@@ -270,8 +311,12 @@ class LogModeControllerTest {
 
         private final class Reader implements LogTailReader {
             LogFrame next = frame(1, 1, 100);
-            int polls, freezes, prepares, captureCloses, closes;
+            int polls, freezes, prepares, captureCloses, closes, editingChecks;
+            long lastBytes, lastGeneration;
             boolean failNextPrepare;
+            boolean syntheticExtensions, rotateDuringNextExtension;
+            int extensions;
+            final java.util.List<Long> extensionDecoderRevisions = new java.util.ArrayList<>();
             DocumentLoad lastPrepared;
 
             @Override public DocumentResource resource() { return resource; }
@@ -295,7 +340,7 @@ class LogModeControllerTest {
                         workerOnly(); context.operation().checkCancelled();
                         assertEquals(DocumentOpenMode.UTF_8, mode);
                         assertEquals(ResourceMode.MEMORY, context.resourceMode());
-                        prepares++;
+                        prepares++; lastBytes = captured.observedBytes(); lastGeneration = captured.generation();
                         if (failNextPrepare) { failNextPrepare = false; throw new IOException("capture refused"); }
                         context.operation().progress(StorageOperation.Phase.STAGING, captured.observedBytes(), captured.observedBytes());
                         ResourceVersion version = () -> id;
@@ -305,6 +350,33 @@ class LogModeControllerTest {
                     }
                     @Override public void close() { workerOnly(); captureCloses++; }
                 };
+            }
+            @Override public DocumentLoad prepareForEditing(DocumentLoad previous, DocumentOpenMode mode,
+                DocumentOpenContext context) throws IOException {
+                workerOnly(); context.operation().checkCancelled(); editingChecks++;
+                if (previous == lastPrepared && lastBytes == next.observedBytes() && lastGeneration == next.generation()) return previous;
+                return LogTailReader.super.prepareForEditing(previous, mode, context);
+            }
+            @Override public DocumentLoad extend(DocumentLoad previous, DocumentOpenMode mode,
+                DocumentOpenContext context) throws IOException {
+                if (!syntheticExtensions) return LogTailReader.super.extend(previous, mode, context);
+                workerOnly(); context.operation().checkCancelled();
+                if (rotateDuringNextExtension) {
+                    rotateDuringNextExtension = false;
+                    next = frame(2, 1, 300);
+                }
+                context.generation(next.generation());
+                long revision = context.beginDecoding("UTF-8");
+                extensionDecoderRevisions.add(revision);
+                var source = dev.tuink.editor.document.ImmutableLineSources.fromStringBacked(
+                    List.of("extension-" + ++extensions));
+                ResourceVersion version = () -> id;
+                lastPrepared = DocumentLoad.fromSource(resource, source, DocumentFileMetadata.newDocument(1),
+                    version, SaveDisposition.REPLACE_EXISTING);
+                lastBytes = next.observedBytes(); lastGeneration = next.generation();
+                context.publishReadyRange(new DocumentReadyRange(source, lastBytes, lastBytes, "UTF-8",
+                    lastGeneration, revision, true, 0));
+                return lastPrepared;
             }
             @Override public void close() { workerOnly(); closes++; }
         }

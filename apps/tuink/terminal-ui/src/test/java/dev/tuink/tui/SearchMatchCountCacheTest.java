@@ -11,6 +11,18 @@ import org.junit.jupiter.api.Test;
 
 class SearchMatchCountCacheTest {
     @Test
+    void aDenseCountIsPreservedAboveTheIntegerBoundary() {
+        SearchMatchCountCache cache = new SearchMatchCountCache();
+        long count = Integer.MAX_VALUE + 123L;
+        cache.store("a", SearchOptions.DEFAULT, false, 1, 1, count);
+        assertEquals(count, cache.lookup(true, "a", SearchOptions.DEFAULT, false, 1, 1));
+        var snapshot = new SearchPresentation.Snapshot("a", SearchOptions.DEFAULT, count,
+            "Find " + count, new boolean[] {true}, "");
+        assertEquals(count, snapshot.matchCount());
+        assertEquals("Find 2147483770", snapshot.summary());
+    }
+
+    @Test
     void cursorOnlyFramesReuseTheCountButEverySemanticInputInvalidatesIt() {
         SearchMatchCountCache cache = new SearchMatchCountCache();
         AtomicInteger computes = new AtomicInteger();
@@ -82,7 +94,7 @@ class SearchMatchCountCacheTest {
         assertEquals(2, computes.get());
     }
 
-    private static int resolve(
+    private static long resolve(
         SearchMatchCountCache cache,
         boolean active,
         String query,
@@ -92,7 +104,7 @@ class SearchMatchCountCacheTest {
         long revision,
         AtomicInteger computes
     ) {
-        int cached = cache.lookup(active, query, options, allTabs, identity, revision);
+        long cached = cache.lookup(active, query, options, allTabs, identity, revision);
         if (cached >= 0) {
             return cached;
         }

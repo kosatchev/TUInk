@@ -20,7 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 class DocumentPreviewReaderTest {
     @TempDir Path directory;
 
-    @Test void headAndTailUseAtMostTwoHundredLogicalLinesWithCrLfAndAnEmptyEofLine() throws Exception {
+    @Test void ordinaryPreviewUsesTwoThousandHeadAndTwoHundredTailLinesWithCrLfAndAnEmptyEofLine() throws Exception {
         Path file = directory.resolve("lines.txt");
         StringBuilder text = new StringBuilder();
         for (int line = 0; line < 1000; line++) text.append("line-").append(line).append("\r\n");
@@ -28,19 +28,19 @@ class DocumentPreviewReaderTest {
         var context = context();
         assertNotNull(DocumentPreviewReader.capture(file, DocumentOpenMode.DETECT, context));
         DocumentOpenPreview preview = context.preview();
-        assertEquals(200, preview.headLines().size());
+        assertEquals(1001, preview.headLines().size());
         assertEquals(200, preview.tailLines().size());
         assertEquals("line-0", preview.headLines().getFirst());
-        assertEquals("line-199", preview.headLines().getLast());
+        assertEquals("", preview.headLines().getLast());
         assertEquals("line-801", preview.tailLines().getFirst());
         assertEquals("", preview.tailLines().getLast());
-        assertTrue(preview.headTruncated());
+        assertFalse(preview.headTruncated());
         assertTrue(preview.tailTruncated());
     }
 
     @Test void veryLongSingleLineKeepsOnlyBoundedPrefixesAndSuffixes() throws Exception {
         Path file = directory.resolve("long.txt");
-        String text = "HEAD" + "🙂Ж漢".repeat(150_000) + "TAIL";
+        String text = "HEAD" + "🙂Ж漢".repeat(600_000) + "TAIL";
         Files.writeString(file, text);
         var context = context();
         DocumentPreviewReader.capture(file, DocumentOpenMode.UTF_8, context);

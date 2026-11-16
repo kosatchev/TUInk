@@ -6,11 +6,15 @@ import dev.tuink.editor.document.ImmutableText;
 import dev.tuink.editor.document.PreparedTextRead;
 import dev.tuink.editor.document.TextReadPendingException;
 import dev.tuink.editor.document.TextReadOperation;
+import dev.tuink.editor.document.TextPosition;
 import dev.tuink.editor.storage.BomKind;
+import dev.tuink.editor.storage.ByteIndexedLineSource;
 import dev.tuink.editor.storage.CanonicalTextSource;
 import dev.tuink.editor.storage.DocumentFileMetadata;
 import dev.tuink.editor.storage.DocumentLoad;
 import dev.tuink.editor.storage.DocumentOpenMode;
+import dev.tuink.editor.storage.DocumentOpenContext;
+import dev.tuink.editor.storage.DocumentReadyRange;
 import dev.tuink.editor.storage.DocumentResource;
 import dev.tuink.editor.storage.ImmutableLineSeparatorSource;
 import dev.tuink.editor.storage.LineSeparatorSequence;
@@ -47,7 +51,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** Immutable private disk snapshot with a sparse index and bounded decoded-page cache. */
-final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparatorSource {
+final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparatorSource, ByteIndexedLineSource {
     static final long MAXIMUM_BYTES = JvmDocumentStorage.MAX_DOCUMENT_BYTES;
     private static final long SOURCE_OVERHEAD = 1024;
     private static final Cleaner CLEANER = Cleaner.create();
@@ -57,7 +61,7 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
 
     static {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            for (Cleanup cleanup : LIVE) cleanup.run();
+            for (Cleanup cleanup : LIVE) cleanup.forceClose();
         }, "tuink-text-snapshot-cleanup"));
     }
 
@@ -66,6 +70,7 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
     private final Cleanup backing;
     @SuppressWarnings("unused") private final Cleaner.Cleanable cleanable;
     private final LoadResourcePolicy policy;
+    private final LogOrigin logOrigin;
     private final long cacheLimit;
     private final LinkedHashMap<Integer, Page> pages = new LinkedHashMap<>(16, .75f, true);
     // Sequential detached readers must not evict the editor's viewport cache.
@@ -79,13 +84,20 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
 
     private PagedFileText(PagedTextIndex index, Charset charset, Cleanup backing,
                           LoadResourcePolicy policy, long cacheLimit) {
+        this(index, charset, backing, policy, cacheLimit, false, null);
+    }
+
+    PagedFileText(PagedTextIndex index, Charset charset, Cleanup backing,
+        LoadResourcePolicy policy, long cacheLimit, boolean retainBacking, LogOrigin logOrigin) {
+        if (retainBacking) backing.retain();
         this.index = index;
         this.charset = charset;
         this.backing = backing;
         this.policy = policy;
+        this.logOrigin = logOrigin;
         this.cacheLimit = cacheLimit;
         LIVE.add(backing);
-        cleanable = CLEANER.register(this, backing);
+        cleanable = CLEANER.register(this, backing::release);
     }
 
     static Path cacheDirectory() {
@@ -107,6 +119,12 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
             LoadResourcePolicy.forMode(resourceMode));
     }
 
+    static DocumentLoad load(DocumentResource resource, Path original, DocumentOpenMode requested,
+        long observedSize, Path cacheDirectory, DocumentOpenContext context) throws IOException {
+        return load(resource, original, requested, observedSize, context.operation(), cacheDirectory, false,
+            LoadResourcePolicy.forMode(context.resourceMode()), null, null, context, null, null);
+    }
+
     static DocumentLoad loadCanonical(DocumentResource resource, Path original, long observedSize,
                                        StorageOperation operation, Path cacheDirectory) throws IOException {
         return load(resource, original, DocumentOpenMode.UTF_8, observedSize, operation, cacheDirectory, true,
@@ -116,19 +134,34 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
     private static DocumentLoad load(DocumentResource resource, Path original, DocumentOpenMode requested,
                                       long observedSize, StorageOperation operation, Path cacheDirectory,
                                       boolean canonical, LoadResourcePolicy policy) throws IOException {
-        return load(resource, original, requested, observedSize, operation, cacheDirectory, canonical, policy, null, null);
+        return load(resource, original, requested, observedSize, operation, cacheDirectory, canonical, policy, null, null, null, null, null);
     }
 
     static DocumentLoad adoptFrozen(DocumentResource resource, Path original, DocumentOpenMode requested,
         long bytes, StorageOperation operation, ResourceMode resourceMode, Cleanup frozen, String fingerprint)
         throws IOException {
         return load(resource, original, requested, bytes, operation, null, false,
-            LoadResourcePolicy.forMode(resourceMode), frozen, fingerprint);
+            LoadResourcePolicy.forMode(resourceMode), frozen, fingerprint, null, null, null);
+    }
+
+    static DocumentLoad adoptFrozen(DocumentResource resource, Path original, DocumentOpenMode requested,
+        long bytes, DocumentOpenContext context, Cleanup frozen, String fingerprint, LogOrigin origin)
+        throws IOException {
+        return adoptFrozen(resource, original, requested, bytes, context, frozen, fingerprint, origin, null);
+    }
+
+    static DocumentLoad adoptFrozen(DocumentResource resource, Path original, DocumentOpenMode requested,
+        long bytes, DocumentOpenContext context, Cleanup frozen, String fingerprint, LogOrigin origin,
+        java.util.function.Consumer<DocumentOpenMode> decoding) throws IOException {
+        return load(resource, original, requested, bytes, context.operation(), null, false,
+            LoadResourcePolicy.forMode(context.resourceMode()), frozen, fingerprint, context, origin, decoding);
     }
 
     private static DocumentLoad load(DocumentResource resource, Path original, DocumentOpenMode requested,
         long observedSize, StorageOperation operation, Path cacheDirectory, boolean canonical,
-        LoadResourcePolicy policy, Cleanup frozen, String fingerprint) throws IOException {
+        LoadResourcePolicy policy, Cleanup frozen, String fingerprint, DocumentOpenContext context, LogOrigin origin,
+        java.util.function.Consumer<DocumentOpenMode> decoding)
+        throws IOException {
         long maximumBytes = canonical ? MAXIMUM_BYTES * 3 : MAXIMUM_BYTES;
         if (observedSize > maximumBytes) throw new IOException("File too large to open: exceeds the supported document size");
         long available = Runtime.getRuntime().maxMemory()
@@ -136,6 +169,7 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
         long lineLimit = Math.min((Integer.MAX_VALUE - 8L) / 2, Math.max(1, available / 24));
         Cleanup backing = frozen == null ? createBacking(cacheDirectory) : frozen;
         boolean accepted = false;
+        PagedFileText preparedText = null;
         try {
             MessageDigest digest = sha256();
             PagedTextIndex indexed;
@@ -162,7 +196,8 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
                     copied.transferTo(OutputStream.nullOutputStream());
                     mode = DocumentCodec.detectOpenMode(prefix, new FileEncodingProbe(backing.path, operation));
                     try (InputStream input = Files.newInputStream(backing.path)) {
-                        indexed = scan(input, prefix, mode, observedSize, lineLimit, operation);
+                        indexed = scan(input, prefix, mode, observedSize, lineLimit, operation,
+                            readyPublisher(backing, policy, available, context, mode, observedSize, decoding));
                     }
                 } else {
                     if (mode == DocumentOpenMode.DETECT) {
@@ -173,7 +208,8 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
                         });
                     }
                     try {
-                        indexed = scan(copied, prefix, mode, observedSize, lineLimit, operation);
+                        indexed = scan(copied, prefix, mode, observedSize, lineLimit, operation,
+                            readyPublisher(backing, policy, available, context, mode, observedSize, decoding));
                     } catch (CharacterCodingException malformed) {
                         if (requested != DocumentOpenMode.DETECT || mode != DocumentOpenMode.UTF_8 || utf8Bom(prefix)) {
                             throw new IOException("Invalid " + charset(mode).name() + " input", malformed);
@@ -182,7 +218,8 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
                         copied.transferTo(OutputStream.nullOutputStream());
                         mode = DocumentOpenMode.WINDOWS_1251;
                         try (InputStream input = Files.newInputStream(backing.path)) {
-                            indexed = scan(input, prefix, mode, observedSize, lineLimit, operation);
+                            indexed = scan(input, prefix, mode, observedSize, lineLimit, operation,
+                            readyPublisher(backing, policy, available, context, mode, observedSize, decoding));
                         }
                     }
                 }
@@ -190,7 +227,8 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
             }
             if (indexed.byteSize != bytes) throw new IOException("Document byte index does not match its source");
             long cache = policy.pageCacheBytes(available, indexed.largestPageWeight, indexed.retainedBytes());
-            PagedFileText text = new PagedFileText(indexed, charset(mode), backing, policy, cache);
+            PagedFileText text = new PagedFileText(indexed, charset(mode), backing, policy, cache, false, origin);
+            preparedText = text;
             text.page(0, operation);
             if (indexed.offsets.length > 1) text.page(indexed.offsets.length - 1, operation);
             int common = 0;
@@ -209,24 +247,193 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
             var baseline = new FileBaseline(original,
                 frozen == null ? HexFormat.of().formatHex(digest.digest()) : fingerprint, bytes);
             DocumentLoad loaded = DocumentLoad.fromSource(resource, text, metadata, baseline, SaveDisposition.REPLACE_EXISTING);
+            if (context != null && context.previewEnabled()) {
+                long revision = context.beginDecoding(text.charset.name());
+                context.publishReadyRange(new DocumentReadyRange(text, bytes, bytes, text.charset.name(),
+                    context.generation(), revision, true, indexed.lastLineStartByteOffset));
+            }
             accepted = true;
             return loaded;
         } catch (OutOfMemoryError exhausted) {
             throw new IOException("Not enough memory to index this document", exhausted);
         } finally {
-            if (!accepted) backing.run();
+            if (!accepted) {
+                if (preparedText == null) backing.run();
+                else preparedText.discardUnpublished();
+            }
         }
     }
 
     private static PagedTextIndex scan(InputStream input, byte[] prefix, DocumentOpenMode mode, long size,
-                                       long lineLimit, StorageOperation operation) throws IOException {
+                                       long lineLimit, StorageOperation operation, PagedTextIndex.Progress progress) throws IOException {
         int bom = mode == DocumentOpenMode.UTF_8 ? utf8Bom(prefix) ? 3 : 0
             : mode == DocumentOpenMode.UTF_16LE || mode == DocumentOpenMode.UTF_16BE ? 2 : 0;
         if (mode == DocumentOpenMode.UTF_16LE && !starts(prefix, 0xff, 0xfe)
             || mode == DocumentOpenMode.UTF_16BE && !starts(prefix, 0xfe, 0xff)) {
             throw new IOException("Explicit " + charset(mode).name() + " opening requires its BOM");
         }
-        return PagedTextIndex.scan(input, charset(mode), bom, size, lineLimit, operation);
+        return PagedTextIndex.scan(input, charset(mode), bom, size, lineLimit, operation, progress);
+    }
+
+    private static PagedTextIndex.Progress readyPublisher(Cleanup backing, LoadResourcePolicy policy, long available,
+        DocumentOpenContext context, DocumentOpenMode mode, long observedBytes,
+        java.util.function.Consumer<DocumentOpenMode> decoding) {
+        if (decoding != null) decoding.accept(mode);
+        if (context == null || !context.previewEnabled()) return null;
+        Charset encoding = charset(mode);
+        long revision = context.beginDecoding(encoding.name());
+        return prefix -> {
+            var initial = context.preview();
+            if (initial != null && prefix.lineCount < initial.headLines().size()) return;
+            long cache = policy.pageCacheBytes(available, prefix.largestPageWeight, prefix.retainedBytes());
+            PagedFileText source = new PagedFileText(prefix, encoding, backing, policy, cache, true, null);
+            try {
+                context.publishReadyRange(new DocumentReadyRange(source, prefix.byteSize, observedBytes, encoding.name(),
+                    context.generation(), revision, false, prefix.lastLineStartByteOffset));
+            } catch (IOException | RuntimeException | Error failure) {
+                source.discardUnpublished();
+                throw failure;
+            }
+        };
+    }
+
+    /** Appends a captured finite suffix, re-indexing only the old final page and the new bytes. */
+    static DocumentLoad extendLog(DocumentLoad previous, DocumentResource resource, Path original, long generation,
+        java.nio.file.attribute.BasicFileAttributes identity, FileChannel input, long bytes,
+        Charset encoding, DocumentOpenContext context) throws IOException {
+        if (!(previous.source() instanceof PagedFileText prior) || prior.logOrigin == null
+            || prior.logOrigin.fingerprint() == null || prior.logOrigin.generation() != generation
+            || !prior.logOrigin.original().equals(original) || !prior.charset.equals(encoding)
+            || !java.util.Objects.equals(prior.logOrigin.fileKey(), identity.fileKey())) return null;
+        StorageOperation operation = context.operation();
+        operation.checkCancelled();
+        long before = prior.index.byteSize;
+        // An empty UTF-8 source may acquire a BOM when its writer starts producing bytes.
+        if (before == 0 && bytes > 0) return null;
+        if (bytes < before) return null;
+        if (bytes > MAXIMUM_BYTES) throw new IOException("File too large to prepare as an editable document");
+        synchronized (prior.backing) {
+            // Another successor already owns the appended extent. Capture afresh rather than overwrite it.
+            if (prior.backing.channel.size() != before) return null;
+            byte[] first = readBytes(prior.backing.channel, 0, (int) Math.min(64, before), operation);
+            byte[] last = readBytes(prior.backing.channel, Math.max(0, before - 64), (int) Math.min(64, before), operation);
+            if (input.size() < before
+                || !java.util.Arrays.equals(first, readBytes(input, 0, first.length, operation))
+                || !java.util.Arrays.equals(last, readBytes(input, Math.max(0, before - 64), last.length, operation))) return null;
+            if (bytes == before) {
+                context.generation(generation);
+                long revision = context.beginDecoding(encoding.name());
+                context.publishReadyRange(new DocumentReadyRange(prior, bytes, bytes, encoding.name(), generation, revision, true,
+                    prior.index.lastLineStartByteOffset));
+                return previous;
+            }
+            MessageDigest digest = copyDigest(prior.logOrigin.fingerprint());
+            if (digest == null) return null;
+            prior.backing.retain();
+            PagedFileText prepared = null;
+            boolean accepted = false;
+            try {
+                byte[] buffer = new byte[64 * 1024];
+                long position = before;
+                while (position < bytes) {
+                    operation.checkCancelled();
+                    int count = (int) Math.min(buffer.length, bytes - position);
+                    ByteBuffer chunk = ByteBuffer.wrap(buffer, 0, count);
+                    int read = input.read(chunk, position);
+                    if (read < 0) throw new IOException("Log was truncated while extending its history");
+                    if (read == 0) continue;
+                    digest.update(buffer, 0, read);
+                    chunk.flip();
+                    long written = position;
+                    while (chunk.hasRemaining()) written += prior.backing.channel.write(chunk, written);
+                    position += read;
+                    operation.progress(StorageOperation.Phase.STAGING, position, bytes);
+                }
+                byte[] copiedLast = readBytes(prior.backing.channel, Math.max(0, bytes - 64), (int) Math.min(64, bytes), operation);
+                if (input.size() < bytes
+                    || !java.util.Arrays.equals(first, readBytes(input, 0, first.length, operation))
+                    || !java.util.Arrays.equals(last, readBytes(input, Math.max(0, before - 64), last.length, operation))
+                    || !java.util.Arrays.equals(copiedLast, readBytes(input, Math.max(0, bytes - 64), copiedLast.length, operation)))
+                    throw new IOException("Log changed while extending its history");
+                var current = Files.readAttributes(original, java.nio.file.attribute.BasicFileAttributes.class);
+                if (!java.util.Objects.equals(identity.fileKey(), current.fileKey()) || current.size() < bytes
+                    || current.size() == identity.size() && !current.lastModifiedTime().equals(identity.lastModifiedTime()))
+                    throw new IOException("Log changed generation while extending its history");
+                int finalPage = prior.index.offsets.length - 1;
+                Page removed = prior.streamingPage(finalPage, operation);
+                long[] removedCounts = new long[3];
+                long removedUnits = 0;
+                for (int line = 0; line < removed.lines.length; line++) {
+                    removedUnits += removed.lines[line].length();
+                    if (prior.index.firstLines[finalPage] + line + 1 < prior.index.lineCount)
+                        removedCounts[removed.separators[line]]++;
+                }
+                long available = Runtime.getRuntime().maxMemory()
+                    - (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory());
+                long lineLimit = Math.min((Integer.MAX_VALUE - 8L) / 2, Math.max(1, available / 24));
+                PagedTextIndex next;
+                try (InputStream source = Files.newInputStream(prior.backing.path)) {
+                    source.skipNBytes(prior.index.offsets[finalPage]);
+                    next = PagedTextIndex.extend(source, encoding, prior.index, removedCounts, removedUnits,
+                        bytes, lineLimit, operation);
+                }
+                if (next.byteSize != bytes) throw new IOException("Extended log index does not match its source");
+                MessageDigest nextState = copyDigest(digest);
+                String fingerprint = HexFormat.of().formatHex(digest.digest());
+                LoadResourcePolicy policy = LoadResourcePolicy.forMode(context.resourceMode());
+                long cache = policy.pageCacheBytes(available, next.largestPageWeight, next.retainedBytes());
+                prepared = new PagedFileText(next, encoding, prior.backing, policy, cache, false,
+                    new LogOrigin(generation, original, current.fileKey(), nextState));
+                prepared.page(0, operation);
+                if (next.offsets.length > 1) prepared.page(next.offsets.length - 1, operation);
+                int common = 0;
+                for (int separator = 1; separator < 3; separator++) {
+                    if (next.separatorCounts[separator] > next.separatorCounts[common]
+                        || next.separatorCounts[separator] == next.separatorCounts[common]
+                            && next.separatorFirstLines[separator] < next.separatorFirstLines[common]) common = separator;
+                }
+                DocumentFileMetadata metadata = next.separatorCounts[common] == next.lineCount - 1L
+                    ? DocumentFileMetadata.canonical(encoding, previous.metadata().bomKind(), SEPARATORS[common], next.lineCount)
+                    : new DocumentFileMetadata(encoding, previous.metadata().bomKind(), SEPARATORS[common], LineSeparatorSequence.fromSource(prepared));
+                DocumentLoad loaded = DocumentLoad.fromSource(resource, prepared, metadata,
+                    new FileBaseline(original, fingerprint, bytes), SaveDisposition.REPLACE_EXISTING);
+                context.generation(generation);
+                long revision = context.beginDecoding(encoding.name());
+                context.publishReadyRange(new DocumentReadyRange(prepared, bytes, bytes, encoding.name(), generation, revision, true,
+                    next.lastLineStartByteOffset));
+                accepted = true;
+                return loaded;
+            } catch (OutOfMemoryError exhausted) {
+                throw new IOException("Not enough memory to index appended log data", exhausted);
+            } finally {
+                if (!accepted) {
+                    // No partial successor escaped: the previously published prefix remains untouched.
+                    try { prior.backing.channel.truncate(before); }
+                    finally {
+                        if (prepared == null) prior.backing.release();
+                        else prepared.discardUnpublished();
+                    }
+                }
+            }
+        }
+    }
+
+    static MessageDigest copyDigest(MessageDigest digest) {
+        try { return (MessageDigest) digest.clone(); }
+        catch (CloneNotSupportedException unsupported) { return null; }
+    }
+
+    private static byte[] readBytes(FileChannel channel, long position, int count, StorageOperation operation)
+        throws IOException {
+        byte[] result = new byte[count];
+        ByteBuffer bytes = ByteBuffer.wrap(result);
+        while (bytes.hasRemaining()) {
+            operation.checkCancelled();
+            int read = channel.read(bytes, position);
+            if (read < 0) throw new IOException("Log prefix is no longer available");
+            position += read;
+        }
+        return result;
     }
 
     private static Charset charset(DocumentOpenMode mode) {
@@ -281,6 +488,51 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
     @Override public ImmutableText readLine(int line, TextReadOperation operation) throws IOException {
         int page = index.page(line);
         return streamingPage(page, operation).lines[line - index.firstLines[page]];
+    }
+
+    @Override public long lineStartByteOffset(int line, TextReadOperation operation) throws IOException {
+        java.util.Objects.requireNonNull(operation, "operation").checkCancelled();
+        int page = index.page(line);
+        Page value = streamingPage(page, operation);
+        return index.offsets[page] + value.byteStarts[line - index.firstLines[page]];
+    }
+
+    @Override public TextPosition positionAtByteOffset(long byteOffset, TextReadOperation operation) throws IOException {
+        java.util.Objects.requireNonNull(operation, "operation").checkCancelled();
+        if (index.offsets.length == 0 || byteOffset < index.offsets[0] || byteOffset > index.byteSize
+            || byteOffset == index.byteSize && !index.complete) return null;
+        int found = java.util.Arrays.binarySearch(index.offsets, byteOffset);
+        int page = found >= 0 ? found : -found - 2;
+        Page value = streamingPage(page, operation);
+        int relative = Math.toIntExact(byteOffset - index.offsets[page]);
+        int row = java.util.Arrays.binarySearch(value.byteStarts, relative);
+        if (row < 0) row = -row - 2;
+        row = Math.max(0, Math.min(value.lines.length - 1, row));
+        ImmutableText text = value.lines[row];
+        int bytes = Math.max(0, Math.min(relative, value.byteEnds[row]) - value.byteStarts[row]);
+        int logical;
+        if (relative >= value.byteEnds[row]) logical = text.length();
+        else if (text.simpleAscii() && !charset.equals(StandardCharsets.UTF_16LE)
+            && !charset.equals(StandardCharsets.UTF_16BE)) logical = bytes;
+        else {
+            CharSequence characters = text.cachedString() == null ? text : text.cachedString();
+            boolean utf16 = charset.equals(StandardCharsets.UTF_16LE) || charset.equals(StandardCharsets.UTF_16BE);
+            boolean utf8 = charset.equals(StandardCharsets.UTF_8);
+            int offset = 0, encoded = 0;
+            while (offset < characters.length()) {
+                if ((offset & 4095) == 0) operation.checkCancelled();
+                int codePoint = Character.codePointAt(characters, offset);
+                int units = Character.charCount(codePoint);
+                int length = utf16 ? 2 * units : !utf8 ? 1 : codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2
+                    : codePoint < 0x10000 ? 3 : 4;
+                if (encoded + length > bytes) break;
+                encoded += length;
+                offset += units;
+            }
+            logical = offset;
+        }
+        operation.checkCancelled();
+        return new TextPosition(index.firstLines[page] + row, logical);
     }
 
     @Override public String get(int separator) {
@@ -483,6 +735,8 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
         return true;
     }
 
+    record LogOrigin(long generation, Path original, Object fileKey, MessageDigest fingerprint) {}
+
     private record Page(ImmutableText[] lines, byte[] separators, int[] byteStarts, int[] byteEnds, long weight) {}
 
     private record ReadPage(PagedFileText source, int page) implements PreparedTextRead {
@@ -560,8 +814,18 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
         final FileChannel channel;
         @SuppressWarnings("unused") final FileLock lock;
         private boolean closed;
+        private int leases = 1;
         Cleanup(Path path, FileChannel channel, FileLock lock) { this.path = path; this.channel = channel; this.lock = lock; }
-        @Override public synchronized void run() {
+        synchronized void retain() {
+            if (closed) throw new IllegalStateException("Document backing was released");
+            leases++;
+        }
+        synchronized void release() {
+            if (closed) return;
+            if (--leases == 0) forceClose();
+        }
+        @Override public void run() { release(); }
+        synchronized void forceClose() {
             if (closed) return;
             closed = true;
             try { channel.close(); } catch (IOException ignored) { }
@@ -588,7 +852,10 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
         }
         @Override public int read(byte[] target, int offset, int length) throws IOException {
             operation.checkCancelled();
-            int count = in.read(target, offset, length);
+            if (length == 0) return 0;
+            if (bytes == advertisedSize) return -1;
+            int count = in.read(target, offset, (int) Math.min(length, advertisedSize - bytes));
+            if (count < 0 && bytes < advertisedSize) throw new IOException("Document was truncated while preparing its snapshot");
             if (count > 0) {
                 if (bytes + count > maximumBytes) throw new IOException("File too large to open: exceeds the supported document size");
                 digest.update(target, offset, count);

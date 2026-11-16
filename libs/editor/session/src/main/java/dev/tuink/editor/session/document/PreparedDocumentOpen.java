@@ -83,6 +83,7 @@ public final class PreparedDocumentOpen {
     public DocumentOpenPreview preview() {
         return state.get() == CANCELLED || state.get() == FAILED ? null : context.preview();
     }
+    public dev.tuink.editor.storage.DocumentReadyRange readyRange() { return context.readyRange(); }
     public StorageOperation operation() { return operation; }
     public StorageOperation.Progress progress() { return operation.snapshot(); }
     public LogOpening claimLogOpening() {
@@ -113,13 +114,16 @@ public final class PreparedDocumentOpen {
                 }
             }
             if (useLog) {
+                context.previewPolicy(dev.tuink.editor.storage.DocumentPreviewPolicy.LOG);
                 LogTailReader reader = logs.openLog(resource, LogReadOptions.DEFAULT.withOpenMode(mode), operation);
                 try { logOpening = new LogOpening(reader, reader.poll(operation)); }
                 catch (IOException | RuntimeException | Error failure) {
                     try { reader.close(); } catch (IOException close) { failure.addSuppressed(close); }
                     throw failure;
                 }
+                reader.preview(context);
                 try (var frozen = reader.freeze(operation)) {
+                    context.generation(frozen.generation());
                     logBaseGeneration = frozen.generation();
                     logBaseBytes = frozen.byteCount();
                     loaded = frozen.prepare(mode, context);
@@ -133,7 +137,7 @@ public final class PreparedDocumentOpen {
             }
             DocumentOpenPreview preview = context.preview();
             if (preview != null && !preview.reconciled())
-                context.publishPreview(DocumentOpenPreview.fromLoaded(loaded, preview, operation));
+                context.publishPreview(DocumentOpenPreview.fromLoaded(loaded, preview, operation, context.previewPolicy()));
             operation.checkCancelled();
             observed = loaded;
             state.compareAndSet(READING, READY);

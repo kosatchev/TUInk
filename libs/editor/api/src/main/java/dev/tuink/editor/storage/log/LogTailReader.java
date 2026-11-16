@@ -1,6 +1,9 @@
 package dev.tuink.editor.storage.log;
 
 import dev.tuink.editor.storage.DocumentResource;
+import dev.tuink.editor.storage.DocumentLoad;
+import dev.tuink.editor.storage.DocumentOpenMode;
+import dev.tuink.editor.storage.DocumentOpenContext;
 import dev.tuink.editor.storage.StorageOperation;
 import java.io.IOException;
 
@@ -12,11 +15,32 @@ public interface LogTailReader extends AutoCloseable {
     /** Reads only bounded new/tail bytes. An unchanged file may return the identical previous frame. */
     LogFrame poll(StorageOperation operation) throws IOException;
 
+    /** Optional bounded initial head/tail publication, before capturing the full history. */
+    default void preview(DocumentOpenContext context) throws IOException { }
+
     /**
      * Copies one finite complete-character prefix to independent private backing.
      * Polling may continue concurrently; capture never waits for a growing EOF.
      */
     FrozenLogSnapshot freeze(StorageOperation operation) throws IOException;
+
+    /** Prepares the next finite history version; providers may reuse an unchanged private prefix. */
+    default DocumentLoad extend(DocumentLoad previous, DocumentOpenMode mode, DocumentOpenContext context)
+        throws IOException {
+        try (FrozenLogSnapshot snapshot = freeze(context.operation())) {
+            context.generation(snapshot.generation());
+            return snapshot.prepare(mode, context);
+        }
+    }
+
+    /** Explicit transition to editing may validate the entire physical prefix before reusing history. */
+    default DocumentLoad prepareForEditing(DocumentLoad previous, DocumentOpenMode mode, DocumentOpenContext context)
+        throws IOException {
+        try (FrozenLogSnapshot snapshot = freeze(context.operation())) {
+            context.generation(snapshot.generation());
+            return snapshot.prepare(mode, context);
+        }
+    }
 
     @Override void close() throws IOException;
 }

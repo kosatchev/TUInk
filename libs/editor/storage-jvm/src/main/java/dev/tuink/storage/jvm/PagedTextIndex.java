@@ -18,32 +18,72 @@ final class PagedTextIndex {
     final int lineCount;
     final long byteSize;
     final long utf16Length;
+    final long lastLineStartByteOffset;
+    final boolean complete;
     final long largestPageWeight;
     final long[] separatorCounts;
     final int[] separatorFirstLines;
 
     private PagedTextIndex(Builder builder, long byteSize) {
+        this(builder, byteSize, true);
+    }
+
+    private PagedTextIndex(Builder builder, long byteSize, boolean complete) {
         offsets = Arrays.copyOf(builder.offsets, builder.pages);
         firstLines = Arrays.copyOf(builder.firstLines, builder.pages);
-        lineCount = builder.endedLines + 1;
+        lineCount = builder.endedLines + (complete ? 1 : 0);
         this.byteSize = byteSize;
         utf16Length = builder.units;
+        lastLineStartByteOffset = complete ? builder.currentLineStart : builder.lastEndedLineStart;
+        this.complete = complete;
         largestPageWeight = builder.largestPageWeight;
-        separatorCounts = builder.separatorCounts;
-        separatorFirstLines = builder.separatorFirstLines;
+        separatorCounts = builder.separatorCounts.clone();
+        separatorFirstLines = builder.separatorFirstLines.clone();
     }
+
+    @FunctionalInterface interface Progress { void ready(PagedTextIndex prefix) throws IOException; }
 
     static PagedTextIndex scan(InputStream input, Charset charset, int bomBytes, long totalBytes,
                               long maximumLineUnits, StorageOperation operation) throws IOException {
+        return scan(input, charset, bomBytes, totalBytes, maximumLineUnits, operation, null);
+    }
+
+    static PagedTextIndex scan(InputStream input, Charset charset, int bomBytes, long totalBytes,
+        long maximumLineUnits, StorageOperation operation, Progress progress) throws IOException {
         input.skipNBytes(bomBytes);
+        return scan(input, charset, new Builder(bomBytes, maximumLineUnits, progress), bomBytes, totalBytes, operation);
+    }
+
+    static PagedTextIndex extend(InputStream input, Charset charset, PagedTextIndex previous,
+        long[] removedSeparatorCounts, long removedUnits, long totalBytes, long maximumLineUnits,
+        StorageOperation operation) throws IOException {
+        int last = previous.offsets.length - 1;
+        Builder builder = new Builder(previous.offsets[last], maximumLineUnits, null);
+        int capacity = Math.max(128, last + 1);
+        builder.offsets = Arrays.copyOf(previous.offsets, capacity);
+        builder.firstLines = Arrays.copyOf(previous.firstLines, capacity);
+        builder.pages = last;
+        builder.endedLines = previous.firstLines[last];
+        builder.pageFirstLine = builder.endedLines;
+        builder.units = builder.pageUnits = previous.utf16Length - removedUnits;
+        builder.largestPageWeight = previous.largestPageWeight;
+        for (int i = 0; i < 3; i++) {
+            builder.separatorCounts[i] = previous.separatorCounts[i] - removedSeparatorCounts[i];
+            builder.separatorFirstLines[i] = previous.separatorFirstLines[i] < builder.endedLines
+                ? previous.separatorFirstLines[i] : Integer.MAX_VALUE;
+        }
+        return scan(input, charset, builder, previous.offsets[last], totalBytes, operation);
+    }
+
+    private static PagedTextIndex scan(InputStream input, Charset charset, Builder builder, long start,
+        long totalBytes, StorageOperation operation) throws IOException {
         var decoder = charset.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT);
         var reader = new InputStreamReader(input, decoder);
-        Builder builder = new Builder(bomBytes, maximumLineUnits);
         boolean utf8 = charset.equals(StandardCharsets.UTF_8);
         boolean utf16 = charset.equals(StandardCharsets.UTF_16LE) || charset.equals(StandardCharsets.UTF_16BE);
         char[] characters = new char[8192];
-        long offset = bomBytes;
+        long offset = start;
         boolean carriageReturn = false;
         int count;
         while ((count = reader.read(characters)) >= 0) {
@@ -68,7 +108,7 @@ final class PagedTextIndex {
             operation.progress(StorageOperation.Phase.VERIFYING, offset, totalBytes);
         }
         if (carriageReturn) builder.endLine(1, offset);
-        builder.page(offset, builder.endedLines - builder.pageFirstLine + 1);
+        builder.page(offset, builder.endedLines - builder.pageFirstLine + 1, false);
         operation.progress(StorageOperation.Phase.VERIFYING, offset, offset);
         return new PagedTextIndex(builder, offset);
     }
@@ -99,11 +139,17 @@ final class PagedTextIndex {
         long pageUnits;
         long units;
         long lineUnits;
+        long currentLineStart;
+        long lastEndedLineStart;
         long largestPageWeight;
+        final Progress progress;
+        long publishedAt;
 
-        Builder(int bomBytes, long maximumLineUnits) {
+        Builder(long bomBytes, long maximumLineUnits, Progress progress) {
             pageStart = bomBytes;
+            currentLineStart = lastEndedLineStart = bomBytes;
             this.maximumLineUnits = maximumLineUnits;
+            this.progress = progress;
         }
 
         void character() throws IOException {
@@ -119,11 +165,13 @@ final class PagedTextIndex {
             if (separatorCounts[separator]++ == 0) separatorFirstLines[separator] = endedLines;
             endedLines++;
             lineUnits = 0;
+            lastEndedLineStart = currentLineStart;
+            currentLineStart = offset;
             int lines = endedLines - pageFirstLine;
-            if (offset - pageStart >= PAGE_BYTES || lines >= PAGE_LINES) page(offset, lines);
+            if (offset - pageStart >= PAGE_BYTES || lines >= PAGE_LINES) page(offset, lines, true);
         }
 
-        void page(long end, int lines) {
+        void page(long end, int lines, boolean ready) throws IOException {
             if (pages == offsets.length) {
                 int capacity = Math.addExact(pages, Math.max(128, pages / 2));
                 offsets = Arrays.copyOf(offsets, capacity);
@@ -132,6 +180,11 @@ final class PagedTextIndex {
             offsets[pages] = pageStart;
             firstLines[pages++] = pageFirstLine;
             largestPageWeight = Math.max(largestPageWeight, 4096L + 8 * (units - pageUnits) + 256L * lines);
+            long now = System.nanoTime();
+            if (ready && progress != null && (publishedAt == 0 || now - publishedAt >= 250_000_000L)) {
+                progress.ready(new PagedTextIndex(this, end, false));
+                publishedAt = now;
+            }
             pageStart = end;
             pageFirstLine += lines;
             pageUnits = units;

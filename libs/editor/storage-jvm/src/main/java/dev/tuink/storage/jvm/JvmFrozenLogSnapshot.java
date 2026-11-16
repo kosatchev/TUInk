@@ -26,24 +26,37 @@ final class JvmFrozenLogSnapshot implements FrozenLogSnapshot {
     private final Path original;
     private final long generation, bytes;
     private final String fingerprint;
+    private final MessageDigest fingerprintState;
+    private final Object fileKey;
+    private final java.util.function.Consumer<DocumentOpenMode> decoding;
     private final Lease lease;
     private final Cleaner.Cleanable cleanable;
     private final AtomicBoolean consumed = new AtomicBoolean(), closed = new AtomicBoolean();
     private volatile StorageOperation preparing;
 
     private JvmFrozenLogSnapshot(DocumentResource resource, Path original, long generation, long bytes,
-        String fingerprint, PagedFileText.Cleanup backing) {
+        String fingerprint, MessageDigest fingerprintState, Object fileKey, PagedFileText.Cleanup backing,
+        java.util.function.Consumer<DocumentOpenMode> decoding) {
         this.resource = resource;
         this.original = original;
         this.generation = generation;
         this.bytes = bytes;
         this.fingerprint = fingerprint;
+        this.fingerprintState = fingerprintState;
+        this.fileKey = fileKey;
+        this.decoding = decoding;
         lease = new Lease(backing);
         cleanable = PagedFileText.registerCleanup(this, lease);
     }
 
     static FrozenLogSnapshot capture(DocumentResource resource, Path original, long generation, long bytes,
         FileChannel input, BasicFileAttributes identity, StorageOperation operation, Path cacheDirectory) throws IOException {
+        return capture(resource, original, generation, bytes, input, identity, operation, cacheDirectory, null);
+    }
+
+    static FrozenLogSnapshot capture(DocumentResource resource, Path original, long generation, long bytes,
+        FileChannel input, BasicFileAttributes identity, StorageOperation operation, Path cacheDirectory,
+        java.util.function.Consumer<DocumentOpenMode> decoding) throws IOException {
         operation.checkCancelled();
         if (bytes > PagedFileText.MAXIMUM_BYTES) throw new IOException("File too large to prepare as an editable document");
         PagedFileText.Cleanup backing = PagedFileText.createBacking(cacheDirectory);
@@ -77,8 +90,9 @@ final class JvmFrozenLogSnapshot implements FrozenLogSnapshot {
             if (current.size() == identity.size() && !current.lastModifiedTime().equals(identity.lastModifiedTime()))
                 throw new IOException("Log was rewritten while freezing its finite prefix");
             operation.checkCancelled();
+            MessageDigest retained = PagedFileText.copyDigest(digest);
             var captured = new JvmFrozenLogSnapshot(resource, original, generation, bytes,
-                HexFormat.of().formatHex(digest.digest()), backing);
+                HexFormat.of().formatHex(digest.digest()), retained, identity.fileKey(), backing, decoding);
             accepted = true;
             return captured;
         } finally { if (!accepted) backing.run(); }
@@ -99,15 +113,18 @@ final class JvmFrozenLogSnapshot implements FrozenLogSnapshot {
         boolean transferred = false;
         try {
             if (closed.get()) throw new IOException("Log capture is closed");
+            context.generation(generation);
+            DocumentPreviewReader.capture(backing.path, mode, context);
             transferred = true;
-            DocumentLoad loaded = PagedFileText.adoptFrozen(resource, original, mode, bytes, context.operation(),
-                context.resourceMode(), backing, fingerprint);
+            DocumentLoad loaded = PagedFileText.adoptFrozen(resource, original, mode, bytes, context,
+                backing, fingerprint, new PagedFileText.LogOrigin(generation, original, fileKey, fingerprintState), decoding);
             try {
                 context.operation().checkCancelled();
                 if (closed.get()) throw new IOException("Log capture was cancelled");
                 return loaded;
             } catch (IOException | RuntimeException | Error failure) {
-                ((PagedFileText) loaded.source()).discardUnpublished();
+                // A preview consumer may already hold this immutable source independently.
+                if (!context.previewEnabled()) ((PagedFileText) loaded.source()).discardUnpublished();
                 throw failure;
             }
         } finally {

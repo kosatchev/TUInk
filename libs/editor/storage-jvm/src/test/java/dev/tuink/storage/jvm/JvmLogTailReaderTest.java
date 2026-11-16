@@ -34,6 +34,7 @@ class JvmLogTailReaderTest {
         try (var reader = reader(file, options)) {
             var first = reader.poll(operation());
             assertEquals(LogFrame.Change.INITIAL, first.change());
+            assertEquals("UTF-8", first.encodingName());
             assertEquals(1, first.generation());
             assertEquals(List.of("old", "old", "old", "tail", ""), first.lines());
             assertTrue(first.leadingPartial());
@@ -124,7 +125,9 @@ class JvmLogTailReaderTest {
             Path file = directory.resolve(mode + ".log");
             Files.write(file, ("\ufefffirst\r\n" + "Ж漢\r\n".repeat(50) + "last").getBytes(charset));
             try (var reader = reader(file, new LogReadOptions(mode, 5, 65, 32))) {
-                assertEquals("last", reader.poll(operation()).lines().getLast());
+                var first = reader.poll(operation());
+                assertEquals(charset.name(), first.encodingName());
+                assertEquals("last", first.lines().getLast());
                 byte[] smile = "😀".getBytes(charset);
                 Files.write(file, java.util.Arrays.copyOf(smile, 3), StandardOpenOption.APPEND);
                 var partial = reader.poll(operation());
@@ -144,7 +147,9 @@ class JvmLogTailReaderTest {
         Path legacy = directory.resolve("legacy.log");
         Files.write(legacy, "Привет\r\nконец".getBytes(Charset.forName("windows-1251")));
         try (var reader = reader(legacy, small(DocumentOpenMode.DETECT))) {
-            assertEquals(List.of("Привет", "конец"), reader.poll(operation()).lines());
+            var first = reader.poll(operation());
+            assertEquals("windows-1251", first.encodingName());
+            assertEquals(List.of("Привет", "конец"), first.lines());
         }
         for (DocumentOpenMode mode : List.of(DocumentOpenMode.CP866, DocumentOpenMode.KOI8_R)) {
             Files.write(legacy, "Привет\nконец".getBytes(Charset.forName(mode == DocumentOpenMode.CP866 ? "IBM866" : "KOI8-R")));

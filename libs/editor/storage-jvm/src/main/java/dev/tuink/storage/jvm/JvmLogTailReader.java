@@ -1,6 +1,8 @@
 package dev.tuink.storage.jvm;
 
 import dev.tuink.editor.storage.DocumentOpenMode;
+import dev.tuink.editor.storage.DocumentOpenContext;
+import dev.tuink.editor.storage.DocumentLoad;
 import dev.tuink.editor.storage.DocumentResource;
 import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.editor.storage.log.FrozenLogSnapshot;
@@ -67,7 +69,7 @@ final class JvmLogTailReader implements LogTailReader {
             if (latest.moreAvailable()) {
                 latest = new LogFrame(latest.generation(), ++sequence, latest.startByteOffset(),
                     latest.endByteOffset(), boundary, latest.lines(), latest.leadingPartial(),
-                    latest.trailingPartial(), false, LogFrame.Change.UNCHANGED);
+                    latest.trailingPartial(), false, LogFrame.Change.UNCHANGED, latest.lineByteOffsets(), latest.encodingName());
             }
             return latest;
         }
@@ -115,12 +117,102 @@ final class JvmLogTailReader implements LogTailReader {
             && decoded.text().charAt(decoded.text().length() - 1) != '\r'
             && decoded.text().charAt(decoded.text().length() - 1) != '\n';
         operation.checkCancelled();
-        latest = new LogFrame(generation, ++sequence, Math.min(complete, windowOffset + decoded.skipped()), complete,
+        java.util.List<Long> offsets = byteOffsets(decoded.text(), fragment.starts(), windowOffset + decoded.skipped());
+        latest = new LogFrame(generation, ++sequence, offsets.get(0), complete,
             boundary, fragment.lines(), fragment.clipped() || decoded.leadingPartial(), partial,
-            input.size() > boundary, change);
+            input.size() > boundary, change, offsets, charset(decoderMode).name());
         dirty = false;
         change = LogFrame.Change.APPEND;
         return latest;
+    }
+
+    @Override public synchronized void preview(DocumentOpenContext context) throws IOException {
+        StorageOperation operation = context.operation();
+        operation.checkCancelled(); requireOpen();
+        if (!context.previewEnabled()) return;
+        try {
+            refresh(operation);
+            context.generation(generation);
+            var sampled = new DocumentOpenContext(context.resourceMode(), operation, true, context.previewPolicy());
+            sampled.generation(generation);
+            var captured = DocumentPreviewReader.capture(path, options.openMode(), sampled);
+            if (captured != null && sampled.preview() != null && sameFile(identity, captured.attributes())
+                && sameFile(identity, Files.readAttributes(path, BasicFileAttributes.class)))
+                context.publishPreview(sampled.preview());
+        } catch (java.io.InterruptedIOException cancelled) { throw cancelled; }
+        catch (IOException unavailable) { operation.checkCancelled(); }
+    }
+
+    @Override public DocumentLoad prepareForEditing(DocumentLoad previous, DocumentOpenMode mode,
+        DocumentOpenContext context) throws IOException {
+        DocumentLoad candidate = previous == null ? LogTailReader.super.prepareForEditing(null, mode, context)
+            : extend(previous, mode, context);
+        if (verifiedPhysicalPrefix(candidate, context.operation())) return candidate;
+        // Append-only anchors deliberately avoid re-reading old history during tailing. Before
+        // editing, a full prefix hash catches an arbitrary old-middle rewrite followed by append.
+        try {
+            DocumentLoad fresh = LogTailReader.super.prepareForEditing(candidate, mode, context);
+            if (!verifiedPhysicalPrefix(fresh, context.operation()))
+                throw new IOException("Log changed while preparing its editable snapshot; retry after its writer settles");
+            return fresh;
+        } finally {
+            if (candidate != previous && !context.previewEnabled() && candidate.source() instanceof PagedFileText paged)
+                paged.discardUnpublished();
+        }
+    }
+
+    private boolean verifiedPhysicalPrefix(DocumentLoad loaded, StorageOperation operation) throws IOException {
+        if (!(loaded.baseline() instanceof FileBaseline baseline)) return false;
+        Path target = path.toRealPath();
+        BasicFileAttributes before = Files.readAttributes(target, BasicFileAttributes.class);
+        long bytes = baseline.byteSize();
+        if (!target.equals(baseline.target()) || before.size() < bytes) return false;
+        java.security.MessageDigest digest;
+        try { digest = java.security.MessageDigest.getInstance("SHA-256"); }
+        catch (java.security.NoSuchAlgorithmException unavailable) { throw new AssertionError(unavailable); }
+        try (FileChannel source = FileChannel.open(target, StandardOpenOption.READ)) {
+            byte[] buffer = new byte[64 * 1024];
+            long position = 0;
+            while (position < bytes) {
+                operation.checkCancelled();
+                int read = source.read(ByteBuffer.wrap(buffer, 0, (int) Math.min(buffer.length, bytes - position)), position);
+                if (read < 0) return false;
+                if (read == 0) continue;
+                digest.update(buffer, 0, read);
+                position += read;
+                operation.progress(StorageOperation.Phase.VERIFYING, position, bytes);
+            }
+        }
+        BasicFileAttributes after = Files.readAttributes(target, BasicFileAttributes.class);
+        return sameFile(before, after) && after.size() >= bytes
+            && (after.size() != before.size() || after.lastModifiedTime().equals(before.lastModifiedTime()))
+            && java.util.HexFormat.of().formatHex(digest.digest()).equals(baseline.sha256());
+    }
+
+    @Override public DocumentLoad extend(DocumentLoad previous, DocumentOpenMode mode, DocumentOpenContext context)
+        throws IOException {
+        Capture captured;
+        DocumentOpenMode encoding;
+        synchronized (this) {
+            requireOpen();
+            refresh(context.operation());
+            selectEncoding(context.operation());
+            encoding = decoderMode;
+            Path target = path.toRealPath();
+            FileChannel source = FileChannel.open(target, StandardOpenOption.READ);
+            try {
+                BasicFileAttributes attributes = Files.readAttributes(target, BasicFileAttributes.class);
+                if (!sameFile(identity, attributes)) throw new IOException("Log rotated while capturing its extension");
+                captured = new Capture(source, target, generation,
+                    completeBoundary(source, source.size(), encoding, context.operation()), attributes);
+            } catch (IOException | RuntimeException | Error failure) { source.close(); throw failure; }
+        }
+        try (FileChannel source = captured.input()) {
+            DocumentLoad extended = PagedFileText.extendLog(previous, resource, captured.target(),
+                captured.generation(), captured.attributes(), source, captured.bytes(), charset(encoding), context);
+            if (extended != null) return extended;
+        }
+        return LogTailReader.super.extend(previous, mode, context);
     }
 
     @Override public FrozenLogSnapshot freeze(StorageOperation operation) throws IOException {
@@ -144,8 +236,18 @@ final class JvmLogTailReader implements LogTailReader {
         }
         try (FileChannel source = captured.input()) {
             return JvmFrozenLogSnapshot.capture(resource, captured.target(), captured.generation(), captured.bytes(),
-                source, captured.attributes(), operation, cacheDirectory);
+                source, captured.attributes(), operation, cacheDirectory,
+                selected -> preparedDecoding(captured.generation(), selected));
         }
+    }
+
+    /** A snapshot may finish after rotation; its decoder must never alter the new file's tail. */
+    synchronized void preparedDecoding(long capturedGeneration, DocumentOpenMode selected) {
+        if (closed || generation != capturedGeneration || options.openMode() != DocumentOpenMode.DETECT
+            || decoderMode == selected) return;
+        decoderMode = selected;
+        // Keep the bounded raw bytes, but never return their cached old decoding unchanged.
+        dirty = true;
     }
 
     private void refresh(StorageOperation operation) throws IOException {
@@ -237,6 +339,7 @@ final class JvmLogTailReader implements LogTailReader {
 
     private Fragment fragment(String text) {
         ArrayList<String> lines = new ArrayList<>();
+        ArrayList<Integer> starts = new ArrayList<>();
         int end = text.length(), remaining = options.maximumCodeUnits();
         boolean clipped = false;
         while (lines.size() < options.maximumLines()) {
@@ -246,6 +349,7 @@ final class JvmLogTailReader implements LogTailReader {
             if (from > first && from < end && Character.isLowSurrogate(text.charAt(from))) from++;
             String line = text.substring(from, end);
             lines.add(line);
+            starts.add(from);
             remaining -= line.length();
             if (from != first || remaining == 0 || separator < 0) {
                 clipped = from != first || separator >= 0;
@@ -256,7 +360,25 @@ final class JvmLogTailReader implements LogTailReader {
             if (lines.size() == options.maximumLines()) clipped = true;
         }
         Collections.reverse(lines);
-        return new Fragment(lines, clipped);
+        Collections.reverse(starts);
+        return new Fragment(lines, clipped, starts);
+    }
+
+    private java.util.List<Long> byteOffsets(String text, java.util.List<Integer> starts, long base) {
+        ArrayList<Long> result = new ArrayList<>(starts.size());
+        boolean utf8 = decoderMode == DocumentOpenMode.UTF_8;
+        boolean utf16 = decoderMode == DocumentOpenMode.UTF_16LE || decoderMode == DocumentOpenMode.UTF_16BE;
+        int index = 0;
+        long position = base;
+        for (int start : starts) {
+            while (index < start) {
+                char value = text.charAt(index++);
+                position += utf16 ? 2 : !utf8 ? 1 : value < 0x80 ? 1 : value < 0x800 ? 2
+                    : Character.isHighSurrogate(value) ? 4 : Character.isLowSurrogate(value) ? 0 : 3;
+            }
+            result.add(position);
+        }
+        return java.util.List.copyOf(result);
     }
 
     static long completeBoundary(FileChannel source, long size, DocumentOpenMode mode, StorageOperation operation)
@@ -335,6 +457,6 @@ final class JvmLogTailReader implements LogTailReader {
         if (input != null) input.close();
     }
     private record Decoded(String text, int consumed, int skipped, boolean leadingPartial) {}
-    private record Fragment(java.util.List<String> lines, boolean clipped) {}
+    private record Fragment(java.util.List<String> lines, boolean clipped, java.util.List<Integer> starts) {}
     private record Capture(FileChannel input, Path target, long generation, long bytes, BasicFileAttributes attributes) {}
 }

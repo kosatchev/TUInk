@@ -13,6 +13,13 @@ class LogContractsTest {
         var text = new ArrayList<>(List.of("first", "partial😀"));
         var frame = new LogFrame(1, 1, 0, 20, 20, text, false, true, false, LogFrame.Change.INITIAL);
         text.clear();
+        assertEquals("", frame.encodingName(), "legacy providers can leave the actual codec unknown");
+        var indexed = new LogFrame(1, 1, 0, 20, 20, frame.lines(), false, true, false,
+            LogFrame.Change.INITIAL, List.of(0L, 6L));
+        assertEquals("", indexed.encodingName());
+        var decoded = new LogFrame(1, 1, 0, 20, 20, frame.lines(), false, true, false,
+            LogFrame.Change.INITIAL, List.of(0L, 6L), "UTF-8");
+        assertEquals("UTF-8", decoded.encodingName());
         assertEquals(2, frame.lines().size());
         assertThrows(UnsupportedOperationException.class, () -> frame.lines().clear());
         assertThrows(IllegalArgumentException.class,

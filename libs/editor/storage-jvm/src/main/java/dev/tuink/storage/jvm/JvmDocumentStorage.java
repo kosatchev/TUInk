@@ -2,12 +2,14 @@ package dev.tuink.storage.jvm;
 
 import dev.tuink.core.DocumentCodec;
 import dev.tuink.editor.document.ImmutableLineSource;
+import dev.tuink.editor.document.ImmutableLineSources;
 import dev.tuink.editor.storage.DocumentFileMetadata;
 import dev.tuink.editor.storage.DocumentLoad;
 import dev.tuink.editor.storage.DocumentLoadLimitException;
 import dev.tuink.editor.storage.DocumentOpenContext;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.DocumentResource;
+import dev.tuink.editor.storage.DocumentReadyRange;
 import dev.tuink.editor.storage.DocumentSave;
 import dev.tuink.editor.storage.DocumentStorage;
 import dev.tuink.editor.storage.PublicationKind;
@@ -208,14 +210,16 @@ public final class JvmDocumentStorage implements DocumentStorage, LogDocumentSto
         BasicFileAttributes attributes = Files.readAttributes(target, BasicFileAttributes.class);
         if (!attributes.isRegularFile()) throw new IOException("Not a regular file: " + requested);
         var preview = DocumentPreviewReader.capture(target, mode, context);
+        if (context.previewEnabled() && context.preview() != null)
+            context.beginDecoding(context.preview().encodingName());
         LoadResourcePolicy policy = LoadResourcePolicy.forMode(context.resourceMode());
         DocumentCodec.LoadLimits limits = residentLoadLimits(attributes.size());
         boolean resident = attributes.size() <= limits.maximumBytes()
             && (attributes.size() <= policy.residentThreshold() || longLinePrefix(target, mode, operation));
         DocumentLoad loaded;
         if (!resident) {
-            loaded = PagedFileText.load(fileResource(requested), target, mode, attributes.size(), operation,
-                PagedFileText.cacheDirectory(), context.resourceMode());
+            loaded = PagedFileText.load(fileResource(requested), target, mode, attributes.size(),
+                PagedFileText.cacheDirectory(), context);
         } else {
             try {
                 DocumentCodec.requireLoadSize(attributes.size(), limits, target.toString());
@@ -232,16 +236,28 @@ public final class JvmDocumentStorage implements DocumentStorage, LogDocumentSto
                 // Only a known admission limit may choose another representation.
                 // Invalid encoding, cancellation and ordinary I/O failures remain failures.
                 operation.checkCancelled();
-                loaded = PagedFileText.load(fileResource(requested), target, mode, attributes.size(), operation,
-                    PagedFileText.cacheDirectory(), context.resourceMode());
+                loaded = PagedFileText.load(fileResource(requested), target, mode, attributes.size(),
+                    PagedFileText.cacheDirectory(), context);
             }
         }
         try {
             DocumentPreviewReader.complete(preview, loaded, context);
             operation.checkCancelled();
+            if (context.previewEnabled() && context.readyRange() == null) {
+                ImmutableLineSource source = ImmutableLineSources.sourceOfStrings(loaded.lines());
+                if (source == null) {
+                    source = ImmutableLineSources.fromStringBacked(loaded.lines());
+                    loaded = DocumentLoad.fromSource(loaded.resource(), source, loaded.metadata(), loaded.baseline(), loaded.disposition());
+                }
+                long bytes = ((FileBaseline) loaded.baseline()).byteSize();
+                String encoding = loaded.metadata().charset().name();
+                long revision = context.beginDecoding(encoding);
+                context.publishReadyRange(new DocumentReadyRange(source, bytes, bytes, encoding,
+                    context.generation(), revision, true));
+            }
             return loaded;
         } catch (IOException | RuntimeException | Error failure) {
-            if (loaded.source() instanceof PagedFileText paged) paged.discardUnpublished();
+            if (!context.previewEnabled() && loaded.source() instanceof PagedFileText paged) paged.discardUnpublished();
             throw failure;
         }
     }

@@ -276,8 +276,13 @@ class ArchitectureTest {
 
     static final ArchRule RECOVERY_COORDINATION_STAYS_PORTABLE = classes()
         .that().resideInAPackage("dev.tuink.editor.session.recovery..")
-        .should().onlyDependOnClassesThat().resideInAnyPackage(
-            "java..", "dev.tuink.editor.document..", "dev.tuink.editor.session.recovery.."
+        .should().onlyDependOnClassesThat(
+            JavaClass.Predicates.resideInAnyPackage(
+                "java..", "dev.tuink.editor.document..", "dev.tuink.editor.session.recovery..")
+                // Recovery shares the portable atomic staging/publication fence with its host.
+                // This permits neither storage providers nor the rest of the storage API.
+                .or(com.tngtech.archunit.core.domain.properties.HasName.Predicates.nameMatching(
+                    "dev\\.tuink\\.editor\\.storage\\.StorageOperation(?:\\$Phase)?"))
         );
 
     static final ArchRule IO_COORDINATION_STAYS_PORTABLE = classes()

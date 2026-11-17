@@ -79,6 +79,7 @@ class FrozenRecoveryAutosaveManagerTest {
         manager.syncFrozen(List.of(frozen));
         assertNull(manager.autosaveDirtyTabs(List.of(), 0L));
         String entry = persistence.snapshots.keySet().iterator().next();
+        RecoverySnapshot committed = persistence.snapshots.get(entry);
         frozen.close();
         assertNull(manager.finishSession(List.of(), false));
 
@@ -92,7 +93,33 @@ class FrozenRecoveryAutosaveManagerTest {
         assertNull(snapshot.selectionAnchor());
         assertEquals(0, snapshot.viewport().topLine());
         assertTrue(persistence.deletes.isEmpty());
-        assertEquals(List.of(entry, entry), persistence.saves, "Unexpected finish forces the latest cached frozen checkpoint");
+        assertSame(committed, snapshot, "unchanged frozen generation can reuse its exact committed checkpoint");
+        assertEquals(List.of(entry), persistence.saves);
+    }
+
+    @Test
+    void anExternalBaselineChangeAfterAutosaveStillReplacesTheFinalFrozenCheckpoint() throws Exception {
+        Path file = directory.resolve("newer-baseline.md");
+        var original = load(file, "kept original", DocumentOpenMode.UTF_8);
+        var frozen = frozen("baseline", original);
+        var firstExternal = load(file, "first external", DocumentOpenMode.UTF_8);
+        assertTrue(frozen.acceptExternal(frozen.binding(), firstExternal, false));
+        var persistence = new Persistence();
+        var manager = new TerminalEditorApp.RecoveryAutosaveManager(persistence, Runnable::run);
+        manager.syncFrozen(List.of(frozen));
+        assertNull(manager.autosaveDirtyTabs(List.of(), 0L));
+        String entry = persistence.snapshots.keySet().iterator().next();
+
+        var latestExternal = load(file, "latest external", DocumentOpenMode.UTF_8);
+        assertTrue(frozen.acceptExternal(frozen.binding(), latestExternal, false));
+        frozen.close();
+        assertNull(manager.finishSession(List.of(), false));
+
+        var checkpoint = persistence.snapshots.get(entry);
+        assertEquals(original.lines(), checkpoint.lines());
+        assertEquals(latestExternal.baseline(), checkpoint.fileBaseline());
+        assertEquals(List.of(entry, entry), persistence.saves, "new frozen generation must be persisted despite equal text");
+        assertTrue(persistence.deletes.isEmpty());
     }
 
     @Test

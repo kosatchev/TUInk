@@ -14,6 +14,7 @@ import dev.tuink.editor.storage.StorageOperation;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -82,6 +83,74 @@ class PagedFileTextTest {
             }
             assertEquals(units, loaded.source().utf16Length());
         }
+    }
+
+    @Test
+    void indexRunsKeepExactOffsetsAcrossDecoderSurrogatesCrLfAndSparsePages() throws Exception {
+        String first = "x".repeat(8191); // CR occupies the last slot of a full decoded buffer.
+        String second = "y".repeat(8191) + "😀αЖ"; // Supplementary scalar at the decoder-buffer edge.
+        String body = first + "\r\n" + second + "\n" + ("ж😀ascii\rnext\n").repeat(9000) + "last\r";
+        var expected = body.split("\\r\\n|\\r|\\n", -1);
+        for (Charset charset : List.of(StandardCharsets.UTF_8, StandardCharsets.UTF_16LE, StandardCharsets.UTF_16BE)) {
+            byte[] bytes = ("\ufeff" + body).getBytes(charset);
+            int bom = charset.equals(StandardCharsets.UTF_8) ? 3 : 2;
+            long[] starts = new long[expected.length];
+            int line = 0;
+            long position = bom, units = 0;
+            for (int at = 0; at < body.length();) {
+                int end = at;
+                while (end < body.length() && body.charAt(end) != '\r' && body.charAt(end) != '\n') end++;
+                units += end - at;
+                position += body.substring(at, end).getBytes(charset).length;
+                if (end == body.length()) break;
+                int next = end + (body.charAt(end) == '\r' && end + 1 < body.length()
+                    && body.charAt(end + 1) == '\n' ? 2 : 1);
+                position += body.substring(end, next).getBytes(charset).length;
+                starts[++line] = position;
+                at = next;
+            }
+            starts[0] = bom;
+            var prefixes = new java.util.ArrayList<PagedTextIndex>();
+            var index = PagedTextIndex.scan(new ByteArrayInputStream(bytes), charset, bom, bytes.length,
+                second.length(), StorageOperation.untracked(), prefixes::add);
+            assertEquals(expected.length, index.lineCount, charset.name());
+            assertEquals(units, index.utf16Length, charset.name());
+            assertEquals(bytes.length, index.byteSize, charset.name());
+            assertEquals(starts[starts.length - 1], index.lastLineStartByteOffset, charset.name());
+            assertTrue(index.offsets.length > 1);
+            for (int page = 0; page < index.offsets.length; page++)
+                assertEquals(starts[index.firstLines[page]], index.offsets[page], charset + " page " + page);
+            assertFalse(prefixes.isEmpty());
+            for (var prefix : prefixes) {
+                assertFalse(prefix.complete);
+                assertEquals(starts[prefix.lineCount], prefix.byteSize, "published prefix ends at a complete line");
+                assertEquals(starts[prefix.lineCount - 1], prefix.lastLineStartByteOffset);
+            }
+        }
+    }
+
+    @Test
+    void decodedRunLimitsAndCancellationKeepTheirExistingBoundaries() throws Exception {
+        String line = "x".repeat(8191) + "😀";
+        for (String ending : List.of("", "\r", "\n", "\r\n")) {
+            byte[] bytes = (line + ending + (ending.isEmpty() ? "" : line)).getBytes(StandardCharsets.UTF_8);
+            var index = PagedTextIndex.scan(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8, 0,
+                bytes.length, line.length(), StorageOperation.untracked());
+            assertEquals(ending.isEmpty() ? 1 : 2, index.lineCount);
+            assertThrows(IOException.class, () -> PagedTextIndex.scan(new ByteArrayInputStream(bytes),
+                StandardCharsets.UTF_8, 0, bytes.length, line.length() - 1L, StorageOperation.untracked()));
+        }
+        byte[] bytes = ("line\n".repeat(2000)).getBytes(StandardCharsets.UTF_8);
+        var operation = StorageOperation.untracked();
+        var input = new ByteArrayInputStream(bytes) {
+            @Override public synchronized int read(byte[] target, int offset, int length) {
+                int count = super.read(target, offset, length);
+                operation.requestCancellation();
+                return count;
+            }
+        };
+        assertThrows(InterruptedIOException.class, () -> PagedTextIndex.scan(input, StandardCharsets.UTF_8,
+            0, bytes.length, Integer.MAX_VALUE, operation));
     }
 
     @Test

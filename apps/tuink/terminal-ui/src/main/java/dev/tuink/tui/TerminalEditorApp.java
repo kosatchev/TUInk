@@ -2497,6 +2497,8 @@ public class TerminalEditorApp {
         private RecoveryAutosaveManager(RecoveryStore store) {
             this(new RecoveryPersistence() {
                 @Override public void save(String id, RecoverySnapshot snapshot) throws IOException { store.save(id, snapshot); }
+                @Override public void save(String id, RecoverySnapshot snapshot,
+                    dev.tuink.editor.storage.StorageOperation operation) throws IOException { store.save(id, snapshot, operation); }
                 @Override public void delete(String id) throws IOException { store.delete(id); }
                 @Override public void release(String id) throws IOException { store.release(id); }
                 @Override public RecoveryStore.DiscoveryResult discoverAvailable() throws IOException {
@@ -2593,6 +2595,7 @@ public class TerminalEditorApp {
                 return new Status(next.dirty(), revision);
             }
             @Override public PreparedCheckpoint<RecoverySnapshot> prepareCheckpoint() { return delegate.prepareCheckpoint(); }
+            @Override public Object checkpointIdentity() { return delegate.checkpointIdentity(); }
         }
 
         /** Frozen text needs no editing engine. Only its immutable source envelope crosses to the writer. */
@@ -2601,14 +2604,21 @@ public class TerminalEditorApp {
             private FrozenRecoveryParticipant(dev.tuink.editor.session.document.FrozenDocumentSession source) { this.source = source; }
             @Override public DocumentId documentId() { return source.documentId(); }
             @Override public Status status() { return new Status(source.unsavedExternalChanges(), source.generation()); }
+            @Override public Object checkpointIdentity() { return Boolean.TRUE; }
             @Override public PreparedCheckpoint<RecoverySnapshot> prepareCheckpoint() {
                 var captured = source.source();
                 boolean dirty = source.unsavedExternalChanges();
                 var createdAt = java.time.Instant.now();
-                return () -> RecoverySnapshot.fromSourceForRead(captured.text().source(), new Position(0, 0),
-                    new ViewportState(0, 0, 0, 0), null, dirty, captured.binding().resource(),
-                    captured.binding().disposition(), captured.metadata(), captured.binding().version(), createdAt,
-                    dev.tuink.editor.storage.StorageOperation.untracked());
+                return new PreparedCheckpoint<RecoverySnapshot>() {
+                    @Override public RecoverySnapshot materialize() throws IOException {
+                        return materialize(dev.tuink.editor.storage.StorageOperation.untracked());
+                    }
+                    @Override public RecoverySnapshot materialize(dev.tuink.editor.storage.StorageOperation operation) throws IOException {
+                        return RecoverySnapshot.fromSourceForRead(captured.text().source(), new Position(0, 0),
+                            new ViewportState(0, 0, 0, 0), null, dirty, captured.binding().resource(),
+                            captured.binding().disposition(), captured.metadata(), captured.binding().version(), createdAt, operation);
+                    }
+                };
             }
         }
 
@@ -2621,18 +2631,27 @@ public class TerminalEditorApp {
                 var status = source.document().status();
                 return new Status(status.dirty(), status.recoveryRevision());
             }
+            private record ViewCheckpoint(Object viewId, Position cursor, Position anchor, ViewportState viewport) {}
+            @Override public Object checkpointIdentity() {
+                var state = source.view().state();
+                return new ViewCheckpoint(source.viewId(), state.getCursor(), state.getSelectionAnchor(), state.viewport());
+            }
             @Override public PreparedCheckpoint<RecoverySnapshot> prepareCheckpoint() {
                 var capture = source.document().prepareRecovery(source.viewId());
                 var liveViewport = source.view().state().viewport();
                 int topLine = Math.min(liveViewport.topLine(), source.view().model().lineCount() - 1);
                 var viewport = topLine == liveViewport.topLine() ? liveViewport
                     : new ViewportState(topLine, 0, liveViewport.leftColumn(), liveViewport.leftVisualColumn());
-                return () -> {
-                    var operation = dev.tuink.editor.storage.StorageOperation.untracked();
-                    var draft = capture.materialize(operation);
-                    return RecoverySnapshot.fromSourceForRead(draft.source(), position(draft.caret()), viewport,
-                        position(draft.anchor()), draft.dirty(), draft.currentResource(), draft.saveDisposition(),
-                        draft.fileMetadata(), draft.fileBaseline(), draft.createdAt(), operation);
+                return new PreparedCheckpoint<RecoverySnapshot>() {
+                    @Override public RecoverySnapshot materialize() throws IOException {
+                        return materialize(dev.tuink.editor.storage.StorageOperation.untracked());
+                    }
+                    @Override public RecoverySnapshot materialize(dev.tuink.editor.storage.StorageOperation operation) throws IOException {
+                        var draft = capture.materialize(operation);
+                        return RecoverySnapshot.fromSourceForRead(draft.source(), position(draft.caret()), viewport,
+                            position(draft.anchor()), draft.dirty(), draft.currentResource(), draft.saveDisposition(),
+                            draft.fileMetadata(), draft.fileBaseline(), draft.createdAt(), operation);
+                    }
                 };
             }
         }

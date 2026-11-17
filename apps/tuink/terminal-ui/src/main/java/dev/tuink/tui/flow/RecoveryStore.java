@@ -183,16 +183,23 @@ public final class RecoveryStore implements AutoCloseable {
     }
 
     public void save(String entryId, RecoverySnapshot snapshot) throws IOException {
+        save(entryId, snapshot, StorageOperation.untracked());
+    }
+
+    /** Shares cancellation with the detached reader until the metadata publication fence. */
+    public void save(String entryId, RecoverySnapshot snapshot, StorageOperation operation) throws IOException {
+        Objects.requireNonNull(operation, "operation").checkCancelled();
         if (entryId == null || entryId.isBlank() || snapshot == null) return;
         ImmutableLineSource source = ImmutableLineSources.sourceOfStrings(snapshot.lines());
         if (source != null && !ImmutableLineSources.isInMemory(source)) {
-            saveSegmented(entryId, snapshot, source);
+            saveSegmented(entryId, snapshot, source, operation);
             return;
         }
-        synchronized (this) { saveLegacy(entryId, snapshot); }
+        synchronized (this) { saveLegacy(entryId, snapshot, operation); }
     }
 
-    private void saveLegacy(String entryId, RecoverySnapshot snapshot) throws IOException {
+    private void saveLegacy(String entryId, RecoverySnapshot snapshot, StorageOperation operation) throws IOException {
+        operation.checkCancelled();
         ensureOpen();
         if (entryId == null || entryId.isBlank() || snapshot == null) {
             return;
@@ -212,7 +219,7 @@ public final class RecoveryStore implements AutoCloseable {
         }
         Path previousText = null;
         if (Files.exists(meta, LinkOption.NOFOLLOW_LINKS)) {
-            previousText = validateStoredSnapshot(id, meta);
+            previousText = validateStoredSnapshot(id, meta, operation);
         }
 
         String generation = UUID.randomUUID().toString().replace("-", "");
@@ -220,8 +227,9 @@ public final class RecoveryStore implements AutoCloseable {
         Publication metadataPublication = new Publication();
         Throwable failure = null;
         try {
-            writeSnapshotText(nextText, snapshot.lines());
-            writeSnapshotMeta(meta, snapshot, generation, metadataPublication);
+            writeSnapshotText(nextText, snapshot.lines(), operation);
+            operation.checkCancelled();
+            writeSnapshotMeta(meta, snapshot, generation, metadataPublication, operation);
         } catch (IOException | RuntimeException | Error error) {
             failure = error;
             throw error;
@@ -248,7 +256,7 @@ public final class RecoveryStore implements AutoCloseable {
     }
 
     /** Only the small final metadata rename holds the owner-visible store monitor. */
-    private void saveSegmented(String entryId, RecoverySnapshot snapshot, ImmutableLineSource source)
+    private void saveSegmented(String entryId, RecoverySnapshot snapshot, ImmutableLineSource source, StorageOperation operation)
         throws IOException {
         String id = sanitize(entryId);
         EntryWork work;
@@ -265,7 +273,7 @@ public final class RecoveryStore implements AutoCloseable {
                 delete(id);
                 requireClaim(id);
             }
-            work = beginWork(id);
+            work = beginWork(id, operation);
             meta = dir.resolve(id + META_SUFFIX);
             nextText = textPath(id, generation);
             blobs = segments(id);
@@ -275,7 +283,7 @@ public final class RecoveryStore implements AutoCloseable {
         Path previousText = null;
         Throwable failure = null;
         try {
-            if (Files.exists(meta, LinkOption.NOFOLLOW_LINKS)) previousText = validateStoredSnapshot(id, meta);
+            if (Files.exists(meta, LinkOption.NOFOLLOW_LINKS)) previousText = validateStoredSnapshot(id, meta, operation);
             captured = blobs.capture(source, snapshot.fileMetadata().lineSeparators(), work.operation);
             work.operation.checkCancelled();
             String manifest = captured.text();
@@ -892,7 +900,8 @@ public final class RecoveryStore implements AutoCloseable {
     }
 
     /** Validates the old generation without allocating a second document during autosave. */
-    private Path validateStoredSnapshot(String id, Path metaPath) throws IOException {
+    private Path validateStoredSnapshot(String id, Path metaPath, StorageOperation operation) throws IOException {
+        operation.checkCancelled();
         if (!Files.isRegularFile(metaPath, LinkOption.NOFOLLOW_LINKS)) {
             throw invalid(metaPath, "existing snapshot metadata is not a regular file and was left unchanged");
         }
@@ -904,7 +913,7 @@ public final class RecoveryStore implements AutoCloseable {
         SnapshotFields fields = parseSnapshotFields(properties, metaPath);
         if (SEGMENTED_FORMAT.equals(properties.getProperty(KEY_FORMAT))) {
             segments(id).validate(readManifest(textPath), fields.fileMetadata().separators().descriptor());
-        } else inspectStoredText(textPath, fields, metaPath);
+        } else inspectStoredText(textPath, fields, metaPath, operation);
         return textPath;
     }
 
@@ -925,6 +934,11 @@ public final class RecoveryStore implements AutoCloseable {
 
     /** Constant-space validation is shared by replacement of an old generation and restoration. */
     private static TextShape inspectStoredText(Path textPath, SnapshotFields fields, Path metaPath) throws IOException {
+        return inspectStoredText(textPath, fields, metaPath, StorageOperation.untracked());
+    }
+
+    private static TextShape inspectStoredText(Path textPath, SnapshotFields fields, Path metaPath,
+        StorageOperation operation) throws IOException {
         int line = 0;
         int column = 0;
         long codeUnits = 0;
@@ -934,6 +948,7 @@ public final class RecoveryStore implements AutoCloseable {
             .onUnmappableCharacter(CodingErrorAction.REPORT))) {
             int count;
             while ((count = reader.read(chunk)) >= 0) {
+                operation.checkCancelled();
                 codeUnits += count;
                 RecoveryLimits.requireSize(codeUnits, RecoveryLimits.MAX_CODE_UNITS,
                     "Recovery document exceeds 64 Mi UTF-16 code units");
@@ -1179,7 +1194,7 @@ public final class RecoveryStore implements AutoCloseable {
         return true;
     }
 
-    private void writeSnapshotText(Path target, List<String> lines) throws IOException {
+    private void writeSnapshotText(Path target, List<String> lines, StorageOperation operation) throws IOException {
         List<String> documentLines = lines == null || lines.isEmpty() ? List.of("") : lines;
         writeAtomically(target, out -> {
             try (var writer = new BufferedWriter(new OutputStreamWriter(
@@ -1188,10 +1203,15 @@ public final class RecoveryStore implements AutoCloseable {
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)))) {
                 for (int i = 0; i < documentLines.size(); i++) {
+                    operation.checkCancelled();
                     if (i > 0) {
                         writer.write('\n');
                     }
-                    writer.write(documentLines.get(i));
+                    String line = documentLines.get(i);
+                    for (int offset = 0; offset < line.length(); offset += 8192) {
+                        operation.checkCancelled();
+                        writer.write(line, offset, Math.min(8192, line.length() - offset));
+                    }
                 }
             }
         });
@@ -1201,14 +1221,20 @@ public final class RecoveryStore implements AutoCloseable {
         Path target,
         RecoverySnapshot snapshot,
         String textGeneration,
-        Publication publication
+        Publication publication,
+        StorageOperation operation
     ) throws IOException {
         writeSnapshotMeta(target, snapshot, textGeneration, publication, FORMAT,
-            RecoverySeparators.encode(snapshot.fileMetadata().lineSeparators()), null);
+            RecoverySeparators.encode(snapshot.fileMetadata().lineSeparators()), null, operation);
     }
 
     private void writeSnapshotMeta(Path target, RecoverySnapshot snapshot, String textGeneration,
         Publication publication, String format, String separators, EntryWork work) throws IOException {
+        writeSnapshotMeta(target, snapshot, textGeneration, publication, format, separators, work, null);
+    }
+
+    private void writeSnapshotMeta(Path target, RecoverySnapshot snapshot, String textGeneration,
+        Publication publication, String format, String separators, EntryWork work, StorageOperation operation) throws IOException {
         Properties p = new Properties();
         p.setProperty(KEY_FORMAT, format);
         p.setProperty(KEY_PATH_PLATFORM, pathPlatform());
@@ -1245,7 +1271,7 @@ public final class RecoveryStore implements AutoCloseable {
         p.setProperty(KEY_SELECTION_COL, Integer.toString(selection == null ? 0 : selection.col()));
         writeAtomically(target, out -> p.store(
             RecoveryLimits.boundedOutput(out, RecoveryLimits.MAX_METADATA_BYTES, "Recovery metadata exceeds its storage limit"),
-            "TUInk recovery snapshot"), publication, work);
+            "TUInk recovery snapshot"), publication, work, operation);
     }
 
     private interface Writer {
@@ -1261,6 +1287,11 @@ public final class RecoveryStore implements AutoCloseable {
     }
 
     private void writeAtomically(Path target, Writer writer, Publication publication, EntryWork work) throws IOException {
+        writeAtomically(target, writer, publication, work, null);
+    }
+
+    private void writeAtomically(Path target, Writer writer, Publication publication, EntryWork work,
+        StorageOperation operation) throws IOException {
         Path parent = target.getParent();
         if (parent != null) {
             ensurePrivateDirectory(parent);
@@ -1272,7 +1303,10 @@ public final class RecoveryStore implements AutoCloseable {
                 writer.write(out);
             }
             setPrivateFilePermissions(tmp);
-            if (work == null) publish(tmp, target, publication);
+            if (work == null) {
+                if (operation != null) operation.beginPublication();
+                publish(tmp, target, publication);
+            }
             else synchronized (this) {
                 checkWork(work);
                 work.operation.beginPublication();

@@ -1,7 +1,9 @@
 package dev.tuink.editor.session.recovery;
 
 import dev.tuink.editor.document.DocumentId;
+import dev.tuink.editor.storage.StorageOperation;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -85,6 +87,10 @@ public final class RecoveryCoordinator<C> {
         runtime = next;
         pendingCleanup = cleanup;
         ownershipRevision++;
+        if (inFlight != null && inFlight.checkpointKind) {
+            PendingCleanup pending = pendingCleanup.get(inFlight.state.entryId);
+            if (pending != null && pending.action == Cleanup.DELETE) inFlight.cancelPreparation();
+        }
     }
 
     /** Requests fresh checkpoints during the document lifetime, including view-only changes. */
@@ -98,6 +104,8 @@ public final class RecoveryCoordinator<C> {
     public String tick(long nowNanos) {
         requireOwner();
         ownershipRevision++;
+        if (inFlight != null && inFlight.checkpointKind && runtime.containsValue(inFlight.state)
+            && !inFlight.state.participant.status().dirty()) inFlight.cancelPreparation();
         String warning = collectCompletion(nowNanos, false);
         if (inFlight != null) return warning;
         warning = firstNonNull(warning, retryCleanup(nowNanos, false));
@@ -181,7 +189,7 @@ public final class RecoveryCoordinator<C> {
                 }
             }
             RuntimeState<C> adopted = new RuntimeState<>(item.participant(), item.entryId());
-            adopted.markSaved(item.participant().status().revision(), nowNanos);
+            adopted.markSaved(item.participant().status().revision(), nowNanos, item.participant().checkpointIdentity());
             RuntimeState<C> replaced = next.put(id, adopted);
             cleanup.remove(item.entryId());
             if (replaced != null && !replaced.entryId.equals(item.entryId()) && replaced.possiblyPersisted) {
@@ -244,13 +252,20 @@ public final class RecoveryCoordinator<C> {
     }
 
     /**
-     * Blocking owner shutdown boundary. An unconfirmed stop captures the latest
-     * state even inside debounce; only explicit frontend discard permits deletion.
+     * Blocking owner shutdown boundary. An unconfirmed stop preserves the latest
+     * state even inside debounce, reusing a known identical committed checkpoint.
+     * Only explicit frontend discard or a clean document permits deletion.
      * This method does not own or shut down the host executor.
      */
     public String finish(List<? extends RecoveryParticipant<C>> participants, boolean exitConfirmed) {
         requireOwner();
         ownershipRevision++;
+        if (inFlight != null && inFlight.checkpointKind) {
+            boolean current = participants.stream().anyMatch(item -> item == inFlight.state.participant);
+            RecoveryParticipant.Status status = current ? inFlight.state.participant.status() : null;
+            if (exitConfirmed || status != null && (!status.dirty() || status.revision() != inFlight.revision))
+                inFlight.cancelPreparation();
+        }
         awaitInFlight();
         String warning = collectCompletion(nanoClock.getAsLong(), true);
         synchronize(participants, exitConfirmed ? RemovalDisposition.DISCARD : RemovalDisposition.PRESERVE);
@@ -283,12 +298,15 @@ public final class RecoveryCoordinator<C> {
                     }
                     continue;
                 }
+                Object checkpointIdentity = state.participant.checkpointIdentity();
+                if (state.hasSnapshot && !state.checkpointRequested && status.revision() == state.lastRevision
+                    && checkpointIdentity != null && checkpointIdentity.equals(state.lastCheckpointIdentity)) continue;
                 state.lastSaveAttempt = nowNanos;
                 try {
                     C checkpoint = state.participant.prepareCheckpoint().materialize();
                     state.possiblyPersisted = true;
                     persistence.save(state.entryId, checkpoint);
-                    state.markSaved(status.revision(), nowNanos);
+                    state.markSaved(status.revision(), nowNanos, checkpointIdentity);
                     state.checkpointRequested = false;
                 } catch (IOException failure) {
                     warning = firstNonNull(warning, failureWarning("Recovery autosave failed", failure, nowNanos, true));
@@ -346,15 +364,16 @@ public final class RecoveryCoordinator<C> {
         if (operation == null || operation.done.getCount() != 0) return null;
         inFlight = null;
         if (operation.failure != null) {
-            if (operation.snapshot != null) operation.state.checkpointRequested = true;
-            return failureWarning(operation.snapshot == null ? "Recovery cleanup failed" : "Recovery autosave failed",
+            if (operation.checkpointKind) operation.state.checkpointRequested = true;
+            if (operation.storage.cancelled() && operation.failure instanceof InterruptedIOException) return null;
+            return failureWarning(operation.checkpointKind ? "Recovery autosave failed" : "Recovery cleanup failed",
                 operation.failure, nowNanos, force);
         }
-        if (operation.snapshot == null) {
+        if (!operation.checkpointKind) {
             pendingCleanup.remove(operation.state.entryId);
             operation.state.clearSnapshot();
         } else {
-            operation.state.markSaved(operation.revision, operation.attemptedAtNanos);
+            operation.state.markSaved(operation.revision, operation.attemptedAtNanos, operation.checkpointIdentity);
         }
         return null;
     }
@@ -373,10 +392,13 @@ public final class RecoveryCoordinator<C> {
         final RuntimeState<C> state;
         final long revision;
         final long attemptedAtNanos;
-        final PreparedCheckpoint<C> snapshot;
+        final boolean checkpointKind;
+        PreparedCheckpoint<C> snapshot;
         final Cleanup cleanup;
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicInteger claim = new AtomicInteger();
+        final StorageOperation storage = new StorageOperation(StorageOperation.Phase.STAGING);
+        final Object checkpointIdentity;
         Throwable failure;
 
         Operation(RuntimeState<C> state, long revision, long attemptedAtNanos,
@@ -385,13 +407,27 @@ public final class RecoveryCoordinator<C> {
             this.revision = revision;
             this.attemptedAtNanos = attemptedAtNanos;
             this.snapshot = snapshot;
+            this.checkpointKind = snapshot != null;
             this.cleanup = cleanup;
+            this.checkpointIdentity = checkpointKind ? state.participant.checkpointIdentity() : null;
+        }
+
+        void cancelPreparation() {
+            if (done.getCount() == 0 || !storage.requestCancellation()) return;
+            // A queued task must not make shutdown wait for the host executor to run it.
+            if (claim.compareAndSet(0, 2)) {
+                // The host may retain this cancelled Runnable in its queue until after shutdown.
+                // Only the CAS winner can release the capture: a started worker owns its reads.
+                snapshot = null;
+                failure = new InterruptedIOException("Recovery preparation was cancelled");
+                done.countDown();
+            }
         }
 
         @Override public void run() {
             if (!claim.compareAndSet(0, 1)) return;
             try {
-                if (snapshot != null) persistence.save(state.entryId, snapshot.materialize());
+                if (checkpointKind) persistence.save(state.entryId, snapshot.materialize(storage), storage);
                 else if (cleanup == Cleanup.DELETE) persistence.delete(state.entryId);
                 else persistence.release(state.entryId);
             } catch (IOException | RuntimeException | Error error) {
@@ -406,6 +442,7 @@ public final class RecoveryCoordinator<C> {
         long lastRevision = Long.MIN_VALUE;
         long lastSaveAttempt = Long.MIN_VALUE;
         long lastCleanupAttempt = Long.MIN_VALUE;
+        Object lastCheckpointIdentity;
         boolean hasSnapshot;
         boolean possiblyPersisted;
         boolean checkpointRequested;
@@ -413,16 +450,18 @@ public final class RecoveryCoordinator<C> {
             this.participant = participant;
             this.entryId = entryId;
         }
-        void markSaved(long revision, long nowNanos) {
+        void markSaved(long revision, long nowNanos, Object checkpointIdentity) {
             lastRevision = revision;
             lastSaveAttempt = nowNanos;
             lastCleanupAttempt = Long.MIN_VALUE;
             hasSnapshot = true;
             possiblyPersisted = true;
+            lastCheckpointIdentity = checkpointIdentity;
         }
         void clearSnapshot() {
             lastRevision = lastSaveAttempt = lastCleanupAttempt = Long.MIN_VALUE;
             hasSnapshot = possiblyPersisted = false;
+            lastCheckpointIdentity = null;
         }
     }
 

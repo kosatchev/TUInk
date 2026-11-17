@@ -30,6 +30,20 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 class RecoveryAutosaveManagerTest {
+    @Test
+    void shutdownReusesTheCommittedRevisionOnlyWhenItsViewStateAlsoMatches() {
+        var persistence = new FakeRecoveryPersistence();
+        var session = dirtySession("draft");
+        var manager = new TerminalEditorApp.RecoveryAutosaveManager(persistence, Runnable::run);
+        assertNull(manager.autosaveDirtyTabs(documents(session), 0));
+        assertNull(manager.finishSession(documents(session), false));
+        assertEquals(1, persistence.saveAttempts.size(), "same text and view must not be written twice");
+
+        session.engine().moveLeft(false);
+        assertNull(manager.finishSession(documents(session), false));
+        assertEquals(2, persistence.saveAttempts.size(), "view-only movement still needs a final checkpoint");
+        assertEquals(session.state().getCursor(), persistence.snapshots.values().iterator().next().cursor());
+    }
     private final Map<TabSession, TuiDocumentSession> documents = new java.util.IdentityHashMap<>();
 
     private TuiDocumentSession document(TabSession view) {

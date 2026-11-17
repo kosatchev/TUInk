@@ -87,7 +87,27 @@ class RecoveryCoordinatorTest {
     }
 
     @Test
-    void aPendingWriteCompletesBeforeADiscardCanDeleteItsEntry() {
+    void undoToTheSavedContentCancelsTheQueuedCheckpointOfTheTemporaryEdit() {
+        Participant draft = participant("draft", "original");
+        var queue = new ArrayDeque<Runnable>();
+        var store = new Store();
+        var recovery = coordinator(store, queue::addLast);
+        recovery.synchronize(List.of(draft), RecoveryCoordinator.RemovalDisposition.PRESERVE);
+        recovery.tick(0);
+
+        draft.session.execute(draft.session.defaultViewId(), new DocumentCommand.Edit(DocumentCommand.EditAction.UNDO));
+        assertFalse(draft.session.status().dirty());
+        assertNull(recovery.tick(1));
+        while (!queue.isEmpty()) queue.removeFirst().run();
+        assertNull(recovery.finish(List.of(draft), false));
+
+        assertEquals("original", draft.session.snapshot().source().lineText(0).toString());
+        assertEquals(List.of("delete:entry-1"), store.events);
+        assertTrue(store.snapshots.isEmpty());
+    }
+
+    @Test
+    void anUnstartedWriteIsCancelledBeforeDiscardDeletesItsEntry() {
         Participant draft = participant("draft", "original");
         var queue = new ArrayDeque<Runnable>();
         var store = new Store();
@@ -96,16 +116,16 @@ class RecoveryCoordinatorTest {
         recovery.tick(0);
         recovery.synchronize(List.of(), RecoveryCoordinator.RemovalDisposition.DISCARD);
         recovery.tick(1);
-        assertEquals(1, queue.size());
+        assertEquals(2, queue.size(), "cancelled queued capture and the authorized cleanup");
         assertTrue(store.events.isEmpty());
 
         queue.removeFirst().run();
         recovery.tick(2);
-        assertEquals(List.of("save:entry-1"), store.events);
+        assertTrue(store.events.isEmpty(), "the superseded capture must never materialize or save");
         queue.removeFirst().run();
         recovery.tick(3);
 
-        assertEquals(List.of("save:entry-1", "delete:entry-1"), store.events);
+        assertEquals(List.of("delete:entry-1"), store.events);
         assertTrue(store.snapshots.isEmpty());
     }
 

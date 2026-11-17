@@ -10,12 +10,14 @@ def logSearchHarnessTest = tasks.register('logSearchHarnessTest', Exec) {
         'resource_scope_probe.py', 'test_resource_scope_probe.py',
         'native_paste_probe.py', 'test_native_paste_probe.py',
         'long_line_operations_probe.py', 'test_long_line_operations_probe.py',
+        'loading_recovery_benchmark.py', 'test_loading_recovery_benchmark.py',
         'multi_tab_search_probe.py', 'test_multi_tab_search_probe.py',
         'comparison_terminal.py', 'test_comparison_terminal.py', 'editor_comparison.py', 'render_benchmark.py']
         .collect { rootProject.file("verification/performance/${it}") })
     commandLine('python3', '-B', '-m', 'unittest', 'test_search_resource_benchmark',
         'test_log_follow_benchmark', 'test_resource_scope_probe', 'test_native_paste_probe',
-        'test_multi_tab_search_probe', 'test_long_line_operations_probe', 'test_comparison_terminal')
+        'test_multi_tab_search_probe', 'test_long_line_operations_probe', 'test_loading_recovery_benchmark',
+        'test_comparison_terminal')
 }
 
 def perfHarnessTest = tasks.register('perfHarnessTest', Exec) {

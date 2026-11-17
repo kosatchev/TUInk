@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
  * Version-aware terminal text metrics and wrapping cache for a line source.
@@ -61,6 +62,16 @@ public final class TerminalTextLayoutCache implements AutoCloseable {
 
     public record TextEdit(long sourceIdentity, int start, int removedLength, int insertedLength) {}
 
+    /**
+     * Optional frontend scheduling of an immutable metric calculation. The calculation
+     * captures only immutable text and prior metrics, never this cache or its line source.
+     * A frontend may suspend its owner, complete it elsewhere, and return it on retry.
+     */
+    @FunctionalInterface
+    public interface MetricsFactory {
+        TerminalText.Metrics prepare(CharSequence text, int tabWidth, Supplier<TerminalText.Metrics> calculation);
+    }
+
     /** Bounds for an admitted metrics-only cache; wrapped layouts already belong to its consumer. */
     public record MetricsLimits(int maxEntries, long maxBytes) {
         public MetricsLimits {
@@ -77,6 +88,7 @@ public final class TerminalTextLayoutCache implements AutoCloseable {
     }
 
     private final LineSource source;
+    private MetricsFactory metricsFactory = (text, tabWidth, calculation) -> calculation.get();
     private final boolean reserveLineEndCell;
     private final int maxMetricsLines;
     private final int maxMetricsWeight;
@@ -241,6 +253,11 @@ public final class TerminalTextLayoutCache implements AutoCloseable {
         );
     }
 
+    public TerminalTextLayoutCache(LineSource source, boolean reserveLineEndCell, MetricsFactory metricsFactory) {
+        this(source, reserveLineEndCell);
+        this.metricsFactory = Objects.requireNonNull(metricsFactory, "metricsFactory");
+    }
+
     TerminalTextLayoutCache(LineSource source, int maxMetricsLines, int maxMetricsWeight) {
         this(source, maxMetricsLines, maxMetricsWeight, DEFAULT_MAX_WRAP_LAYOUTS);
     }
@@ -400,16 +417,18 @@ public final class TerminalTextLayoutCache implements AutoCloseable {
         if (cached != null && cached.matches(text, safeTabWidth)) {
             return cached.metrics();
         }
+        TextEdit edit = source.textEdit(safeLine);
+        TerminalText.Metrics metrics = metricsFactory.prepare(text, safeTabWidth, () ->
+            cached != null && cached.tabWidth() == safeTabWidth && edit != null
+                && cached.identity() != 0 && edit.sourceIdentity() == cached.identity()
+                ? cached.metrics().updated(text, edit.start(), edit.removedLength(), edit.insertedLength())
+                : TerminalText.metrics(text, safeTabWidth));
+        // Scheduling may suspend the caller. Keep the old entry until its immutable
+        // replacement is ready, including the metrics needed for a local update.
         if (cached != null) {
             metricsCache.remove(safeLine);
             metricsWeight -= cached.weight();
         }
-
-        TextEdit edit = source.textEdit(safeLine);
-        TerminalText.Metrics metrics = cached != null && cached.tabWidth() == safeTabWidth && edit != null
-            && cached.identity() != 0 && edit.sourceIdentity() == cached.identity()
-            ? cached.metrics().updated(text, edit.start(), edit.removedLength(), edit.insertedLength())
-            : TerminalText.metrics(text, safeTabWidth);
         MetricsEntry computed = new MetricsEntry(text, source.lineIdentity(safeLine), safeTabWidth, metrics);
         metricsCache.put(safeLine, computed);
         metricsWeight += computed.weight();

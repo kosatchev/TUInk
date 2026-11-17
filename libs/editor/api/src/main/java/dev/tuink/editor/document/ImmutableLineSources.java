@@ -177,6 +177,11 @@ public final class ImmutableLineSources {
         @Override public int lineCount() { return lines.size(); }
         @Override public ImmutableText lineText(int line) { return lines.get(line); }
         @Override public int residentLineLength(int line) { return lines.get(line).length(); }
+        @Override public TextChunkCursor openLineChunks(int line, int maximum, TextReadOperation operation)
+            throws IOException {
+            TextChunkCursors.validate(this, line, maximum, operation);
+            return TextChunkCursors.resident(lines.get(line), maximum, operation);
+        }
         @Override public TextLineCursor openLineCursor(int first, int count, TextReadOperation operation) {
             return TextLineCursors.resident(lines, first, count, operation);
         }
@@ -191,6 +196,11 @@ public final class ImmutableLineSources {
         @Override public int lineCount() { return lines.size(); }
         @Override public ImmutableText lineText(int line) { return ImmutableText.of(lines.get(line)); }
         @Override public int residentLineLength(int line) { return lines.get(line).length(); }
+        @Override public TextChunkCursor openLineChunks(int line, int maximum, TextReadOperation operation)
+            throws IOException {
+            TextChunkCursors.validate(this, line, maximum, operation);
+            return TextChunkCursors.resident(lines.get(line), maximum, operation);
+        }
         @Override public TextLineCursor openLineCursor(int first, int count, TextReadOperation operation) {
             return TextLineCursors.resident(lines, first, count, operation);
         }

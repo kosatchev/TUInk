@@ -235,14 +235,16 @@ class TmuxTerminal:
             self.close()
             raise
 
-    def launch(self, argv: list[str], case_dir: Path, env: dict[str, str], cpu: int | None) -> Pane:
+    def launch(self, argv: list[str], case_dir: Path, env: dict[str, str], cpu: int | None,
+               stderr_log: bool = False) -> Pane:
         if self._control is None:
             raise RuntimeError('enter the terminal context before launching a process')
         if not argv:
             raise ValueError('a child command is required')
         case_dir = Path(case_dir).resolve()
         case_dir.mkdir(parents=True, exist_ok=True)
-        for name in ('manifest.json', 'pid.json', 'exit.json', 'exec.gate'):
+        artifacts = ('manifest.json', 'pid.json', 'exit.json', 'exec.gate')
+        for name in artifacts + (('native-stderr.log',) if stderr_log else ()):
             if (case_dir / name).exists():
                 raise FileExistsError(f'refusing to reuse process artifacts: {case_dir / name}')
         manifest = case_dir / 'manifest.json'
@@ -251,8 +253,11 @@ class TmuxTerminal:
         child_env = dict(env)
         child_env.setdefault('TERM', self.term)
         child_env.setdefault('PATH', os.defpath)
-        _atomic_json(manifest, {'argv': [str(argument) for argument in argv], 'cwd': str(case_dir),
-            'env': child_env, 'cpu': cpu})
+        specification = {'argv': [str(argument) for argument in argv], 'cwd': str(case_dir),
+                         'env': child_env, 'cpu': cpu}
+        if stderr_log:
+            specification['stderr_log'] = True
+        _atomic_json(manifest, specification)
         command = shlex.join([sys.executable, str(Path(__file__).resolve()), '--child', str(manifest)])
         pane_id = self._control.command('new-window', '-d', '-P', '-F', '#{pane_id}',
             '-t', 'comparison:', '-n', f'case-{len(self._panes)}', '-c', str(case_dir), 'exec ' + command)[0]
@@ -322,6 +327,16 @@ def _child(manifest: Path) -> int:
             os.environ.clear()
             os.environ.update(specification['env'])
             _atomic_json(case_dir / 'pid.json', {'pid': os.getpid(), 'start_ns': time.monotonic_ns()})
+            if specification.get('stderr_log', False):
+                descriptor = os.open(case_dir / 'native-stderr.log',
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+                if descriptor != 2:
+                    try:
+                        os.dup2(descriptor, 2)
+                    finally:
+                        os.close(descriptor)
+                else:
+                    os.set_inheritable(2, True)
             argv = specification['argv']
             os.execvpe(argv[0], argv, os.environ)  # Keep argv[0], including the mcedit symlink name.
         except BaseException as failure:

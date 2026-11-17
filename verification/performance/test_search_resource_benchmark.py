@@ -5,7 +5,10 @@ import io
 import os
 from pathlib import Path
 import tempfile
+import threading
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 import search_resource_benchmark as search
 
@@ -38,6 +41,13 @@ class SearchResourceCliTest(unittest.TestCase):
         self.assertEqual(20, checked.sample_ms)
         self.assertEqual(0, checked.dense_observation_seconds)
         self.assertFalse(checked.wait_refresh_count)
+        self.assertEqual([], defaults.native_arg)
+        self.assertFalse(defaults.native_stderr_log)
+        profiled = parser.parse_args(arguments + ['--native-arg=--profile-file',
+                                                  '--native-arg=/tmp/native.profile',
+                                                  '--native-arg=-XX:+PrintGC'])
+        self.assertEqual(['--profile-file', '/tmp/native.profile', '-XX:+PrintGC'], profiled.native_arg)
+        self.assertTrue(parser.parse_args(arguments + ['--native-stderr-log']).native_stderr_log)
         bounded = parser.parse_args(arguments + ['--dense-observation-seconds', '10'])
         self.assertEqual(10, bounded.dense_observation_seconds)
         refreshed = parser.parse_args(arguments + ['--wait-refresh-count', '--policy', 'fixed', '--operations', 'dense,refresh'])
@@ -91,6 +101,15 @@ class SearchResourceCorpusTest(unittest.TestCase):
 
 
 class SearchResourceOracleTest(unittest.TestCase):
+    def test_navigation_after_count_requires_owner_visible_complete_count(self):
+        field = 'Find: SEARCH_RARE_EOF  [  Aa] [  Word]'
+        self.assertTrue(search.owner_count_ready([field, 'Ln 1/10 · Find 1'], 'SEARCH_RARE_EOF', 1))
+        self.assertFalse(search.owner_count_ready([field, 'Searching… 10/10 lines'], 'SEARCH_RARE_EOF', 1))
+        self.assertFalse(search.owner_count_ready([field, 'Найдено: 1+'], 'SEARCH_RARE_EOF', 1))
+        self.assertFalse(search.owner_count_ready([field, 'Найдено: 1 · частично'], 'SEARCH_RARE_EOF', 1))
+        self.assertFalse(search.owner_count_ready([field, 'Ln 1/10 · Find 0'], 'SEARCH_RARE_EOF', 1))
+        self.assertFalse(search.owner_count_ready(['Find: a [  Aa]', 'Ln 1/10 · Find 1'], 'SEARCH_RARE_EOF', 1))
+
     def test_shutdown_admission_without_find_does_not_acknowledge_a_still_ambiguous_escape(self):
         admitted = [' 1 SEARCH_BEGIN', ' Ln 1/10485764, Col 1/12  RW | INS']
         self.assertFalse(search.shutdown_search_closed(admitted, 100_000_000))
@@ -170,6 +189,47 @@ class SearchResourceOracleTest(unittest.TestCase):
         self.assertEqual(('rgb', 1, 2, 3), indexed['bg'])
         self.assertNotIn('7', search.apply_sgr(indexed, '27'))
         self.assertEqual({}, search.apply_sgr(indexed, '0'))
+
+
+class SearchResourceMonitorTest(unittest.TestCase):
+    def monitor(self):
+        monitor = object.__new__(search.ResourceMonitor)
+        monitor.pane, monitor.binary = SimpleNamespace(pid=424242), '/tmp/native'
+        monitor.samples, monitor.last = [], None
+        monitor.observed_affinity, monitor.observed_exec = [0], False
+        monitor._lock = threading.Lock()
+        return monitor
+
+    def snapshot(self, monitor, status):
+        fields = ['0'] * 20
+        fields[11], fields[12] = '150', '25'
+        stat = '424242 (native) ' + ' '.join(fields)
+        with mock.patch.object(search.os, 'readlink', return_value=monitor.binary), \
+             mock.patch.object(search.os, 'sysconf', return_value=100), \
+             mock.patch.object(search.Path, 'read_text', side_effect=[stat, status]):
+            return monitor.snapshot()
+
+    def test_partial_exit_status_never_replaces_last_valid_rss_hwm_or_cpu_sample(self):
+        valid = 'VmRSS:\t4096 kB\nVmHWM:\t8192 kB\nVmSwap:\t0 kB\nThreads:\t4\n'
+        for partial in ('Threads:\t1\n', 'VmRSS:\t0 kB\nThreads:\t1\n',
+                        'VmHWM:\t8192 kB\nThreads:\t1\n'):
+            with self.subTest(partial=partial):
+                monitor = self.monitor()
+                before = self.snapshot(monitor, valid)
+                self.assertEqual((4, 8, 1.5, .25),
+                    (before['rss_mib'], before['hwm_mib'], before['user_seconds'], before['system_seconds']))
+                self.assertIs(before, self.snapshot(monitor, partial))
+                self.assertIs(before, monitor.last)
+                self.assertEqual([before], monitor.samples)
+                self.assertTrue(monitor.observed_exec)
+
+    def test_explicit_zero_memory_values_remain_valid_samples(self):
+        monitor = self.monitor()
+        sample = self.snapshot(monitor, 'VmRSS:\t0 kB\nVmHWM:\t0 kB\nThreads:\t1\n')
+        self.assertEqual((0, 0, 1.5, .25),
+            (sample['rss_mib'], sample['hwm_mib'], sample['user_seconds'], sample['system_seconds']))
+        self.assertEqual([sample], monitor.samples)
+        self.assertTrue(monitor.observed_exec)
 
 
 class SearchResourceDiagnosticsTest(unittest.TestCase):

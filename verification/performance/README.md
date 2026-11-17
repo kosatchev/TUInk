@@ -55,6 +55,35 @@ allocation counters for streamed counts and bounded viewports, with cold
 compilation measured separately. Its virtual-source results are not native
 editor RSS or UI latency measurements.
 
+The subsequent [RAM/CPU cycle](memory-cpu-results-20261113.md) uses R5 as its
+baseline and profiles the real file provider with JFR and thread allocation
+counters. It covers bounded count-to-navigation hints, borrowed sequential
+line cursors, reusable matcher scratch, and worker-prepared prefixes of long
+lines. JVM allocations and forced-GC heap are reported separately from native
+RSS and input-to-screen latency. Six matched native pairs cover 1/100/1000 MiB,
+long lines and Unicode; they show faster full counts and repeated navigation,
+lower long-line peaks, unchanged short-line peaks, and higher residual RSS in
+several scenes. Additional after-only controls are listed separately. Final R2
+reruns cover 1000 MiB, long lines, the corrected live Log history, and a 384 MiB
+cgroup; the failed R1 follow and the scope of each binary remain explicit.
+
+The [RAM/long-line follow-up](memory-followup-results-20261113.md) uses that
+R2 as its baseline and preserves intermediate F1 separately from final F2.
+All twelve native F2 cases passed on one executable, including the complete
+10000 MiB count, Unicode, three independent 1000 MiB tabs, both 1 MiB pastes,
+live Log and a 384 MiB cgroup. The report separates JVM render-plan allocation
+reductions from native RSS and acknowledged input. Ordinary long-line scroll
+and several peaks improved; residual RSS, first Log End/Home and pattern-field
+timings remain mixed. Source archives, binary receipts and failed diagnostic
+attempts remain explicit.
+
+[long_line_operations_probe.py](long_line_operations_probe.py) checks exact
+caret/body positions, current-height PageDown after edit/Undo, the true line
+tail after End, Home and all visible finite regex/glob highlights. Its read-only
+Log mode checks unique source head/tail markers without inventing a numeric
+caret status or a complete search count. Run it serially with a fresh output
+directory; the follow-up report includes commands and resource guards.
+
 [native_paste_probe.py](native_paste_probe.py) inserts a file-backed tmux buffer
 into its own scratch document, checks UTF-16 cursor acknowledgment, saves and
 verifies exact content SHA/size, and requires normal exit. It measures 100 KiB

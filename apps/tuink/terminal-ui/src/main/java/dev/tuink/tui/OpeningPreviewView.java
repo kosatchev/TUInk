@@ -365,8 +365,13 @@ final class OpeningPreviewView implements AutoCloseable {
             ? new Rect(notification.rightExclusive() - 8, notification.y(), 8, notification.height()) : new Rect(0, 0, 0, 0);
         adoptSeek();
         int contentWidth = Math.max(0, body.width() - Math.min(body.width(), digits + 3));
-        cache.prepare(available, first, Math.max(1, body.height()), left, contentWidth, seekRow, seekOffset);
+        int horizon = highlightMatcher == null ? 0 : highlightMatcher.prefixLookAheadUtf16();
+        boolean fullHighlight = horizon < 0;
+        int lookAhead = Math.max(0, horizon);
+        cache.prepare(available, first, Math.max(1, body.height()), left, contentWidth, seekRow, seekOffset,
+            fullHighlight, lookAhead);
         var rows = new java.util.ArrayList<DisplayRow>();
+        var visibleDecorations = new java.util.HashSet<DecorationKey>();
         pendingSearchWork = false; highlightLimited = false;
         for (int row = first; row < Math.min(total(), first + body.height()); row++) {
             CharSequence text = available.isGap(row) ? null : cache.line(available, row);
@@ -376,6 +381,7 @@ final class OpeningPreviewView implements AutoCloseable {
             List<dev.tuink.core.SearchMatcher.Match> matches = List.of();
             if (text != null) {
                 var key = new DecorationKey(available.source(row).contentIdentity(), available.sourceLine(row));
+                visibleDecorations.add(key);
                 var value = decorations.get(key);
                 if (value == null || value.text != text) {
                     while (decorations.size() >= 64) { var it = decorations.entrySet().iterator(); it.next(); it.remove(); }
@@ -384,16 +390,22 @@ final class OpeningPreviewView implements AutoCloseable {
                 visible = geometry.visible(left, contentWidth);
                 if (value.scanner != null && !visible.glyphs().isEmpty()) {
                     int from = visible.glyphs().getFirst().from(), to = visible.glyphs().getLast().to();
-                    try { matches = value.scanner.findIntersecting(text, from, to, 8192,
-                        dev.tuink.core.SearchOperationContext.bounded(200_000)); }
-                    catch (dev.tuink.core.SearchException refused) { matches = List.of(); }
-                    pendingSearchWork |= value.scanner.pending();
-                    highlightLimited |= value.scanner.refused();
+                    if (cache.highlightSafe(available, row, to, lookAhead, fullHighlight)) {
+                        try { matches = value.scanner.findIntersecting(text, from, to, 8192,
+                            dev.tuink.core.SearchOperationContext.bounded(200_000)); }
+                        catch (dev.tuink.core.SearchException refused) { matches = List.of(); }
+                        pendingSearchWork |= value.scanner.pending();
+                        highlightLimited |= value.scanner.refused();
+                    } else pendingSearchWork = true;
                 }
+                if (!cache.endKnown(available, row)) visible = new LogTailView.VisibleLine(visible.glyphs(), -1);
             }
             rows.add(new DisplayRow(row, text, visible, matches, row == selectedRow ? selectedStart : -1,
-                row == selectedRow ? selectedEnd : -1, false));
+                row == selectedRow ? selectedEnd : -1, text != null && !cache.endKnown(available, row)));
         }
+        // Decoration scanners retain their source sequence. Keep only this
+        // viewport, so paging cannot pin a second cache of old long lines.
+        decorations.keySet().retainAll(visibleDecorations);
         return frame = new Frame(preview, body, scrollbar, cancel, first, left, thumb,
             Math.min(body.width(), digits + 3), available, List.copyOf(rows), anchor == null ? null : selection());
     }
@@ -459,10 +471,11 @@ final class OpeningPreviewView implements AutoCloseable {
         int at = dataRow(caret.row(), true), offset = caret.offset();
         CharSequence value = cache.line(available, at);
         var geometry = value == null ? null : cache.geometry(available, at, left, contentWidth());
-        if (value == null || geometry == null || !geometry.preparedOffset(Math.min(offset, value.length()))) {
+        if (value == null || geometry == null || !cache.hasOffset(available, at, offset)
+            || !geometry.preparedOffset(Math.min(offset, cache.sourceLength(available, at)))) {
             requestSeek(at, offset, command); return;
         }
-        offset = Math.min(offset, value.length());
+        offset = Math.min(offset, cache.sourceLength(available, at));
         if (starting) anchor = new Point(at, offset);
         switch (command) {
             case CURSOR_SELECT_LEFT -> {
@@ -470,7 +483,7 @@ final class OpeningPreviewView implements AutoCloseable {
                 else if (at > 0) { at = dataRow(at - 1, false); offset = Integer.MAX_VALUE; }
             }
             case CURSOR_SELECT_RIGHT -> {
-                if (offset < value.length()) offset = geometry.nextBoundary(offset);
+                if (offset < cache.sourceLength(available, at)) offset = geometry.nextBoundary(offset);
                 else if (at + 1 < total()) { at = dataRow(at + 1, true); offset = 0; }
             }
             case CURSOR_SELECT_UP, CURSOR_SELECT_DOWN -> {
@@ -493,8 +506,9 @@ final class OpeningPreviewView implements AutoCloseable {
         first = Math.max(0, Math.min(first, maximum()));
         var target = cache.geometry(available, at, left, contentWidth());
         CharSequence targetText = cache.line(available, at);
-        if (target != null && targetText != null && target.preparedOffset(Math.min(offset, targetText.length()))) {
-            int column = target.visualColumnAt(Math.min(offset, targetText.length()));
+        if (target != null && targetText != null && cache.hasOffset(available, at, offset)
+            && target.preparedOffset(Math.min(offset, cache.sourceLength(available, at)))) {
+            int column = target.visualColumnAt(Math.min(offset, cache.sourceLength(available, at)));
             if (column < left) left = column;
             else if (column >= left + contentWidth()) left = Math.max(0, column - contentWidth() + 1);
         } else requestSeek(at, offset, null);

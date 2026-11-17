@@ -184,9 +184,11 @@ class LogModeWindowIntegrationTest {
             window.command(TuinkCommand.VIEW_TOGGLE_LOG);
             LogModeController log = awaitLog(window);
             assertEquals(2000, log.view.snapshot().lines().size());
-            assertTrue(screen(window).contains("ROW2499|"));
+            // A prepared disk snapshot and its detached viewport are separate
+            // publications. Wait for actual text, not only baseReady bookkeeping.
+            pump(window, () -> screen(window).contains("ROW2499|"));
             window.event(KeyStroke.of(KeyStroke.Key.HOME, KeyStroke.Modifier.CTRL));
-            pump(window, () -> log.history);
+            pump(window, () -> log.history && screen(window).contains("ROW0000|"));
             assertTrue(screen(window).contains("ROW0000|"));
             assertEquals(0, window.active().state().getCursor().line());
             assertTrue(screen(window).contains("только чтение"));
@@ -200,7 +202,7 @@ class LogModeWindowIntegrationTest {
             window.event(KeyStroke.of(KeyStroke.Key.END, KeyStroke.Modifier.CTRL));
             assertFalse(log.history);
             assertTrue(log.view.following());
-            assertTrue(screen(window).contains("ROW2499|"));
+            pump(window, () -> screen(window).contains("ROW2499|"));
         }
     }
 

@@ -49,7 +49,9 @@ final class FileLineCursor implements TextLineCursor {
                 charset.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT));
             for (int skipped = 0; skipped < skipLines; skipped++) {
-                operation.checkCancelled(); readLine(MAXIMUM_ARRAY);
+                do {
+                    operation.checkCancelled(); readLine(8192);
+                } while (!complete);
             }
             view.clear();
             accepted = true;
@@ -66,6 +68,23 @@ final class FileLineCursor implements TextLineCursor {
     }
 
     boolean complete() { requireCurrent(); return complete; }
+
+    /** Continue the same logical line until its actual separator or EOF, lending bounded chunks. */
+    boolean nextChunk(int maximumUtf16Units) throws IOException {
+        if (maximumUtf16Units <= 0 || maximumUtf16Units >= MAXIMUM_ARRAY)
+            throw new IllegalArgumentException("A chunk must allow a bounded number of text units");
+        if (closed) throw new IllegalStateException("Text cursor is closed");
+        current = -1; view.clear();
+        operation.checkCancelled();
+        if (remaining == 0) return false;
+        readLine(maximumUtf16Units);
+        if (eofLineEmitted && remaining > 1)
+            throw new IOException("Private document cursor ended before its declared line range");
+        operation.checkCancelled();
+        current = nextLine;
+        if (complete) { nextLine++; remaining--; }
+        return true;
+    }
 
     private boolean advance(int maximum) throws IOException {
         if (closed) throw new IllegalStateException("Text cursor is closed");

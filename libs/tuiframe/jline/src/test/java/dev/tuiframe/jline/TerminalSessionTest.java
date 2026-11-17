@@ -856,6 +856,25 @@ class TerminalSessionTest {
     }
 
     @Test
+    void inputStopsBeforeRestoringAttributesAndAStopFailureStillClosesTheTerminal() throws Exception {
+        for (boolean failInputStop : new boolean[] {false, true}) {
+            FakeBackend backend = new FakeBackend("xterm");
+            var session = TerminalSession.start(new TerminalSession.Options(false, false, false),
+                backend, new FakeShutdownHooks());
+            if (failInputStop) backend.stopInputFailure = new IOException("physical read exceeded its timeout");
+            if (failInputStop) {
+                var failure = assertThrows(IOException.class, session::close);
+                assertSame(backend.stopInputFailure, failure);
+            } else session.close();
+            assertEquals(List.of("input", "restore", "close"), backend.closeOrder);
+            assertTrue(backend.currentAttributes.getLocalFlag(LocalFlag.ISIG));
+            assertEquals(1, backend.closeCount);
+            session.close();
+            assertEquals(1, backend.closeCount);
+        }
+    }
+
+    @Test
     void anErrorBeforeSessionConstructionStillRestoresAttributesAndClosesTheBackend() {
         FakeBackend backend = new FakeBackend("xterm");
         AssertionError failure = new AssertionError("attributes unavailable");
@@ -974,6 +993,8 @@ class TerminalSessionTest {
         private int attributesRestoreCount;
         private int closeCount;
         private IOException closeFailure;
+        private IOException stopInputFailure;
+        private final List<String> closeOrder = new ArrayList<>();
         private Error attributesReadFailure;
         private RuntimeException resizeRegistrationFailure;
         private Error resizeRegistrationError;
@@ -1121,6 +1142,7 @@ class TerminalSessionTest {
             currentAttributes = new Attributes(attributes);
             if (attributes.getLocalFlag(LocalFlag.ISIG)) {
                 attributesRestoreCount++;
+                closeOrder.add("restore");
             }
         }
 
@@ -1159,7 +1181,14 @@ class TerminalSessionTest {
         }
 
         @Override
+        public void stopInput() throws IOException {
+            closeOrder.add("input");
+            if (stopInputFailure != null) throw stopInputFailure;
+        }
+
+        @Override
         public void close() throws IOException {
+            closeOrder.add("close");
             closeCount++;
             if (closeFailure != null) {
                 throw closeFailure;

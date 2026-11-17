@@ -31,7 +31,7 @@ REFRESH_INTERVALS = (100, 250, 500, 1000, 2000)
 
 
 def preparation_visible(screen):
-    return bool(re.search(r'Подготовка:\s*\d', '\n'.join(screen)))
+    return bool(re.search(r'Подготовка(?: файла)?:\s*\d', '\n'.join(screen)))
 
 
 def log_state(screen):
@@ -39,21 +39,57 @@ def log_state(screen):
     return match.group(1) if match else None
 
 
+def marker_number(screen, token):
+    pattern = re.compile(r'(?:^|[│┃|])\s*(-?[1-9]\d*)\s+' + re.escape(token) + r'\s*[│┃|█]?\s*$')
+    for row in screen:
+        match = pattern.search(row)
+        if match:
+            return int(match.group(1))
+    return None
+
+
 def negative_marker(screen, token):
-    pattern = re.compile(r'(?:^|[│┃|])\s*-[1-9]\d*\s+' + re.escape(token) + r'\s*[│┃|█]?\s*$')
-    return any(pattern.search(row) for row in screen)
+    number = marker_number(screen, token)
+    return number is not None and number < 0
 
 
 def tail_ack(screen, token):
+    # The unified viewer gains absolute tail numbers once the index is ready.
     return log_state(screen) == 'слежение' and position('tuink', screen)[0] is None \
-        and negative_marker(screen, token)
+        and marker_number(screen, token) is not None
+
+
+def history_total(screen):
+    line, total = position('tuink', screen)
+    if line == 1:
+        return total
+    # A narrow status can clip the unit after a complete number. Require its
+    # visible delimiter: a bare numeric right edge might itself be truncated.
+    match = re.search(r'Лог[^\n]*доступно:\s*(\d+)[^\S\n]+(?:строк\b|(?:стро|стр|ст|с)?[^\S\n]*$)',
+                      '\n'.join(screen), re.MULTILINE)
+    return int(match.group(1)) if match else None
 
 
 def history_ack(screen, initial_newlines=0):
-    text = '\n'.join(screen)
-    line, total = position('tuink', screen)
-    return 'MEMORY_BEGIN' in text and '[Disable log]' in text and line == 1 \
+    total = history_total(screen)
+    return marker_number(screen, 'MEMORY_BEGIN') == 1 and '[Disable log]' in '\n'.join(screen) \
         and total is not None and total > 1 and total >= initial_newlines + 1
+
+
+def history_pinned_ack(screen, appended_token):
+    """Readiness was proved before append; a longer status may clip its line count."""
+    text = '\n'.join(screen)
+    return marker_number(screen, 'MEMORY_BEGIN') == 1 and log_state(screen) == 'пауза' \
+        and '[Disable log]' in text and appended_token not in text
+
+
+def search_open(screen):
+    return any(re.search(r'(?:\bFind:|Поиск в хвосте:)', row) for row in screen)
+
+
+def completed_search_count(screen):
+    match = re.search(r'(?:Найдено:\s*|\bFind\s+)(\d+)(\+)?(?:\s|$)', '\n'.join(screen))
+    return int(match.group(1)) if match and not match.group(2) else None
 
 
 def ordinary_eof(screen, token, newlines):
@@ -110,6 +146,30 @@ class AppendLedger:
         self.bytes += len(data)
         self.newlines += 1
         record = dict(token=token, started_ns=started, written_ns=written, bytes=len(data))
+        self.records.append(record)
+        return record
+
+    def append_backlog(self, lines):
+        """Put one marker outside the final 2000-row window in a single known append."""
+        if not 2000 < lines <= 100000:
+            raise ValueError('backlog must exceed the tail window and remain bounded')
+        middle, latest = 'LOG_FOLLOW_BACKLOG_MIDDLE', 'LOG_FOLLOW_BACKLOG_LATEST'
+        if any(record['token'] == latest for record in self.records):
+            raise ValueError('backlog may only be appended once')
+        status = self.path.stat()
+        if (status.st_dev, status.st_ino) != self.identity or status.st_size != self.bytes:
+            raise RuntimeError('corpus identity/size changed outside the writer')
+        data = (middle + '\n').encode() + b'LOG_FOLLOW_BACKLOG_ROW\n' * (lines - 2) + (latest + '\n').encode()
+        started = time.monotonic_ns()
+        with self.path.open('ab', buffering=0) as output:
+            if output.write(data) != len(data):
+                raise OSError('short backlog append')
+        written = time.monotonic_ns()
+        middle_line = self.newlines + 1
+        self.digest.update(data); self.bytes += len(data); self.newlines += lines
+        record = dict(token=latest, middle_token=middle, middle_line=middle_line, lines=lines,
+                      started_ns=started, written_ns=written, bytes=len(data),
+                      payload_sha256=hashlib.sha256(data).hexdigest())
         self.records.append(record)
         return record
 
@@ -174,6 +234,44 @@ class Experiment:
                 return
             time.sleep(.01)
 
+    def catchup_backlog(self):
+        backlog = self.ledger.append_backlog(self.args.catchup_lines)
+        self.pane.send(END)
+        self.until(lambda screen: tail_ack(screen, backlog['token']))
+        self.snapshot('backlog-live-tail')
+        if marker_number(self.screen, backlog['middle_token']) is not None:
+            raise RuntimeError('backlog marker unexpectedly fits in the live tail window')
+        started, next_request = time.monotonic_ns(), 0.0
+        deadline = time.monotonic() + self.args.timeout
+        while not history_ack(self.capture(), self.ledger.newlines):
+            now = time.monotonic()
+            if now >= deadline:
+                raise TimeoutError('history failed to catch up beyond the live tail window')
+            if now >= next_request:
+                self.pane.send(HOME); next_request = now + .25
+            time.sleep(.002)
+        ready = time.monotonic_ns()
+        self.snapshot('backlog-history-caught-up')
+        # Begin at the latest tail, then find a row which has already left that window.
+        self.pane.send(END)
+        self.until(lambda screen: tail_ack(screen, backlog['token']))
+        self.pane.send(b'\x06')
+        self.until(search_open)
+        find_started = time.monotonic_ns()
+        self.pane.send(b'\x01' + backlog['middle_token'].encode())
+        self.until(lambda screen: completed_search_count(screen) == 1)
+        self.pane.send(b'\r')
+        self.until(lambda screen: marker_number(screen, backlog['middle_token']) == backlog['middle_line'])
+        self.snapshot('backlog-middle-found-in-history')
+        self.result['backlog'] = dict(lines=backlog['lines'], middle_line=backlog['middle_line'],
+                                      tail_ack_ms=(started - backlog['started_ns']) / 1e6,
+                                      history_catchup_ms=(ready - backlog['started_ns']) / 1e6,
+                                      search_middle_ms=(time.monotonic_ns() - find_started) / 1e6)
+        self.pane.send(b'\x1b')
+        self.until(lambda screen: not search_open(screen))
+        self.pane.send(END)
+        self.until(lambda screen: tail_ack(screen, backlog['token']))
+
     def run(self):
         self.until(lambda screen: tail_ack(screen, 'MEMORY_END') and preparation_visible(screen))
         self.result['preparation_observed_before_first_append'] = True
@@ -225,9 +323,13 @@ class Experiment:
         self.result['history_first_head_ms'] = (time.monotonic_ns() - self.pane.start_ns) / 1e6
         self.result['history_home_requests'] = requests
         self.snapshot('history-head')
+        if self.args.catchup_lines:
+            self.catchup_backlog()
+            self.pane.send(HOME)
+            self.until(lambda screen: history_ack(screen, self.ledger.newlines))
         last = 'LOG_FOLLOW_HISTORY'
         self.ledger.append(last)
-        self.stable(lambda screen: history_ack(screen, self.ledger.initial['newlines']) and last not in '\n'.join(screen),
+        self.stable(lambda screen: history_pinned_ack(screen, last),
                     2 * self.args.refresh_ms / 1000 + .1)
         self.snapshot('history-pinned-after-append')
         self.pane.send(END)
@@ -269,13 +371,15 @@ def main(argv=None):
     parser.add_argument('--output-root', type=Path, required=True)
     parser.add_argument('--size-mib', type=int, default=100)
     parser.add_argument('--updates', type=int, default=8)
+    parser.add_argument('--catchup-lines', type=int, default=0)
     parser.add_argument('--refresh-ms', type=int, choices=REFRESH_INTERVALS, default=250)
     parser.add_argument('--cpu', type=int, default=min(os.sched_getaffinity(0)))
     parser.add_argument('--timeout', type=float, default=300)
     args = parser.parse_args(argv)
     if not 100 <= args.size_mib <= 10000 or not 1 <= args.updates <= 1000 \
+            or args.catchup_lines != 0 and not 2000 < args.catchup_lines <= 100000 \
             or not math.isfinite(args.timeout) or args.timeout <= 0:
-        parser.error('size-mib must be 100..10000, updates 1..1000 and timeout positive')
+        parser.error('size-mib must be 100..10000, updates 1..1000, catchup-lines 0 or 2001..100000, timeout positive')
     if args.cpu not in os.sched_getaffinity(0):
         parser.error('--cpu must belong to the allowed affinity mask')
     binary, root = args.binary.resolve(), args.output_root.resolve()
@@ -304,7 +408,7 @@ def main(argv=None):
                   argv=command, environment=environment,
                   terminal=dict(rows=24, columns=80, TERM='tmux-256color'),
                   cache_policy='fresh corpus then full sequential SHA read; residency not guaranteed',
-                  metric='writer append start to confirmed visible negative-EOF marker; includes terminal transport',
+                  metric='writer append start to confirmed numbered EOF marker with Log following; includes terminal transport',
                   rss_guard_mib=1536, host_min_available_mib=2048,
                   python=sys.version, platform=list(os.uname()),
                   harness_sha256={name: render.sha256(Path(__file__).with_name(name)) for name in

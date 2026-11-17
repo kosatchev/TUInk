@@ -17,6 +17,8 @@ Run from the repository root:
 The harness requires Python 3.10+ as `python3` on a POSIX system.
 `perfHarnessTest` checks the fixture, profile parser, statistics, and PTY child
 shutdown using temporary test programs without a native SDK or editor binary.
+It also depends on `logSearchHarnessTest`, which checks Log/search corpora,
+screen oracles, resource phases, and cgroup membership proofs with pure tests.
 It runs explicitly in CI, separately from the JVM
 `check` task. `perfSmoke` and `perfCheck` depend on that self-test and build the
 selected native variant: ordinary glibc by default, `-Pmusl` for musl and
@@ -26,6 +28,28 @@ require the [native toolchain](../../docs/building.md#native-toolchain) and a
 pseudo-terminal.
 Native compiler tasks write a binary-adjacent `<binary>.build.json` receipt
 after a successful build. This adds no Python prerequisite to native compilation.
+
+Search resource checks distinguish full and partial search scopes, count readiness,
+input-to-screen latency and per-phase RAM/CPU. Record actual editor cgroup membership
+and normal-exit proofs. JVM allocation counters describe the diagnostic process; they
+are separate from native editor RSS and UI latency. Pure protocol tests run through
+`perfHarnessTest`.
+
+Related diagnostic tools: [SearchAllocationProbe.java](SearchAllocationProbe.java).
+
+[native_paste_probe.py](native_paste_probe.py) inserts a file-backed tmux buffer
+into its own scratch document, checks UTF-16 cursor acknowledgment, saves and
+verifies exact content SHA/size, and requires normal exit. It measures 100 KiB
+and 1 MiB ASCII/Unicode bulk input separately from search. Its pure corpus,
+status, and refusal checks also run through `logSearchHarnessTest`.
+
+[multi_tab_search_probe.py](multi_tab_search_probe.py) opens separate disk files
+in independent tabs, checks active-only and complete All tabs counts and all
+visible highlights, scrolls during counting, and cancels a new running query.
+It requires exact source proofs and normal exit. Its cancellation report keeps
+UI acknowledgment, the optional worker receipt, and post-close CPU/RSS separate.
+Run it serially with a new output directory. Keep large multi-tab measurements
+separate from smaller protocol smoke checks.
 
 | Task | Events per scenario | Repeats | Scenarios |
 |---|---:|---:|---|

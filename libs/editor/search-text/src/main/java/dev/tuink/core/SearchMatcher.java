@@ -303,6 +303,20 @@ public final class SearchMatcher {
     /** Reusable, thread-confined scratch for counting successive borrowed logical lines. */
     public LineCounter lineCounter() { return new LineCounter(); }
 
+    /**
+     * Sufficient UTF-16 lookahead after a viewport for matching a prefix starting
+     * at source offset zero. A negative result requires complete source text.
+     * The two extra units preserve whole-word and surrogate boundaries.
+     */
+    public int prefixLookAheadUtf16() {
+        long units;
+        if (literal != null) units = 2L * literal.tokens.length;
+        else if (wildcard != null && !wildcard.hasStar) units = 2L * wildcard.minimumLength;
+        else if (regex != null) units = regex.maximumMatchUnits();
+        else return wildcard == null && regex == null ? 0 : -1;
+        return units < 0 ? -1 : (int) Math.min(Integer.MAX_VALUE, units + 2);
+    }
+
     @FunctionalInterface public interface FirstMatchListener { void found(int startUtf16, int endUtf16); }
 
     /**
@@ -1286,9 +1300,13 @@ public final class SearchMatcher {
             if (wildcard == null && regex == null) return result = List.of();
             SearchOperationContext bounded = context.child(maximum);
             int[] reads = {0};
+            int lookAhead = prefixLookAheadUtf16();
+            int measuredLength = lookAhead < 0 ? source.length()
+                : (int) Math.min(source.length(), (long) end + lookAhead);
             CharSequence measured = new CharSequence() {
-                @Override public int length() { return source.length(); }
+                @Override public int length() { return measuredLength; }
                 @Override public char charAt(int index) {
+                    Objects.checkIndex(index, measuredLength);
                     if (++reads[0] > maximum) throw new SearchLimitException();
                     return source.charAt(index);
                 }

@@ -37,6 +37,23 @@ are separate from native editor RSS and UI latency. Pure protocol tests run thro
 
 Related diagnostic tools: [SearchAllocationProbe.java](SearchAllocationProbe.java).
 
+Profile the real file provider with JFR or thread allocation counters when investigating
+counts and navigation. Compare matched immutable inputs. Report JVM allocation and
+post-GC heap separately from native RSS and acknowledged input latency; improved CPU or
+allocation does not establish a lower native RSS peak.
+
+Keep complete counts, long-line scrolling, Unicode, multi-tab use, live Log, paste
+acknowledgment and constrained-memory runs as separate observations. Use the same
+immutable fixture for a comparison, retain the actual source and binary receipts, and
+report mixed or incomplete results explicitly.
+
+[long_line_operations_probe.py](long_line_operations_probe.py) checks exact
+caret/body positions, current-height PageDown after edit/Undo, the true line
+tail after End, Home and all visible finite regex/glob highlights. Its read-only
+Log mode checks unique source head/tail markers without inventing a numeric
+caret status or a complete search count. Run it serially with a fresh output
+directory; preserve fixture/source/binary receipts and record resource guards.
+
 [native_paste_probe.py](native_paste_probe.py) inserts a file-backed tmux buffer
 into its own scratch document, checks UTF-16 cursor acknowledgment, saves and
 verifies exact content SHA/size, and requires normal exit. It measures 100 KiB

@@ -95,6 +95,13 @@ def shutdown_search_closed(screen, elapsed_ns):
     return elapsed_ns >= 600_000_000 and not search_open(screen)
 
 
+def owner_count_ready(screen, query, expected):
+    """A completed worker metric may precede owner admission and the visible count."""
+    count = search_count(screen)
+    return field_ack(screen, query) and count is not None and count['count'] == expected \
+        and not count['pending'] and not count['partial']
+
+
 def history_ready(screen, total):
     if not body_contains(screen, 'SEARCH_BEGIN'):
         return False
@@ -258,9 +265,13 @@ class ResourceMonitor:
             for row in Path(f'/proc/{self.pane.pid}/status').read_text().splitlines():
                 if row.startswith(('VmRSS:', 'VmHWM:', 'VmSwap:', 'Threads:')):
                     values[row.split(':')[0]] = int(row.split()[1])
+            # exec/stat/status reads are not atomic. An exiting process can lose
+            # its memory fields after the exec check; missing is not a zero peak.
+            if 'VmRSS' not in values or 'VmHWM' not in values:
+                return self.last
             sample = dict(at_ns=time.monotonic_ns(), user_seconds=int(fields[11]) / tick,
-                          system_seconds=int(fields[12]) / tick, rss_mib=values.get('VmRSS', 0) / 1024,
-                          hwm_mib=values.get('VmHWM', 0) / 1024, swap_mib=values.get('VmSwap', 0) / 1024,
+                          system_seconds=int(fields[12]) / tick, rss_mib=values['VmRSS'] / 1024,
+                          hwm_mib=values['VmHWM'] / 1024, swap_mib=values.get('VmSwap', 0) / 1024,
                           threads=values.get('Threads', 0))
             with self._lock:
                 self.observed_exec = True
@@ -565,6 +576,11 @@ class Experiment:
             if 'rare' in self.operations:
                 expected = 1 if self.args.stage == 'ready' and self.args.mode == 'ordinary' else None
                 self.set_query('rare-query', self.corpus['rare_query'], expected)
+                if expected is not None:
+                    owner_ready = self.monitor.phase('rare-owner-count-ready')
+                    self.until(lambda screen: owner_count_ready(screen, self.corpus['rare_query'], expected))
+                    self.snapshot('rare-owner-count-ready')
+                    self.add_phase(owner_ready, visible_count=search_count(self.screen))
                 phase = self.monitor.phase('rare-next')
                 sent = time.monotonic_ns(); self.pane.send(b'\r')
                 self.until(lambda screen: body_contains(screen, self.corpus['rare_query']))
@@ -627,6 +643,10 @@ def argument_parser():
     parser.add_argument('--stage', choices=('ready', 'preparing'), default='ready')
     parser.add_argument('--policy', choices=('baseline', 'fixed', 'expanding'), default='baseline')
     parser.add_argument('--resource-mode', choices=('auto', 'memory', 'time'), default='auto')
+    parser.add_argument('--native-arg', action='append', default=[],
+                        help='append an editor argument after the binary; repeat with --native-arg=VALUE')
+    parser.add_argument('--native-stderr-log', action='store_true',
+                        help='write native stderr to a fresh case/native-stderr.log; stdout remains on the PTY')
     parser.add_argument('--operations', default=','.join(DEFAULT_OPERATIONS))
     parser.add_argument('--hold-seconds', type=float, default=.5)
     parser.add_argument('--dense-observation-seconds', type=float, default=0)
@@ -690,6 +710,7 @@ def main(argv=None):
     before = fixture.stat()
     case = root / 'case'; case.mkdir()
     command, environment = profile('tuink', binary, case, fixture, args.resource_mode)
+    command[1:1] = args.native_arg
     source_link_before = (case / 'source.txt').lstat()
     metrics_path = case / 'search-metrics.json'
     command[1:1] = [f'-Dtuink.search.metrics={metrics_path}']
@@ -718,7 +739,7 @@ def main(argv=None):
                   python=sys.version, platform=list(os.uname()))
     diagnostics = Diagnostics(metrics_path)
     with TmuxTerminal(root / 'terminal', args.rows, args.cols) as terminal:
-        pane = terminal.launch(command, case, environment, args.cpu)
+        pane = terminal.launch(command, case, environment, args.cpu, stderr_log=args.native_stderr_log)
         monitor = ResourceMonitor(pane, binary, args.rss_limit_mib, args.min_available_mib, args.sample_ms / 1000)
         experiment = Experiment(pane, monitor, diagnostics, case, args, corpus, result)
         try:

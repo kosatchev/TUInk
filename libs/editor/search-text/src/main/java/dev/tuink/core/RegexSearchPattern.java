@@ -8,6 +8,7 @@ final class RegexSearchPattern {
     static final int MAX_QUERY_LENGTH = 4096;
     private static final long MAX_SCAN_WORK = 8_000_000L;
     private final Pattern pattern;
+    private final int maximumMatchUnits;
 
     RegexSearchPattern(String query, boolean insensitive) {
         if (query.length() > MAX_QUERY_LENGTH)
@@ -20,7 +21,10 @@ final class RegexSearchPattern {
         } catch (StackOverflowError excessiveNesting) {
             throw new SearchPatternException("Regular expression nesting is too deep");
         }
+        maximumMatchUnits = RegexPrefixHorizon.maximumMatchUnits(query);
     }
+
+    int maximumMatchUnits() { return maximumMatchUnits; }
 
     SearchMatcher.Cursor cursor(CharSequence source, int acceptedEnd, boolean afterEmpty, SearchOperationContext construction) {
         Input input = new Input(source, 0, source.length());

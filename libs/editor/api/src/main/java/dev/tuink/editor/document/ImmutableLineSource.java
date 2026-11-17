@@ -54,6 +54,16 @@ public interface ImmutableLineSource {
         return TextLineCursors.open(this, firstLine, lineCount, operation);
     }
 
+    /**
+     * Worker-only bounded chunks, at most maximumUtf16Units plus one low surrogate.
+     * Optimized providers stream without retaining the complete line; the default may read it
+     * completely before exposing chunks. This does not populate an interactive viewport cache.
+     */
+    default TextChunkCursor openLineChunks(int line, int maximumUtf16Units, TextReadOperation operation)
+        throws IOException {
+        return TextChunkCursors.open(this, line, maximumUtf16Units, operation);
+    }
+
     /** Sum of logical-line UTF-16 code units, excluding separators; -1 when not known cheaply. */
     default long utf16Length() { return -1L; }
 

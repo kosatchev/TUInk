@@ -3,16 +3,63 @@ package dev.tuink.render;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import dev.tuink.core.EditorTextLayout;
 import dev.tuink.core.Position;
 import dev.tuink.core.SimpleLineBuffer;
 import dev.tuink.core.TextModel;
+import dev.tuink.editor.document.ImmutableLineSource;
+import dev.tuink.editor.document.ImmutableText;
+import dev.tuink.editor.document.TextReadOperation;
+import dev.tuink.editor.document.TextReadPendingException;
+import dev.tuink.editor.storage.DocumentFileMetadata;
 import java.util.List;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class TerminalEditorTextLayoutTest {
     private static final int TAB_WIDTH = 4;
+
+    @Test void residentProviderStringsKeepUnicodeCoordinatesAndInvalidateAfterPersistentEdits() throws Exception {
+        int prefix = 128 * 1024;
+        String line = "a".repeat(prefix) + "😀\t漢e\u0301";
+        ImmutableText text = ImmutableText.of(line);
+        ImmutableLineSource source = new ImmutableLineSource() {
+            @Override public int lineCount() { return 1; }
+            @Override public ImmutableText lineText(int row) { return text; }
+        };
+        TextModel model = model("");
+        model.replaceLineSource(source, DocumentFileMetadata.newDocument(1));
+        TerminalEditorTextLayout layout = new TerminalEditorTextLayout(model);
+        prepareGeometry(() -> layout.visualWidth(0, 4));
+        assertEquals(prefix + 7, layout.visualWidth(0, 4));
+        assertEquals(prefix + 2, layout.visualColumnAt(0, prefix + 2, 4));
+        assertEquals(prefix + 2, layout.textOffsetAtVisualColumn(0, prefix + 3, 4, EditorTextLayout.Bias.FLOOR));
+        assertEquals(prefix + 3, layout.textOffsetAtVisualColumn(0, prefix + 3, 4, EditorTextLayout.Bias.CEIL));
+
+        model.insertText(new Position(0, 0), "中");
+        prepareGeometry(() -> layout.visualWidth(0, 4));
+        assertEquals(prefix + 11, layout.visualWidth(0, 4));
+        assertEquals(2, layout.visualColumnAt(0, 1, 4));
+        assertEquals(prefix + 4, layout.visualColumnAt(0, prefix + 3, 4));
+    }
+
+    private static void prepareGeometry(Runnable query) throws Exception {
+        TextReadPendingException pending = assertThrows(TextReadPendingException.class, query::run);
+        FutureTask<Void> work = new FutureTask<>(() -> {
+            pending.work().read(new TextReadOperation() {
+                @Override public void checkCancelled() {}
+                @Override public boolean cancelled() { return false; }
+            });
+            return null;
+        });
+        Thread worker = new Thread(work, "geometry-test-worker");
+        worker.setDaemon(true);
+        worker.start();
+        work.get(5, TimeUnit.SECONDS);
+    }
 
     @Test
     void oneLineEditUpdatesModelBackedAggregatesWithoutReadingTheWholeDocument() {

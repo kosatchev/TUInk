@@ -503,6 +503,30 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
         return fileCursor(firstLine, lineCount, operation);
     }
 
+    @Override public dev.tuink.editor.document.TextChunkCursor openLineChunks(int line, int maximumUtf16Units,
+        TextReadOperation operation) throws IOException {
+        if (maximumUtf16Units <= 0 || maximumUtf16Units >= Integer.MAX_VALUE - 8)
+            throw new IllegalArgumentException("A chunk must allow a bounded number of text units");
+        FileLineCursor cursor = fileCursor(line, 1, operation);
+        return new dev.tuink.editor.document.TextChunkCursor() {
+            private int nextOffset, current = -1;
+            @Override public boolean next() throws IOException {
+                current = -1;
+                if (!cursor.nextChunk(maximumUtf16Units)) return false;
+                current = nextOffset;
+                nextOffset = Math.addExact(nextOffset, cursor.line().length());
+                return true;
+            }
+            private void requireCurrent() {
+                if (current < 0) throw new IllegalStateException("Text chunks have no current chunk");
+            }
+            @Override public int startUtf16() { requireCurrent(); return current; }
+            @Override public CharSequence text() { requireCurrent(); return cursor.line(); }
+            @Override public boolean complete() { requireCurrent(); return cursor.complete(); }
+            @Override public void close() throws IOException { current = -1; cursor.close(); }
+        };
+    }
+
     @Override public LinePrefix readLinePrefix(int line, int maximumUtf16Units, TextReadOperation operation)
         throws IOException {
         if (maximumUtf16Units <= 0) throw new IllegalArgumentException("A prefix must allow text units");

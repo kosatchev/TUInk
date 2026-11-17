@@ -432,6 +432,7 @@ final class LogTailView {
         private record Point(int offset, int column) {}
         private record Location(int offset, int column, int previous, int next, int nextColumn) {}
         private final CharSequence text;
+        private final int sourceOffset, sourceColumn;
         private final ArrayList<Point> points = new ArrayList<>();
         private int cachedLeft = -1, cachedWidth = -1;
         private VisibleLine cached;
@@ -439,11 +440,25 @@ final class LogTailView {
         private Runnable workCheck = () -> {};
         private int preparedThrough;
 
-        LineGeometry(CharSequence text) { this.text = text; points.add(new Point(0, 0)); }
+        LineGeometry(CharSequence text) {
+            this(text, 0, 0);
+        }
+
+        /** A complete grapheme suffix keeps the original source and tab-stop coordinates. */
+        LineGeometry(CharSequence text, int sourceOffset, int sourceColumn) {
+            String resident = text instanceof dev.tuink.editor.document.ImmutableText immutable
+                ? immutable.cachedString() : null;
+            this.text = resident == null ? text : resident;
+            this.sourceOffset = sourceOffset; this.sourceColumn = sourceColumn;
+            points.add(new Point(0, sourceColumn));
+        }
+
+        int sourceOffset() { return sourceOffset; }
+        int sourceColumn() { return sourceColumn; }
 
         /** Capture on the UI owner, extend only the detached copy on its worker. */
         LineGeometry copy(Runnable check) {
-            var copy = new LineGeometry(text);
+            var copy = new LineGeometry(text, sourceOffset, sourceColumn);
             copy.points.clear(); copy.points.addAll(points);
             copy.preparedThrough = preparedThrough;
             copy.cachedLeft = cachedLeft; copy.cachedWidth = cachedWidth; copy.cached = cached;
@@ -451,7 +466,13 @@ final class LogTailView {
             return copy;
         }
         void prepared() { workCheck = () -> {}; }
-        boolean preparedOffset(int offset) { return Math.min(text.length(), Math.max(0, offset)) <= preparedThrough; }
+        boolean preparedOffset(int offset) {
+            if (offset < sourceOffset || (long) offset > (long) sourceOffset + text.length()) return false;
+            int safe = offset - sourceOffset;
+            // location(boundary) inspects the following grapheme. A viewport
+            // ending at this boundary has not prepared that next cell yet.
+            return safe < preparedThrough || safe == text.length() && preparedThrough == text.length();
+        }
 
 
         private Point checkpoint(int target, boolean byColumn) {
@@ -481,7 +502,7 @@ final class LogTailView {
         }
 
         private Location location(int target) {
-            int safe = Math.max(0, Math.min(text.length(), target));
+            int safe = (int) Math.max(0L, Math.min(text.length(), (long) target - sourceOffset));
             Point start = checkpoint(safe, false);
             var cursor = cursor(start);
             int column = start.column(), previous = start.offset();
@@ -491,11 +512,13 @@ final class LogTailView {
                 int from = start.offset() + cursor.start(), to = start.offset() + cursor.end();
                 int nextColumn = column + advance(cursor, column);
                 remember(to, nextColumn);
-                if (safe < to) return new Location(from, column, previous, to, nextColumn);
+                if (safe < to) return new Location(sourceOffset + from, column, sourceOffset + previous,
+                    sourceOffset + to, nextColumn);
                 previous = from;
                 column = nextColumn;
             }
-            return new Location(text.length(), column, previous, text.length(), column);
+            return new Location(sourceOffset + text.length(), column, sourceOffset + previous,
+                sourceOffset + text.length(), column);
         }
 
         int floorBoundary(int offset) { return location(offset).offset(); }
@@ -509,7 +532,7 @@ final class LogTailView {
         }
         int nextBoundary(int offset) { return location(offset).next(); }
         int visualColumnAt(int offset) { return location(offset).column(); }
-        int visualWidth() { return location(text.length()).column(); }
+        int visualWidth() { return location(sourceOffset + text.length()).column(); }
 
         int offsetForVisualColumn(int target, TerminalText.Bias bias) {
             int safe = Math.max(0, target);
@@ -522,16 +545,16 @@ final class LogTailView {
                 int from = start.offset() + cursor.start(), to = start.offset() + cursor.end();
                 int nextColumn = column + advance(cursor, column);
                 remember(to, nextColumn);
-                if (safe == column) return from;
+                if (safe == column) return sourceOffset + from;
                 if (safe < nextColumn) return switch (bias) {
-                    case FLOOR -> from;
-                    case CEIL -> to;
-                    case NEAREST -> safe - column <= nextColumn - safe ? from : to;
+                    case FLOOR -> sourceOffset + from;
+                    case CEIL -> sourceOffset + to;
+                    case NEAREST -> sourceOffset + (safe - column <= nextColumn - safe ? from : to);
                 };
-                if (safe == nextColumn) return to;
+                if (safe == nextColumn) return sourceOffset + to;
                 column = nextColumn;
             }
-            return text.length();
+            return sourceOffset + text.length();
         }
 
         VisibleLine visible(int left, int width) {
@@ -548,7 +571,8 @@ final class LogTailView {
                     if ((checked++ & 1023) == 0) workCheck.run();
                     int from = start.offset() + cursor.start(), to = start.offset() + cursor.end();
                     int cells = advance(cursor, column);
-                    if ((long) column + cells > left) glyphs.add(new Glyph(from, to, column, cells, cursor.isTab(),
+                    if ((long) column + cells > left) glyphs.add(new Glyph(sourceOffset + from, sourceOffset + to,
+                        column, cells, cursor.isTab(),
                         cursor.isTab() ? "" : TerminalText.sanitizeGrapheme(text, from, to)));
                     column += cells;
                     offset = to;

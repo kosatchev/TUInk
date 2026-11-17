@@ -9,9 +9,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 class TerminalTextLayoutCacheTest {
+    @Test
+    void suspendedMetricsRetainTheirImmutableCalculationUntilOwnerRetry() throws Exception {
+        MutableLineSource source = source("a\t中");
+        AtomicReference<Supplier<TerminalText.Metrics>> calculation = new AtomicReference<>();
+        AtomicReference<TerminalText.Metrics> completed = new AtomicReference<>();
+        class Pending extends RuntimeException {}
+        TerminalTextLayoutCache cache = new TerminalTextLayoutCache(source, false, (text, tabs, work) -> {
+            TerminalText.Metrics result = completed.getAndSet(null);
+            if (result != null) return result;
+            calculation.set(work);
+            throw new Pending();
+        });
+        assertThrows(Pending.class, () -> cache.metrics(0, 4));
+        assertEquals(0, cache.metricsCacheSize(), "An unfinished calculation must not publish a cache entry");
+        Thread worker = new Thread(() -> completed.set(calculation.get().get()));
+        worker.start(); worker.join(5_000);
+        assertTrue(!worker.isAlive());
+
+        TerminalText.Metrics result = cache.metrics(0, 4);
+        assertEquals(6, result.visualWidth());
+        assertSame(result, cache.metrics(0, 4));
+        assertEquals(1, cache.metricsCacheSize());
+    }
+
     @Test
     void metricsReuseIdentityAndNormalizeLineAndTabWidth() {
         MutableLineSource source = source("a\t中", "plain");

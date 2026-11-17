@@ -131,7 +131,7 @@ class OpeningPreviewSelectionTest {
         }
     }
 
-    @Test void longResidentLineKeepsItsFullSharedTextAndCanRevealTheFarSearchHit() throws Exception {
+    @Test void longResidentLineKeepsItsSharedSourceAndCanRevealTheFarSearchHitThroughAPrefix() throws Exception {
         ImmutableText value = ImmutableText.of("x".repeat(200000)).replace(199996, 200000, "TAIL");
         assertNull(value.cachedString());
         ImmutableLineSource source = new ImmutableLineSource() {
@@ -142,16 +142,22 @@ class OpeningPreviewSelectionTest {
             view.adoptReady(new DocumentReadyRange(source, 200000, 200000, "UTF-8", 1, 1, true));
             view.prepare(BODY, NOTICE, false);
             var frame = await(view, next -> next.rows().getFirst().text() != null);
-            assertSame(value, frame.rows().getFirst().text());
-            assertEquals(200000, frame.rows().getFirst().text().length());
-            assertFalse(frame.rows().getFirst().clipped());
+            assertSame(source, frame.available().source(0));
+            assertTrue(frame.rows().getFirst().text().length() < 16_384);
+            assertTrue(frame.rows().getFirst().text().length() > BODY.width());
+            assertTrue(frame.rows().getFirst().clipped());
+            assertEquals(-1, frame.rows().getFirst().visible().endColumn(), "prefix is not the real EOL");
             view.enableSearchReveal();
             view.searchHighlight("TAIL", dev.tuink.editor.search.SearchOptions.DEFAULT, 0, 199996, 200000);
             frame = await(view, next -> visible(next).contains("TAIL"));
             assertTrue(frame.left() > 131072);
+            assertSame(value, frame.rows().getFirst().text(), "far-end reveal reuses the complete resident value when required");
             assertNull(value.cachedString(), "geometry and paint must not flatten the immutable line");
             view.selectAll();
             assertThrows(IOException.class, () -> copy(view.selection(), 100));
+            String copied = copy(view.selection(), 250_000);
+            assertEquals(200_000, copied.length());
+            assertTrue(copied.endsWith("TAIL"), "copy must use the complete captured source, never the display prefix");
         }
     }
 
@@ -168,7 +174,7 @@ class OpeningPreviewSelectionTest {
         }
     }
 
-    @Test void prefetchDoesNotCacheAnEmptyNinthLongLineWhenItsBudgetIsAlmostSpent() {
+    @Test void pagingToTheNinthLongLineKeepsItsPrefixAndCompleteCopyableSource() throws Exception {
         String suffix = "x".repeat(131073);
         List<String> lines = java.util.stream.IntStream.range(0, 9)
             .mapToObj(i -> (char) ('A' + i) + suffix).toList();
@@ -191,8 +197,12 @@ class OpeningPreviewSelectionTest {
                 var ninth = frame.rows().stream().filter(row -> row.index() == 8).findFirst();
                 if (ninth.isPresent() && ninth.get().text() != null) {
                     assertEquals('I', ninth.get().text().charAt(0));
-                    assertEquals(131074, ninth.get().text().length());
-                    assertFalse(ninth.get().clipped());
+                    assertTrue(ninth.get().text().length() > BODY.width());
+                    assertTrue(ninth.get().text().length() < 16_384);
+                    assertTrue(ninth.get().clipped());
+                    assertEquals(-1, ninth.get().visible().endColumn());
+                    view.selectAll();
+                    assertEquals(String.join("\n", lines), copy(view.selection(), 2_000_000));
                     break;
                 }
                 assertTrue(System.nanoTime() < deadline);

@@ -441,7 +441,7 @@ class ArchitectureTest {
                 return SliceIdentifier.of("project-search-jvm");
             if (relative.equals("project.search") || relative.startsWith("project.search."))
                 return SliceIdentifier.of("project-search");
-            if (javaClass.getName().matches("dev\\.tuink\\.core\\.(?:SearchMatcher|SearchOperationContext|SearchWorkBudget|SearchMemoryBudget|SearchException|SearchLimitException|SearchPatternException|RegexSearchPattern)(?:\\$.*)?"))
+            if (javaClass.getName().matches("dev\\.tuink\\.core\\.(?:SearchMatcher|SearchOperationContext|SearchWorkBudget|SearchMemoryBudget|SearchException|SearchLimitException|SearchPatternException|RegexSearchPattern|RegexPrefixHorizon)(?:\\$.*)?"))
                 return SliceIdentifier.of("editor-search-text");
             if (relative.equals("editor.session") || relative.startsWith("editor.session.")) {
                 return SliceIdentifier.of("editor-session");

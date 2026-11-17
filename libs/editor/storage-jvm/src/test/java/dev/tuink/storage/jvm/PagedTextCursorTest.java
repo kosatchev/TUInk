@@ -86,6 +86,66 @@ class PagedTextCursorTest {
         } finally { source.discardUnpublished(); }
     }
 
+    @Test void chunksStreamLongLinesAndRealEmptyEofWithoutFillingPageCaches() throws Exception {
+        String longLine = "a🙂界\t".repeat(40000);
+        for (DocumentOpenMode mode : List.of(DocumentOpenMode.UTF_8, DocumentOpenMode.UTF_16LE,
+            DocumentOpenMode.UTF_16BE)) {
+            PagedFileText source = load("chunks-" + mode, "\ufeffhead\r\n" + longLine + "\r\n",
+                mode, charset(mode));
+            try {
+                source.releaseRebuildableCaches();
+                var before = source.metrics();
+                StringBuilder restored = new StringBuilder();
+                try (var chunks = source.openLineChunks(1, 4095, operation())) {
+                    CharSequence borrowed = null;
+                    while (chunks.next()) {
+                        assertEquals(restored.length(), chunks.startUtf16());
+                        assertTrue(chunks.text().length() <= 4096);
+                        assertFalse(Character.isLowSurrogate(chunks.text().charAt(0)));
+                        assertFalse(Character.isHighSurrogate(chunks.text().charAt(chunks.text().length() - 1)));
+                        if (borrowed == null) borrowed = chunks.text(); else assertSame(borrowed, chunks.text());
+                        restored.append(chunks.text());
+                        assertEquals(restored.length() == longLine.length(), chunks.complete());
+                    }
+                    assertThrows(IllegalStateException.class, chunks::text);
+                }
+                assertEquals(longLine, restored.toString());
+                try (var chunks = source.openLineChunks(2, 32, operation())) {
+                    assertTrue(chunks.next()); assertTrue(chunks.complete());
+                    assertEquals(0, chunks.text().length()); assertFalse(chunks.next());
+                }
+                assertEquals(before.decodedPages(), source.metrics().decodedPages());
+                assertEquals(0, source.metrics().interactiveCacheBytes());
+                assertEquals(0, source.metrics().streamingCacheBytes());
+                assertThrows(TextReadPendingException.class, () -> source.lineText(1));
+            } finally { source.discardUnpublished(); }
+        }
+    }
+
+    @Test void chunkCancellationAndBoundedSkippingPreserveTheTargetLine() throws Exception {
+        Path raw = directory.resolve("skip-chunks.txt");
+        Files.writeString(raw, "x".repeat(2 << 20) + "\r\ntarget🙂end\n", StandardCharsets.UTF_8);
+        try (var cursor = new FileLineCursor(new Object(), raw, StandardCharsets.UTF_8, 0, Files.size(raw),
+            1, 1, 1, ResourceMode.MEMORY, operation(), ignored -> {}, ignored -> {})) {
+            StringBuilder restored = new StringBuilder();
+            while (cursor.nextChunk(3)) {
+                assertTrue(cursor.line().length() <= 4);
+                restored.append(cursor.line());
+            }
+            assertEquals("target🙂end", restored.toString());
+        }
+        PagedFileText source = load("cancel-chunks", "x".repeat(32768) + "\nlast",
+            DocumentOpenMode.UTF_8, StandardCharsets.UTF_8);
+        try {
+            var work = operation();
+            try (var chunks = source.openLineChunks(0, 512, work)) {
+                assertTrue(chunks.next()); work.requestCancellation();
+                assertThrows(InterruptedIOException.class, chunks::next);
+            }
+            assertEquals("last", source.readLine(1, operation()).toString());
+        } finally { source.discardUnpublished(); }
+    }
+
     @Test void manyShortLinesUseOneBorrowedViewAndNoDecodedPageCache() throws Exception {
         String value = "small line α🙂\n".repeat(12000) + "last";
         PagedFileText source = load("many", value, DocumentOpenMode.UTF_8, StandardCharsets.UTF_8);

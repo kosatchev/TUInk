@@ -88,7 +88,7 @@ public class RenderPlanBuilder {
     private SearchOptions highlightOptions;
     private SearchMatcher highlightMatcher;
     private long highlightIdentity = Long.MIN_VALUE, highlightRevision = Long.MIN_VALUE, highlightEpoch = Long.MIN_VALUE;
-    private final Map<Integer, SearchMatcher.WindowScanner> searchWindows = new LinkedHashMap<>(64, 0.75f, true);
+    private final Map<Integer, SearchWindow> searchWindows = new LinkedHashMap<>(64, 0.75f, true);
     private boolean pendingSearchWork;
     private boolean searchHighlightLimited;
     private int remainingSearchCodePoints;
@@ -96,6 +96,50 @@ public class RenderPlanBuilder {
     private static final long MAX_SEARCH_SCANNER_BYTES = 1_048_576L;
 
     private record SearchFailure(String query, SearchOptions options, long identity, long revision) {}
+
+    /** Query-sized matcher state and one visible style window; no source text is retained. */
+    private static final class SearchWindow {
+        private final SearchMatcher.WindowScanner scanner;
+        private List<SearchMatcher.Match> matches;
+        private Style style;
+        private int start, end, origin;
+        private List<StyleSpan> spans = List.of();
+
+        SearchWindow(SearchMatcher.WindowScanner scanner) { this.scanner = scanner; }
+
+        List<StyleSpan> spans(List<SearchMatcher.Match> matches, Style style, int start, int end, int origin) {
+            if (this.matches == matches && this.start == start && this.end == end && this.origin == origin
+                && Objects.equals(this.style, style)) return spans;
+            List<StyleSpan> result = new ArrayList<>(matches.size());
+            for (var match : matches) {
+                int from = Math.max(start, match.startUtf16()), to = Math.min(end, match.endUtf16());
+                if (to > from) result.add(new StyleSpan(from - origin, to - origin, style));
+            }
+            this.matches = matches; this.style = style;
+            this.start = start; this.end = end; this.origin = origin;
+            return spans = List.copyOf(result);
+        }
+
+        long retainedBytes() { return scanner.retainedBytes() + 96L + 32L * spans.size(); }
+    }
+
+    private void trimSearchWindows() {
+        long retained = searchWindowCacheBytes();
+        var oldest = searchWindows.entrySet().iterator();
+        long allowance = MAX_SEARCH_SCANNER_BYTES + 4L * highlightQuery.length();
+        while ((searchWindows.size() > 64 || retained > allowance) && oldest.hasNext()) {
+            retained -= oldest.next().getValue().retainedBytes();
+            oldest.remove();
+        }
+    }
+
+    long searchWindowCacheBytes() {
+        long retained = 0;
+        for (var window : searchWindows.values()) retained += window.retainedBytes();
+        return retained;
+    }
+
+    int searchWindowCacheSize() { return searchWindows.size(); }
 
     /** Optional highlights must not prevent a document frame from being built. */
     private final class SearchHighlights {
@@ -140,30 +184,24 @@ public class RenderPlanBuilder {
             }
         }
 
-        private List<SearchMatcher.Match> findIntersecting(int line, CharSequence source, int start, int end) {
+        private List<StyleSpan> findSpans(int line, CharSequence source, Style style, int start, int end, int origin) {
             if (matcher == null) return List.of();
             if (remainingSearchCodePoints <= 0) {
                 pendingSearchWork = true;
                 return List.of();
             }
             try {
-                var scanner = searchWindows.computeIfAbsent(line, ignored -> matcher.windowScanner());
+                var window = searchWindows.computeIfAbsent(line, ignored -> new SearchWindow(matcher.windowScanner()));
+                var scanner = window.scanner;
                 long before = scanner.scannedCodePoints();
                 var matches = scanner.findIntersecting(source, start, end, remainingSearchCodePoints);
                 remainingSearchCodePoints -= (int) Math.min(Integer.MAX_VALUE, scanner.scannedCodePoints() - before);
                 pendingSearchWork |= scanner.pending();
                 searchHighlightLimited |= scanner.refused();
                 visible.put(line, matches);
-                long retained = 0;
-                for (var window : searchWindows.values()) retained += window.retainedBytes();
-                var oldest = searchWindows.entrySet().iterator();
-                long allowance = MAX_SEARCH_SCANNER_BYTES + 4L * highlightQuery.length();
-                while ((searchWindows.size() > 64 || retained > allowance) && oldest.hasNext()) {
-                    var removed = oldest.next();
-                    retained -= removed.getValue().retainedBytes();
-                    oldest.remove();
-                }
-                return matches;
+                List<StyleSpan> spans = window.spans(matches, style, start, end, origin);
+                trimSearchWindows();
+                return spans;
             } catch (SearchException limit) {
                 refuse();
                 return List.of();
@@ -602,16 +640,10 @@ public class RenderPlanBuilder {
                     if (bracketMatchingEnabled) {
                         spans.addAll(bracketSpansForLine(bracketPair, lineIndex, lineLeftColumn, visibleText.length()));
                     }
-                    spans.addAll(
-                        clipSpans(
-                            searchMatchSpans(
-                                lineIndex, line, searchMatcher, searchMatchStyle,
-                                lineLeftColumn, lineLeftColumn + visibleText.length()
-                            ),
-                            lineLeftColumn,
-                            visibleText.length()
-                        )
-                    );
+                    spans.addAll(searchMatchSpans(
+                        lineIndex, line, searchMatcher, searchMatchStyle,
+                        lineLeftColumn, lineLeftColumn + visibleText.length(), lineLeftColumn
+                    ));
                     StyleSpan selection = selectionSpanForLine(state, model, lineIndex, lineLeftColumn, visibleText.length());
                     if (selection != null) {
                         spans.add(selection);
@@ -681,7 +713,7 @@ public class RenderPlanBuilder {
                     lineSpans.addAll(bracketSpansForLine(bracketPair, lineIndex, 0, line.length()));
                 }
                 lineSpans.addAll(searchMatchSpans(
-                    lineIndex, line, searchMatcher, searchMatchStyle, starts.get(segStart), visibleEnd
+                    lineIndex, line, searchMatcher, searchMatchStyle, starts.get(segStart), visibleEnd, 0
                 ));
                 StyleSpan selection = selectionSpanForLine(state, model, lineIndex, 0, line.length());
                 if (selection != null) {
@@ -1059,11 +1091,9 @@ public class RenderPlanBuilder {
     }
 
     private List<StyleSpan> searchMatchSpans(
-        int lineIndex, CharSequence line, SearchHighlights matcher, Style style, int start, int end
+        int lineIndex, CharSequence line, SearchHighlights matcher, Style style, int start, int end, int origin
     ) {
-        return matcher.findIntersecting(lineIndex, line, start, end).stream()
-            .map(m -> new StyleSpan(m.startUtf16(), m.endUtf16(), style))
-            .toList();
+        return matcher.findSpans(lineIndex, line, style, start, end, origin);
     }
 
     private List<StyleSpan> bracketSpansForLine(BracketPair pair, int lineIndex, int leftColumn, int visibleLength) {

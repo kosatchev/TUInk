@@ -88,22 +88,43 @@ final class PagedTextIndex {
         int count;
         while ((count = reader.read(characters)) >= 0) {
             operation.checkCancelled();
-            for (int index = 0; index < count; index++) {
+            for (int index = 0; index < count;) {
                 char character = characters[index];
-                int bytes = utf16 ? 2 : !utf8 ? 1 : character < 0x80 ? 1 : character < 0x800 ? 2
-                    : Character.isHighSurrogate(character) ? 4 : Character.isLowSurrogate(character) ? 0 : 3;
-                offset += bytes;
                 if (carriageReturn) {
                     carriageReturn = false;
                     if (character == '\n') {
+                        offset += utf16 ? 2 : 1;
                         builder.endLine(2, offset);
+                        index++;
                         continue;
                     }
-                    builder.endLine(1, offset - bytes);
+                    builder.endLine(1, offset);
                 }
-                if (character == '\r') carriageReturn = true;
-                else if (character == '\n') builder.endLine(0, offset);
-                else builder.character();
+                if (character == '\r' || character == '\n') {
+                    offset += utf16 ? 2 : 1;
+                    if (character == '\r') carriageReturn = true;
+                    else builder.endLine(0, offset);
+                    index++;
+                    continue;
+                }
+                // Keep exact UTF-8 byte positions, but update line limits and retained
+                // unit counts once per decoded run rather than once per character.
+                int from = index;
+                long encoded = 0;
+                if (utf8) {
+                    while (index < count) {
+                        character = characters[index];
+                        if (character == '\r' || character == '\n') break;
+                        encoded += character < 0x80 ? 1 : character < 0x800 ? 2
+                            : Character.isHighSurrogate(character) ? 4 : Character.isLowSurrogate(character) ? 0 : 3;
+                        index++;
+                    }
+                } else {
+                    while (index < count && characters[index] != '\r' && characters[index] != '\n') index++;
+                    encoded = (long) (index - from) * (utf16 ? 2 : 1);
+                }
+                offset += encoded;
+                builder.characters(index - from);
             }
             operation.progress(StorageOperation.Phase.VERIFYING, offset, totalBytes);
         }
@@ -152,9 +173,10 @@ final class PagedTextIndex {
             this.progress = progress;
         }
 
-        void character() throws IOException {
-            units++;
-            if (++lineUnits > maximumLineUnits) {
+        void characters(int count) throws IOException {
+            units += count;
+            lineUnits += count;
+            if (lineUnits > maximumLineUnits) {
                 throw new IOException("File too large to open with available memory: a single line needs more working memory. "
                     + "Use a larger heap or split the line before opening this document.");
             }

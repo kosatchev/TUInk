@@ -300,6 +300,87 @@ public final class SearchMatcher {
         }
     }
 
+    /** Reusable, thread-confined scratch for counting successive borrowed logical lines. */
+    public LineCounter lineCounter() { return new LineCounter(); }
+
+    @FunctionalInterface public interface FirstMatchListener { void found(int startUtf16, int endUtf16); }
+
+    /**
+     * Keeps only query-sized scratch and primitive results, never the supplied
+     * line. A provider may reuse its CharSequence as soon as count returns.
+     */
+    public final class LineCounter implements MatchVisitor {
+        private int[] offsets;
+        private final int[] first = {-1, -1};
+        private long count;
+        private FirstMatchListener listener;
+
+        private LineCounter() {}
+
+        public long count(CharSequence line, SearchOperationContext context) {
+            return count(line, context, null);
+        }
+
+        /** Publishes the first range immediately while continuing the complete count. */
+        public long count(CharSequence line, SearchOperationContext context, FirstMatchListener firstMatch) {
+            Objects.requireNonNull(context, "context").checkpoint();
+            count = 0; first[0] = first[1] = -1;
+            listener = firstMatch;
+            if (line instanceof dev.tuink.editor.document.ImmutableText text && text.cachedString() != null)
+                line = text.cachedString();
+            try {
+                if (literal == null) {
+                    scanMatches(line, this, context);
+                } else if (literal.tokens.length == 1) {
+                    count = countSingleCodePoint(line, context, first, firstMatch);
+                } else if (line != null && literal.tokens.length <= line.length()) {
+                    countLiteral(line, context);
+                }
+                return count;
+            } catch (OutOfMemoryError exhausted) {
+                throw MEMORY_LIMIT;
+            } finally {
+                listener = null;
+            }
+        }
+
+        public int firstStartUtf16() { return first[0]; }
+        public int firstEndUtf16() { return first[1]; }
+
+        @Override public boolean visit(int start, int end) {
+            if (count++ == 0) {
+                first[0] = start; first[1] = end;
+                if (listener != null) listener.found(start, end);
+            }
+            return true;
+        }
+
+        private void countLiteral(CharSequence source, SearchOperationContext context) {
+            int tokens = literal.tokens.length;
+            if (offsets == null) {
+                SearchMemoryBudget.requireScratch(SearchMemoryBudget.FIXED_OVERHEAD + 4L * tokens);
+                offsets = new int[tokens];
+            }
+            int matched = 0, point = 0, offset = 0, length = source.length();
+            while (offset < length) {
+                if ((point & 4095) == 0) context.checkpoint();
+                offsets[point % tokens] = offset;
+                int codePoint = Character.codePointAt(source, offset);
+                offset += Character.charCount(codePoint);
+                int token = literal.fold(codePoint);
+                while (matched > 0 && token != literal.tokens[matched]) matched = literal.prefix[matched - 1];
+                if (token == literal.tokens[matched]) matched++;
+                point++;
+                if (matched == tokens) {
+                    int start = offsets[(point - tokens) % tokens];
+                    if (!wholeWord || isWholeWord(source, start, offset)) {
+                        visit(start, offset); matched = 0;
+                    } else matched = literal.prefix[matched - 1];
+                }
+            }
+        }
+    }
+
     /** Count and first exact UTF-16 range in a single streaming pass. */
     public record CountSummary(long count, Match first) {
         public CountSummary {
@@ -338,6 +419,11 @@ public final class SearchMatcher {
      * path; non-ASCII text retains the same simple Unicode fold and boundaries.
      */
     private long countSingleCodePoint(CharSequence source, SearchOperationContext context, int[] first) {
+        return countSingleCodePoint(source, context, first, null);
+    }
+
+    private long countSingleCodePoint(CharSequence source, SearchOperationContext context, int[] first,
+                                     FirstMatchListener listener) {
         if (source == null) return 0;
         int target = literal.tokens[0];
         int asciiUpper = literal.caseInsensitive && target >= 'a' && target <= 'z' ? target - ('a' - 'A') : target;
@@ -363,6 +449,7 @@ public final class SearchMatcher {
                 if (first != null) {
                     first[0] = start;
                     first[1] = offset;
+                    if (listener != null) listener.found(start, offset);
                     first = null;
                 }
             }
@@ -557,7 +644,9 @@ public final class SearchMatcher {
         }
 
         private int fold(int codePoint) {
-            return caseInsensitive ? Character.toLowerCase(Character.toUpperCase(codePoint)) : codePoint;
+            if (!caseInsensitive) return codePoint;
+            if (codePoint < 128) return codePoint >= 'A' && codePoint <= 'Z' ? codePoint + ('a' - 'A') : codePoint;
+            return Character.toLowerCase(Character.toUpperCase(codePoint));
         }
 
         private Cursor cursor(CharSequence source, int from, boolean wholeWord) {

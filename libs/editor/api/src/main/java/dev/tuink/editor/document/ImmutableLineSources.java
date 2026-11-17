@@ -124,6 +124,21 @@ public final class ImmutableLineSources {
         return source instanceof InMemory || source instanceof StringMemory;
     }
 
+    /**
+     * Exact UTF-16 length for a resident line, or -1 for an unknown provider.
+     * Reads only the requested stored value's length; it performs no I/O, text wrapping or
+     * materialization. A source-wide average or aggregate hint is never a per-line length.
+     */
+    public static int residentLineLength(ImmutableLineSource source, int line) {
+        Objects.requireNonNull(source, "source");
+        Objects.checkIndex(line, source.lineCount());
+        while (source instanceof Slice slice) {
+            line += slice.offset;
+            source = slice.source;
+        }
+        return source.residentLineLength(line);
+    }
+
     static boolean hasInMemoryValueSemantics(ImmutableLineSource source) { return isInMemory(source); }
 
     private static ImmutableLineSource requireSource(ImmutableLineSource source) {
@@ -161,6 +176,10 @@ public final class ImmutableLineSources {
 
         @Override public int lineCount() { return lines.size(); }
         @Override public ImmutableText lineText(int line) { return lines.get(line); }
+        @Override public int residentLineLength(int line) { return lines.get(line).length(); }
+        @Override public TextLineCursor openLineCursor(int first, int count, TextReadOperation operation) {
+            return TextLineCursors.resident(lines, first, count, operation);
+        }
         @Override public long utf16Length() { return length; }
         @Override public long retainedBytes() { return bytes; }
     }
@@ -171,6 +190,10 @@ public final class ImmutableLineSources {
         private StringMemory(List<String> lines, long length) { this.lines = lines; this.length = length; }
         @Override public int lineCount() { return lines.size(); }
         @Override public ImmutableText lineText(int line) { return ImmutableText.of(lines.get(line)); }
+        @Override public int residentLineLength(int line) { return lines.get(line).length(); }
+        @Override public TextLineCursor openLineCursor(int first, int count, TextReadOperation operation) {
+            return TextLineCursors.resident(lines, first, count, operation);
+        }
         @Override public long utf16Length() { return length; }
         @Override public long retainedBytes() { return Math.addExact(128L + 64L * lines.size(), Math.multiplyExact(2L, length)); }
     }
@@ -188,6 +211,9 @@ public final class ImmutableLineSources {
 
         @Override public int lineCount() { return count; }
         @Override public ImmutableText lineText(int line) { return source.lineText(offset + Objects.checkIndex(line, count)); }
+        @Override public int residentLineLength(int line) {
+            return ImmutableLineSources.residentLineLength(source, offset + Objects.checkIndex(line, count));
+        }
         @Override public ImmutableText readLine(int line, TextReadOperation operation) throws IOException {
             return source.readLine(offset + Objects.checkIndex(line, count), operation);
         }

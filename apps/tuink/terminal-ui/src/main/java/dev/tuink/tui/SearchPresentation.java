@@ -8,6 +8,7 @@ import dev.tuink.core.TabSession;
 import dev.tuink.core.TextModel;
 import dev.tuink.core.SearchMatcher;
 import dev.tuink.core.SearchOperationContext;
+import dev.tuink.core.SearchLineIndex;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentSnapshot;
 import dev.tuink.editor.document.TextReadPendingException;
@@ -38,6 +39,7 @@ final class SearchPresentation implements AutoCloseable {
     private FailureKey detachedKey;
     private long detachedTabsRevision;
     private Snapshot detachedSnapshot;
+    private SearchLineIndex detachedLines;
     private long publishedLines;
     private Runnable wakeup = () -> {};
 
@@ -85,6 +87,17 @@ final class SearchPresentation implements AutoCloseable {
 
     record Snapshot(String query, SearchOptions options, long matchCount, String summary, boolean[] tabMatchFlags,
         String error) {}
+
+    /** Owner-side lookup; navigation receives only immutable metadata from a successful complete count. */
+    SearchLineIndex navigationIndex(String query, SearchOptions options, boolean allTabs,
+                                    List<TabSession> tabs, int activeIndex) {
+        if (pending != null || detachedLines == null || detachedKey == null) return null;
+        TextModel model = tabs.get(activeIndex).model();
+        FailureKey current = new FailureKey(query, options, allTabs,
+            allTabs ? tabsIdentity(tabs) : model.cacheIdentity(),
+            allTabs ? tabsRevision(tabs) : model.revision(), allTabs ? -1 : activeIndex);
+        return current.equals(detachedKey) ? detachedLines : null;
+    }
 
     private record FailureKey(String query, SearchOptions options, boolean allTabs, long sourceIdentity,
         long sourceRevision, int activeIndex) {}
@@ -213,13 +226,15 @@ final class SearchPresentation implements AutoCloseable {
             }, completion -> {
                 if (pending != scan) return;
                 pending = null;
-                detachedSnapshot = completion.succeeded() ? completion.value()
+                detachedLines = completion.succeeded() ? completion.value().lines() : null;
+                detachedSnapshot = completion.succeeded() ? completion.value().snapshot()
                     : new Snapshot("", scan.key.options, -1, "Search failed", new boolean[scan.documents.size()],
                         completion.failure().getMessage());
                 wakeup.run();
             });
         } catch (RuntimeException | OutOfMemoryError unavailable) {
             pending = null;
+            detachedLines = null;
             detachedSnapshot = new Snapshot("", scan.key.options, -1, "Search failed", new boolean[scan.documents.size()],
                 "Cannot start detached search preparation");
         }
@@ -233,6 +248,7 @@ final class SearchPresentation implements AutoCloseable {
         }
         detachedKey = null;
         detachedSnapshot = null;
+        detachedLines = null;
     }
 
     @Override public void close() {
@@ -273,47 +289,57 @@ final class SearchPresentation implements AutoCloseable {
                 "Searching… " + linesDone + "/" + totalLines + " lines", new boolean[documents.size()], "");
         }
 
-        private Snapshot perform() throws java.io.IOException {
+        private ScanResult perform() throws java.io.IOException {
             SearchOperationContext context = SearchOperationContext.cancellable(maximumWork, operation::cancelled);
             long count = 0, units = 0;
             try {
                 SearchMatcher matcher = SearchMatcher.compile(key.query, key.options, context);
+                SearchMatcher.LineCounter counter = matcher.lineCounter();
+                SearchLineIndex.Builder indexed = new SearchLineIndex.Builder(documents, key.query, key.options);
                 boolean[] flags = new boolean[documents.size()];
                 SearchMetrics.publish(requestId, key.query, "fixed", key.sourceRevision, "utf16",
                     totalUnits, totalUnits, 0, 0, false, false);
                 for (int tab = 0; tab < documents.size(); tab++) {
                     if (!key.allTabs && tab != activeIndex) continue;
-                    var document = documents.get(tab).forRead(operation);
-                    for (int line = 0; line < document.lineCount(); line++) {
-                        operation.checkCancelled();
-                        CharSequence text = document.lineText(line);
-                        long matches = matcher.countMatchesLong(text, context);
-                        flags[tab] |= matches > 0;
-                        count += matches;
-                        linesDone++;
-                        units += text.length();
-                        operation.progress(StorageOperation.Phase.STAGING, 2L * units, -1);
-                        if ((linesDone & 255L) == 0)
-                            SearchMetrics.publish(requestId, key.query, "fixed", key.sourceRevision, "utf16",
-                                totalUnits, totalUnits, units, count, false, false);
+                    var document = documents.get(tab);
+                    try (var lines = document.source().openLineCursor(0, document.lineCount(), operation)) {
+                        while (lines.next()) {
+                            operation.checkCancelled();
+                            CharSequence text = lines.line();
+                            long matches = counter.count(text, context);
+                            indexed.recordLine(tab, lines.lineNumber(), matches,
+                                counter.firstStartUtf16(), counter.firstEndUtf16());
+                            flags[tab] |= matches > 0;
+                            count += matches;
+                            linesDone++;
+                            units += text.length();
+                            operation.progress(StorageOperation.Phase.STAGING, 2L * units, -1);
+                            if ((linesDone & 255L) == 0)
+                                SearchMetrics.publish(requestId, key.query, "fixed", key.sourceRevision, "utf16",
+                                    totalUnits, totalUnits, units, count, false, false);
+                        }
                     }
                 }
+                SearchLineIndex completedLines = indexed.build();
                 SearchMetrics.publish(requestId, key.query, "fixed", key.sourceRevision, "utf16",
                     totalUnits, totalUnits, units, count, true, false);
                 String summary = "Find " + count + (key.allTabs && documents.size() > 1
                     ? " in " + documents.size() + " tabs" : "");
-                return new Snapshot(key.query, key.options, count, summary, flags, "");
+                return new ScanResult(new Snapshot(key.query, key.options, count, summary, flags, ""), completedLines);
             } catch (CancellationException cancelled) {
                 SearchMetrics.publish(requestId, key.query, "fixed", key.sourceRevision, "utf16",
                     totalUnits, totalUnits, units, count, false, true);
                 throw cancelled;
             } catch (SearchException limit) {
-                return new Snapshot("", key.options, -1, limit.summary(), new boolean[documents.size()], limit.getMessage());
+                return new ScanResult(new Snapshot("", key.options, -1, limit.summary(),
+                    new boolean[documents.size()], limit.getMessage()), null);
             } catch (java.io.UncheckedIOException failure) {
                 throw failure.getCause();
             }
         }
     }
+
+    private record ScanResult(Snapshot snapshot, SearchLineIndex lines) {}
 
     private long resolveCount(String query, SearchOptions options, List<TabSession> tabs, TextModel model,
         boolean allTabs, long identity, long revision) {

@@ -73,9 +73,17 @@ public final class TabSearch {
         public ViewMatch findAcrossSnapshots(List<DocumentSnapshot> documents, int activeIndex,
                 ViewSnapshot activeView, String query, SearchOptions options, boolean next,
                 TextReadOperation read, SearchOperationContext context) {
+            return findAcrossSnapshots(documents, activeIndex, activeView, query, options, next, null, read, context);
+        }
+
+        /** Reuses only completed count hints for the exact source/query/options revision. */
+        public ViewMatch findAcrossSnapshots(List<DocumentSnapshot> documents, int activeIndex,
+                ViewSnapshot activeView, String query, SearchOptions options, boolean next,
+                SearchLineIndex counted, TextReadOperation read, SearchOperationContext context) {
             Objects.requireNonNull(read, "read");
             Objects.requireNonNull(context, "context");
             if (documents == null || documents.isEmpty() || query == null || query.isEmpty()) return null;
+            context.checkpoint();
             SearchOptions safe = options == null ? SearchOptions.DEFAULT : options;
             if (safe.matchMode() == null)
                 safe = new SearchOptions(safe.caseInsensitive(), SearchOptions.MatchMode.SUBSTRING, safe.wholeWord());
@@ -85,42 +93,62 @@ public final class TabSearch {
                 this.query = query;
                 this.options = safe;
             }
+            if (line != null) {
+                boolean retained = false;
+                for (int index = 0; index < documents.size(); index++) {
+                    var document = documents.get(index);
+                    if (document.documentId().equals(lineDocument) && document.revision() == lineRevision
+                            && document.source().contentIdentity() == lineSource) { retained = true; break; }
+                }
+                if (!retained) clearLine();
+            }
             activeIndex = Math.max(0, Math.min(activeIndex, documents.size() - 1));
             DocumentSnapshot active = documents.get(activeIndex);
+            SearchLineIndex.Lines activeHints = counted == null ? null : counted.source(active, query, safe);
             TextPosition from = activeView.cursor(), anchor = activeView.selectionAnchor();
             if (anchor != null) {
                 TextPosition start = compare(anchor, from) <= 0 ? anchor : from;
                 TextPosition end = compare(anchor, from) <= 0 ? from : anchor;
-                if (start.line() == end.line()) {
-                    SearchMatcher.Match selected = line(active, start.line(), read).firstAtOrAfter(start.utf16Offset(), context);
+                if (start.line() == end.line() && (activeHints == null || activeHints.mayMatch(start.line()))) {
+                    SearchMatcher.Match single = activeHints == null ? null : activeHints.singleMatch(start.line());
+                    SearchMatcher.Match selected = single != null ? single
+                        : line(active, start.line(), read).firstAtOrAfter(start.utf16Offset(), context);
                     if (selected != null && selected.startUtf16() == start.utf16Offset()
                         && selected.endUtf16() == end.utf16Offset())
                         from = next ? new TextPosition(end.line(), end.utf16Offset() + (start.equals(end) ? 1 : 0)) : start;
                 }
             }
-            ViewMatch match = scan(active, activeIndex, from, next, false, read, context);
+            ViewMatch match = scan(active, activeIndex, from, next, false, counted, read, context);
             if (match != null) return match;
             for (int step = 1; step < documents.size(); step++) {
                 int index = Math.floorMod(activeIndex + (next ? step : -step), documents.size());
                 DocumentSnapshot document = documents.get(index);
                 TextPosition edge = next ? new TextPosition(0, 0)
                     : new TextPosition(document.lineCount() - 1, Integer.MAX_VALUE);
-                match = scan(document, index, edge, next, false, read, context);
+                match = scan(document, index, edge, next, false, counted, read, context);
                 if (match != null) return match;
             }
-            return scan(active, activeIndex, from, next, true, read, context);
+            return scan(active, activeIndex, from, next, true, counted, read, context);
         }
 
         private ViewMatch scan(DocumentSnapshot document, int index, TextPosition from, boolean next,
-                               boolean wrapped, TextReadOperation read, SearchOperationContext context) {
+                               boolean wrapped, SearchLineIndex counted, TextReadOperation read, SearchOperationContext context) {
             int first = wrapped ? next ? 0 : document.lineCount() - 1 : from.line();
             int last = wrapped ? from.line() : next ? document.lineCount() - 1 : 0;
-            for (int at = first; next ? at <= last : at >= last; at += next ? 1 : -1) {
+            SearchLineIndex.Lines hints = counted == null ? null : counted.source(document, query, options);
+            for (int at = hints == null ? first : hints.candidate(first, next);
+                    at >= 0 && (next ? at <= last : at >= last);
+                    at = hints == null ? at + (next ? 1 : -1) : hints.candidate(at + (next ? 1 : -1), next)) {
                 context.checkpoint();
-                SearchMatcher.LineNavigator navigation = line(document, at, read);
                 int offset = !wrapped && at == from.line() ? from.utf16Offset() : next ? 0 : Integer.MAX_VALUE;
-                SearchMatcher.Match match = next ? navigation.firstAtOrAfter(offset, context)
-                    : navigation.lastBefore(offset, context);
+                SearchMatcher.Match single = hints == null ? null : hints.singleMatch(at);
+                SearchMatcher.Match match;
+                if (single != null) match = next ? single.startUtf16() >= offset ? single : null
+                    : single.startUtf16() < offset ? single : null;
+                else {
+                    SearchMatcher.LineNavigator navigation = line(document, at, read);
+                    match = next ? navigation.firstAtOrAfter(offset, context) : navigation.lastBefore(offset, context);
+                }
                 if (match != null && (!wrapped || at != from.line()
                     || (next ? match.startUtf16() < from.utf16Offset() : match.startUtf16() >= from.utf16Offset())))
                     return new ViewMatch(index, new TextPosition(at, match.endUtf16()), new TextPosition(at, match.startUtf16()));

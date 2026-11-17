@@ -7,6 +7,8 @@ import dev.tuink.editor.document.PreparedTextRead;
 import dev.tuink.editor.document.TextReadPendingException;
 import dev.tuink.editor.document.TextReadOperation;
 import dev.tuink.editor.document.TextPosition;
+import dev.tuink.editor.document.TextLineCursor;
+import dev.tuink.editor.document.PrefixLineSource;
 import dev.tuink.editor.storage.BomKind;
 import dev.tuink.editor.storage.ByteIndexedLineSource;
 import dev.tuink.editor.storage.CanonicalTextSource;
@@ -51,7 +53,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** Immutable private disk snapshot with a sparse index and bounded decoded-page cache. */
-final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparatorSource, ByteIndexedLineSource {
+final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparatorSource, ByteIndexedLineSource, PrefixLineSource {
     static final long MAXIMUM_BYTES = JvmDocumentStorage.MAX_DOCUMENT_BYTES;
     private static final long SOURCE_OVERHEAD = 1024;
     private static final Cleaner CLEANER = Cleaner.create();
@@ -485,9 +487,48 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
         return resident.lines[line - index.firstLines[page]];
     }
 
+    @Override public int residentLineLength(int line) {
+        int page = index.page(line);
+        Page resident = resident(page);
+        return resident == null ? -1 : resident.lines[line - index.firstLines[page]].length();
+    }
+
     @Override public ImmutableText readLine(int line, TextReadOperation operation) throws IOException {
         int page = index.page(line);
         return streamingPage(page, operation).lines[line - index.firstLines[page]];
+    }
+
+    @Override public TextLineCursor openLineCursor(int firstLine, int lineCount, TextReadOperation operation)
+        throws IOException {
+        return fileCursor(firstLine, lineCount, operation);
+    }
+
+    @Override public LinePrefix readLinePrefix(int line, int maximumUtf16Units, TextReadOperation operation)
+        throws IOException {
+        if (maximumUtf16Units <= 0) throw new IllegalArgumentException("A prefix must allow text units");
+        int page = index.page(line);
+        if (index.pageEnd(page) - index.offsets[page] <= 128 * 1024) {
+            // Nearby short lines already share a bounded decoded page. Reopening a decoder for
+            // every viewport row would repeatedly read and skip the same small page.
+            ImmutableText text = streamingPage(page, operation).lines[line - index.firstLines[page]];
+            int end = Math.min(text.length(), maximumUtf16Units);
+            if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end++;
+            return new LinePrefix(end == text.length() ? text : text.subSequence(0, end), end == text.length());
+        }
+        try (FileLineCursor cursor = fileCursor(line, 1, operation)) {
+            cursor.nextPrefix(maximumUtf16Units);
+            return new LinePrefix(ImmutableText.of(cursor.line()), cursor.complete());
+        }
+    }
+
+    private FileLineCursor fileCursor(int firstLine, int lineCount, TextReadOperation operation) throws IOException {
+        java.util.Objects.checkFromIndexSize(firstLine, lineCount, lineCount());
+        int page = lineCount == 0 ? 0 : index.page(firstLine);
+        long from = lineCount == 0 ? 0 : index.offsets[page];
+        long end = lineCount == 0 ? 0 : index.pageEnd(index.page(firstLine + lineCount - 1));
+        return new FileLineCursor(this, backing.path, charset, from, end, firstLine, lineCount,
+            lineCount == 0 ? 0 : firstLine - index.firstLines[page], policy.mode(), operation,
+            pageReadBytes::addAndGet, decodedUtf16Units::addAndGet);
     }
 
     @Override public long lineStartByteOffset(int line, TextReadOperation operation) throws IOException {

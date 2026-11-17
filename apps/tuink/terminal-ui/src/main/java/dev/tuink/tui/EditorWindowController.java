@@ -2589,14 +2589,16 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         int originatingIndex = context.activeTabIndex();
         String query = context.query();
         SearchOptions options = SearchController.toSearchOptions(context.options());
+        var countedLines = source.searchPresentation.navigationIndex(query, options, context.options().allTabs(),
+            host.toTabSessions(tabs), originatingIndex);
         notice().info("Searching tabs… Esc cancels");
         performDetachedFind(command, operation -> {
             var work = dev.tuink.core.SearchOperationContext.cancellable(Long.MAX_VALUE, operation::cancelled);
             if (context.options().allTabs())
                 return searchNavigator.findAcrossSnapshots(snapshots, originatingIndex, activeView,
-                    query, options, next, operation, work);
+                    query, options, next, countedLines, operation, work);
             var found = searchNavigator.findAcrossSnapshots(List.of(snapshots.get(originatingIndex)), 0,
-                activeView, query, options, next, operation, work);
+                activeView, query, options, next, countedLines, operation, work);
             return found == null ? null : new dev.tuink.core.TabSearch.ViewMatch(originatingIndex, found.cursor(), found.anchor());
         }, match -> {
             for (int index = 0; index < targets.size(); index++) {

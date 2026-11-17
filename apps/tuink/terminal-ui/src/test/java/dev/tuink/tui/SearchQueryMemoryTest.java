@@ -13,12 +13,15 @@ import dev.tuink.core.TabSession;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class SearchQueryMemoryTest {
+    @TempDir Path diagnostics;
     @Test
     void acceptedLiteralInputHasAControlledSearchRefusalOn64MiB() throws Exception {
         runProbe("64m", "literal");
@@ -42,12 +45,17 @@ class SearchQueryMemoryTest {
             "dev.tuiframe.cell.CellBuffer"
         )) locations.add(Path.of(Class.forName(name, false, getClass().getClassLoader())
             .getProtectionDomain().getCodeSource().getLocation().toURI()).toString());
+        Path outputFile = diagnostics.resolve(heap + "-" + mode + ".log");
         Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-Xmx" + heap, "-cp", String.join(File.pathSeparator, locations), Probe.class.getName(), mode)
-            .redirectErrorStream(true).start();
+            .redirectErrorStream(true).redirectOutput(outputFile.toFile()).start();
         try {
-            assertTrue(child.waitFor(30, TimeUnit.SECONDS), "Search query probe exceeded its deadline");
-            String output = new String(child.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            boolean exited = child.waitFor(30, TimeUnit.SECONDS);
+            String output;
+            try (var log = Files.newInputStream(outputFile)) {
+                output = new String(log.readNBytes(32 * 1024), StandardCharsets.UTF_8);
+            }
+            assertTrue(exited, "Search query probe exceeded its deadline: " + child.pid() + "\n" + output);
             assertEquals(0, child.exitValue(), output);
         } finally {
             child.destroyForcibly();

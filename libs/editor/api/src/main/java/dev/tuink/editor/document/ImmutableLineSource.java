@@ -19,6 +19,15 @@ public interface ImmutableLineSource {
 
     ImmutableText lineText(int line);
 
+    /**
+     * Exact UTF-16 length of an already resident logical line, or -1 when unavailable.
+     * This hint must perform no I/O, text import, validation or materialization.
+     */
+    default int residentLineLength(int line) {
+        Objects.checkIndex(line, lineCount());
+        return -1;
+    }
+
     /** Explicit blocking access for detached search, save, recovery and format workers. */
     default ImmutableText readLine(int line, TextReadOperation operation) throws IOException {
         Objects.requireNonNull(operation, "operation");
@@ -33,6 +42,16 @@ public interface ImmutableLineSource {
                 pending.work().read(operation);
             }
         }
+    }
+
+    /**
+     * Explicit worker-only sequential access. Optimized providers may lend reusable character
+     * buffers, so the current line must be consumed before the cursor advances. The default
+     * preserves specialized readers through unchanged spans and falls back to readLine.
+     */
+    default TextLineCursor openLineCursor(int firstLine, int lineCount, TextReadOperation operation)
+        throws IOException {
+        return TextLineCursors.open(this, firstLine, lineCount, operation);
     }
 
     /** Sum of logical-line UTF-16 code units, excluding separators; -1 when not known cheaply. */

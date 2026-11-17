@@ -17,6 +17,8 @@ Run from the repository root:
 The harness requires Python 3.10+ as `python3` on a POSIX system.
 `perfHarnessTest` checks the fixture, profile parser, statistics, and PTY child
 shutdown using temporary test programs without a native SDK or editor binary.
+It also depends on `logSearchHarnessTest`, which checks Log/search corpora,
+screen oracles, resource phases, and cgroup membership proofs with pure tests.
 It runs explicitly in CI, separately from the JVM
 `check` task. `perfSmoke` and `perfCheck` depend on that self-test and build the
 selected native variant: ordinary glibc by default, `-Pmusl` for musl and
@@ -31,9 +33,41 @@ The separate [Log follow experiment](../../docs/log-mode.md#воспроизво
 measures append-to-visible latency during full-file preparation, RSS, pinned
 history, and the transition back to editing on 100–10000 MiB inputs. Its pure
 self-tests run with `python3 -B -m unittest discover -s verification/performance
--p test_log_follow_benchmark.py -v`; they are separate from `perfHarnessTest`.
+-p test_log_follow_benchmark.py -v` or as part of `perfHarnessTest`.
 See the [2026-11-12 Log results](log-mode-results-20261112.md) for the measured
 100/1000 MiB runs, reproduction commands, and limits of those measurements.
+
+The [2026-11-13 Log/search report](log-search-results-20261113.md) records native
+search baselines, per-phase RAM/CPU and input-to-screen timings, partial scope
+comparison commands, giant bounded observations, and cgroup membership proof.
+It records the completed R5 search/resource matrix, native paste gates, and
+1000/10000 MiB Log follow scenarios with full SHA and normal-exit proofs,
+plus three independent 1000 MiB tabs and a native All tabs count of 2736783111.
+Intermediate reader regressions are kept separate from final measurements.
+Search and scope pure tests
+also run through `perfHarnessTest`:
+`python3 -B -m unittest discover -s verification/performance
+-p test_search_resource_benchmark.py -v` and the corresponding
+`test_resource_scope_probe.py` invocation.
+The same report documents the separate JVM
+[SearchAllocationProbe.java](SearchAllocationProbe.java): current-thread
+allocation counters for streamed counts and bounded viewports, with cold
+compilation measured separately. Its virtual-source results are not native
+editor RSS or UI latency measurements.
+
+[native_paste_probe.py](native_paste_probe.py) inserts a file-backed tmux buffer
+into its own scratch document, checks UTF-16 cursor acknowledgment, saves and
+verifies exact content SHA/size, and requires normal exit. It measures 100 KiB
+and 1 MiB ASCII/Unicode bulk input separately from search. Its pure corpus,
+status, and refusal checks also run through `logSearchHarnessTest`.
+
+[multi_tab_search_probe.py](multi_tab_search_probe.py) opens separate disk files
+in independent tabs, checks active-only and complete All tabs counts and all
+visible highlights, scrolls during counting, and cancels a new running query.
+It requires exact source proofs and normal exit. Its cancellation report keeps
+UI acknowledgment, the optional worker receipt, and post-close CPU/RSS separate.
+Run it serially with a new output directory; the Log/search report includes
+the 3×1000 MiB command and a smaller 2×100 MiB protocol smoke.
 
 | Task | Events per scenario | Repeats | Scenarios |
 |---|---:|---:|---|

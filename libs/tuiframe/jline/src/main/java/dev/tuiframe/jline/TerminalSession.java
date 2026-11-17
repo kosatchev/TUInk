@@ -292,6 +292,12 @@ public final class TerminalSession implements AutoCloseable {
         }
 
         try {
+            backend.stopInput();
+        } catch (IOException | RuntimeException | Error e) {
+            failure = appendFailure(failure, "Failed to stop terminal input", e);
+        }
+
+        try {
             StringBuilder cleanup = new StringBuilder(RESET_STYLE);
             if (capabilities.mouseTracking()) {
                 cleanup.append(DISABLE_MOUSE_TRACKING);
@@ -409,6 +415,9 @@ public final class TerminalSession implements AutoCloseable {
 
         void onInterrupt(Runnable handler);
 
+        /** Quiesce asynchronous reads before restoring terminal attributes. */
+        default void stopInput() throws IOException {}
+
         @Override
         void close() throws IOException;
     }
@@ -422,6 +431,7 @@ public final class TerminalSession implements AutoCloseable {
     private static final class JLineBackend implements Backend {
         private final Terminal terminal;
         private final TerminalCapabilities capabilities;
+        private NonBlockingReader input;
 
         private JLineBackend(Terminal terminal) {
             this.terminal = terminal;
@@ -436,6 +446,7 @@ public final class TerminalSession implements AutoCloseable {
                     && hasCapability(terminal, Capability.parm_index)
                     && hasCapability(terminal, Capability.parm_rindex)
             );
+            this.input = terminal.reader();
         }
 
         @Override
@@ -465,12 +476,14 @@ public final class TerminalSession implements AutoCloseable {
 
         @Override
         public NonBlockingReader reader() {
-            return terminal.reader();
+            return input;
         }
 
         @Override
         public Attributes enterRawMode() {
-            return terminal.enterRawMode();
+            Attributes original = terminal.enterRawMode();
+            input = TerminalInputReader.forTerminal(terminal);
+            return original;
         }
 
         @Override
@@ -512,8 +525,22 @@ public final class TerminalSession implements AutoCloseable {
         }
 
         @Override
+        public void stopInput() throws IOException {
+            if (input instanceof TerminalInputReader owned) owned.close();
+        }
+
+        @Override
         public void close() throws IOException {
-            terminal.close();
+            IOException failure = null;
+            try { stopInput(); }
+            catch (IOException | RuntimeException | Error error) {
+                failure = appendFailure(failure, "Failed to stop terminal input", error);
+            }
+            try { terminal.close(); }
+            catch (IOException | RuntimeException | Error error) {
+                failure = appendFailure(failure, "Failed to close terminal", error);
+            }
+            if (failure != null) throw failure;
         }
 
         private static boolean hasCapability(Terminal terminal, Capability capability) {

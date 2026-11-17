@@ -15,7 +15,14 @@ import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.core.SimpleLineBuffer;
 import dev.tuink.core.TabSession;
 import dev.tuink.core.TextModel;
+import dev.tuink.core.TabSearch;
 import dev.tuink.render.TerminalEditorTextLayout;
+import dev.tuink.editor.document.DocumentId;
+import dev.tuink.editor.document.DocumentSnapshot;
+import dev.tuink.editor.document.TextPosition;
+import dev.tuink.editor.document.ViewId;
+import dev.tuink.editor.document.ViewSnapshot;
+import dev.tuink.editor.storage.StorageOperation;
 import java.util.List;
 import dev.tuink.editor.document.ImmutableLineSource;
 import dev.tuink.editor.document.ImmutableText;
@@ -23,9 +30,85 @@ import dev.tuink.editor.document.TextReadPendingException;
 import java.util.ArrayDeque;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class SearchPresentationTest {
+    @Test
+    void aCompletedProviderCountGuidesRareNavigationWithoutRepeatingItsFileWideReads() throws Exception {
+        Thread owner = Thread.currentThread();
+        var reads = new AtomicInteger();
+        ImmutableLineSource source = new ImmutableLineSource() {
+            @Override public int lineCount() { return 4096; }
+            @Override public ImmutableText lineText(int line) {
+                assertFalse(Thread.currentThread() == owner, "Search text must remain on the worker");
+                reads.incrementAndGet();
+                return ImmutableText.of(line == 4095 ? "needle" : "noise");
+            }
+        };
+        TabSession tab = tab("initial");
+        tab.model().replaceLineSource(source, dev.tuink.editor.storage.DocumentFileMetadata.newDocument(source.lineCount()));
+        var tabs = List.of(tab);
+        var jobs = new ArrayDeque<Runnable>();
+        var ui = SearchController.SearchUiOptions.DEFAULT;
+        SearchOptions options = SearchController.toSearchOptions(ui);
+        try (var presentation = new SearchPresentation(SearchPresentation.INTERACTIVE_SEARCH_WORK_LIMIT,
+                () -> new DocumentIoController(jobs::add))) {
+            presentation.resolve(true, "needle", ui, tabs, 0);
+            assertEquals(null, presentation.navigationIndex("needle", options, false, tabs, 0));
+            Thread count = new Thread(jobs.removeFirst());
+            count.start(); count.join(5000);
+            assertFalse(count.isAlive());
+            assertEquals(1, presentation.resolve(true, "needle", ui, tabs, 0).matchCount());
+            assertEquals(4096, reads.get());
+            var indexed = presentation.navigationIndex("needle", options, false, tabs, 0);
+            assertTrue(indexed != null);
+            assertEquals(1, indexed.retainedLines());
+            var document = DocumentSnapshot.fromSource(new DocumentId("real-editor-id"), tab.model().revision(),
+                tab.model().captureLineSource());
+            var view = new ViewSnapshot(document.documentId(), new ViewId(1), document.revision(), 0,
+                new TextPosition(0, 0), null);
+            var found = new AtomicReference<TabSearch.ViewMatch>();
+            Thread navigation = new Thread(() -> found.set(new TabSearch.Navigator().findAcrossSnapshots(
+                List.of(document), 0, view, "needle", options, true, indexed,
+                new StorageOperation(StorageOperation.Phase.STAGING), dev.tuink.core.SearchOperationContext.unlimited())));
+            navigation.start(); navigation.join(5000);
+            assertFalse(navigation.isAlive());
+            assertTrue(found.get() != null);
+            assertEquals(new TextPosition(4095, 0), found.get().anchor());
+            assertTrue(reads.get() <= 4097, "Count hints must avoid a second whole-document scan");
+            assertEquals(null, presentation.navigationIndex("other", options, false, tabs, 0));
+            assertEquals(null, presentation.navigationIndex("needle", options, true, tabs, 0));
+            assertEquals(null, presentation.navigationIndex("needle", SearchOptions.DEFAULT, false, tabs, 0));
+            presentation.resolve(false, "needle", ui, tabs, 0);
+            assertEquals(null, presentation.navigationIndex("needle", options, false, tabs, 0));
+        }
+    }
+
+    @Test
+    void countNavigationHintsIgnoreUnrelatedEditsButRejectAnEditedCountedDocument() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        TabSession active = providerTab(1_048_576, true, new AtomicInteger(), Thread.currentThread());
+        TabSession other = tab("other");
+        var tabs = List.of(active, other);
+        var ui = SearchController.SearchUiOptions.DEFAULT;
+        var options = SearchController.toSearchOptions(ui);
+        try (var presentation = new SearchPresentation(SearchPresentation.INTERACTIVE_SEARCH_WORK_LIMIT,
+                () -> new DocumentIoController(jobs::add))) {
+            presentation.resolve(true, "missing", ui, tabs, 0);
+            Thread worker = new Thread(jobs.removeFirst());
+            worker.start(); worker.join(5000);
+            assertFalse(worker.isAlive());
+            assertEquals(0, presentation.resolve(true, "missing", ui, tabs, 0).matchCount());
+            var indexed = presentation.navigationIndex("missing", options, false, tabs, 0);
+            assertTrue(indexed != null);
+            other.model().replaceLines(List.of("changed elsewhere"));
+            assertSame(indexed, presentation.navigationIndex("missing", options, false, tabs, 0));
+            active.model().replaceLines(List.of("missing"));
+            assertEquals(null, presentation.navigationIndex("missing", options, false, tabs, 0));
+        }
+    }
+
     @Test
     void residentLargeCountsDebounceToTheLatestQueryAndPublishOnlyOnTheOwner() throws Exception {
         var jobs = new ArrayDeque<Runnable>();

@@ -55,19 +55,16 @@ final class PartialSearchController implements AutoCloseable {
     private final java.util.concurrent.atomic.AtomicBoolean navigationCleanup = new java.util.concurrent.atomic.AtomicBoolean();
 
 
-    private final class Counter implements SearchMatcher.MatchVisitor {
-        long matches;
+    private final class Counter implements SearchMatcher.FirstMatchListener {
         Hit first;
         boolean tail;
         int line;
         long token, base;
-        @Override public boolean visit(int start, int end) {
-            matches++;
+        @Override public void found(int start, int end) {
             if (first == null) {
                 first = new Hit(tail, line, start, end);
-                progress.publish(token, base + matches, first);
+                progress.publish(token, base + 1, first);
             }
-            return true;
         }
     }
 
@@ -169,8 +166,7 @@ final class PartialSearchController implements AutoCloseable {
             var context = SearchOperationContext.cancellable(SearchPresentation.INTERACTIVE_SEARCH_WORK_LIMIT, operation::cancelled);
             SearchMatcher matcher = SearchMatcher.compile(text, settings, context);
             Counter counter = new Counter(); counter.token = token;
-            boolean singleLiteral = settings.matchMode() == SearchOptions.MatchMode.SUBSTRING
-                && text.codePointCount(0, text.length()) == 1;
+            var lineCounter = matcher.lineCounter();
             SearchMetrics.publish(token, text, capturedPolicy, captured.generation, "utf16", -1, -1, 0, 0, false, false);
             try {
                 for (var part : captured.parts()) {
@@ -182,37 +178,31 @@ final class PartialSearchController implements AutoCloseable {
                         progress.publish(token, total, first);
                     }
                     if (!part.tail() && begin == prefixLines && prefixLines > 0) {
-                        var lastLine = part.source().readLine(prefixLines - 1, operation);
-                        last = matcher.countMatchesLong(lastLine, context);
-                        scanned += lastLine.length();
-                    }
-                    for (int line = begin; line < part.first() + part.count(); line++) {
-                        operation.checkCancelled();
-                        var source = part.source().readLine(line, operation);
-                        long matches;
-                        if (singleLiteral) {
-                            if (first == null) {
-                                var summary = matcher.countSummary(source, context);
-                                matches = summary.count();
-                                if (summary.first() != null) {
-                                    var hit = summary.first();
-                                    first = new Hit(part.tail(), line, hit.startUtf16(), hit.endUtf16());
-                                    progress.publish(token, total + matches, first);
-                                }
-                            } else matches = matcher.countMatchesLong(source, context);
-                        } else {
-                            counter.matches = 0; counter.base = total;
-                            counter.tail = part.tail(); counter.line = line; counter.first = first;
-                            matcher.scanMatches(source, counter, context);
-                            matches = counter.matches; first = counter.first;
+                        try (var lines = part.source().openLineCursor(prefixLines - 1, 1, operation)) {
+                            if (lines.next()) {
+                                var lastLine = lines.line();
+                                last = lineCounter.count(lastLine, context);
+                                scanned += lastLine.length();
+                            }
                         }
-                        total = Math.addExact(total, matches);
-                        if (!part.tail()) { prefix += matches; last = matches; }
-                        scanned += source.length();
-                        if ((line & 255) == 0) {
-                            progress.publish(token, total, first);
-                            SearchMetrics.publish(token, text, capturedPolicy, captured.generation, "utf16",
-                                -1, -1, scanned, total, false, false);
+                    }
+                    try (var lines = part.source().openLineCursor(begin, part.first() + part.count() - begin, operation)) {
+                        while (lines.next()) {
+                            operation.checkCancelled();
+                            int line = lines.lineNumber();
+                            var source = lines.line();
+                            counter.base = total;
+                            counter.tail = part.tail(); counter.line = line; counter.first = first;
+                            long matches = lineCounter.count(source, context, first == null ? counter : null);
+                            first = counter.first;
+                            total = Math.addExact(total, matches);
+                            if (!part.tail()) { prefix += matches; last = matches; }
+                            scanned += source.length();
+                            if ((line & 255) == 0) {
+                                progress.publish(token, total, first);
+                                SearchMetrics.publish(token, text, capturedPolicy, captured.generation, "utf16",
+                                    -1, -1, scanned, total, false, false);
+                            }
                         }
                     }
                 }

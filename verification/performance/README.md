@@ -77,12 +77,49 @@ and several peaks improved; residual RSS, first Log End/Home and pattern-field
 timings remain mixed. Source archives, binary receipts and failed diagnostic
 attempts remain explicit.
 
+The [full-open CPU and recovery cycle](loading-cpu-and-recovery-results-20261113.md)
+profiles copying, SHA-256, strict decoding and indexing, then compares the real
+storage open with frozen before/after jars. [LoadingCpuProbe.java](LoadingCpuProbe.java)
+keeps isolated diagnostic passes separate from the integrated path and verifies
+every loaded cursor against an independent full-content digest.
+[RecoveryCpuProbe.java](RecoveryCpuProbe.java) measures cancelled checkpoints and
+finalization separately from their initial capture. These are JVM diagnostics.
+
+[loading_recovery_benchmark.py](loading_recovery_benchmark.py) checks native full
+readiness, Undo during a live recovery capture, confirmed discard and normal
+exit. Its separate crash case kills only its own process after a committed
+checkpoint, then verifies Restore through Save As with exact bytes/SHA. Use
+the same `--fixture` for both versions and preserve the private homes, source
+proofs and exit receipts. Pure protocol tests run through `logSearchHarnessTest`.
+
 [long_line_operations_probe.py](long_line_operations_probe.py) checks exact
 caret/body positions, current-height PageDown after edit/Undo, the true line
 tail after End, Home and all visible finite regex/glob highlights. Its read-only
 Log mode checks unique source head/tail markers without inventing a numeric
 caret status or a complete search count. Run it serially with a fresh output
 directory; the follow-up report includes commands and resource guards.
+
+The [long-line viewport and memory cycle](longline-memory-results-20261113.md)
+profiles the delayed Home after End on 8 MiB lines. Its real-provider
+[PreviewHomeProbe.java](PreviewHomeProbe.java) separates worker CPU/allocation,
+retained viewport units and diagnostic post-GC JVM heap from native RSS.
+The native probe accepts an immutable `--fixture` for matched before/after
+runs and records per-phase logical process I/O separately from storage-accounted
+bytes. Optional `--native-stderr-log` keeps GC diagnostics outside the PTY;
+diagnostic runs remain separate from ordinary timing pairs.
+
+The [editor stabilization cycle](editor-stabilization-results-20261113.md)
+separates completed opening from retained partial-search ownership and profiles
+duplicate external SHA passes and navigation reads.
+[StabilizationIoProbe.java](StabilizationIoProbe.java) runs identical bytecode
+against frozen before/after jars with a real file-backed session. Warm navigation
+is separate from deliberate provider-cache eviction. Shared resource phases
+also record `sampled_process_io_before/after/delta`; unavailable/reset counters
+remain null and explicit operation probes retain their finer phase counters.
+The report includes matched native runs, separate immediate and settled ordinary
+navigation, and actual editor membership in 384 MiB scopes. Main runner scopes
+alone did not cap editor memory; CPU/I/O savings do not imply lower RSS or
+uniformly faster startup commands. Existing resource budgets are retained.
 
 [native_paste_probe.py](native_paste_probe.py) inserts a file-backed tmux buffer
 into its own scratch document, checks UTF-16 cursor acknowledgment, saves and

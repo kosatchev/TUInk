@@ -3,6 +3,7 @@ import contextlib
 import io
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -26,6 +27,70 @@ class LongLineOperationsProbeTest(unittest.TestCase):
                 self.assertTrue(row.endswith(f'OPS_LINE_TAIL_{index:010d}'.encode()))
             with self.assertRaises(FileExistsError):
                 probe.create_corpus(path, 32769, 8192)
+
+    def test_reused_fixture_has_the_same_exact_metadata_and_is_never_rewritten(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'corpus.txt'
+            created = probe.create_corpus(path, 32769, 8192)
+            before = path.stat()
+            self.assertEqual(created, probe.inspect_corpus(path, 8192))
+            after = path.stat()
+            self.assertEqual((before.st_ino, before.st_size, before.st_mtime_ns),
+                             (after.st_ino, after.st_size, after.st_mtime_ns))
+            with self.assertRaises(ValueError):
+                probe.inspect_corpus(path, 4096)
+
+    def test_reused_fixture_rejects_changed_body_and_markers_even_at_the_same_size(self):
+        for mutation in (b'R0000000000 ', b'OPS_PADDING', probe.TAIL.encode(), b'a' * 32):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'corpus.txt'
+                probe.create_corpus(path, 32769, 8192)
+                original = path.read_bytes()
+                changed = original.replace(mutation, b'Z' + mutation[1:], 1)
+                self.assertNotEqual(original, changed)
+                path.write_bytes(changed)
+                with self.assertRaises(ValueError):
+                    probe.inspect_corpus(path, 8192)
+                self.assertEqual(changed, path.read_bytes())
+
+    def test_io_counters_require_the_measured_native_exec(self):
+        binary = Path('/owned/probe-native')
+        with mock.patch.object(probe.os, 'readlink', return_value='/other/executable'), \
+             mock.patch.object(Path, 'read_text') as read:
+            self.assertIsNone(probe.io_counters(123, binary))
+            read.assert_not_called()
+        with mock.patch.object(probe.os, 'readlink', return_value=str(binary)), \
+             mock.patch.object(Path, 'read_text', return_value='rchar: 17\nread_bytes: 0\nwchar: 0\nwrite_bytes: 0\n'):
+            self.assertEqual(dict(rchar=17, read_bytes=0, wchar=0, write_bytes=0),
+                             probe.io_counters(123, binary))
+        with mock.patch.object(probe.os, 'readlink', side_effect=FileNotFoundError):
+            self.assertIsNone(probe.io_counters(123, binary))
+
+    def test_io_delta_keeps_cached_reads_separate_and_does_not_invent_missing_samples(self):
+        before = dict(rchar=10, read_bytes=0, wchar=20, write_bytes=4096)
+        after = dict(rchar=110, read_bytes=0, wchar=60, write_bytes=8192)
+        self.assertEqual(dict(rchar=100, read_bytes=0, wchar=40, write_bytes=4096),
+                         probe.io_delta(before, after))
+        self.assertIsNone(probe.io_delta(None, after))
+        self.assertIsNone(probe.io_delta(before, None))
+        self.assertIsNone(probe.io_delta(before, dict(after, rchar=0)))
+
+    def test_operation_phase_publishes_the_actual_before_after_io_and_delta(self):
+        operation = object.__new__(probe.Operations)
+        operation.monitor, operation.pane = mock.Mock(), SimpleNamespace(pid=123)
+        operation.args = SimpleNamespace(binary=Path('/owned/native'))
+        operation.result = dict(phases=[])
+        timing = operation.monitor.phase.return_value
+        timing.finish.side_effect = lambda **values: dict(name='line-home', **values)
+        before, after = dict(rchar=100, write_bytes=0), dict(rchar=180, write_bytes=0)
+        with mock.patch.object(probe, 'io_counters', side_effect=(before, after)):
+            phase = operation.phase('line-home')
+            operation.add_phase(phase, acknowledgment_ms=1.5)
+        row = operation.result['phases'][0]
+        self.assertEqual(before, row['process_io_before'])
+        self.assertEqual(after, row['process_io_after'])
+        self.assertEqual(dict(rchar=80, write_bytes=0), row['process_io_delta'])
+        self.assertEqual(1.5, row['acknowledgment_ms'])
 
     def test_log_tail_oracle_requires_a_numbered_document_row_and_accepts_signed_log_coordinates(self):
         for line in (2, -79):

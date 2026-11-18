@@ -125,6 +125,53 @@ class OpeningPreviewWindowIntegrationTest {
         }
     }
 
+    @Test void visibleCancelWorksWhileTheSidebarOwnsKeyboardFocus() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add);
+             var opening = new DelayedOpen(directory.resolve("sidebar-cancel.txt"), false)) {
+            window.resize(24, 200);
+            var original = window.active();
+            opening.start(window, jobs);
+            window.frame();
+            assertTrue(screen(window).contains("[Cancel]"), "The click requires a visible action before changing focus");
+            window.command(TuinkCommand.EXPLORER_FOCUS);
+            assertTrue(window.ui.sidebar.focused);
+            int row = rowContaining(window, "[Cancel]");
+            int column = window.screenRow(row).indexOf("[Cancel]") + 3;
+            window.pointer(PointerEvent.Kind.PRESS, row, column);
+            assertTrue(opening.prepared.cancelled());
+            assertFalse(window.documentIo.busy());
+            assertSame(original, window.active());
+            opening.finish();
+            window.frame();
+            assertEquals(List.of("original"), original.tabSession().model().snapshotLines());
+            assertEquals(1, window.tabs.size());
+            assertArrayEquals(opening.bytes, Files.readAllBytes(opening.path));
+        }
+    }
+
+    @Test void openingProgressRefitsItsVisibleCancelActionImmediatelyAfterResize() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add);
+             var opening = new DelayedOpen(directory.resolve("resize-cancel.txt"), false)) {
+            window.resize(24, 200);
+            var original = window.active();
+            opening.start(window, jobs);
+            window.frame();
+            assertTrue(screen(window).contains("[Cancel]"));
+            window.resize(24, 100);
+            int row = rowContaining(window, "[Cancel]");
+            int column = window.screenRow(row).indexOf("[Cancel]") + 3;
+            window.pointer(PointerEvent.Kind.PRESS, row, column);
+            assertTrue(opening.prepared.cancelled());
+            assertFalse(window.documentIo.busy());
+            opening.finish();
+            window.frame();
+            assertSame(original, window.active());
+            assertArrayEquals(opening.bytes, Files.readAllBytes(opening.path));
+        }
+    }
+
     @Test void aLateReadErrorRemovesThePreviewAndPreservesBothTheOriginalDocumentAndError() throws Exception {
         var jobs = new ArrayDeque<Runnable>();
         try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add);

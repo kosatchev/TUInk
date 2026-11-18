@@ -7,10 +7,11 @@ import dev.tuink.editor.document.TextReadOperation;
 import java.io.IOException;
 import java.util.ArrayDeque;
 
-/** Worker-only exact End geometry, retaining a bounded suffix and the last unfinished grapheme. */
+/** Worker-only exact End or horizontal geometry, retaining a bounded window and unfinished grapheme. */
 final class EndLineWindow {
     private static final int MAX_CLUSTER_UNITS = 64 * 1024;
     private static final int MAX_WINDOW_UNITS = 256 * 1024;
+    private static final int ASCII_END_OVERSCAN = 1024;
     record Window(ImmutableText text, int sourceOffset, int sourceColumn, int sourceLength, int visualWidth) {}
     private record Piece(String text, int offset, int column) {}
     private record Joined(String pending, CharSequence chunk) implements CharSequence {
@@ -25,12 +26,26 @@ final class EndLineWindow {
 
     /** Null requests the canonical full-line fallback, for example for an oversized grapheme. */
     static Window read(TextChunkCursor chunks, int width, int tabWidth, TextReadOperation operation) throws IOException {
+        return read(chunks, -1, width, tabWidth, operation);
+    }
+
+    /** Stops after the visible right boundary is proven; sourceLength is unknown unless EOF was actually read. */
+    static Window readViewport(TextChunkCursor chunks, int left, int width, int tabWidth,
+        TextReadOperation operation) throws IOException {
+        if (left < 0) throw new IllegalArgumentException("Negative viewport column");
+        return read(chunks, left, width, tabWidth, operation);
+    }
+
+    private static Window read(TextChunkCursor chunks, int left, int width, int tabWidth,
+        TextReadOperation operation) throws IOException {
         if (width >= MAX_WINDOW_UNITS) return null;
+        boolean end = left < 0;
         int wantedColumns = Math.max(1, width) + 1;
+        long right = (long) Math.max(0, left) + Math.max(1, width);
         var pieces = new ArrayDeque<Piece>();
         String pending = "";
         int offset = 0, column = 0, retained = 0;
-        boolean ended = false;
+        boolean ended = false, covered = false, linearAsciiLine = true;
         while (chunks.next()) {
             operation.checkCancelled();
             CharSequence chunk = chunks.text();
@@ -41,6 +56,8 @@ final class EndLineWindow {
             int committed = chunks.complete() ? buffer.length() : Math.max(0, buffer.length() - 1);
             int nextColumn = asciiColumn(buffer, committed, column, tabWidth, operation);
             if (nextColumn == -2) return null;
+            linearAsciiLine &= nextColumn >= 0 && (long) nextColumn - column == committed;
+            int retainColumns = end && linearAsciiLine ? Math.max(wantedColumns, ASCII_END_OVERSCAN) : wantedColumns;
             if (nextColumn < 0) {
                 var cursor = TerminalText.graphemeCursor(buffer);
                 committed = 0; nextColumn = column;
@@ -65,15 +82,21 @@ final class EndLineWindow {
                 }
             }
             if (committed > 0) {
-                pieces.addLast(new Piece(copy(buffer, 0, committed), offset, column));
-                retained += committed;
+                // Earlier complete graphemes only contribute coordinates. Do not allocate
+                // discarded text for every chunk of a distant horizontal viewport.
+                if (end || nextColumn > left || !pieces.isEmpty()) {
+                    int from = end && linearAsciiLine ? Math.max(0, committed - retainColumns) : 0;
+                    pieces.addLast(new Piece(copy(buffer, from, committed), offset + from, column + from));
+                    retained += committed - from;
+                }
                 offset = Math.addExact(offset, committed); column = nextColumn;
             }
             pending = copy(buffer, committed, buffer.length());
             // Drop only whole pieces, whose starts are proved grapheme boundaries.
             while (pieces.size() > 1) {
                 Piece first = pieces.removeFirst();
-                if (pieces.getFirst().column() > column - wantedColumns) { pieces.addFirst(first); break; }
+                int retainFrom = end ? column - retainColumns : left;
+                if (pieces.getFirst().column() > retainFrom) { pieces.addFirst(first); break; }
                 retained -= first.text().length();
             }
             if (retained > MAX_WINDOW_UNITS) return null;
@@ -82,14 +105,15 @@ final class EndLineWindow {
                 if (!pending.isEmpty()) throw new IOException("Incomplete final grapheme");
                 break;
             }
+            if (!end && column >= right) { covered = true; break; }
         }
         operation.checkCancelled();
-        if (!ended) throw new IOException("Line chunks ended before the logical line");
-        if (pieces.isEmpty()) return new Window(ImmutableText.of(""), 0, 0, 0, 0);
+        if (!ended && !covered) throw new IOException("Line chunks ended before the requested range");
+        if (pieces.isEmpty()) return new Window(ImmutableText.of(""), offset, column, ended ? offset : -1, column);
         Piece first = pieces.getFirst();
         var suffix = new StringBuilder(retained);
         for (Piece piece : pieces) suffix.append(piece.text());
-        return new Window(ImmutableText.of(suffix), first.offset(), first.column(), offset, column);
+        return new Window(ImmutableText.of(suffix), first.offset(), first.column(), ended ? offset : -1, column);
     }
 
     private static int advance(int column, int width, boolean tab, int tabWidth) {

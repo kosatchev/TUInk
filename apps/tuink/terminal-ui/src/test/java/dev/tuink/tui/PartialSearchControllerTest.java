@@ -18,6 +18,146 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class PartialSearchControllerTest {
+    @Test void joinedBoundaryMatchesCountOnceAndReuseTheNavigationLine() throws Exception {
+        int[] reads = new int[1];
+        var ready = new DocumentReadyRange(new Tracking(List.of("a A"), reads), 3, 7, "UTF-8", 1, 1, false);
+        var preview = AvailableTextTest.preview(List.of("a A"), List.of("A B A"), 3, 7, List.of(2L));
+        var text = AvailableText.capture(preview, ready, null);
+        assertArrayEquals(new int[] {0}, reads, "Capturing an overlap must not read the provider on the owner");
+        try (var test = new Fixture(PartialSearchController.Policy.FIXED)) {
+            test.update(text, "A B"); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 2, 5), test.search.selected());
+            assertTrue(test.search.status().startsWith("Найдено: 1 "), test.search.status());
+            assertArrayEquals(new int[] {1}, reads);
+            for (int index = 0; index < 10; index++) { test.search.navigate(index % 2 == 0); test.drain(); }
+            assertEquals(new PartialSearchController.Hit(false, 0, 2, 5), test.search.selected());
+            assertArrayEquals(new int[] {2}, reads, "Only the first navigation may read the joined line again");
+        }
+    }
+
+    @Test void repeatedNavigationAndWrappingReuseTheAlreadyRetainedImmutableLine() throws Exception {
+        int[] reads = new int[1];
+        var text = ranges(new Tracking(List.of("a🙂a🙂a"), reads), 100, 100, true, 1);
+        try (var test = new Fixture(PartialSearchController.Policy.FIXED)) {
+            test.update(text, "a"); test.drain();
+            assertArrayEquals(new int[] {1}, reads, "The initial count reads the source once");
+            test.search.navigate(false); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 3, 4), test.search.selected());
+            assertArrayEquals(new int[] {2}, reads, "The first navigation owns a separate immutable line");
+            test.search.navigate(false); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 6, 7), test.search.selected());
+            test.search.navigate(true); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 3, 4), test.search.selected());
+            test.search.navigate(false); test.drain();
+            test.search.navigate(false); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 0, 1), test.search.selected());
+            test.search.navigate(true); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 6, 7), test.search.selected(),
+                "Backward wrap uses the retained line's exact UTF-16 length");
+            assertArrayEquals(new int[] {2}, reads,
+                "Next, Previous and wrapping must not reread a line already owned by the navigator");
+            assertSame(text, test.search.selectedScope());
+        }
+    }
+
+    @Test void expansionToANewImmutableRootReplacesTheCachedNavigationLine() throws Exception {
+        int[] initialReads = new int[1], appendedReads = new int[1];
+        var initial = ranges(new Tracking(List.of("a a"), initialReads), 3, 3, true, 1);
+        var appended = ranges(new Tracking(List.of("a a a"), appendedReads), 5, 5, true, 1);
+        assertTrue(initial.sameDecoding(appended));
+        try (var test = new Fixture(PartialSearchController.Policy.EXPANDING)) {
+            test.update(initial, "a"); test.drain();
+            test.search.navigate(false); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 2, 3), test.search.selected());
+            assertArrayEquals(new int[] {2}, initialReads);
+            test.update(appended, "a"); test.drain();
+            assertSame(initial, test.search.selectedScope());
+            test.search.navigate(false); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 4, 5), test.search.selected(),
+                "Automatic expansion preserves navigation but must use the new immutable line identity");
+            assertSame(appended, test.search.selectedScope());
+            assertArrayEquals(new int[] {2}, appendedReads);
+            assertArrayEquals(new int[] {2}, initialReads);
+        }
+    }
+
+    @Test void navigatingToAnotherLineReadsOnlyWhenTheRetainedLineChanges() throws Exception {
+        int[] reads = new int[2];
+        var text = ranges(new Tracking(List.of("a a", "a a"), reads), 100, 100, true, 1);
+        try (var test = new Fixture(PartialSearchController.Policy.FIXED)) {
+            test.update(text, "a"); test.drain();
+            test.search.navigate(false); test.drain();
+            assertArrayEquals(new int[] {2, 1}, reads);
+            test.search.navigate(false); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 1, 0, 1), test.search.selected());
+            assertArrayEquals(new int[] {2, 2}, reads);
+            test.search.navigate(false); test.drain();
+            test.search.navigate(true); test.drain();
+            assertArrayEquals(new int[] {2, 2}, reads);
+            test.search.navigate(true); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 2, 3), test.search.selected());
+            assertArrayEquals(new int[] {3, 2}, reads,
+                "Returning to an evicted navigation line requires one fresh provider read");
+        }
+    }
+
+    @Test void changingQueryOptionsOrCancellingInvalidatesTheRetainedNavigationLine() throws Exception {
+        int[] reads = new int[1];
+        var text = ranges(new Tracking(List.of("a A a A"), reads), 100, 100, true, 1);
+        try (var test = new Fixture(PartialSearchController.Policy.FIXED)) {
+            test.update(text, "a"); test.drain();
+            test.search.navigate(false); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 4, 5), test.search.selected());
+
+            test.update(text, "A"); test.drain();
+            int beforeQueryNavigation = reads[0];
+            test.search.navigate(false); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 6, 7), test.search.selected());
+            assertEquals(beforeQueryNavigation + 1, reads[0]);
+
+            var insensitive = new SearchOptions(true, SearchOptions.MatchMode.SUBSTRING);
+            test.search.update(text, "A", insensitive); test.drain();
+            int beforeOptionsNavigation = reads[0];
+            test.search.navigate(false); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 2, 3), test.search.selected());
+            assertEquals(beforeOptionsNavigation + 1, reads[0]);
+
+            test.search.cancel(); test.drain();
+            assertNull(test.search.scope());
+            test.search.update(text, "A", insensitive); test.drain();
+            int beforeRestartedNavigation = reads[0];
+            test.search.navigate(false); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 2, 3), test.search.selected());
+            assertEquals(beforeRestartedNavigation + 1, reads[0],
+                "Cancellation must release the old navigator even if the same query is reopened");
+        }
+    }
+
+    @Test void aNewDecoderOrGenerationReadsItsOwnLineAndExactLength() throws Exception {
+        int[] reads = new int[1], decodedReads = new int[1], rotatedReads = new int[1];
+        var source = new Tracking(List.of("a a"), reads);
+        var initial = ranges(source, 100, 100, true, 1);
+        var decoded = AvailableText.capture(null, new DocumentReadyRange(
+            new Tracking(List.of("a a a"), decodedReads), 100, 100, "windows-1251", 1, 2, true), null);
+        var rotated = ranges(new Tracking(List.of("a a a a"), rotatedReads), 100, 100, true, 2);
+        try (var test = new Fixture(PartialSearchController.Policy.FIXED)) {
+            test.update(initial, "a"); test.drain();
+            test.search.navigate(false); test.drain();
+            assertArrayEquals(new int[] {2}, reads);
+            test.update(decoded, "a"); test.drain();
+            test.search.navigate(true); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 4, 5), test.search.selected());
+            assertSame(decoded, test.search.selectedScope());
+            assertArrayEquals(new int[] {2}, decodedReads);
+            test.update(rotated, "a"); test.drain();
+            test.search.navigate(true); test.drain();
+            assertEquals(new PartialSearchController.Hit(false, 0, 6, 7), test.search.selected());
+            assertSame(rotated, test.search.selectedScope());
+            assertArrayEquals(new int[] {2}, rotatedReads);
+            assertArrayEquals(new int[] {2}, reads, "Later scopes must not reread the abandoned source");
+        }
+    }
+
     @Test void automaticExpansionDoesNotCancelFiniteNavigationInThePreviousCapturedScope() throws Exception {
         var source = new BlockingNavigationSource(List.of("a", "a", "a"));
         var initial = ranges(source, 30, 100, false, 1);

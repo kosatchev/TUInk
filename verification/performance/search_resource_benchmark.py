@@ -240,6 +240,25 @@ class Diagnostics:
         return value
 
 
+def process_io(pid):
+    """Logical bytes/syscalls and storage accounting; unavailable counters stay unknown."""
+    try:
+        values = {key: int(value) for key, value in
+                  (row.split(':', 1) for row in Path(f'/proc/{pid}/io').read_text().splitlines())}
+        required = {'rchar', 'wchar', 'syscr', 'syscw', 'read_bytes', 'write_bytes'}
+        return values if required <= values.keys() and all(value >= 0 for value in values.values()) else None
+    except (OSError, ValueError):
+        return None
+
+
+def process_io_delta(before, after):
+    if before is None or after is None or before.keys() != after.keys():
+        return None
+    if any(after[key] < value for key, value in before.items()):
+        return None
+    return {key: after[key] - value for key, value in before.items()}
+
+
 class ResourceMonitor:
     """Only /proc of the hash-bound native exec; sampler CPU is outside the editor."""
     def __init__(self, pane, binary, max_rss, min_available, interval=.02):
@@ -272,7 +291,7 @@ class ResourceMonitor:
             sample = dict(at_ns=time.monotonic_ns(), user_seconds=int(fields[11]) / tick,
                           system_seconds=int(fields[12]) / tick, rss_mib=values['VmRSS'] / 1024,
                           hwm_mib=values['VmHWM'] / 1024, swap_mib=values.get('VmSwap', 0) / 1024,
-                          threads=values.get('Threads', 0))
+                          threads=values.get('Threads', 0), process_io=process_io(self.pane.pid))
             with self._lock:
                 self.observed_exec = True
                 self.samples.append(sample); self.last = sample
@@ -322,6 +341,12 @@ class ResourcePhase:
                                system_cpu_seconds=finish['system_seconds'] - self.start['system_seconds'],
                                rss_before_mib=self.start['rss_mib'], rss_after_mib=finish['rss_mib'],
                                process_hwm_before_mib=self.start['hwm_mib'], process_hwm_after_mib=finish['hwm_mib'])
+        before_io = self.start.get('process_io') if self.start is not None else None
+        after_io = finish.get('process_io') if finish is not None else None
+        # Boundaries follow resource snapshots, not individual input acknowledgments.
+        # Explicit operation probes can retain their own finer phase IO counters.
+        self.record.update(sampled_process_io_before=before_io, sampled_process_io_after=after_io,
+                           sampled_process_io_delta=process_io_delta(before_io, after_io))
         return self.record
 
 

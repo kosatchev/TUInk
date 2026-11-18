@@ -49,6 +49,7 @@ final class PartialSearchController implements AutoCloseable {
     private dev.tuink.core.SearchMatcher.LineNavigator lineNavigator;
     private Object navigationSource;
     private int navigationLine = -1;
+    private int navigationLength;
     private String navigationQuery;
     private SearchOptions navigationOptions;
     private volatile boolean navigationCached;
@@ -253,23 +254,23 @@ final class PartialSearchController implements AutoCloseable {
                     boolean tail = ordinal >= captured.headCount();
                     int line = tail ? captured.tailSkip + ordinal - captured.headCount() : ordinal;
                     var source = tail ? captured.tail : captured.prefix;
-                    var value = source.readLine(line, operation);
                     Object identity = source.contentIdentity();
                     if (lineNavigator == null || navigationSource != identity || navigationLine != line
                         || !text.equals(navigationQuery) || !settings.equals(navigationOptions)) {
+                        var value = source.readLine(line, operation);
                         lineNavigator = matcher.lineNavigator(value);
-                        navigationSource = identity; navigationLine = line;
+                        navigationSource = identity; navigationLine = line; navigationLength = value.length();
                         navigationQuery = text; navigationOptions = settings; navigationCached = true;
                     }
                     int offset = step == 0 && from != null ? from.start() + (backward ? 0 : 1)
-                        : backward ? value.length() + 1 : 0;
+                        : backward ? navigationLength + 1 : 0;
                     var match = backward ? lineNavigator.lastBefore(offset, context)
                         : lineNavigator.firstAtOrAfter(offset, context);
                     if (match != null) return new Hit(tail, line, match.startUtf16(), match.endUtf16());
                 }
                 return null;
             } finally {
-                if (operation.cancelled()) { lineNavigator = null; navigationSource = null; navigationCached = false; }
+                if (operation.cancelled()) discardNavigationLine();
                 wakeup.run();
             }
         }, result -> {
@@ -287,7 +288,7 @@ final class PartialSearchController implements AutoCloseable {
         long raw = -1;
         if (hit.tail()) {
             if (hit.line() >= 0 && hit.line() < from.tailOffsets.size()) raw = from.tailOffsets.get(hit.line());
-            else if (from.tailIdentity == to.tailIdentity && hit.line() >= to.tailSkip && hit.line() < to.tail.lineCount())
+            else if (from.sameTail(to) && hit.line() >= to.tailSkip && hit.line() < to.tail.lineCount())
                 return hit;
         } else {
             if (hit.line() >= 0 && hit.line() < from.headCount()
@@ -340,9 +341,13 @@ final class PartialSearchController implements AutoCloseable {
     private void clearNavigationCache() {
         if (navigationCached && navigationCleanup.compareAndSet(false, true))
             navigationWorker.dispose(Boolean.TRUE, ignored -> {
-                lineNavigator = null; navigationSource = null; navigationQuery = null; navigationOptions = null;
-                navigationCached = false; navigationCleanup.set(false);
+                discardNavigationLine(); navigationCleanup.set(false);
             });
+    }
+
+    private void discardNavigationLine() {
+        lineNavigator = null; navigationSource = null; navigationQuery = null; navigationOptions = null;
+        navigationLine = -1; navigationLength = 0; navigationCached = false;
     }
 
     void cancel() {

@@ -36,6 +36,59 @@ import org.junit.jupiter.api.io.TempDir;
 class SearchHitProjectionTest {
     @TempDir Path directory;
 
+    @Test void clippedPreviewPrefixHitsAreRevalidatedAgainstTheCompleteLogicalLine() throws Exception {
+        try (var snapshots = new Snapshots(directory.resolve("clipped-prefix.log"), "needlessly\nlast")) {
+            var preview = new DocumentOpenPreview(List.of("needle"), List.of("last"), true, true, "UTF-8", false,
+                Files.size(snapshots.file), false, false, 6, List.of(11L));
+            var captured = AvailableText.capture(preview, null, null);
+            var current = AvailableText.capture(preview, snapshots.range(), null);
+            assertFalse(captured.complete);
+            var hit = new PartialSearchController.Hit(false, 0, 0, 6);
+            for (var options : List.of(new SearchOptions(false, SearchOptions.MatchMode.REGEX),
+                    new SearchOptions(false, SearchOptions.MatchMode.SUBSTRING, true), SearchOptions.DEFAULT)) {
+                String query = options.matchMode() == SearchOptions.MatchMode.REGEX ? "needle$" : "needle";
+                try (var projection = new SearchHitProjection()) {
+                    assertSame(captured, projection.resolve(current, captured, hit, query, options).text());
+                    assertTrue(projection.busy(), "A clipped prefix must be checked on the detached worker");
+                    var mapped = completed(projection, current, captured, hit, query, options);
+                    assertSame(options == SearchOptions.DEFAULT ? current : captured, mapped.text());
+                    assertEquals("needle", selectedText(mapped));
+                }
+            }
+        }
+    }
+
+    @Test void aJoinedPreviewHitKeepsItsCoordinatesWhenTheIndexedPrefixArrives() throws Exception {
+        try (var snapshots = new Snapshots(directory.resolve("overlap.log"), "0123🙂needle");
+             var projection = new SearchHitProjection()) {
+            var preview = new DocumentOpenPreview(List.of("0123🙂"), List.of("🙂needle"), true, true,
+                "UTF-8", false, Files.size(snapshots.file), false, false, 8, List.of(4L));
+            var captured = AvailableText.capture(preview, null, null);
+            assertEquals(0, captured.tailCount());
+            var current = AvailableText.capture(preview, snapshots.range(), null);
+            var mapped = completed(projection, current, captured,
+                new PartialSearchController.Hit(false, 0, 6, 12), "needle", SearchOptions.DEFAULT);
+            assertSame(current, mapped.text());
+            assertEquals(0, mapped.row()); assertEquals(6, mapped.start()); assertEquals(12, mapped.end());
+            assertEquals("needle", selectedText(mapped));
+        }
+    }
+
+    @Test void joinedSuffixHitsAreRevalidatedWhenOnlyTheLiveTailChanges() throws Exception {
+        var preview = new DocumentOpenPreview(List.of("need"), List.of("needle"), true, true,
+            "UTF-8", false, 6, false, false, 4, List.of(0L));
+        var captured = AvailableText.capture(preview, null, null);
+        var changed = new DocumentOpenPreview(preview.headLines(), List.of("needed"), true, true,
+            "UTF-8", false, 6, false, false, 4, List.of(0L));
+        var current = AvailableText.capture(changed, null, null);
+        try (var projection = new SearchHitProjection()) {
+            var mapped = completed(projection, current, captured,
+                new PartialSearchController.Hit(false, 0, 0, 6), "needle", SearchOptions.DEFAULT);
+            assertSame(captured, mapped.text(), "Equal head byte boundaries cannot authorize a changed joined suffix");
+        }
+    }
+
+
     @Test void aCapturedTailHitMovesToItsActualPrefixRowAndStaysThereAfterNewLinesPassItsOldEof() throws Exception {
         String text = "head\nskip-one\nskip-two\nneedle row\nlast";
         try (var snapshots = new Snapshots(directory.resolve("absorbed.log"), text);

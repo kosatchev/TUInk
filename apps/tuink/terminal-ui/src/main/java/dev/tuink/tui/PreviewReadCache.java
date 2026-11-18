@@ -3,6 +3,7 @@ package dev.tuink.tui;
 import dev.tuink.editor.document.ImmutableLineSource;
 import dev.tuink.editor.document.ImmutableText;
 import dev.tuink.editor.document.PrefixLineSource;
+import dev.tuink.editor.document.TextReadOperation;
 import dev.tuink.editor.storage.StorageOperation;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
@@ -30,12 +31,15 @@ final class PreviewReadCache implements AutoCloseable {
     }
     private record Request(Key key, ImmutableLineSource source, int line, ImmutableText text, boolean complete,
                            LogTailView.LineGeometry geometry, int targetOffset, int sourceLength) {}
+    private record RequestPlan(int first, int count, int left, int width, int targetRow, int targetOffset,
+        boolean fullLines, int lookAhead, long generation, long decoderRevision) {}
     private final Map<Key, Entry> lines = new LinkedHashMap<>(64, .75f, true);
     // Each cache belongs to one tab's partial/log view. Keep current snapshots,
     // so small suffix entries cannot pin the indices of obsolete log revisions.
     private final Set<Object> currentSources = Collections.newSetFromMap(new IdentityHashMap<>());
     private final DocumentIoController worker = new DocumentIoController();
     private StorageOperation operation;
+    private RequestPlan pendingPlan;
     private Runnable wakeup = () -> {};
     private long units;
     private boolean closed;
@@ -146,7 +150,9 @@ final class PreviewReadCache implements AutoCloseable {
 
     int sourceLength(AvailableText text, int row) {
         Entry entry = lines.get(key(text, row));
-        return entry == null ? 0 : entry.sourceLength() >= 0 ? entry.sourceLength() : entry.text().length();
+        // An unknown line exposes only the prepared absolute bound, never an invented EOF.
+        return entry == null ? 0 : entry.sourceLength() >= 0 ? entry.sourceLength()
+            : Math.addExact(entry.geometry().sourceOffset(), entry.text().length());
     }
 
     boolean hasOffset(AvailableText text, int row, int offset) {
@@ -155,7 +161,8 @@ final class PreviewReadCache implements AutoCloseable {
         return entry != null && (entry.complete()
             || entry.sourceLength() >= 0 && offset == Integer.MAX_VALUE
             || entry.sourceLength() >= 0 && offset > entry.geometry().sourceOffset() && offset <= entry.sourceLength()
-            || entry.geometry().sourceOffset() == 0 && offset >= 0 && offset < entry.text().length() - 2);
+            || (offset > entry.geometry().sourceOffset() || offset == 0 && entry.geometry().sourceOffset() == 0)
+                && (long) offset < (long) entry.geometry().sourceOffset() + entry.text().length() - 2);
     }
 
     boolean highlightSafe(AvailableText text, int row, int lastVisibleOffset, int lookAhead, boolean fullLine) {
@@ -184,7 +191,14 @@ final class PreviewReadCache implements AutoCloseable {
                  boolean fullLines, int lookAhead) {
         if (closed) return;
         retainCurrentSources(text, first, count);
-        if (worker.busy()) return;
+        var requested = new RequestPlan(first, count, left, width, targetRow, targetOffset,
+            fullLines, lookAhead, text.generation, text.decoderRevision);
+        if (worker.busy()) {
+            if (!requested.equals(pendingPlan) && operation != null) operation.requestCancellation();
+            // Let the active reader reach its own cancellation boundary. Interrupting a
+            // shared file channel can close the immutable source for other consumers.
+            return;
+        }
         var requests = new ArrayList<Request>();
         operation = new StorageOperation(StorageOperation.Phase.STAGING);
         var work = operation;
@@ -204,7 +218,7 @@ final class PreviewReadCache implements AutoCloseable {
                 old = lines.get(key);
             }
             if (old != null && old.covers(left, width) && (!fullLines || old.complete())
-                && (old.complete() || lookAhead == 0 && old.sourceLength() >= 0
+                && (old.complete() || lookAhead == 0 && (old.sourceLength() >= 0 || old.geometry().sourceOffset() > 0)
                     || old.geometry().sourceOffset() == 0 && old.text().length() - lastVisibleOffset(old) >= lookAhead)
                 && (target < 0 || old.targetOffset() == target)) continue;
             var geometry = old == null ? null : old.geometry().copy(check);
@@ -213,6 +227,7 @@ final class PreviewReadCache implements AutoCloseable {
                 geometry, target, old == null ? -1 : old.sourceLength()));
         }
         if (requests.isEmpty()) return;
+        pendingPlan = requested;
         Runnable signal = wakeup;
         worker.submit(() -> {
             try {
@@ -241,6 +256,7 @@ final class PreviewReadCache implements AutoCloseable {
                     // Horizontal movement inside the retained End suffix needs geometry only.
                     if (plain && request.geometry() != null && request.geometry().sourceOffset() > 0
                         && left >= request.geometry().sourceColumn() && request.targetOffset() != Integer.MAX_VALUE
+                        && (request.sourceLength() >= 0 || (long) left + width < request.geometry().visualWidth())
                         && (request.targetOffset() < 0 || request.targetOffset() > request.geometry().sourceOffset()
                             && request.targetOffset() <= request.sourceLength())) {
                         var geometry = request.geometry();
@@ -256,6 +272,22 @@ final class PreviewReadCache implements AutoCloseable {
                         remaining -= request.text().length();
                         if (remaining <= 0) break;
                         continue;
+                    }
+                    if (plain && request.targetOffset() < 0 && prefixLimit(left, width, -1, 0) > MAX_PREFIX_UNITS) {
+                        EndLineWindow.Window window;
+                        try (var chunks = request.source().openLineChunks(request.line(), BOOTSTRAP_UNITS, work)) {
+                            window = EndLineWindow.readViewport(chunks, left, width, 4, work);
+                        }
+                        if (window != null) {
+                            var geometry = new LogTailView.LineGeometry(window.text(), window.sourceOffset(),
+                                window.sourceColumn()).copy(check);
+                            geometry.visible(left, width); geometry.prepared();
+                            result.put(request.key(), new Entry(window.text(), window.sourceOffset() == 0
+                                && window.sourceLength() >= 0, geometry, left, width, -1, -1, window.sourceLength()));
+                            remaining -= window.text().length();
+                            if (remaining <= 0) break;
+                            continue;
+                        }
                     }
                     boolean whole = fullLines || request.targetOffset() == Integer.MAX_VALUE;
                     if (lookAhead > 0 && request.geometry() != null && request.geometry().sourceOffset() > 0) whole = true;
@@ -308,6 +340,7 @@ final class PreviewReadCache implements AutoCloseable {
                 return result;
             } finally { signal.run(); }
         }, result -> {
+            if (work.cancelled()) { wakeup.run(); return; }
             if (result.succeeded()) {
                 result.value().forEach((key, entry) -> {
                     if (currentSources.contains(key.source())) put(key, entry);
@@ -332,8 +365,8 @@ final class PreviewReadCache implements AutoCloseable {
         return visible.glyphs().isEmpty() ? 0 : visible.glyphs().getLast().to();
     }
 
-    private static PrefixLineSource.LinePrefix readPrefix(ImmutableLineSource source, int line, int maximum,
-                                                         StorageOperation operation) throws java.io.IOException {
+    static PrefixLineSource.LinePrefix readPrefix(ImmutableLineSource source, int line, int maximum,
+                                                 TextReadOperation operation) throws java.io.IOException {
         ImmutableLineSource current = source;
         int at = line;
         for (int depth = 0; depth < 64; depth++) {

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.tuiframe.geometry.Point;
 import dev.tuiframe.input.KeyStroke;
+import dev.tuiframe.input.PasteEvent;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.editor.document.ImmutableLineSources;
@@ -33,6 +34,8 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Real frame/input routing with a worker-controlled preparation boundary, without large disk fixtures. */
 class UnifiedRangesWindowIntegrationTest {
@@ -174,6 +177,7 @@ class UnifiedRangesWindowIntegrationTest {
             controlled.finish();
             pump(window, () -> !window.documentIo.busy() && window.active().uiState().partialView != null);
             assertEquals(5000, window.active().tabSession().model().lineCount());
+            assertTrue(screen(window).contains("Файл готов"));
             assertTrue(screen(window).contains("Найдено: 2200 · частично"),
                 "admission must not silently change a captured query to the complete document");
 
@@ -183,6 +187,129 @@ class UnifiedRangesWindowIntegrationTest {
             assertNull(window.active().uiState().partialView);
             window.event(new TextInput("edit after query"));
             assertTrue(window.active().state().isDirty());
+        }
+    }
+
+    @Test void admittedCapturedSearchHandlesWindowCommandsWithoutAnOpeningOwner() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("original document"), jobs::add);
+             var controlled = new ControlledOpen(directory.resolve("admitted-search.txt"), false)) {
+            window.controller.openInitialPath(controlled.path, controlled.prepared);
+            controlled.start(jobs.removeFirst());
+            assertTrue(controlled.entered.await(5, TimeUnit.SECONDS));
+            pump(window, () -> screen(window).contains("ROW0000|"));
+            window.command(TuinkCommand.SEARCH_OPEN);
+            window.event(new TextInput("ROW"));
+            pump(window, () -> screen(window).contains("Найдено: 2200 · частично"));
+            controlled.finish();
+            pump(window, () -> !window.documentIo.busy() && window.active().uiState().partialView != null);
+            var partial = window.active().uiState().partialView;
+            var scope = partial.search.scope();
+            window.command(TuinkCommand.SEARCH_NEXT);
+            pump(window, () -> partial.search.selected() != null);
+            var hit = partial.search.selected();
+
+            assertDoesNotThrow(() -> window.command(TuinkCommand.MENU_FILE));
+            assertTrue(window.menu.isOpen(), "Ready captured search must retain ordinary window commands");
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertFalse(window.menu.isOpen());
+            assertSame(partial, window.active().uiState().partialView);
+            assertSame(scope, partial.search.scope(), "Opening a menu must not widen the captured search");
+            assertEquals(hit, partial.search.selected());
+            assertEquals("ROW", partial.query.text());
+            assertFalse(window.active().state().isDirty());
+
+            window.command(TuinkCommand.SEARCH_CLOSE);
+            assertNull(window.active().uiState().partialView);
+            window.event(new TextInput("edit after menu"));
+            assertTrue(window.active().state().isDirty());
+        }
+    }
+
+    @Test void closingEarlySearchLeavesTheOpeningOperationAliveAndAdmitsAnEditableDocument() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("original document"), jobs::add);
+             var controlled = new ControlledOpen(directory.resolve("close-early-search.txt"), false)) {
+            window.controller.openInitialPath(controlled.path, controlled.prepared);
+            controlled.start(jobs.removeFirst());
+            assertTrue(controlled.entered.await(5, TimeUnit.SECONDS));
+            pump(window, () -> screen(window).contains("ROW0000|"));
+            window.command(TuinkCommand.SEARCH_OPEN);
+            window.event(new TextInput("ROW"));
+            pump(window, () -> screen(window).contains("Найдено: 2200 · частично"));
+            window.command(TuinkCommand.SEARCH_CLOSE);
+            assertTrue(window.documentIo.busy());
+            assertFalse(controlled.prepared.cancelled());
+            assertTrue(screen(window).contains("ROW0000|"));
+            controlled.finish();
+            pump(window, () -> !window.documentIo.busy());
+            assertNull(window.active().uiState().partialView);
+            window.event(new TextInput("editable after opening"));
+            assertTrue(window.active().state().isDirty());
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void readOnlySearchRoutesPasteOnceRejectsTruncationAndLeavesMenuInputToTheMenu(boolean logMode) throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("original document"), jobs::add, false);
+             var controlled = new ControlledOpen(directory.resolve(logMode ? "query-routing.log" : "query-routing.txt"), logMode)) {
+            window.controller.openInitialPath(controlled.path, controlled.prepared);
+            controlled.start(jobs.removeFirst());
+            assertTrue(controlled.entered.await(5, TimeUnit.SECONDS));
+            pump(window, () -> logMode ? window.selected().uiState().log != null && screen(window).contains("ROW4999|")
+                : screen(window).contains("ROW0000|"));
+            window.command(TuinkCommand.SEARCH_OPEN);
+            window.event(new PasteEvent("ROW"));
+            pump(window, () -> screen(window).contains("Найдено:"));
+            window.event(new PasteEvent("MUST_NOT_APPEAR", true));
+            window.command(TuinkCommand.MENU_FILE);
+            assertTrue(window.menu.isOpen());
+            window.event(new TextInput("MENU_ONLY"));
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertFalse(window.menu.isOpen());
+            controlled.finish();
+            pump(window, () -> !window.documentIo.busy());
+            if (logMode) {
+                var log = window.selected().uiState().log;
+                assertNotNull(log);
+                assertEquals("ROW", log.query.text());
+                window.command(TuinkCommand.SEARCH_CLOSE);
+                assertSame(log, window.selected().uiState().log);
+                assertFalse(log.searchOpen);
+            } else {
+                var partial = window.active().uiState().partialView;
+                assertNotNull(partial);
+                assertEquals("ROW", partial.query.text());
+                assertTrue(screen(window).contains("Файл готов"));
+                window.command(TuinkCommand.SEARCH_CLOSE);
+                assertNull(window.active().uiState().partialView);
+            }
+            assertFalse(window.active().state().isDirty());
+            assertEquals(0, controlled.writes.get());
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void readOnlyBodyPointerTakesFocusFromTheSidebarWithoutEditingTheDocument(boolean logMode) throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("original document"), jobs::add, false);
+             var controlled = new ControlledOpen(directory.resolve(logMode ? "pointer-focus.log" : "pointer-focus.txt"), logMode)) {
+            window.controller.openInitialPath(controlled.path, controlled.prepared);
+            controlled.start(jobs.removeFirst());
+            assertTrue(controlled.entered.await(5, TimeUnit.SECONDS));
+            pump(window, () -> logMode ? window.selected().uiState().log != null && screen(window).contains("ROW4999|")
+                : screen(window).contains("ROW0000|"));
+            window.command(TuinkCommand.EXPLORER_FOCUS);
+            assertTrue(window.ui.sidebar.focused);
+            int row = IntStream.range(0, window.height).filter(value -> window.screenRow(value).contains("ROW")).findFirst().orElseThrow();
+            int column = window.screenRow(row).indexOf("ROW") + 4;
+            window.pointer(PointerEvent.Kind.PRESS, row, column);
+            window.pointer(PointerEvent.Kind.RELEASE, row, column);
+            assertFalse(window.ui.sidebar.focused, "the clicked range view owns its input after a body press");
+            assertFalse(window.active().state().isDirty());
+            if (logMode) assertFalse(window.selected().uiState().log.view.following());
+            assertEquals(0, controlled.writes.get());
         }
     }
 

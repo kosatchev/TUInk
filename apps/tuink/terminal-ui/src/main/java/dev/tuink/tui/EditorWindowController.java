@@ -161,6 +161,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         final TerminalEditorApp.NotificationState progress = host.new NotificationState();
         final long intent = inputIntentRevision;
         long nextProgress;
+        int progressWidth = -1;
         Runnable deferred;
         OpeningUi(FilePickerOpenWorkflow.OpenRequest request, UiRecipient recipient, ViewId createdView) {
             this.request = request; this.recipient = recipient; this.createdView = createdView;
@@ -856,7 +857,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             UiRecipient receiver = openingUi != null && openingUi.request == request ? openingUi.recipient : recipient;
             ViewId destinationView = receiver.viewId();
             boolean createdPreview = openingUi != null && openingUi.request == request && openingUi.createdView != null;
-            PartialViewState preparedPartial = openingUi == null ? null : openingUi.partial;
+            PartialViewState preparedPartial = openingUi != null && openingUi.request == request ? openingUi.partial : null;
             boolean accepted = pendingOpen == request && initialOpenRequest == request;
             if (accepted) {
                 pendingOpen = initialOpenRequest = null; initialOpenView = null; initialOpenProgress = null;
@@ -867,6 +868,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (!accepted || disposed || !current(receiver) || request.operation().cancelled()) {
                 request.cancel();
                 disposeAbandonedLog(request.operation());
+                if (preparedPartial != null && !preparedPartial.admitted()) preparedPartial.close();
                 afterDocumentIo(); return;
             }
             if (!completion.succeeded()) {
@@ -914,7 +916,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     }
                 }
             }
-            if (preparedPartial != null && !preparedPartial.admitted) preparedPartial.close();
+            if (preparedPartial != null && !preparedPartial.admitted()) preparedPartial.close();
             afterDocumentIo();
         }));
         eventLoop.invalidate();
@@ -923,10 +925,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private void admitPartialSearch(TerminalEditorApp.EditorTab destination, PartialViewState partial,
             dev.tuink.editor.storage.DocumentReadyRange ready) {
         if (destination == null || partial == null || partial.query.text().isEmpty() || ready == null) return;
-        partial.view.adoptReady(ready); partial.admitted = true;
-        partial.owner = destination.documentSession().viewId();
-        partial.revision = destination.tabSession().model().revision();
-        partial.resource = destination.state().getCurrentResource();
+        partial.view.adoptReady(ready);
+        partial.admit(destination.documentSession().viewId(), destination.tabSession().model().revision(),
+            destination.state().getCurrentResource());
         if (destination.uiState().partialView != null) destination.uiState().partialView.close();
         destination.uiState().partialView = partial;
     }
@@ -939,12 +940,39 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private boolean openingActive() {
-        return !logActive() && (openingOwnerActive() && openingUi.view.preview() != null
-            || ui().partialView != null && ui().partialView.admitted);
+        return !logActive() && openingOwnerActive() && openingUi.view.preview() != null;
     }
 
     private PartialViewState activePartial() {
-        return openingOwnerActive() ? openingUi.partial : ui().partialView;
+        if (logActive()) return null;
+        return openingActive() ? openingUi.partial : ui().partialView;
+    }
+
+    private ReadOnlyView readOnlyView() {
+        if (logActive()) return new ReadOnlyView(ui().log);
+        var partial = activePartial();
+        return partial == null ? null : new ReadOnlyView(partial);
+    }
+
+    /** A command target over existing owners; it does not extend an opening operation's lifetime. */
+    private static final class ReadOnlyView {
+        final PartialViewState partial;
+        final LogModeController log;
+        ReadOnlyView(PartialViewState partial) { this.partial = Objects.requireNonNull(partial); log = null; }
+        ReadOnlyView(LogModeController log) { this.log = Objects.requireNonNull(log); partial = null; }
+        OpeningPreviewView view() { return log == null ? partial.view : log.ranges; }
+        PartialSearchController search() { return log == null ? partial.search : log.search; }
+        TextField query() { return log == null ? partial.query : log.query; }
+        SearchHitProjection projection() { return log == null ? partial.projection : log.projection; }
+        boolean searchOpen() { return log == null ? partial.searchOpen : log.searchOpen; }
+        void searchOpen(boolean value) { if (log == null) partial.searchOpen = value; else log.searchOpen = value; }
+        void pause() { view().pause(); if (log != null) log.view.pause(); }
+        void navigated(TuinkCommand command) {
+            if (log != null) {
+                log.view.navigate(command);
+                log.history = !log.ranges.available().isTail(log.ranges.first());
+            }
+        }
     }
 
     private void closeOpeningUi() {
@@ -1033,12 +1061,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (openingUi.partial.searchOpen || !openingUi.query.text().isEmpty())
             openingUi.search.update(openingUi.view.searchAvailable(), openingUi.query.text(), SearchController.toSearchOptions(ui().searchUi));
         long now = System.nanoTime();
-        if (now >= openingUi.nextProgress || changed) {
+        int notificationWidth = Math.max(1, rows >= 2 && cols >= 1
+            ? WindowChrome.documentPane(chromeInput()).width() : terminal.width());
+        if (now >= openingUi.nextProgress || changed || notificationWidth != openingUi.progressWidth) {
             openingUi.nextProgress = now + 200_000_000L;
-            int notificationWidth = rows >= 2 && cols >= 1
-                ? WindowChrome.documentPane(chromeInput()).width() : terminal.width();
+            openingUi.progressWidth = notificationWidth;
             String text = OpeningPreviewView.progress(openingUi.request.operation().progress(),
-                openingUi.view.preview() != null, Math.max(1, notificationWidth));
+                openingUi.view.preview() != null, notificationWidth);
             if (!text.equals(openingUi.progress.message)) {
                 openingUi.progress.persistentWarning(text);
                 changed = true;
@@ -1372,9 +1401,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (owner.searchPresentation.collect()) eventLoop.invalidate();
             if (owner.partialView != null) {
                 var partial = owner.partialView;
-                var source = sessionContext.source(partial.owner);
-                if (source == null || source.uiState() != owner || source.tabSession().model().revision() != partial.revision
-                    || source.state().getCurrentResource() != partial.resource) {
+                var ready = partial.readyDocument();
+                var source = ready == null ? null : sessionContext.source(ready.owner());
+                if (source == null || source.uiState() != owner || source.tabSession().model().revision() != ready.revision()
+                    || source.state().getCurrentResource() != ready.resource()) {
                     owner.partialView = null; partial.close(); eventLoop.invalidate(); continue;
                 }
                 if (partial.view.collect() | partial.search.collect() | partial.projection.collect()) eventLoop.invalidate();
@@ -1464,7 +1494,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         renderPlanBuilder = sessionContext.renderPlanBuilder();
         viewportController = tabs.get(activeTabIndex).viewportController();
         navigation = tabs.get(activeTabIndex).navigation();
-        if (openingActive() || logActive()) {
+        if (readOnlyView() != null) {
             gutterPreparation.cancel();
             plan = null;
             syntaxRetryAtNanos = Long.MIN_VALUE;
@@ -1629,14 +1659,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (host.profileEnabled) {
             host.frameProfiler.beginFrame(sessionContext.activePresentation() instanceof PreviewTab ? "preview" : "source");
         }
-        if (logActive()) {
-            var composition = prepareLogRangesComposition(frameTicket.fullRedraw());
-            if (host.profileEnabled) host.frameProfiler.compositionFinished(false);
-            lastPreviewFrame = renderFrameController.renderOpeningFrameIfNeeded(composition);
-            lastPreviewPrompt = null; plan = null; return true;
-        }
-        if (openingActive()) {
-            var composition = prepareOpeningComposition(frameTicket.fullRedraw());
+        var readOnly = readOnlyView();
+        if (readOnly != null) {
+            var composition = prepareReadOnlyComposition(readOnly, frameTicket.fullRedraw());
             if (host.profileEnabled) host.frameProfiler.compositionFinished(false);
             lastPreviewFrame = renderFrameController.renderOpeningFrameIfNeeded(composition);
             lastPreviewPrompt = null;
@@ -1685,16 +1710,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         return frame;
     }
 
-    private OpeningFrameComposition prepareOpeningComposition(boolean fullRedraw) {
-        var partial = activePartial();
-        return prepareRangeComposition(partial.view, partial.search, partial.query,
-            partial.searchOpen, openingOwnerActive(), fullRedraw, partial.projection);
-    }
-
-    private OpeningFrameComposition prepareLogRangesComposition(boolean fullRedraw) {
-        var log = ui().log;
-        if (log.searchOpen) log.search.update(log.ranges.searchAvailable(), log.query.text(), SearchController.toSearchOptions(ui().searchUi));
-        return prepareRangeComposition(log.ranges, log.search, log.query, log.searchOpen, false, fullRedraw, log.projection);
+    private OpeningFrameComposition prepareReadOnlyComposition(ReadOnlyView target, boolean fullRedraw) {
+        if (target.searchOpen()) target.search().update(target.view().searchAvailable(), target.query().text(),
+            SearchController.toSearchOptions(ui().searchUi));
+        return prepareRangeComposition(target.view(), target.search(), target.query(), target.searchOpen(),
+            target.partial != null && openingActive(), fullRedraw, target.projection());
     }
 
     private OpeningFrameComposition prepareRangeComposition(OpeningPreviewView view, PartialSearchController search,
@@ -1716,6 +1736,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         else view.searchHighlight(searchOpen ? query.text() : "", SearchController.toSearchOptions(ui().searchUi), -1, 0, 0);
         var content = view.prepare(body, prepared.textLayout().notification().bounds(), cancel && !notice().requiresAttention());
         String status = !searchOpen || query.text().isEmpty() ? view.status() : search.status();
+        if (ui().partialView != null && ui().partialView.admitted() && view == ui().partialView.view)
+            status = "Файл готов · только чтение · " + status;
         if (searchOpen && view.highlightLimited()) status += " · подсветка ограничена";
         if (logActive() && ui().log.failure() != null) status = "F5 — повтор подготовки · " + ui().log.failure();
         var chrome = prepared.finish(new WindowChrome.Content(activeSurface(), content.body(), status,
@@ -1795,11 +1817,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         else if (modal.isNone() && kind == ActiveSurface.Kind.SOURCE && ui().searchMode && !ui().searchEditorFocused)
             focus = SearchController.isSearchFieldFocus(host.currentSearchFocus())
                 ? ActiveSurface.Focus.EDITABLE_TEXT : ActiveSurface.Focus.CONTROL;
-        if (modal.isNone() && !ui().openFileMode && !uiSessionState.sidebar.focused && logActive() && ui().log.searchOpen)
-            focus = ActiveSurface.Focus.EDITABLE_TEXT;
-        if (modal.isNone() && !ui().openFileMode && !uiSessionState.sidebar.focused && openingActive()
-            && activePartial().searchOpen) focus = ActiveSurface.Focus.EDITABLE_TEXT;
-        boolean locked = openingActive() || logActive() || presentation instanceof TerminalEditorApp.EditorTab source
+        var readOnly = readOnlyView();
+        if (modal.isNone() && !ui().openFileMode && !uiSessionState.sidebar.focused
+            && readOnly != null && readOnly.searchOpen()) focus = ActiveSurface.Focus.EDITABLE_TEXT;
+        boolean locked = readOnly != null || presentation instanceof TerminalEditorApp.EditorTab source
             && (source.documentSession().document().io().busy() || formatWorkflow.affects(source.documentSession()));
         return new ActiveSurface(presentation.presentationId(), kind, focus, scope,
             uiSessionState.readingModeSetting || kind != ActiveSurface.Kind.SOURCE, locked, documentIo.busy(),
@@ -2794,83 +2815,68 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }, retainedInputBytes(inputEvent));
     }
 
-    private WindowInput routeWindowInput(TuiInputEvent inputEvent) {
-        if (logActive() && modalState().isNone() && !topMenu.isOpen() && !ui().openFileMode
-            && !uiSessionState.sidebar.focused) {
-            var log = ui().log;
-            if (inputEvent instanceof ResizeEvent) log.view.cancelDrag();
-            if (inputEvent instanceof PointerEvent pointer && uiSessionState.mouseModeSetting && terminal.mouseAvailable()) {
-                if (pointer.kind() == PointerEvent.Kind.PRESS && pointer.button() == PointerEvent.Button.LEFT
-                    && log.disableBounds.contains(pointer.column(), pointer.row())) {
-                    disableLogMode(); return WindowInput.Consumed.INSTANCE;
-                }
-                if (log.ranges.pointer(pointer)) {
-                    log.view.pause(); log.history = !log.ranges.available().isTail(log.ranges.first());
-                    eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE;
-                }
+    private WindowInput routeReadOnlyInput(ReadOnlyView target, TuiInputEvent inputEvent) {
+        if (inputEvent instanceof ResizeEvent) {
+            target.view().cancelDrag();
+            if (target.log != null) target.log.view.cancelDrag();
+            collectDeferredOpening();
+            return null;
+        }
+        if (!modalState().isNone() || topMenu.isOpen() || ui().openFileMode)
+            return null;
+        if (inputEvent instanceof PointerEvent pointer && uiSessionState.mouseModeSetting && terminal.mouseAvailable()) {
+            if (target.log != null && pointer.kind() == PointerEvent.Kind.PRESS
+                && pointer.button() == PointerEvent.Button.LEFT
+                && target.log.disableBounds.contains(pointer.column(), pointer.row())) {
+                disableLogMode(); return WindowInput.Consumed.INSTANCE;
             }
-            if (inputEvent instanceof KeyStroke key && !log.searchOpen && key.key() == KeyStroke.Key.F5) {
-                log.retryHistory(); eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE;
+            if (target.partial != null && openingActive() && target.view().cancelPressed(pointer)) {
+                cancelPendingOpen(); notice().info("Opening cancelled"); eventLoop.invalidate();
+                return WindowInput.Consumed.INSTANCE;
             }
-            if (inputEvent instanceof KeyStroke key && log.searchOpen
-                && (key.key() == KeyStroke.Key.F5 || key.key() == KeyStroke.Key.F6 || key.key() == KeyStroke.Key.F7
-                    || key.key() == KeyStroke.Key.F8 || key.key() == KeyStroke.Key.F9)) {
-                rangeSearchShortcut(key, log.ranges, log.search, log.query);
-                log.ranges.enableSearchReveal(); eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE;
-            }
-            if (inputEvent instanceof TextInput || inputEvent instanceof PasteEvent) {
-                if (log.searchOpen) {
-                    String value = inputEvent instanceof TextInput text ? text.text() : ((PasteEvent) inputEvent).text();
-                    if (value.length() + log.query.length() <= 4096
-                        && (!(inputEvent instanceof PasteEvent paste) || !paste.truncated())) {
-                        if (inputEvent instanceof PasteEvent) log.query.paste(value); else log.query.insert(value);
-                        log.ranges.pause(); log.view.pause(); log.ranges.enableSearchReveal();
-                        log.search.update(log.ranges.searchAvailable(), log.query.text(), SearchController.toSearchOptions(ui().searchUi));
-                    }
-                    eventLoop.invalidate();
+            if (target.view().pointer(pointer)) {
+                focusDocument();
+                if (target.log != null) {
+                    target.log.view.pause();
+                    target.log.history = !target.view().available().isTail(target.view().first());
                 }
+                collectDeferredOpening(); eventLoop.invalidate();
                 return WindowInput.Consumed.INSTANCE;
             }
         }
-        if (openingActive()) {
-            var partial = activePartial();
-            if (partial.searchOpen && (inputEvent instanceof TextInput || inputEvent instanceof PasteEvent)) {
+        if (uiSessionState.sidebar.focused) return null;
+        if (inputEvent instanceof KeyStroke key) {
+            if (target.log != null && !target.searchOpen() && key.key() == KeyStroke.Key.F5) {
+                target.log.retryHistory(); eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE;
+            }
+            if (target.searchOpen() && (key.key() == KeyStroke.Key.F5 || key.key() == KeyStroke.Key.F6
+                || key.key() == KeyStroke.Key.F7 || key.key() == KeyStroke.Key.F8 || key.key() == KeyStroke.Key.F9)) {
+                rangeSearchShortcut(key, target.view(), target.search(), target.query());
+                eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE;
+            }
+        }
+        if (inputEvent instanceof TextInput || inputEvent instanceof PasteEvent) {
+            if (target.searchOpen()) {
                 String value = inputEvent instanceof TextInput text ? text.text() : ((PasteEvent) inputEvent).text();
-                if (value.length() + partial.query.length() <= 4096) {
-                    partial.query.insert(value); partial.view.enableSearchReveal();
-                    partial.search.update(partial.view.searchAvailable(), partial.query.text(), SearchController.toSearchOptions(ui().searchUi));
+                if (value.length() + target.query().length() <= 4096
+                    && (!(inputEvent instanceof PasteEvent paste) || !paste.truncated())) {
+                    if (inputEvent instanceof PasteEvent) target.query().paste(value); else target.query().insert(value);
+                    target.pause(); target.view().enableSearchReveal();
+                    target.search().update(target.view().searchAvailable(), target.query().text(),
+                        SearchController.toSearchOptions(ui().searchUi));
                 }
-                eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE;
+                eventLoop.invalidate();
             }
-            if (partial.searchOpen && inputEvent instanceof KeyStroke key
-                && (key.key() == KeyStroke.Key.F5 || key.key() == KeyStroke.Key.F6 || key.key() == KeyStroke.Key.F7
-                    || key.key() == KeyStroke.Key.F8 || key.key() == KeyStroke.Key.F9)) {
-                rangeSearchShortcut(key, partial.view, partial.search, partial.query);
-                eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE;
-            }
-            if (inputEvent instanceof ResizeEvent) {
-                partial.view.cancelDrag();
-                collectDeferredOpening();
-            } else if (inputEvent instanceof PointerEvent pointer) {
-                if (openingOwnerActive() && modalState().isNone() && !topMenu.isOpen() && partial.view.cancelPressed(pointer)) {
-                    cancelPendingOpen(); notice().info("Opening cancelled"); eventLoop.invalidate();
-                    return WindowInput.Consumed.INSTANCE;
-                }
-                if (uiSessionState.mouseModeSetting && terminal.mouseAvailable()
-                    && !topMenu.isOpen() && modalState().isNone() && partial.view.pointer(pointer)) {
-                    collectDeferredOpening(); eventLoop.invalidate();
-                    return WindowInput.Consumed.INSTANCE;
-                }
-            }
-            if (!(inputEvent instanceof PointerEvent) && !(inputEvent instanceof ResizeEvent)
-                && !topMenu.isOpen() && modalState().isNone() && !ui().openFileMode
-                && !uiSessionState.sidebar.focused) {
-                TuinkCommand command = inputEvent instanceof KeyStroke stroke
-                    ? commandRouter.invocationFor(stroke).flatMap(binding -> TuinkCommand.fromId(binding.id())).orElse(null) : null;
-                if (handleOpeningCommand(command)) { eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE; }
-                if (partial.view.navigate(command)) { eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE; }
-                if (command == null || !openingChromeCommand(command)) return WindowInput.Consumed.INSTANCE;
-            }
+            return WindowInput.Consumed.INSTANCE;
+        }
+        return null;
+    }
+
+    private WindowInput routeWindowInput(TuiInputEvent inputEvent) {
+        var readOnly = readOnlyView();
+        if (readOnly != null) {
+            var routed = routeReadOnlyInput(readOnly, inputEvent);
+            if (routed != null) return routed;
         }
         if (unavailableFrame != null && pagedText.preparationBlocked() && inputEvent instanceof PointerEvent)
             return WindowInput.Consumed.INSTANCE;
@@ -3419,8 +3425,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (modalState().isExplorerFiles()) return explorerFiles.dialog().field;
         if (modalState().isSaveAs()) return ui().saveAsInput;
         if (ui().openFileMode) return ui().openFileFocusState.location();
-        if (logActive() && ui().log.searchOpen) return ui().log.query;
-        if (openingActive() && activePartial().searchOpen) return activePartial().query;
+        var readOnly = readOnlyView();
+        if (readOnly != null && readOnly.searchOpen()) return readOnly.query();
         if (surface.preview()) return ui().preview.searchField;
         return host.currentSearchFocus() == SearchFocus.REPLACE ? ui().searchReplaceInput : ui().searchQueryInput;
     }
@@ -4034,19 +4040,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         TuinkCommand availability = key.route() instanceof CommandRouter.ActivateTab ? TuinkCommand.TAB_ACTIVATE
             : ((CommandRouter.RoutedAction) key.route()).action();
         availability = previewSearchIntent(availability);
-        if (logActive() && modalState().isNone() && !ui().openFileMode && !uiSessionState.sidebar.focused) {
-            if (readSystemClipboard && availability == TuinkCommand.EDIT_PASTE && ui().log.searchOpen) {
+        var readOnly = readOnlyView();
+        if (readOnly != null && modalState().isNone() && !topMenu.isOpen() && !ui().openFileMode
+            && !uiSessionState.sidebar.focused) {
+            if (readSystemClipboard && availability == TuinkCommand.EDIT_PASTE && readOnly.searchOpen()) {
                 systemClipboard.paste(clipboardTarget(key, activeSurface()), () -> executeResolvedCommand(key, false)); return;
             }
-            if (handleLogCommand(availability)) return;
-        }
-        if (openingActive() && modalState().isNone() && !ui().openFileMode
-            && !uiSessionState.sidebar.focused) {
-            if (handleOpeningCommand(availability) || openingUi.view.navigate(availability)) return;
-            if (!openingChromeCommand(availability)) {
-                topMenu.close();
-                return;
-            }
+            if (handleReadOnlyCommand(readOnly, availability)) return;
         }
         if (modalState().isProjectSearchSettings()) {
             var surface = activeSurface();
@@ -4919,7 +4919,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 request.cancel();
                 disposeAbandonedLog(request.operation());
             }
-            if (opening != null && !opening.partial.admitted) opening.partial.close();
+            if (opening != null && !opening.partial.admitted()) opening.partial.close();
             afterDocumentIo();
         }));
         eventLoop.invalidate();
@@ -5427,33 +5427,54 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         view.enableSearchReveal(); search.update(view.searchAvailable(), query.text(), SearchController.toSearchOptions(ui().searchUi));
     }
 
-    private boolean handleOpeningCommand(TuinkCommand command) {
-        var partial = activePartial();
+    private boolean handleReadOnlyCommand(ReadOnlyView target, TuinkCommand command) {
+        if (command == null) return true;
+        if (openingChromeCommand(command) || target.log != null && (command == TuinkCommand.DOCUMENT_OPEN
+            || command == TuinkCommand.DOCUMENT_OPEN_ENCODING || command == TuinkCommand.DOCUMENT_RECOVER_DRAFTS))
+            return false;
+        if (target.log != null && command == TuinkCommand.CURSOR_DOCUMENT_END) {
+            target.log.history = false; target.searchOpen(false); target.search().cancel();
+            target.log.view.resumeFollowing(); target.view().resumeFollowing(); target.log.refreshNow();
+            return true;
+        }
         if (command == TuinkCommand.SEARCH_OPEN) {
-            partial.searchOpen = true; partial.query.selectAll(); return true;
+            target.searchOpen(true); target.pause(); target.query().selectAll(); return true;
         }
-        if (partial.searchOpen && (command == TuinkCommand.SEARCH_CLOSE || command == TuinkCommand.UI_ESCAPE)) {
-            partial.view.finishSearch(); partial.projection.cancel();
-            partial.searchOpen = false; partial.search.cancel(); partial.query.set("");
-            if (partial.admitted) {
-                restoreOpeningAnchor(sessionContext.active(), partial.view.anchor());
-                ui().partialView = null; partial.close();
+        if ((target.searchOpen() || target.log != null)
+            && (command == TuinkCommand.SEARCH_CLOSE || command == TuinkCommand.UI_ESCAPE)) {
+            target.view().finishSearch(); target.projection().cancel();
+            target.searchOpen(false); target.search().cancel();
+            if (target.log != null) {
+                target.log.view.clearSelection(); target.view().clearSelection();
+            } else {
+                target.query().set("");
+                if (target.partial.admitted()) {
+                    restoreOpeningAnchor(sessionContext.active(), target.view().anchor());
+                    ui().partialView = null; target.partial.close();
+                }
             }
             return true;
         }
-        if (command == TuinkCommand.EDIT_COPY && !partial.searchOpen) {
-            copyRangeSelection(partial.view, partial.search); return true;
-        }
-        if (partial.searchOpen && (command == TuinkCommand.EDIT_COPY || command == TuinkCommand.EDIT_CUT
+        if (target.searchOpen() && (command == TuinkCommand.EDIT_COPY || command == TuinkCommand.EDIT_CUT
             || command == TuinkCommand.EDIT_PASTE)) {
-            if (FieldInputDispatcher.command(command, partial.query, host.clipboard, 4096)
+            if (FieldInputDispatcher.command(command, target.query(), host.clipboard, 4096)
                 instanceof FieldInputDispatcher.Applied applied && applied.valueChanged()) {
-                partial.view.enableSearchReveal();
-                partial.search.update(partial.view.searchAvailable(), partial.query.text(), SearchController.toSearchOptions(ui().searchUi));
+                target.pause(); target.view().enableSearchReveal();
+                target.search().update(target.view().searchAvailable(), target.query().text(),
+                    SearchController.toSearchOptions(ui().searchUi));
             }
             return true;
         }
-        return handleRangeSearchCommand(command, partial.view, partial.search, partial.query, partial.searchOpen);
+        if (handleRangeSearchCommand(command, target.view(), target.search(), target.query(), target.searchOpen()))
+            return true;
+        if (command == TuinkCommand.EDIT_COPY) {
+            copyRangeSelection(target.view(), target.search()); return true;
+        }
+        if (target.view().navigate(command)) {
+            if (command == TuinkCommand.EDIT_SELECT_ALL) target.pause();
+            else target.navigated(command);
+        }
+        return true;
     }
 
     private boolean handleRangeSearchCommand(TuinkCommand command, OpeningPreviewView view,
@@ -5477,47 +5498,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (changed) {
             view.enableSearchReveal();
             search.update(view.searchAvailable(), query.text(), SearchController.toSearchOptions(ui().searchUi));
-        }
-        return true;
-    }
-
-    private boolean handleLogCommand(TuinkCommand command) {
-        var log = ui().log;
-        if (command == TuinkCommand.VIEW_TOGGLE_LOG || openingChromeCommand(command)
-            || command == TuinkCommand.DOCUMENT_OPEN || command == TuinkCommand.DOCUMENT_OPEN_ENCODING
-            || command == TuinkCommand.DOCUMENT_RECOVER_DRAFTS) return false;
-        if (command == TuinkCommand.CURSOR_DOCUMENT_END) {
-            log.history = false; log.searchOpen = false; log.search.cancel(); log.view.resumeFollowing();
-            log.ranges.resumeFollowing(); log.refreshNow(); return true;
-        }
-        if (command == TuinkCommand.SEARCH_OPEN) {
-            log.searchOpen = true; log.view.pause(); log.ranges.pause(); log.query.selectAll(); return true;
-        }
-        if (command == TuinkCommand.SEARCH_CLOSE || command == TuinkCommand.UI_ESCAPE) {
-            log.ranges.finishSearch(); log.projection.cancel();
-            log.searchOpen = false; log.search.cancel(); log.view.clearSelection(); log.ranges.clearSelection(); return true;
-        }
-        if (log.searchOpen && (command == TuinkCommand.EDIT_COPY || command == TuinkCommand.EDIT_CUT
-            || command == TuinkCommand.EDIT_PASTE)) {
-            if (FieldInputDispatcher.command(command, log.query, host.clipboard, 4096)
-                instanceof FieldInputDispatcher.Applied applied && applied.valueChanged()) {
-                log.ranges.enableSearchReveal();
-                log.search.update(log.ranges.searchAvailable(), log.query.text(), SearchController.toSearchOptions(ui().searchUi));
-            }
-            return true;
-        }
-        if (handleRangeSearchCommand(command, log.ranges, log.search, log.query, log.searchOpen)) return true;
-        if (command == TuinkCommand.EDIT_COPY) {
-            copyRangeSelection(log.ranges, log.search); return true;
-        }
-        if (command == TuinkCommand.EDIT_SELECT_ALL) {
-            log.ranges.selectAll(); log.view.pause(); return true;
-        }
-        boolean navigation = command != null && command.name().startsWith("CURSOR_");
-        if (navigation && log.ranges.navigate(command)) {
-            log.view.navigate(command);
-            log.history = !log.ranges.available().isTail(log.ranges.first());
-            return true;
         }
         return true;
     }

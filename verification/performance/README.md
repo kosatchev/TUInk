@@ -47,12 +47,42 @@ acknowledgment and constrained-memory runs as separate observations. Use the sam
 immutable fixture for a comparison, retain the actual source and binary receipts, and
 report mixed or incomplete results explicitly.
 
+Storage diagnostics separate copying, SHA-256, strict decoding and indexing. Compare the
+integrated storage open with isolated diagnostic passes and verify loaded content
+against an independent digest. Measure cancelled recovery checkpoints and finalization
+separately from initial capture; these probes are JVM diagnostics.
+
+Related diagnostic tools: [LoadingCpuProbe.java](LoadingCpuProbe.java), [RecoveryCpuProbe.java](RecoveryCpuProbe.java).
+
+[loading_recovery_benchmark.py](loading_recovery_benchmark.py) checks native full
+readiness, Undo during a live recovery capture, confirmed discard and normal
+exit. Its separate crash case kills only its own process after a committed
+checkpoint, then verifies Restore through Save As with exact bytes/SHA. Use
+the same `--fixture` for both versions and preserve the private homes, source
+proofs and exit receipts. Pure protocol tests run through `logSearchHarnessTest`.
+
 [long_line_operations_probe.py](long_line_operations_probe.py) checks exact
 caret/body positions, current-height PageDown after edit/Undo, the true line
 tail after End, Home and all visible finite regex/glob highlights. Its read-only
 Log mode checks unique source head/tail markers without inventing a numeric
 caret status or a complete search count. Run it serially with a fresh output
 directory; preserve fixture/source/binary receipts and record resource guards.
+
+Long-line diagnostics separate worker CPU/allocation, retained viewport units and
+diagnostic post-GC heap from native RSS. Matched native runs use an immutable
+`--fixture`; record logical process I/O separately from storage-accounted bytes. Keep
+optional `--native-stderr-log` diagnostics separate from ordinary timing pairs.
+
+Related diagnostic tools: [PreviewHomeProbe.java](PreviewHomeProbe.java).
+
+Distinguish completed opening from retained partial-search ownership when profiling
+external SHA passes and navigation reads. Compare warm navigation separately from
+deliberate provider-cache eviction. Unavailable or reset process-I/O counters remain
+null. Verify the editor process membership for constrained-memory observations; limiting
+only the runner does not cap editor memory. CPU/I/O savings do not establish lower RSS
+or uniformly faster startup.
+
+Related diagnostic tools: [StabilizationIoProbe.java](StabilizationIoProbe.java).
 
 [native_paste_probe.py](native_paste_probe.py) inserts a file-backed tmux buffer
 into its own scratch document, checks UTF-16 cursor acknowledgment, saves and

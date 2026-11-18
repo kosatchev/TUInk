@@ -28,9 +28,10 @@ final class SearchHitProjection implements AutoCloseable {
         Projection fallback = new Projection(captured, capturedRow, hit.start(), hit.end());
         if (!captured.sameDecoding(current)) { clear(); return fallback; }
         if (!hit.tail() && hit.line() < current.headCount()
-            && !(captured.complete && hit.line() + 1 == captured.headCount() && current.readyBytes > captured.readyBytes))
+            && !(hit.line() + 1 == captured.headCount()
+                && (!captured.samePrefix(current) || current.readyBytes > captured.readyBytes)))
             return new Projection(current, hit.line(), hit.start(), hit.end());
-        if (hit.tail() && current.tailIdentity == captured.tailIdentity && hit.line() >= current.tailSkip)
+        if (hit.tail() && current.sameTail(captured) && hit.line() >= current.tailSkip)
             return new Projection(current, current.tailFirst() + hit.line() - current.tailSkip, hit.start(), hit.end());
         var next = new Key(current, captured, hit, query, options);
         if (next.equals(key)) return result == null ? fallback : result;
@@ -44,9 +45,18 @@ final class SearchHitProjection implements AutoCloseable {
                 if (hit.tail() && !captured.tailOffsets.isEmpty()) raw = captured.tailOffsets.get(hit.line());
                 else if (!hit.tail() && captured.indexedPrefix instanceof ByteIndexedLineSource indexed)
                     raw = indexed.lineStartByteOffset(hit.line(), work);
-                if (raw < 0) return fallback;
                 var context = SearchOperationContext.cancellable(8_000_000L, work::cancelled);
                 var matcher = SearchMatcher.compile(query, options, context);
+                if (raw < 0) {
+                    // Sampled heads have stable row numbers but no byte index. Their last
+                    // physical line may have been clipped, so verify its complete context here.
+                    if (!hit.tail() && hit.line() < current.headCount()) {
+                        var line = current.prefix.readLine(hit.line(), work);
+                        if (matcher.matchesRange(line, hit.start(), hit.end(), context))
+                            return new Projection(current, hit.line(), hit.start(), hit.end());
+                    }
+                    return fallback;
+                }
                 if (current.indexedPrefix instanceof ByteIndexedLineSource indexed && raw <= current.readyBytes) {
                     var position = indexed.positionAtByteOffset(raw, work);
                     if (position != null && position.line() < current.headCount()) {

@@ -10,6 +10,229 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class AvailableTextTest {
+    @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory;
+
+    @Test void adjacentFragmentsOfOnePhysicalLineKeepMatchesAcrossEverySearchModeAndEncoding() throws Exception {
+        int maximum = DocumentOpenPreview.MAX_CODE_UNITS_PER_FRAGMENT;
+        for (var mode : List.of(dev.tuink.editor.storage.DocumentOpenMode.UTF_8,
+                dev.tuink.editor.storage.DocumentOpenMode.UTF_16LE, dev.tuink.editor.storage.DocumentOpenMode.UTF_16BE,
+                dev.tuink.editor.storage.DocumentOpenMode.WINDOWS_1251)) {
+            boolean utf16 = mode == dev.tuink.editor.storage.DocumentOpenMode.UTF_16LE
+                || mode == dev.tuink.editor.storage.DocumentOpenMode.UTF_16BE;
+            var charset = java.nio.charset.Charset.forName(switch (mode) {
+                case UTF_16LE -> "UTF-16LE"; case UTF_16BE -> "UTF-16BE";
+                case WINDOWS_1251 -> "windows-1251"; default -> "UTF-8";
+            });
+            int first = utf16 ? maximum - 1 : maximum;
+            String body = "a".repeat(first - 1) + "AB" + "b".repeat(maximum - 1);
+            var file = directory.resolve("adjacent-" + mode + ".txt");
+            java.nio.file.Files.writeString(file, (utf16 ? "\uFEFF" : "") + body, charset);
+            var context = new dev.tuink.editor.storage.DocumentOpenContext(
+                dev.tuink.editor.storage.ResourceMode.AUTO, dev.tuink.editor.storage.StorageOperation.untracked(), true);
+            var resource = dev.tuink.storage.jvm.JvmDocumentStorage.resource(file);
+            try (var reader = ((dev.tuink.editor.storage.log.LogDocumentStorage) resource.storage()).openLog(resource,
+                    dev.tuink.editor.storage.log.LogReadOptions.DEFAULT.withOpenMode(mode), context.operation())) {
+                reader.preview(context);
+            }
+            var preview = context.preview();
+            assertEquals(preview.headEndByteOffset(), preview.tailLineByteOffsets().getFirst(), mode.toString());
+            assertEquals(DocumentOpenPreview.HeadBoundary.WITHIN_LINE, preview.headBoundary());
+            var text = AvailableText.capture(preview, null, null);
+            assertEquals(1, text.count()); assertEquals(0, text.tailCount()); assertFalse(text.gap);
+            assertEquals(java.nio.file.Files.size(file), text.coveredBytes);
+            for (var matchMode : dev.tuink.editor.search.SearchOptions.MatchMode.values())
+                assertEquals(1, matches(text, "AB", new dev.tuink.editor.search.SearchOptions(false, matchMode)), mode + " · " + matchMode);
+            var regex = new dev.tuink.editor.search.SearchOptions(false, dev.tuink.editor.search.SearchOptions.MatchMode.REGEX);
+            assertEquals(0, matches(text, "A$|^B", regex), "A fragment endpoint cannot act as a physical line boundary");
+            assertEquals(0, matches(text, "AB", new dev.tuink.editor.search.SearchOptions(false,
+                dev.tuink.editor.search.SearchOptions.MatchMode.SUBSTRING, true)), "Both sides retain their word context");
+            assertTrue(text.sameContent(AvailableText.capture(preview, null, null)));
+        }
+    }
+
+    @Test void completedRowsAtTheTextBudgetKeepTheirSeparatorsAndDoNotJoinTheNextRow() throws Exception {
+        int maximum = DocumentOpenPreview.MAX_CODE_UNITS_PER_FRAGMENT;
+        for (String newline : List.of("\n", "\r\n", "\r")) {
+            var file = directory.resolve("adjacent-rows-" + newline.length() + ".txt");
+            java.nio.file.Files.writeString(file, "a".repeat(maximum) + newline + "b".repeat(maximum));
+            var context = new dev.tuink.editor.storage.DocumentOpenContext(
+                dev.tuink.editor.storage.ResourceMode.AUTO, dev.tuink.editor.storage.StorageOperation.untracked(), true);
+            var resource = dev.tuink.storage.jvm.JvmDocumentStorage.resource(file);
+            resource.storage().load(resource, dev.tuink.editor.storage.DocumentOpenMode.UTF_8, false, context);
+            var preview = context.preview();
+            assertEquals(maximum + newline.length(), preview.headEndByteOffset());
+            assertEquals(DocumentOpenPreview.HeadBoundary.NEXT_LINE, preview.headBoundary());
+            assertEquals(preview.headEndByteOffset(), preview.tailLineByteOffsets().getFirst());
+            var text = AvailableText.capture(preview, null, null);
+            assertEquals(2, text.count()); assertEquals(1, text.tailCount()); assertFalse(text.gap);
+            assertEquals(java.nio.file.Files.size(file), text.coveredBytes);
+            assertEquals(0, matches(text, "ab", dev.tuink.editor.search.SearchOptions.DEFAULT));
+            assertEquals(1, matches(text, "^b", new dev.tuink.editor.search.SearchOptions(false,
+                dev.tuink.editor.search.SearchOptions.MatchMode.REGEX)));
+        }
+    }
+
+    @Test void anEmptyFileHasOneLogicalRowAndUnknownOrMissingTextCannotAuthorizeJoining() {
+        var empty = new DocumentOpenPreview(List.of(""), List.of(""), false, false, "UTF-8", false,
+            0, false, false, 0, List.of(0L), 1, DocumentOpenPreview.HeadBoundary.WITHIN_LINE);
+        var text = AvailableText.capture(empty, null, null);
+        assertEquals(List.of(""), strings(text)); assertFalse(text.gap);
+        var unknown = preview(List.of("A"), List.of("B"), 1, 2, List.of(1L));
+        assertEquals(2, AvailableText.capture(unknown, null, null).count(), "Unknown physical context must stay separate");
+        var gap = new DocumentOpenPreview(List.of("A"), List.of("B"), true, true, "UTF-8", false,
+            3, false, false, 1, List.of(2L), 1, DocumentOpenPreview.HeadBoundary.WITHIN_LINE);
+        assertTrue(AvailableText.capture(gap, null, null).gap, "A real missing byte cannot be joined away");
+        var ready = ready(List.of("A"), 1, 2, false, 1);
+        var nextLine = new dev.tuink.editor.storage.log.LogFrame(1, 1, 1, 2, 2, List.of("B"),
+            false, false, false, dev.tuink.editor.storage.log.LogFrame.Change.INITIAL, List.of(1L), "UTF-8");
+        assertEquals(List.of("A", "B"), strings(AvailableText.capture(null, ready, nextLine)),
+            "An indexed prefix publishes complete rows; its adjacent live row stays independent");
+    }
+
+    private static long matches(AvailableText text, String query, dev.tuink.editor.search.SearchOptions options) throws Exception {
+        var matcher = dev.tuink.core.SearchMatcher.compile(query, options);
+        long count = 0;
+        for (var part : text.parts()) try (var lines = part.source().openLineCursor(part.first(), part.count(),
+                dev.tuink.editor.storage.StorageOperation.untracked())) {
+            while (lines.next()) count += matcher.countMatchesLong(lines.line());
+        }
+        return count;
+    }
+
+    @Test void aPreviewBudgetEndingAtALineSeparatorDoesNotInventAnEmptyTailLine() throws Exception {
+        for (String newline : List.of("\n", "\r\n", "\r")) {
+            var file = directory.resolve("budget-boundary.txt");
+            java.nio.file.Files.writeString(file,
+                "a".repeat(DocumentOpenPreview.MAX_CODE_UNITS_PER_FRAGMENT) + newline + "NEEDLE");
+            var resource = dev.tuink.storage.jvm.JvmDocumentStorage.resource(file);
+            var operation = dev.tuink.editor.storage.StorageOperation.untracked();
+            var context = new dev.tuink.editor.storage.DocumentOpenContext(
+                dev.tuink.editor.storage.ResourceMode.AUTO, operation, true);
+            resource.storage().load(resource, dev.tuink.editor.storage.DocumentOpenMode.UTF_8, false, context);
+            var text = AvailableText.capture(context.preview(), null, null);
+            assertEquals(1, text.headCount());
+            assertEquals(1, text.tailCount());
+            assertFalse(text.gap);
+            assertEquals("NEEDLE", text.tail.readLine(text.tailSkip, operation).toString());
+            assertEquals(java.nio.file.Files.size(file), text.coveredBytes);
+            assertTrue(text.sameContent(AvailableText.capture(context.preview(), null, null)));
+            var matcher = dev.tuink.core.SearchMatcher.compile("^$",
+                new dev.tuink.editor.search.SearchOptions(false, dev.tuink.editor.search.SearchOptions.MatchMode.REGEX));
+            long emptyMatches = 0;
+            for (var part : text.parts()) for (int row = part.first(); row < part.first() + part.count(); row++)
+                emptyMatches += matcher.countMatchesLong(part.source().readLine(row, operation));
+            assertEquals(0, emptyMatches);
+        }
+    }
+
+    @Test void completeOverlappingTailLinesAreSkippedEvenInsideTheirEncodedSeparators() {
+        for (var charset : List.of(java.nio.charset.StandardCharsets.UTF_8, java.nio.charset.StandardCharsets.UTF_16LE,
+                java.nio.charset.StandardCharsets.UTF_16BE, java.nio.charset.Charset.forName("windows-1251"))) {
+            for (String newline : List.of("\n", "\r\n", "\r")) {
+                String head = "Б head";
+                long nextLine = (head + newline).getBytes(charset).length;
+                long end = (head + newline + "NEEDLE").getBytes(charset).length;
+                for (int separatorUnits = 0; separatorUnits <= newline.length(); separatorUnits++) {
+                    long boundary = (head + newline.substring(0, separatorUnits)).getBytes(charset).length;
+                    var preview = new DocumentOpenPreview(List.of(head), List.of(head, "NEEDLE"), true, true,
+                        charset.name(), false, end, false, false, boundary, List.of(0L, nextLine));
+                    var live = new LogFrame(1, 1, 0, end, end, preview.tailLines(), false, false, false,
+                        LogFrame.Change.INITIAL, preview.tailLineByteOffsets(), charset.name());
+                    for (boolean follow : List.of(false, true)) {
+                        var text = AvailableText.capture(preview, null, follow ? live : null);
+                        assertEquals(List.of(head, "NEEDLE"), strings(text));
+                        assertEquals(1, text.tailCount());
+                        assertFalse(text.gap);
+                        assertEquals(end, text.coveredBytes);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test void overlappingPartsOfALongPhysicalLineKeepTheEndWithoutDuplicateSearchHits() throws Exception {
+        var file = directory.resolve("long-line.txt");
+        java.nio.file.Files.writeString(file, "a".repeat(200_000) + "OVERLAP" + "b".repeat(900_000) + "NEEDLE");
+        var resource = dev.tuink.storage.jvm.JvmDocumentStorage.resource(file);
+        var operation = dev.tuink.editor.storage.StorageOperation.untracked();
+        var context = new dev.tuink.editor.storage.DocumentOpenContext(dev.tuink.editor.storage.ResourceMode.AUTO, operation, true);
+        resource.storage().load(resource, dev.tuink.editor.storage.DocumentOpenMode.UTF_8, false, context);
+        var preview = context.preview();
+        assertTrue(preview.tailLines().getLast().endsWith("NEEDLE"));
+        var text = AvailableText.capture(preview, null, null);
+        assertEquals(1, text.headCount()); assertEquals(0, text.tailCount());
+        assertFalse(text.gap, "Overlapping fragments cover one continuous physical line");
+        assertTrue(text.prefix.readLine(0, operation).toString().endsWith("NEEDLE"));
+        assertEquals(java.nio.file.Files.size(file), text.coveredBytes);
+        assertTrue(text.sameContent(AvailableText.capture(preview, null, null)));
+        for (String query : List.of("OVERLAP", "NEEDLE")) {
+            var matcher = dev.tuink.core.SearchMatcher.compile(query, dev.tuink.editor.search.SearchOptions.DEFAULT);
+            long count = 0;
+            for (var part : text.parts()) for (int row = part.first(); row < part.first() + part.count(); row++)
+                count += matcher.countMatchesLong(part.source().readLine(row, operation));
+            assertEquals(1, count, query);
+        }
+    }
+
+    @Test void splitLineByteBoundariesRespectUtf8Utf16AndLegacyEncodingsForPreviewAndLiveFrames() throws Exception {
+        for (var charset : List.of(java.nio.charset.StandardCharsets.UTF_8, java.nio.charset.StandardCharsets.UTF_16LE,
+                java.nio.charset.StandardCharsets.UTF_16BE, java.nio.charset.Charset.forName("windows-1251"))) {
+            String shared = charset.name().equals("windows-1251") ? "Б" : "🙂Б";
+            String head = "a" + shared, tail = shared + "NEEDLE";
+            long headEnd = head.getBytes(charset).length, end = (head + "NEEDLE").getBytes(charset).length;
+            var preview = new DocumentOpenPreview(List.of(head), List.of(tail), true, true, charset.name(), false,
+                end, false, false, headEnd, List.of(1L * "a".getBytes(charset).length));
+            var live = new LogFrame(1, 1, "a".getBytes(charset).length, end, end, List.of(tail), true, true, false,
+                LogFrame.Change.INITIAL, preview.tailLineByteOffsets(), charset.name());
+            for (boolean follow : List.of(false, true)) {
+                var text = AvailableText.capture(preview, null, follow ? live : null);
+                assertEquals(List.of(head + "NEEDLE"), strings(text));
+                assertEquals(0, text.tailCount());
+                assertFalse(text.gap); assertEquals(end, text.coveredBytes);
+                assertTrue(text.sameContent(AvailableText.capture(preview, null, follow ? live : null)));
+            }
+        }
+    }
+
+    @Test void searchKeepsMatchesAcrossTheRealOneMiPreviewBoundary() throws Exception {
+        var file = directory.resolve("boundary.txt");
+        java.nio.file.Files.writeString(file, "a".repeat(DocumentOpenPreview.MAX_CODE_UNITS_PER_FRAGMENT - 1)
+            + "AB" + "x".repeat(100_000));
+        var resource = dev.tuink.storage.jvm.JvmDocumentStorage.resource(file);
+        var operation = dev.tuink.editor.storage.StorageOperation.untracked();
+        var context = new dev.tuink.editor.storage.DocumentOpenContext(dev.tuink.editor.storage.ResourceMode.AUTO, operation, true);
+        resource.storage().load(resource, dev.tuink.editor.storage.DocumentOpenMode.UTF_8, false, context);
+        var text = AvailableText.capture(context.preview(), null, null);
+        assertEquals(1, text.count());
+        for (var mode : dev.tuink.editor.search.SearchOptions.MatchMode.values()) {
+            var matcher = dev.tuink.core.SearchMatcher.compile("AB", new dev.tuink.editor.search.SearchOptions(false, mode));
+            long matches = 0;
+            for (var part : text.parts()) try (var lines = part.source().openLineCursor(part.first(), part.count(), operation)) {
+                while (lines.next()) matches += matcher.countMatchesLong(lines.line());
+            }
+            assertEquals(1, matches, mode.toString());
+        }
+    }
+
+    @Test void joinedPreviewKeepsWholeWordAndRegexContextAndNoticesTailOnlyChanges() throws Exception {
+        var preview = preview(List.of("xneed"), List.of("needle y", "next"), 5, 14, List.of(1L, 10L));
+        var text = AvailableText.capture(preview, null, null);
+        assertEquals(List.of("xneedle y", "next"), strings(text));
+        assertFalse(text.gap); assertEquals(14, text.coveredBytes);
+        var line = text.prefix.readLine(0, dev.tuink.editor.storage.StorageOperation.untracked());
+        var regex = new dev.tuink.editor.search.SearchOptions(false, dev.tuink.editor.search.SearchOptions.MatchMode.REGEX);
+        for (String query : List.of("need$", "^needle"))
+            assertEquals(0, dev.tuink.core.SearchMatcher.compile(query, regex).countMatchesLong(line));
+        assertEquals(1, dev.tuink.core.SearchMatcher.compile("need.*y", regex).countMatchesLong(line));
+        assertEquals(0, dev.tuink.core.SearchMatcher.compile("needle", new dev.tuink.editor.search.SearchOptions(false,
+            dev.tuink.editor.search.SearchOptions.MatchMode.SUBSTRING, true)).countMatchesLong(line));
+        assertTrue(text.sameContent(AvailableText.capture(preview, null, null)));
+        var changed = new DocumentOpenPreview(preview.headLines(), List.of("needle z", "next"), true, true,
+            "UTF-8", false, 14, false, false, 5, List.of(1L, 10L));
+        assertFalse(text.sameContent(AvailableText.capture(changed, null, null)),
+            "A joined head must include the captured tail identity, even at the same byte size");
+    }
+
     @Test void aFallbackReadyPrefixWaitsForTheLiveWindowToUseTheSameCodec() {
         String originalHead = "я head", originalTail = "я tail";
         var legacy = java.nio.charset.Charset.forName("windows-1251");

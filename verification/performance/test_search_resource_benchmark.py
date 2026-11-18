@@ -206,7 +206,8 @@ class SearchResourceMonitorTest(unittest.TestCase):
         stat = '424242 (native) ' + ' '.join(fields)
         with mock.patch.object(search.os, 'readlink', return_value=monitor.binary), \
              mock.patch.object(search.os, 'sysconf', return_value=100), \
-             mock.patch.object(search.Path, 'read_text', side_effect=[stat, status]):
+             mock.patch.object(search.Path, 'read_text', side_effect=[stat, status]), \
+             mock.patch.object(search, 'process_io', return_value=None):
             return monitor.snapshot()
 
     def test_partial_exit_status_never_replaces_last_valid_rss_hwm_or_cpu_sample(self):
@@ -230,6 +231,50 @@ class SearchResourceMonitorTest(unittest.TestCase):
             (sample['rss_mib'], sample['hwm_mib'], sample['user_seconds'], sample['system_seconds']))
         self.assertEqual([sample], monitor.samples)
         self.assertTrue(monitor.observed_exec)
+
+
+class SearchResourceIoTest(unittest.TestCase):
+    def test_logical_reads_are_distinct_from_zero_storage_reads(self):
+        counters = 'rchar: 1048576\nwchar: 90\nsyscr: 128\nsyscw: 2\nread_bytes: 0\nwrite_bytes: 4096\n'
+        with mock.patch.object(search.Path, 'read_text', return_value=counters):
+            sample = search.process_io(42)
+        self.assertEqual(1048576, sample['rchar'])
+        self.assertEqual(0, sample['read_bytes'])
+        self.assertEqual(4096, sample['write_bytes'])
+
+    def test_missing_denied_or_malformed_io_remains_unknown(self):
+        for result in ('rchar: 1\n', 'rchar: not-a-number\n', PermissionError('denied')):
+            with self.subTest(result=result):
+                with mock.patch.object(search.Path, 'read_text', **(
+                        {'side_effect': result} if isinstance(result, Exception) else {'return_value': result})):
+                    self.assertIsNone(search.process_io(42))
+
+    def test_reset_or_missing_phase_counters_do_not_invent_zero_delta(self):
+        self.assertIsNone(search.process_io_delta(None, {'rchar': 10}))
+        self.assertIsNone(search.process_io_delta({'rchar': 10}, None))
+        self.assertIsNone(search.process_io_delta({'rchar': 10}, {'rchar': 9}))
+        self.assertIsNone(search.process_io_delta({'rchar': 10}, {'rchar': 11, 'read_bytes': 0}))
+
+    def test_phase_keeps_io_snapshot_boundaries_and_explicit_probe_fields(self):
+        before = dict(at_ns=0, user_seconds=1, system_seconds=0, rss_mib=4, hwm_mib=5,
+                      process_io=dict(rchar=1000, read_bytes=0, write_bytes=4096))
+        after = dict(before, at_ns=1, user_seconds=1.1,
+                     process_io=dict(rchar=2000, read_bytes=0, write_bytes=4096))
+        monitor = SimpleNamespace(snapshot=mock.Mock(side_effect=[before, after]), samples=[])
+        phase = search.ResourcePhase(monitor, 'navigate')
+        result = phase.finish(process_io_delta={'rchar': 700})
+        self.assertEqual({'rchar': 1000, 'read_bytes': 0, 'write_bytes': 0},
+                         result['sampled_process_io_delta'])
+        self.assertEqual({'rchar': 700}, result['process_io_delta'])
+        self.assertEqual(before['process_io'], result['sampled_process_io_before'])
+
+    def test_phase_without_io_preserves_cpu_and_reports_unknown_io(self):
+        before = dict(at_ns=0, user_seconds=1, system_seconds=0, rss_mib=4, hwm_mib=5)
+        after = dict(before, user_seconds=1.5)
+        monitor = SimpleNamespace(snapshot=mock.Mock(side_effect=[before, after]), samples=[])
+        result = search.ResourcePhase(monitor, 'unknown-io').finish()
+        self.assertEqual(.5, result['user_cpu_seconds'])
+        self.assertIsNone(result['sampled_process_io_delta'])
 
 
 class SearchResourceDiagnosticsTest(unittest.TestCase):

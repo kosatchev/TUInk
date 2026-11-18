@@ -58,6 +58,11 @@ class EndLineWindowTest {
                 assertEquals(0, source.fullReads.get());
                 assertEquals(1, source.closed.get());
 
+                cache.prepare(text, 0, 1, left - 4, 80, -1, -1);
+                PreviewReadCacheTest.await(cache, () -> cache.geometry(text, 0, left - 4, 80) != null);
+                assertEquals(expected.visible(left - 4, 80), cache.geometry(text, 0, left - 4, 80).visible(left - 4, 80));
+                assertEquals(1, source.closed.get(), "the first small Left after End must reuse its overscan");
+
                 cache.prepare(text, 0, 1, 0, 80, -1, -1);
                 PreviewReadCacheTest.await(cache, () -> cache.geometry(text, 0, 0, 80) != null);
                 assertEquals(expected.visible(0, 80), cache.geometry(text, 0, 0, 80).visible(0, 80));

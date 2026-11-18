@@ -114,7 +114,10 @@ public final class RecoveryCpuProbe {
             release.countDown();
             if (!blocked) while (!queued.isEmpty()) queued.removeFirst().run();
             if (scenario.equals("view-changed-finish")) draft.column = 1;
-            String warning = recovery.finish(List.of(draft), false);
+            var finalParticipants = List.of(draft);
+            long finishCpuStart = cpu.getProcessCpuTime(), finishStarted = System.nanoTime();
+            String warning = recovery.finish(finalParticipants, false);
+            long finishElapsed = System.nanoTime() - finishStarted, finishCpu = cpu.getProcessCpuTime() - finishCpuStart;
             if (warning != null) throw new AssertionError(warning);
             long elapsed = System.nanoTime() - start, usedCpu = cpu.getProcessCpuTime() - cpuStart;
             var restored = store.loadAll().entries();
@@ -123,6 +126,7 @@ public final class RecoveryCpuProbe {
                 throw new AssertionError("latest view was not preserved");
             String row = "{\"scenario\":\"" + scenario + "\",\"wall_nanos\":" + elapsed
                 + ",\"cpu_nanos\":" + usedCpu + ",\"source_lines\":" + source.lineCount()
+                + ",\"finish_wall_nanos\":" + finishElapsed + ",\"finish_cpu_nanos\":" + finishCpu
                 + ",\"provider_reads\":" + reads + ",\"captures\":" + snapshots + ",\"materializations\":" + materializations
                 + ",\"saves\":" + saves + ",\"deletes\":" + deletes + ",\"restored_drafts\":" + restored.size() + "}";
             Files.writeString(output.resolve(scenario + ".json"), row + "\n");

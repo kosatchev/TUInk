@@ -67,6 +67,11 @@ final class ExternalFileObserver implements AutoCloseable {
         DocumentLoad load(DocumentResource resource, DocumentOpenMode mode) throws IOException;
     }
 
+    @FunctionalInterface
+    interface InputOpener {
+        InputStream open(Path path) throws IOException;
+    }
+
     private record Request(DocumentSaveSubject subject, ResourceBinding expected, long generation, Path path,
         DocumentOpenMode mode, boolean force) {
         boolean sameState(Request other) {
@@ -90,6 +95,7 @@ final class ExternalFileObserver implements AutoCloseable {
     private final Executor executor;
     private final ExecutorService worker;
     private final Loader loader;
+    private final InputOpener fingerprintInput;
     private final BooleanSupplier windowBusy;
     private final LongSupplier clock;
     private DocumentSaveSubject selected;
@@ -110,9 +116,15 @@ final class ExternalFileObserver implements AutoCloseable {
     }
 
     ExternalFileObserver(Executor executor, boolean owned, Loader loader, BooleanSupplier windowBusy, LongSupplier clock) {
+        this(executor, owned, loader, windowBusy, clock, Files::newInputStream);
+    }
+
+    ExternalFileObserver(Executor executor, boolean owned, Loader loader, BooleanSupplier windowBusy, LongSupplier clock,
+        InputOpener fingerprintInput) {
         this.executor = Objects.requireNonNull(executor);
         worker = owned ? (ExecutorService) executor : null;
         this.loader = Objects.requireNonNull(loader);
+        this.fingerprintInput = Objects.requireNonNull(fingerprintInput);
         this.windowBusy = Objects.requireNonNull(windowBusy);
         this.clock = Objects.requireNonNull(clock);
     }
@@ -169,6 +181,12 @@ final class ExternalFileObserver implements AutoCloseable {
                     : new Cache(request.subject(), request.expected(), request.mode(), checked.cache());
                 observation = new Observation(request.subject(), request.expected(), request.generation(), request.path(),
                     request.mode(), checked.result().kind(), checked.result().loaded(), checked.result().version(), checked.result().failure());
+            } else if (request.subject() instanceof EditorDocumentSession && currentBinding(request)
+                && checked.result().kind() == Kind.UNCHANGED && checked.result().loaded() == null && checked.cache() != null) {
+                // Typing changes the editor revision, not the verified disk baseline.
+                // Retain only its original freshness; a stale observation or decoded
+                // snapshot still cannot publish into the new editor state.
+                cache = new Cache(request.subject(), request.expected(), request.mode(), checked.cache());
             }
         }
         startNext();
@@ -216,18 +234,24 @@ final class ExternalFileObserver implements AutoCloseable {
         var detached = new ReadRequest(request.expected(), request.path(), request.mode(), request.force());
         Loader detachedLoader = loader;
         LongSupplier detachedClock = clock;
+        InputOpener detachedInput = fingerprintInput;
         // No subject, view, document callback or observer is accessed by the worker body.
-        var task = new FutureTask<>(() -> inspect(detached, previous, detachedLoader, detachedClock));
+        var task = new FutureTask<>(() -> inspect(detached, previous, detachedLoader, detachedClock, detachedInput));
         pending = new Pending(request, task);
         try { executor.execute(task); }
         catch (RuntimeException | OutOfMemoryError unavailable) { task.cancel(false); }
     }
 
     private boolean current(Request request) {
+        return currentBinding(request) && request.generation() == generation(request.subject());
+    }
+
+    private boolean currentBinding(Request request) {
         return request.subject().isOwnerThread() && !request.subject().io().busy()
             && request.subject().io().state() != DocumentIoCoordinator.State.STOPPED
             && request.expected().equals(request.subject().binding())
-            && request.generation() == generation(request.subject()) && request.mode() == request.subject().reopenMode();
+            && request.path().equals(JvmDocumentStorage.pathOf(request.subject().binding().resource()))
+            && request.mode() == request.subject().reopenMode();
     }
 
     static long generation(DocumentSaveSubject subject) {
@@ -265,14 +289,15 @@ final class ExternalFileObserver implements AutoCloseable {
             && Objects.equals(first.version(), second.version()) && first.mode() == second.mode();
     }
 
-    private static Checked inspect(ReadRequest request, CachedRead previous, Loader loader, LongSupplier clock) {
+    private static Checked inspect(ReadRequest request, CachedRead previous, Loader loader, LongSupplier clock,
+        InputOpener input) {
         try {
             Stamp stamp = stamp(request.path());
             long now = clock.getAsLong();
             if (!request.force() && previous != null && stamp.equals(previous.stamp())
                 && now - previous.checkedAt() < previous.interval()) return new Checked(previous.result(), previous);
             FileBaseline raw = null;
-            try { raw = fingerprint(stamp); }
+            try { raw = fingerprint(stamp, input); }
             catch (IOException | RuntimeException unavailable) {
                 // The full read below classifies access, disappearance and known-change failures.
             }
@@ -377,12 +402,16 @@ final class ExternalFileObserver implements AutoCloseable {
     }
 
     private static FileBaseline fingerprint(Stamp stamp) throws IOException {
+        return fingerprint(stamp, Files::newInputStream);
+    }
+
+    private static FileBaseline fingerprint(Stamp stamp, InputOpener opener) throws IOException {
         if (stamp.size() > JvmDocumentStorage.MAX_DOCUMENT_BYTES) {
             throw new IOException("External file exceeds the supported document size");
         }
         MessageDigest digest = digest();
         long remaining = stamp.size();
-        try (InputStream input = Files.newInputStream(stamp.physical())) {
+        try (InputStream input = opener.open(stamp.physical())) {
             byte[] buffer = new byte[8192];
             while (remaining > 0) {
                 if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("External read cancelled");

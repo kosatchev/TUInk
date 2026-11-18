@@ -7,9 +7,11 @@ import dev.tuink.editor.storage.DocumentReadyRange;
 import dev.tuink.editor.storage.log.LogFrame;
 import java.util.List;
 
-/** Immutable, disjoint ready ranges. A missing middle is metadata, never a text line. */
+/** Immutable, disjoint ready ranges. Overlapping pieces of one physical line share one logical row. */
 final class AvailableText {
     record Part(ImmutableLineSource source, int first, int count, boolean tail) {}
+    private record HeadExtension(Object source, int line, long start) {}
+    private final HeadExtension headExtension;
     final ImmutableLineSource prefix;
     final ImmutableLineSource indexedPrefix;
     final List<Long> tailOffsets;
@@ -25,13 +27,14 @@ final class AvailableText {
     private AvailableText(ImmutableLineSource prefix, ImmutableLineSource tail, int tailSkip,
         boolean gap, boolean complete, long generation, long decoderRevision,
         long readyBytes, long observedBytes, String encoding, long coveredBytes, Object tailIdentity, Object headIdentity,
-        ImmutableLineSource indexedPrefix, List<Long> tailOffsets) {
+        ImmutableLineSource indexedPrefix, List<Long> tailOffsets, HeadExtension headExtension) {
         this.prefix = prefix; this.tail = tail; this.tailSkip = tailSkip;
         this.gap = gap && tail.lineCount() > tailSkip;
         this.complete = complete; this.generation = generation; this.decoderRevision = decoderRevision;
         this.readyBytes = readyBytes; this.observedBytes = observedBytes; this.encoding = encoding;
         this.coveredBytes = coveredBytes; this.tailIdentity = tailIdentity; this.headIdentity = headIdentity;
         this.indexedPrefix = indexedPrefix; this.tailOffsets = List.copyOf(tailOffsets);
+        this.headExtension = headExtension;
     }
 
     static AvailableText capture(DocumentOpenPreview preview, DocumentReadyRange ready, LogFrame live) {
@@ -62,29 +65,46 @@ final class AvailableText {
             bytes = ready.lastLineStartByteOffset();
         }
         int skip = 0;
+        Object tailIdentity = live == null ? preview == null ? List.of() : preview.tailLines() : live;
+        String encoding = ready != null ? ready.encodingName() : live != null && !live.encodingName().isEmpty()
+            ? live.encodingName() : preview == null ? "" : preview.encodingName();
+        List<Long> offsets = live != null ? live.lineByteOffsets() : preview == null ? List.of() : preview.tailLineByteOffsets();
         boolean done = ready != null && ready.complete() && bytes >= observed;
         boolean gap = !done;
+        long coveredPrefixBytes = bytes;
+        HeadExtension extension = null;
         if (done) skip = bottom.size();
-        else if (live != null && !live.lineByteOffsets().isEmpty()
-            || live == null && preview != null && !preview.tailLineByteOffsets().isEmpty()) {
-            var offsets = live == null ? preview.tailLineByteOffsets() : live.lineByteOffsets();
-            while (skip < bottom.size() && offsets.get(skip) < bytes) skip++;
+        else if (!offsets.isEmpty()) {
+            boolean withinLine = ready == null && preview != null
+                && preview.headBoundary() == DocumentOpenPreview.HeadBoundary.WITHIN_LINE && prefix.lineCount() > 0;
+            while (skip < bottom.size() && (offsets.get(skip) < bytes || offsets.get(skip) == bytes && withinLine)) {
+                long end = skip + 1 < offsets.size() ? offsets.get(skip + 1) : live == null ? observed : live.endByteOffset();
+                if (end > bytes) {
+                    // Preserve one physical line's full matching context. The extension
+                    // retains the bounded tail; it neither reads nor copies the prefix here.
+                    int from = utf16AtByteOffset(bottom.get(skip), bytes - offsets.get(skip), encoding);
+                    if (from < bottom.get(skip).length()) {
+                        prefix = new ExtendedPreviewSource(prefix, bottom.get(skip), from);
+                        extension = new HeadExtension(tailIdentity, skip, bytes);
+                    }
+                    coveredPrefixBytes = end;
+                }
+                skip++;
+            }
             if (skip > 0 || !bottom.isEmpty() && offsets.get(0) <= bytes) gap = false;
         } else if (ready == null && preview != null && !preview.headTruncated() && !preview.tailTruncated()) {
             skip = bottom.size(); gap = false; done = true;
         }
-        var offsets = live != null ? live.lineByteOffsets() : preview == null ? List.<Long>of() : preview.tailLineByteOffsets();
-        long covered = done ? observed : skip >= bottom.size() ? bytes : offsets.isEmpty() ? -1
-            : bytes + Math.max(0, (live == null ? observed : live.endByteOffset()) - Math.max(bytes, offsets.get(skip)));
+        long covered = done ? observed : skip >= bottom.size() ? coveredPrefixBytes : offsets.isEmpty() ? -1
+            : coveredPrefixBytes + Math.max(0, (live == null ? observed : live.endByteOffset())
+                - Math.max(coveredPrefixBytes, offsets.get(skip)));
         return new AvailableText(prefix, ImmutableLineSources.fromStringBacked(bottom), skip, gap, done,
             ready != null ? ready.generation() : live != null ? live.generation()
                 : preview != null ? Math.max(1, preview.sourceGeneration()) : 1,
             ready == null ? 1 : ready.decoderRevision(), bytes, observed,
-            ready != null ? ready.encodingName() : live != null && !live.encodingName().isEmpty() ? live.encodingName()
-                : preview == null ? "" : preview.encodingName(), covered,
-            live == null ? preview == null ? List.of() : preview.tailLines() : live,
+            encoding, covered, tailIdentity,
             ready != null ? ready.source().contentIdentity() : preview == null ? List.of() : preview.headLines(),
-            indexedPrefix, offsets);
+            indexedPrefix, offsets, extension);
     }
 
     int headCount() { return prefix.lineCount(); }
@@ -104,11 +124,37 @@ final class AvailableText {
     }
 
     boolean sameContent(AvailableText other) {
-        return other != null && headIdentity == other.headIdentity
-            && tailCount() == other.tailCount() && (tailCount() == 0 || tailIdentity == other.tailIdentity && tailSkip == other.tailSkip)
+        return other != null && samePrefix(other)
+            && tailCount() == other.tailCount() && (tailCount() == 0 || sameTail(other) && tailSkip == other.tailSkip)
             && sameDecoding(other)
             && headCount() == other.headCount() && readyBytes == other.readyBytes
             && observedBytes == other.observedBytes && complete == other.complete;
+    }
+
+    boolean sameTail(AvailableText other) {
+        return tailIdentity == other.tailIdentity;
+    }
+
+    boolean samePrefix(AvailableText other) {
+        return headIdentity == other.headIdentity && (headExtension == other.headExtension
+            || headExtension != null && other.headExtension != null
+                && headExtension.source() == other.headExtension.source()
+                && headExtension.line() == other.headExtension.line() && headExtension.start() == other.headExtension.start());
+    }
+
+    private static int utf16AtByteOffset(String text, long bytes, String encoding) {
+        boolean utf8 = encoding.equalsIgnoreCase("UTF-8");
+        boolean utf16 = encoding.equalsIgnoreCase("UTF-16LE") || encoding.equalsIgnoreCase("UTF-16BE");
+        long position = 0;
+        int offset = 0;
+        while (position < bytes && offset < text.length()) {
+            int value = text.codePointAt(offset), units = Character.charCount(value);
+            position += utf16 ? 2L * units : !utf8 ? 1 : value < 0x80 ? 1 : value < 0x800 ? 2 : value < 0x10000 ? 3 : 4;
+            offset += units;
+        }
+        // A byte boundary may follow the text inside CR/LF, which logical lines omit.
+        if (position > bytes) throw new IllegalArgumentException("Preview byte boundary does not address complete text");
+        return offset;
     }
 
     boolean sameDecoding(AvailableText other) {

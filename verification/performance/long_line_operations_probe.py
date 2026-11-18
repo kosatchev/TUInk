@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Opt-in native long-line End/Home, scroll and finite-pattern UI diagnostic.
 
-Run serially on disk. Edit/Undo touches only this probe's newly created corpus;
-the disk source must remain byte-identical. Pattern phases prove visible prefix
+Run serially on disk. Edit/Undo touches only the private in-memory document;
+the new or reused disk corpus must remain byte-identical. Pattern phases prove visible prefix
 decoration and acknowledged scrolling, never completion of a full-file count.
 """
 from __future__ import annotations
@@ -26,11 +26,12 @@ import render_benchmark as render
 import search_resource_benchmark as search
 
 TAIL = 'OPS_LINE_TAIL_0000000000'
+PADDING = b'OPS_PADDING\n' * 64
 
 
 def create_corpus(path, size, line_bytes):
     """Exact bytes, unique heads/tails, plus enough short rows to pan an 8 MiB line."""
-    short_rows = b'OPS_PADDING\n' * 64
+    short_rows = PADDING
     room = size - len(search.HEADER) - len(short_rows) - len(search.FOOTER)
     if line_bytes < 64 or room < 2 * line_bytes:
         raise ValueError('at least two complete long rows are required')
@@ -48,6 +49,61 @@ def create_corpus(path, size, line_bytes):
     assert proof['bytes'] == size
     return dict(kind='ascii-unique-long-line-tails', line_bytes=line_bytes, records=records,
                 remainder=remainder, first_long_line_1based=2, first_long_line_tail=TAIL, **proof)
+
+
+def inspect_corpus(path, line_bytes):
+    """Validate a reused canonical fixture with bounded reads, never a whole 8 MiB row."""
+    path = Path(path)
+    size = path.stat().st_size
+    room = size - len(search.HEADER) - len(PADDING) - len(search.FOOTER)
+    if line_bytes < 64 or room < 2 * line_bytes:
+        raise ValueError('at least two complete long rows are required')
+    records, remainder = divmod(room, line_bytes)
+
+    def require(stream, expected):
+        if stream.read(len(expected)) != expected:
+            raise ValueError('fixture differs from the canonical long-line corpus')
+
+    def repeated(stream, character, count):
+        while count:
+            length = min(count, 64 * 1024)
+            require(stream, character * length)
+            count -= length
+
+    with path.open('rb') as stream:
+        require(stream, search.HEADER)
+        for index in range(records):
+            head, tail = f'R{index:010d} '.encode(), f'|OPS_LINE_TAIL_{index:010d}'.encode()
+            require(stream, head)
+            repeated(stream, b'a', line_bytes - 1 - len(head) - len(tail))
+            require(stream, tail + b'\n')
+        if remainder:
+            repeated(stream, b'.', remainder - 1)
+            require(stream, b'\n')
+        require(stream, PADDING + search.FOOTER)
+        if stream.read(1):
+            raise ValueError('fixture has an unexpected suffix')
+    return dict(kind='ascii-unique-long-line-tails', line_bytes=line_bytes, records=records,
+                remainder=remainder, first_long_line_1based=2, first_long_line_tail=TAIL, **fingerprint(path))
+
+
+def io_counters(pid, binary):
+    """Logical and storage-accounted process IO are distinct; missing is not zero."""
+    try:
+        if os.readlink(f'/proc/{pid}/exe') != str(Path(binary).resolve()):
+            return None
+        return {key: int(value) for key, value in
+                (row.split(':', 1) for row in Path(f'/proc/{pid}/io').read_text().splitlines())}
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        return None
+
+
+def io_delta(before, after):
+    if before is None or after is None:
+        return None
+    if any(after[key] < value for key, value in before.items() if key in after):
+        return None
+    return {key: after[key] - value for key, value in before.items() if key in after}
 
 
 def body_row_with_token(screen, token):
@@ -98,8 +154,22 @@ def mode_selected(screen, mode):
 
 
 class Operations(search.Experiment):
+    def phase(self, name):
+        return self.monitor.phase(name), io_counters(self.pane.pid, self.args.binary)
+
+    def add_phase(self, phase, **extra):
+        if isinstance(phase, tuple):
+            timing, before = phase
+            after = io_counters(self.pane.pid, self.args.binary)
+            super().add_phase(timing, process_io_before=before, process_io_after=after,
+                              process_io_delta=io_delta(before, after), **extra)
+        else:
+            # Inherited input fences have no before-IO capture. Do not invent one.
+            super().add_phase(phase, process_io_before=None, process_io_after=None,
+                              process_io_delta=None, **extra)
+
     def run_log(self):
-        opening = self.monitor.phase('opening-full-log-history')
+        opening = self.phase('opening-full-log-history')
         self.until(lambda screen: search.body_contains(screen, 'SEARCH_END'))
         deadline, next_home = time.monotonic() + self.args.timeout, 0.0
         while not search.history_ready(self.capture(), self.corpus['newlines'] + 1):
@@ -128,7 +198,7 @@ class Operations(search.Experiment):
         self.quit_normally()
 
     def action(self, name, keys, predicate):
-        phase = self.monitor.phase(name)
+        phase = self.phase(name)
         sent = time.monotonic_ns()
         self.pane.send(keys)
         self.until(predicate)
@@ -148,7 +218,7 @@ class Operations(search.Experiment):
                    and search.viewport_anchor(screen) == 'R0000000000')
 
     def select_mode(self, name):
-        phase = self.monitor.phase(name.lower() + '-mode-selection')
+        phase = self.phase(name.lower() + '-mode-selection')
         self.pane.send(b'\x01\x7f')
         self.until(lambda screen: search.field_ack(screen, ''))
         # Find -> case -> whole word -> mode. Return along the same focus path.
@@ -170,7 +240,7 @@ class Operations(search.Experiment):
         if not baseline:
             raise RuntimeError('no dense document cells before pattern input')
         base_style = Counter(baseline).most_common(1)[0][0]
-        phase = self.monitor.phase(name + '-prefix-highlight')
+        phase = self.phase(name + '-prefix-highlight')
         sent = time.monotonic_ns()
         self.pane.send(b'\x01' + query.encode())
         self.until(lambda screen: search.field_ack(screen, query))
@@ -196,7 +266,7 @@ class Operations(search.Experiment):
         self.until(highlighted)
         self.snapshot(name + '-scrolled-highlight')
         self.close_search_for_shutdown()
-        phase = self.monitor.phase(name + '-after-close')
+        phase = self.phase(name + '-after-close')
         self.observe(self.args.hold_seconds)
         self.add_phase(phase, metrics_after=self.diagnostics.read())
 
@@ -205,7 +275,7 @@ class Operations(search.Experiment):
             self.run_log()
             return
         total = self.corpus['newlines'] + 1
-        opening = self.monitor.phase('opening')
+        opening = self.phase('opening')
         self.until(lambda screen: at_position(screen, 1, total, 1)
                    and search.body_contains(screen, 'SEARCH_BEGIN'))
         self.snapshot('opened')
@@ -243,9 +313,12 @@ class Operations(search.Experiment):
         self.quit_normally()
 
     def quit_normally(self):
-        phase = self.monitor.phase('final-idle')
+        phase = self.phase('final-idle')
         self.observe(self.args.hold_seconds)
-        self.add_phase(phase)
+        self.snapshot('final-idle')
+        self.add_phase(phase, hold_seconds=self.args.hold_seconds,
+                       after_last_read_only_home=self.args.mode == 'log',
+                       viewport=search.viewport_anchor(self.screen))
         sent = time.monotonic_ns()
         self.pane.send(b'\x11')
         deadline = time.monotonic() + self.args.timeout
@@ -265,10 +338,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--output-root', type=Path, required=True)
+    parser.add_argument('--fixture', type=Path,
+                        help='reuse an unchanged canonical long-line corpus instead of creating a new one')
     parser.add_argument('--size-mib', type=int, default=100)
     parser.add_argument('--line-bytes', type=int, default=262144)
     parser.add_argument('--mode', choices=('ordinary', 'log'), default='ordinary')
     parser.add_argument('--native-arg', action='append', default=[])
+    parser.add_argument('--native-stderr-log', action='store_true',
+                        help='write diagnostics to fresh case/native-stderr.log without altering the PTY oracle')
     parser.add_argument('--cpu', type=int, default=min(os.sched_getaffinity(0)))
     parser.add_argument('--timeout', type=float, default=300)
     parser.add_argument('--hold-seconds', type=float, default=2)
@@ -278,9 +355,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not 1 <= args.size_mib <= 1000 or not 1024 <= args.line_bytes <= 8 * search.MIB:
         parser.error('size-mib must be 1..1000 and line-bytes 1024..8388608')
-    if args.mode == 'log' and args.size_mib < 100:
+    if args.fixture and (not args.fixture.is_file() or not 1024 <= args.fixture.stat().st_size <= 1000 * search.MIB + 1):
+        parser.error('--fixture must be an existing canonical corpus of 1024..1048576001 bytes')
+    size = args.fixture.stat().st_size if args.fixture else args.size_mib * search.MIB + 1
+    if args.mode == 'log' and size < 100 * search.MIB:
         parser.error('automatic Log experiment needs size-mib >= 100')
-    if args.mode == 'ordinary' and args.size_mib * search.MIB // args.line_bytes < 64:
+    if args.mode == 'ordinary' and size // args.line_bytes < 64:
         parser.error('at least 64 long rows are required for page navigation')
     if any(not math.isfinite(value) or value <= 0 for value in
            (args.timeout, args.hold_seconds, args.sample_ms)) or args.cpu not in os.sched_getaffinity(0):
@@ -288,18 +368,22 @@ def main(argv=None):
     if args.rss_limit_mib < 64 or args.min_available_mib < 128:
         parser.error('resource guards are too small')
     binary, root = args.binary.resolve(), args.output_root.resolve()
+    args.binary = binary
     if not os.access(binary, os.X_OK) or not shutil.which('tmux'):
         parser.error('native binary and tmux are required')
     if available_mib() < args.min_available_mib:
         parser.error('insufficient host MemAvailable')
+    fixture = args.fixture.resolve() if args.fixture else root / 'corpus.txt'
+    if args.fixture:
+        initial_stat = fixture.stat()
+        corpus = inspect_corpus(fixture, args.line_bytes)
     root.mkdir(parents=True, exist_ok=False)
-    size = args.size_mib * search.MIB + 1
     filesystem = subprocess.check_output(['stat', '-f', '-c', '%T', str(root)], text=True).strip()
     if filesystem in ('tmpfs', 'ramfs') or shutil.disk_usage(root).free < 4 * size + 2 * (1 << 30):
         parser.error('use disk storage with space for corpus snapshots')
-    fixture = root / 'corpus.txt'
-    corpus = create_corpus(fixture, size, args.line_bytes)
-    initial_stat = fixture.stat()
+    if not args.fixture:
+        corpus = create_corpus(fixture, size, args.line_bytes)
+        initial_stat = fixture.stat()
     case = root / 'case'; case.mkdir()
     command, environment = profile('tuink', binary, case, fixture)
     if args.mode == 'log':
@@ -318,17 +402,20 @@ def main(argv=None):
     result = dict(schema=1, kind='native-long-line-operations', outcome='failed', phases=[], corpus=corpus,
                   binary_sha256=binary_hash, build_provenance=render.build_provenance(binary, binary_hash, checkout),
                   run_checkout=checkout, harness_sha256=hashes, argv=command, environment=environment,
-                  arguments=vars(args) | dict(binary=str(binary), output_root=str(root)),
+                  arguments=vars(args) | dict(binary=str(binary), output_root=str(root), fixture=str(fixture)),
                   terminal=dict(rows=24, columns=120, TERM='tmux-256color'),
                   measurement_intent='acknowledged-long-line-operations-and-prefix-highlights',
                   metric='input send to confirmed status, viewport or cell style; includes terminal transport',
                   process_sampling_ms=args.sample_ms, cpu_tick_seconds=1 / os.sysconf('SC_CLK_TCK'),
                   full_file_count_required=False, intentional_in_memory_edit_undone=args.mode == 'ordinary',
-                  cache_policy='fresh corpus then full sequential SHA read; residency not guaranteed')
+                  cache_policy='created or reused canonical corpus, validated/hash-read sequentially; residency not guaranteed',
+                  timing_notes='cold/warm names mean first/repeated commands, not OS page-cache residency. '
+                               'Phase rchar/wchar include cached reads and terminal IO; read_bytes/write_bytes are '
+                               'process storage-accounting counters, not physical-device bandwidth.')
     args.rows, args.cols, args.operations = 24, 120, 'control'
     diagnostics = search.Diagnostics(metrics_path)
     with TmuxTerminal(root / 'terminal', 24, 120) as terminal:
-        pane = terminal.launch(command, case, environment, args.cpu)
+        pane = terminal.launch(command, case, environment, args.cpu, stderr_log=args.native_stderr_log)
         monitor = search.ResourceMonitor(pane, binary, args.rss_limit_mib, args.min_available_mib, args.sample_ms / 1000)
         experiment = Operations(pane, monitor, diagnostics, case, args, corpus, result)
         try:

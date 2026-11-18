@@ -4,7 +4,10 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentSnapshot;
+import dev.tuink.editor.command.DocumentCommand;
+import dev.tuink.editor.command.DocumentCommandResult;
 import dev.tuink.editor.session.document.DocumentIoCoordinator;
+import dev.tuink.editor.session.document.EditorDocumentSession;
 import dev.tuink.editor.session.document.FrozenDocumentSession;
 import dev.tuink.editor.storage.BomKind;
 import dev.tuink.editor.storage.DocumentLoad;
@@ -14,6 +17,8 @@ import dev.tuink.editor.storage.ResourceBinding;
 import dev.tuink.editor.storage.SaveDisposition;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
 import java.io.IOException;
+import java.io.FilterInputStream;
+import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
@@ -32,9 +37,212 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ExternalFileObserverTest {
     @TempDir Path directory;
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void liveEditsAndUndoKeepCompletedUnchangedChecksWithoutExtendingTheirFreshness(boolean undo) throws Exception {
+        Path file = Files.writeString(directory.resolve("live-unchanged.txt"), "AAAA");
+        var subject = liveSubject(file, DocumentOpenMode.UTF_8);
+        var queue = new QueueExecutor();
+        var clock = new AtomicLong(1_000_000_000L);
+        var input = new CountedInput();
+        var loads = new AtomicInteger();
+        try (var observer = new ExternalFileObserver(queue, false, (resource, mode) -> {
+            loads.incrementAndGet(); return resource.storage().load(resource, mode, false);
+        }, () -> false, clock::get, input)) {
+            observer.schedule(subject); queue.runNext();
+            long completedAt = clock.get();
+            long checkedRevision = ExternalFileObserver.generation(subject);
+            paste(subject, "draft");
+            if (undo) assertTrue(subject.undo());
+            assertNotEquals(checkedRevision, ExternalFileObserver.generation(subject));
+            clock.addAndGet(2 * ExternalFileObserver.CHECK_NANOS);
+            assertTrue(observer.poll().isEmpty(), "A completed result cannot publish into a later editor revision");
+
+            tick(observer, subject, queue, clock);
+            var current = only(observer);
+            assertEquals(ExternalFileObserver.Kind.UNCHANGED, current.kind());
+            assertEquals(ExternalFileObserver.generation(subject), current.generation());
+            assertEquals(1, input.opens.get(), "A live text edit must not throw away a completed full-file verification");
+            assertEquals(4, input.bytes.get());
+            assertEquals(0, loads.get());
+
+            FileTime modified = Files.getLastModifiedTime(file);
+            Files.writeString(file, "BBBB");
+            Files.setLastModifiedTime(file, modified);
+            clock.set(completedAt + ExternalFileObserver.FULL_CHECK_NANOS);
+            observer.observe(subject, clock.get()); queue.runNext();
+            var changed = only(observer);
+            assertEquals(ExternalFileObserver.Kind.CHANGED, changed.kind(),
+                "Delayed collection and cache hits cannot move the original full-check deadline");
+            assertEquals(List.of("BBBB"), changed.loaded().lines());
+            assertEquals(2, input.opens.get());
+            assertEquals(8, input.bytes.get());
+            assertEquals(1, loads.get());
+            assertEquals(undo ? List.of("AAAA") : List.of("draftAAAA"), subject.snapshot().lines());
+        }
+    }
+
+    @Test
+    void queuedPeriodicCheckUsesTheCompletedDiskCheckDespiteAnInterveningLiveEdit() throws Exception {
+        Path file = Files.writeString(directory.resolve("queued-live-check.txt"), "AAAA");
+        var subject = liveSubject(file, DocumentOpenMode.UTF_8);
+        var queue = new QueueExecutor();
+        var clock = new AtomicLong(1_000_000_000L);
+        var input = new CountedInput();
+        try (var observer = new ExternalFileObserver(queue, false,
+            (resource, mode) -> resource.storage().load(resource, mode, false), () -> false, clock::get, input)) {
+            observer.schedule(subject);
+            paste(subject, "draft");
+            observer.observe(subject, clock.addAndGet(ExternalFileObserver.CHECK_NANOS));
+            assertEquals(1, queue.tasks.size(), "The newer request waits for the actual in-flight reader");
+            queue.runNext();
+            assertTrue(observer.poll().isEmpty());
+            assertEquals(1, queue.tasks.size());
+            queue.runNext();
+            assertEquals(ExternalFileObserver.Kind.UNCHANGED, only(observer).kind());
+            assertEquals(1, input.opens.get(), "The queued revision can reuse the just-completed physical verification");
+            assertEquals(4, input.bytes.get());
+        }
+    }
+
+    @Test
+    void explicitRefreshBypassesACompletedCheckKeptAfterALiveEdit() throws Exception {
+        Path file = Files.writeString(directory.resolve("live-forced-check.txt"), "AAAA");
+        var subject = liveSubject(file, DocumentOpenMode.UTF_8);
+        var queue = new QueueExecutor();
+        var clock = new AtomicLong(1_000_000_000L);
+        var input = new CountedInput();
+        try (var observer = new ExternalFileObserver(queue, false,
+            (resource, mode) -> resource.storage().load(resource, mode, false), () -> false, clock::get, input)) {
+            observer.schedule(subject); queue.runNext();
+            paste(subject, "draft");
+            assertTrue(observer.poll().isEmpty());
+            FileTime modified = Files.getLastModifiedTime(file);
+            Files.writeString(file, "BBBB");
+            Files.setLastModifiedTime(file, modified);
+            observer.schedule(subject); queue.runNext();
+            var changed = only(observer);
+            assertEquals(ExternalFileObserver.Kind.CHANGED, changed.kind());
+            assertEquals(List.of("BBBB"), changed.loaded().lines());
+            assertEquals(2, input.opens.get());
+            assertEquals(8, input.bytes.get());
+            assertEquals(List.of("draftAAAA"), subject.snapshot().lines());
+        }
+    }
+
+    @Test
+    void aChangedSnapshotFromAnOlderLiveRevisionIsNeitherPublishedNorCached() throws Exception {
+        Path file = Files.writeString(directory.resolve("stale-live-change.txt"), "AAAA");
+        var subject = liveSubject(file, DocumentOpenMode.UTF_8);
+        Files.writeString(file, "BBBB");
+        var queue = new QueueExecutor();
+        var clock = new AtomicLong(1_000_000_000L);
+        var input = new CountedInput();
+        var loads = new AtomicInteger();
+        try (var observer = new ExternalFileObserver(queue, false, (resource, mode) -> {
+            loads.incrementAndGet(); return resource.storage().load(resource, mode, false);
+        }, () -> false, clock::get, input)) {
+            observer.schedule(subject); queue.runNext();
+            paste(subject, "draft");
+            assertTrue(observer.poll().isEmpty());
+            tick(observer, subject, queue, clock);
+            var current = only(observer);
+            assertEquals(ExternalFileObserver.Kind.CHANGED, current.kind());
+            assertEquals(List.of("BBBB"), current.loaded().lines());
+            assertEquals(2, input.opens.get(), "A stale decoded change must not seed the next revision's cache");
+            assertEquals(2, loads.get());
+            assertEquals(List.of("draftAAAA"), subject.snapshot().lines());
+        }
+    }
+
+    @Test
+    void aCompletedUnchangedCheckDoesNotSeedTheCacheWhileDocumentIoIsBusy() throws Exception {
+        Path file = Files.writeString(directory.resolve("busy-live-check.txt"), "AAAA");
+        var subject = liveSubject(file, DocumentOpenMode.UTF_8);
+        var queue = new QueueExecutor();
+        var clock = new AtomicLong(1_000_000_000L);
+        var input = new CountedInput();
+        try (var observer = new ExternalFileObserver(queue, false,
+            (resource, mode) -> resource.storage().load(resource, mode, false), () -> false, clock::get, input)) {
+            observer.schedule(subject); queue.runNext();
+            paste(subject, "draft");
+            var save = subject.io().beginSave();
+            assertTrue(observer.poll().isEmpty());
+            assertEquals(DocumentIoCoordinator.CancelResult.CANCELLED, subject.io().cancel(save));
+            tick(observer, subject, queue, clock);
+            assertEquals(ExternalFileObserver.Kind.UNCHANGED, only(observer).kind());
+            assertEquals(2, input.opens.get(), "A check collected during document I/O cannot become a reusable result");
+            assertEquals("AAAA", Files.readString(file), "The cancelled queued save must not publish the draft");
+        }
+    }
+
+    @Test
+    void aCompletedUnchangedCheckCannotCrossAReopenedDecoder() throws Exception {
+        Path file = Files.writeString(directory.resolve("live-decoder-change.txt"), "AAAA");
+        var subject = liveSubject(file, DocumentOpenMode.UTF_8);
+        var queue = new QueueExecutor();
+        var clock = new AtomicLong(1_000_000_000L);
+        var input = new CountedInput();
+        try (var observer = new ExternalFileObserver(queue, false,
+            (resource, mode) -> resource.storage().load(resource, mode, false), () -> false, clock::get, input)) {
+            observer.schedule(subject); queue.runNext();
+            var reopen = subject.prepareReopen(subject.defaultViewId(), DocumentOpenMode.CP866, false);
+            assertTrue(subject.completeReopen(reopen, worker(reopen::read)));
+            assertEquals(DocumentOpenMode.CP866, subject.reopenMode());
+            assertTrue(observer.poll().isEmpty());
+            tick(observer, subject, queue, clock);
+            assertEquals(DocumentOpenMode.CP866, only(observer).mode());
+            assertEquals(2, input.opens.get());
+        }
+    }
+
+    @Test
+    void aCompletedUnchangedCheckCannotCrossANewLiveResourceBinding() throws Exception {
+        Path first = Files.writeString(directory.resolve("old-live-binding.txt"), "AAAA");
+        Path second = Files.writeString(directory.resolve("new-live-binding.txt"), "BBBB");
+        var subject = liveSubject(first, DocumentOpenMode.UTF_8);
+        var queue = new QueueExecutor();
+        var clock = new AtomicLong(1_000_000_000L);
+        var input = new CountedInput();
+        try (var observer = new ExternalFileObserver(queue, false,
+            (resource, mode) -> resource.storage().load(resource, mode, false), () -> false, clock::get, input)) {
+            observer.schedule(subject); queue.runNext();
+            var next = JvmDocumentStorage.resource(second);
+            subject.openPrepared(worker(() -> next.storage().load(next, DocumentOpenMode.UTF_8, false)));
+            assertTrue(observer.poll().isEmpty());
+            tick(observer, subject, queue, clock);
+            var current = only(observer);
+            assertEquals(subject.binding(), current.expected());
+            assertEquals(second.toRealPath(), current.path().toRealPath());
+            assertEquals(2, input.opens.get());
+            assertEquals(List.of("BBBB"), subject.snapshot().lines());
+        }
+    }
+
+    @Test
+    void unchangedChecksRetainTheGenerationFenceOfFrozenSubjects() throws Exception {
+        Path file = Files.writeString(directory.resolve("frozen-check.txt"), "AAAA");
+        var subject = subject(file, DocumentOpenMode.UTF_8);
+        var queue = new QueueExecutor();
+        var clock = new AtomicLong(1_000_000_000L);
+        var input = new CountedInput();
+        try (subject; var observer = new ExternalFileObserver(queue, false,
+            (resource, mode) -> resource.storage().load(resource, mode, false), () -> false, clock::get, input)) {
+            observer.schedule(subject); queue.runNext();
+            ResourceBinding binding = subject.binding();
+            assertTrue(subject.relocateResource(binding, ResourceBinding.unbound()));
+            assertTrue(subject.relocateResource(ResourceBinding.unbound(), binding));
+            assertTrue(observer.poll().isEmpty());
+            tick(observer, subject, queue, clock);
+            assertEquals(ExternalFileObserver.Kind.UNCHANGED, only(observer).kind());
+            assertEquals(2, input.opens.get(), "Frozen generation changes cannot be treated as editor typing");
+        }
+    }
 
     @Test
     void forcedActivationSkipsIdenticalDecodeButFreshlyHashesRestoredTimestamps() throws Exception {
@@ -412,6 +620,24 @@ class ExternalFileObserverTest {
         queue.runNext();
     }
 
+    private static void tick(ExternalFileObserver observer, EditorDocumentSession subject, QueueExecutor queue, AtomicLong clock)
+        throws Exception {
+        observer.observe(subject, clock.addAndGet(ExternalFileObserver.CHECK_NANOS));
+        queue.runNext();
+    }
+
+    private static EditorDocumentSession liveSubject(Path path, DocumentOpenMode mode) throws Exception {
+        var resource = JvmDocumentStorage.resource(path);
+        var subject = EditorDocumentSession.create(new DocumentId(path.toString()), List.of(""));
+        subject.openPrepared(worker(() -> resource.storage().load(resource, mode, false)));
+        return subject;
+    }
+
+    private static void paste(EditorDocumentSession subject, String text) {
+        assertInstanceOf(DocumentCommandResult.Applied.class,
+            subject.execute(subject.defaultViewId(), new DocumentCommand.Paste(text)));
+    }
+
     private static FrozenDocumentSession subject(Path path, DocumentOpenMode mode) throws Exception {
         DocumentLoad loaded = worker(() -> JvmDocumentStorage.resource(path).storage().load(JvmDocumentStorage.resource(path), mode, false));
         return FrozenDocumentSession.create(new FrozenDocumentSource(
@@ -443,6 +669,26 @@ class ExternalFileObserverTest {
             assertFalse(tasks.isEmpty());
             Runnable task = tasks.removeFirst();
             worker(() -> { task.run(); return null; });
+        }
+    }
+
+    private static final class CountedInput implements ExternalFileObserver.InputOpener {
+        final AtomicInteger opens = new AtomicInteger();
+        final AtomicLong bytes = new AtomicLong();
+        @Override public InputStream open(Path path) throws IOException {
+            opens.incrementAndGet();
+            return new FilterInputStream(Files.newInputStream(path)) {
+                @Override public int read() throws IOException {
+                    int value = in.read();
+                    if (value >= 0) bytes.incrementAndGet();
+                    return value;
+                }
+                @Override public int read(byte[] buffer, int offset, int length) throws IOException {
+                    int count = in.read(buffer, offset, length);
+                    if (count > 0) bytes.addAndGet(count);
+                    return count;
+                }
+            };
         }
     }
 }

@@ -24,6 +24,22 @@ License: Apache-2.0 and Oracle-GFTC and other-third-party-terms
  their respective terms, including the JDK module terms in legal/.
  Application dependency notices and license texts are in THIRD_PARTY_NOTICES.md.
 
+Files: usr/share/doc/tuink/licenses/snakeyaml-engine-2.10/LICENSE.txt
+       usr/share/doc/tuink/licenses/snakeyaml-engine-2.10/SOURCE_ATTRIBUTIONS.txt
+Copyright: 2018 SnakeYAML
+           2008 Google Inc.
+License: Apache-2.0
+ These application-dependency notices accompany SnakeYAML Engine 2.10,
+ including its vendored Google escaper classes. The complete Apache license
+ and original source-header attributions are retained in this notice bundle.
+
+Files: usr/share/doc/tuink/licenses/snakeyaml-engine-2.10/README.md
+       usr/share/doc/tuink/licenses/snakeyaml-engine-2.10/SHA256SUMS
+Copyright: 2026 Dmitry Kosatchev
+License: Apache-2.0
+ These provenance documents are authored by TUInk. The original source-header
+ attributions and full Apache license remain unmodified.
+
 Files: usr/share/doc/tuink/licenses/oracle-graalvm-25.0.4/*
 Copyright: Oracle and/or its affiliates and third-party licensors
 License: Oracle-GFTC and other-third-party-terms

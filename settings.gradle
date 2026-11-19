@@ -15,6 +15,8 @@ def projectDirectories = [
     ':editor-search-text': 'libs/editor/search-text',
     ':project-search': 'libs/project/search',
     ':project-search-jvm': 'libs/project/search-jvm',
+    ':notes': 'libs/notes/model',
+    ':notes-jvm': 'libs/notes/jvm',
     ':file-operations-jvm': 'libs/files/operations-jvm',
     ':editor-session': 'libs/editor/session',
     ':editor-storage-jvm': 'libs/editor/storage-jvm',

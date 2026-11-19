@@ -3,6 +3,8 @@ package dev.tuink.app;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -13,6 +15,12 @@ import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.library.dependencies.SliceAssignment;
 import com.tngtech.archunit.library.dependencies.SliceIdentifier;
+import java.lang.reflect.GenericArrayType;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
+import java.lang.reflect.WildcardType;
 import org.junit.jupiter.api.Test;
 
 class ArchitectureTest {
@@ -148,6 +156,54 @@ class ArchitectureTest {
                     .and(JavaClass.Predicates.resideOutsideOfPackage("dev.tuink.project.search.jvm..")))
                 .or(com.tngtech.archunit.core.domain.properties.HasName.Predicates.nameMatching(
                     "dev\\.tuink\\.core\\.(?:SearchMatcher|SearchOperationContext)(?:\\$.*)?")));
+
+    static final ArchRule NOTES_MODEL_STAYS_PORTABLE = classes()
+        .that().resideInAPackage("dev.tuink.notes..")
+        .and().resideOutsideOfPackage("dev.tuink.notes.jvm..")
+        .should().onlyDependOnClassesThat(
+            JavaClass.Predicates.resideInAnyPackage("java..", "dev.tuink.editor.document..", "dev.tuink.editor.search..",
+                "org.snakeyaml.engine..")
+                .or(JavaClass.Predicates.resideInAPackage("dev.tuink.notes..")
+                    .and(JavaClass.Predicates.resideOutsideOfPackage("dev.tuink.notes.jvm..")))
+                .or(JavaClass.Predicates.resideInAPackage("dev.tuink.project.search..")
+                    .and(JavaClass.Predicates.resideOutsideOfPackage("dev.tuink.project.search.jvm..")))
+                .or(com.tngtech.archunit.core.domain.properties.HasName.Predicates.nameMatching(
+                    "dev\\.tuink\\.editor\\.storage\\.(?:DocumentResource|DocumentOpenMode)"))
+                .or(com.tngtech.archunit.core.domain.properties.HasName.Predicates.nameMatching(
+                    "dev\\.tuink\\.core\\.(?:SearchMatcher|SearchOperationContext|SearchLimitException)(?:\\$.*)?")));
+
+    static final ArchRule NOTES_PARSER_STAYS_BEHIND_NOTE_DOCUMENT = noClasses()
+        .that().resideInAPackage("dev.tuink.notes..")
+        .and().haveNameNotMatching("dev\\.tuink\\.notes\\.NoteDocument(?:\\$.*)?")
+        .should().dependOnClassesThat().resideInAPackage("org.snakeyaml.engine..");
+
+    static final ArchRule NOTES_MODEL_HAS_NO_PLATFORM_ACCESS = noClasses()
+        .that().resideInAPackage("dev.tuink.notes..")
+        .and().resideOutsideOfPackage("dev.tuink.notes.jvm..")
+        .should().dependOnClassesThat().resideInAnyPackage(
+            "java.nio.file..", "java.nio.channels..", "java.lang.foreign..", "java.awt..", "javax.swing..", "javafx..")
+        .orShould().dependOnClassesThat().haveNameMatching("java\\.(?:io\\.(?:File|RandomAccessFile)|lang\\.ProcessBuilder)");
+
+    private static final String FILE_OPERATION_TYPES =
+        "dev\\.tuiframe\\.explorer\\.file\\.(?:ExplorerOperations|ExplorerFileService|TrashProvider|LinuxTrashProvider|FileFailureReason)(?:\\$.*)?";
+
+    static final ArchRule FILE_OPERATIONS_STAY_WIDGET_INDEPENDENT = classes()
+        .that().haveNameMatching(FILE_OPERATION_TYPES)
+        .should().onlyDependOnClassesThat(
+            JavaClass.Predicates.resideInAPackage("java..")
+                .or(com.tngtech.archunit.core.domain.properties.HasName.Predicates.nameMatching(FILE_OPERATION_TYPES))
+                .or(com.tngtech.archunit.core.domain.properties.HasName.Predicates.nameMatching("\\[+L" + FILE_OPERATION_TYPES + ";")));
+
+    static final ArchRule NOTES_JVM_STAYS_BEHIND_PLATFORM_PORTS = classes()
+        .that().resideInAPackage("dev.tuink.notes.jvm..")
+        .should().onlyDependOnClassesThat(
+            JavaClass.Predicates.resideInAnyPackage("java..", "dev.tuink.notes..", "dev.tuink.editor.document..",
+                "dev.tuink.editor.storage..", "dev.tuink.storage.jvm..")
+                .or(com.tngtech.archunit.core.domain.properties.HasName.Predicates.nameMatching(
+                    "dev\\.tuink\\.core\\.DocumentCodec(?:\\$.*)?"))
+                .or(com.tngtech.archunit.core.domain.properties.HasName.Predicates.nameMatching(
+                    "com\\.github\\.openjson\\.(?:JSONObject|JSONTokener)"))
+                .or(com.tngtech.archunit.core.domain.properties.HasName.Predicates.nameMatching(FILE_OPERATION_TYPES)));
 
     static final ArchRule FILE_TREE_MODEL_STAYS_TERMINAL_INDEPENDENT = classes()
         .that().haveNameMatching("dev\\.tuiframe\\.explorer\\.file\\.(?:FileTreeModel|FileTreeLoadBudget|FileFailureReason)(?:\\$.*)?")
@@ -446,6 +502,10 @@ class ArchitectureTest {
                 return SliceIdentifier.of("project-search-jvm");
             if (relative.equals("project.search") || relative.startsWith("project.search."))
                 return SliceIdentifier.of("project-search");
+            if (relative.equals("notes.jvm") || relative.startsWith("notes.jvm."))
+                return SliceIdentifier.of("notes-jvm");
+            if (relative.equals("notes") || relative.startsWith("notes."))
+                return SliceIdentifier.of("notes");
             if (javaClass.getName().matches("dev\\.tuink\\.core\\.(?:SearchMatcher|SearchOperationContext|SearchWorkBudget|SearchMemoryBudget|SearchException|SearchLimitException|SearchPatternException|RegexSearchPattern|RegexPrefixHorizon)(?:\\$.*)?"))
                 return SliceIdentifier.of("editor-search-text");
             if (relative.equals("editor.session") || relative.startsWith("editor.session.")) {
@@ -500,12 +560,68 @@ class ArchitectureTest {
         STORAGE_CONTRACT_STAYS_PORTABLE.check(PRODUCTION_CLASSES);
         TUI_DOES_NOT_DEPEND_ON_APPLICATION_ENTRYPOINT.check(PRODUCTION_CLASSES);
         PROJECT_SEARCH_STAYS_PORTABLE.check(PRODUCTION_CLASSES);
+        NOTES_MODEL_STAYS_PORTABLE.check(PRODUCTION_CLASSES);
+        NOTES_PARSER_STAYS_BEHIND_NOTE_DOCUMENT.check(PRODUCTION_CLASSES);
+        NOTES_MODEL_HAS_NO_PLATFORM_ACCESS.check(PRODUCTION_CLASSES);
+        NOTES_JVM_STAYS_BEHIND_PLATFORM_PORTS.check(PRODUCTION_CLASSES);
+        FILE_OPERATIONS_STAY_WIDGET_INDEPENDENT.check(PRODUCTION_CLASSES);
         FILE_TREE_MODEL_STAYS_TERMINAL_INDEPENDENT.check(PRODUCTION_CLASSES);
         APP_USES_ONLY_THE_TUI_FACADE.check(PRODUCTION_CLASSES);
         FRONTENDS_DO_NOT_WRITE_RAW_DIAGNOSTICS.check(PRODUCTION_CLASSES);
         TOP_LEVEL_SLICES_ARE_FREE_OF_CYCLES.check(PRODUCTION_CLASSES);
         TUI_SUBPACKAGE_SLICES_ARE_FREE_OF_CYCLES.check(PRODUCTION_CLASSES);
         TERMINAL_SUBPACKAGE_SLICES_ARE_FREE_OF_CYCLES.check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void notesModulesAreImportedAndPublicApiDoesNotExposeTheYamlImplementation() throws ClassNotFoundException {
+        for (String name : new String[] {"dev.tuink.notes.NoteDocument", "dev.tuink.notes.NoteMetadata",
+                "dev.tuink.notes.NotesSearch", "dev.tuink.notes.jvm.VaultConfiguration", "dev.tuink.notes.jvm.VaultScanner",
+                "dev.tuink.notes.jvm.VaultFiles", "dev.tuiframe.explorer.file.ExplorerOperations"}) {
+            assertNotNull(PRODUCTION_CLASSES.get(name), name);
+        }
+        for (JavaClass imported : PRODUCTION_CLASSES) {
+            if (!imported.getName().startsWith("dev.tuink.notes.")) continue;
+            Class<?> type = Class.forName(imported.getName(), false, getClass().getClassLoader());
+            if (!Modifier.isPublic(type.getModifiers())) continue;
+            assertNoYamlType(type.getName(), type.getGenericSuperclass());
+            for (Type contract : type.getGenericInterfaces()) assertNoYamlType(type.getName(), contract);
+            for (var field : type.getDeclaredFields()) {
+                if (apiMember(field.getModifiers())) assertNoYamlType(field.toString(), field.getGenericType());
+            }
+            for (var constructor : type.getDeclaredConstructors()) {
+                if (!apiMember(constructor.getModifiers())) continue;
+                for (Type parameter : constructor.getGenericParameterTypes()) assertNoYamlType(constructor.toString(), parameter);
+                for (Type exception : constructor.getGenericExceptionTypes()) assertNoYamlType(constructor.toString(), exception);
+            }
+            for (var method : type.getDeclaredMethods()) {
+                if (!apiMember(method.getModifiers())) continue;
+                assertNoYamlType(method.toString(), method.getGenericReturnType());
+                for (Type parameter : method.getGenericParameterTypes()) assertNoYamlType(method.toString(), parameter);
+                for (Type exception : method.getGenericExceptionTypes()) assertNoYamlType(method.toString(), exception);
+            }
+        }
+    }
+
+    private static boolean apiMember(int modifiers) { return Modifier.isPublic(modifiers) || Modifier.isProtected(modifiers); }
+    private static void assertNoYamlType(String member, Type type) {
+        assertFalse(mentionsYaml(type, new java.util.HashSet<>()), () -> "Notes API exposes its YAML implementation: " + member);
+    }
+    private static boolean mentionsYaml(Type type, java.util.Set<Type> seen) {
+        if (type == null || !seen.add(type)) return false;
+        if (type instanceof Class<?> raw)
+            return raw.getName().startsWith("org.snakeyaml.") || raw.isArray() && mentionsYaml(raw.getComponentType(), seen);
+        if (type instanceof ParameterizedType generic) {
+            if (mentionsYaml(generic.getRawType(), seen)) return true;
+            for (Type argument : generic.getActualTypeArguments()) if (mentionsYaml(argument, seen)) return true;
+        } else if (type instanceof GenericArrayType array) return mentionsYaml(array.getGenericComponentType(), seen);
+        else if (type instanceof TypeVariable<?> variable) {
+            for (Type bound : variable.getBounds()) if (mentionsYaml(bound, seen)) return true;
+        } else if (type instanceof WildcardType wildcard) {
+            for (Type bound : wildcard.getUpperBounds()) if (mentionsYaml(bound, seen)) return true;
+            for (Type bound : wildcard.getLowerBounds()) if (mentionsYaml(bound, seen)) return true;
+        }
+        return false;
     }
 
     @Test

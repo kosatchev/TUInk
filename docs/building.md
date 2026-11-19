@@ -339,6 +339,10 @@ All native variants use Oracle `-O3`, at most two compiler worker threads and
 a 3 GiB compiler heap. These build limits do not change the resulting binary's
 runtime heap defaults.
 
+Notes freezes its immutable tag tree with an explicit postorder stack. This
+keeps Oracle O3 recursive inlining bounded while preserving tag order, note
+membership and the supported 64-level hierarchy.
+
 ## Native release archives
 
 The archive command uses the same flags as `nativeDist`:

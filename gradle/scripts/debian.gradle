@@ -41,27 +41,21 @@ tasks.register('generateDebianMetadata', Copy) {
     into(generatedDebianDir)
 }
 
-tasks.register('generateDebianDocs') {
+tasks.register('generateDebianDocs', Exec) {
     description = 'Generate versioned Debian package documentation.'
     def changelogTemplate = rootProject.file('apps/tuink/packaging/debian/changelog.template')
     def manPageTemplate = rootProject.file('apps/tuink/packaging/debian/tuink.1.template')
+    def renderer = rootProject.file('apps/tuink/packaging/debian/render_docs.py')
     def changelogOutput = generatedDebianDocsDir.map { it.file('changelog') }
     def manPageOutput = generatedDebianDocsDir.map { it.file('tuink.1') }
-    inputs.files(changelogTemplate, manPageTemplate)
+    inputs.files(changelogTemplate, manPageTemplate, renderer)
     inputs.property('version', releaseVersion)
+    inputs.property('sourceDateEpoch', releaseEpochSeconds)
     outputs.files(changelogOutput, manPageOutput)
 
-    doLast {
-        def renderTemplate = { File template, File output ->
-            output.parentFile.mkdirs()
-            output.setText(
-                template.getText('UTF-8').replace('@VERSION@', releaseVersion),
-                'UTF-8'
-            )
-        }
-        renderTemplate(changelogTemplate, changelogOutput.get().asFile)
-        renderTemplate(manPageTemplate, manPageOutput.get().asFile)
-    }
+    commandLine('python3', '-B', renderer.absolutePath,
+        '--version', releaseVersion, '--epoch', releaseEpochSeconds.get().toString(),
+        '--output', generatedDebianDocsDir.get().asFile.absolutePath)
 }
 
 def compressDebianChangelog = tasks.register('compressDebianChangelog', Exec) {

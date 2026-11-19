@@ -134,6 +134,11 @@ Update documentation in the same commit when behavior, commands, configuration, 
 
 Release artifacts must be produced by the repository scripts and must preserve the ownership and containment guarantees documented in the compatibility policy. Do not hand-edit generated archives or package contents.
 
+For metadata-only changes to a previously verified complete release, use the
+guarded repackaging helper in [the packaging guide](docs/packaging.md#repackage-previously-verified-binaries).
+It validates unchanged application inputs and delegates to the normal Gradle
+packaging tasks while preserving the original compiler receipts.
+
 Before changing shell scripts, validate their syntax:
 
 ```bash

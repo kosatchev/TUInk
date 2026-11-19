@@ -1,4 +1,4 @@
-.TH TUINK 1 "November 2026" "TUInk @VERSION@" "User Commands"
+.TH TUINK 1 "@MAN_MONTH@" "TUInk @VERSION@" "User Commands"
 .SH NAME
 tuink \- terminal text editor
 .SH SYNOPSIS

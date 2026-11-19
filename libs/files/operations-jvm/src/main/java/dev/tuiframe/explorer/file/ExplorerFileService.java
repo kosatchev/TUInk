@@ -177,6 +177,33 @@ public final class ExplorerFileService {
         return copy(target, parent, null);
     }
 
+    /** Same guarded copy protocol with an explicitly chosen, exclusively published destination name. */
+    public Result copyTo(Target target, Path destination) {
+        return copyTo(target, destination, null);
+    }
+
+    /** History replay retains both its exact destination spelling and the captured source-content guard. */
+    Result copyTo(Target target, Path destination, CopyGuard requiredContents) {
+        Path normalized = null;
+        try {
+            requireUnchanged(target);
+            normalized = destination.toAbsolutePath().normalize();
+            Path parent = normalized.getParent();
+            if (parent == null || normalized.getFileName() == null)
+                throw new IOException("Choose a destination file or folder name");
+            nameComponent(normalized.getFileName().toString());
+            if (!Files.isDirectory(parent)) throw new IOException("Choose an existing destination folder");
+            Path realParent = parent.toRealPath();
+            if (target.directory() && realParent.startsWith(target.path().toRealPath()))
+                throw new IOException("A folder cannot be copied into itself or its descendants");
+            if (normalized.equals(target.path()) || Files.exists(normalized, LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("The destination already contains this name");
+            return copyAndPublish(target, normalized, false, requiredContents);
+        } catch (IOException | RuntimeException failure) {
+            return new Result(Action.COPY, target.path(), normalized, false, false, asIo(failure));
+        }
+    }
+
     /** Redo requires the captured original contents before publication, even if the source changes mid-copy. */
     Result copy(Target target, Path parent, CopyGuard requiredContents) {
         Path destination = null;

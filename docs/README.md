@@ -24,6 +24,12 @@ Git могут идти после него. Языковая навигация
 Проверки, замеры и ограничения описаны в
 [итоговом отчёте](../verification/performance/editor-stabilization-results-20261113.md).
 
+Общая подготовка A1–A2 из [архитектурного плана](01-modular-architecture-development-plan.md)
+также выполнена: владение рабочей папкой вынесено из панели к окну,
+правила встроенных функций и провайдеров закреплены в
+[ADR 0009](adr/0009-modular-application-and-workbench.md).
+Следующий функциональный этап — Notes в TUI.
+
 ## Использование редактора
 
 - [Markdown Preview](markdown-preview.md) — Source/Preview, синтаксис и ограничения.

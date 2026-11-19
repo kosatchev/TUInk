@@ -79,7 +79,7 @@ class ExplorerMutationLifetimeTest {
             Path source = Files.writeString(directory.resolve("source.txt"), "keep");
             var accepted = new ArrayList<ExplorerFileController.Outcome>();
             var controller = new ExplorerFileController(io,
-                    () -> new dev.tuiframe.explorer.file.ExplorerOperations(dev.tuiframe.explorer.Explorer.Access.MANAGE_FILES, new ExplorerFileService()), List::of, accepted::add, () -> {});
+                    () -> new dev.tuiframe.explorer.file.ExplorerOperations(dev.tuiframe.explorer.file.ExplorerOperations.Access.MANAGE_FILES, new ExplorerFileService()), List::of, accepted::add, () -> {});
             controller.open(ExplorerFileService.Action.MOVE, source, directory);
             assertTrue(io.busy());
             controller.close();
@@ -104,7 +104,7 @@ class ExplorerMutationLifetimeTest {
             try (var io = new DocumentIoController(pending::add)) {
                 var accepted = new ArrayList<ExplorerFileController.Outcome>();
                 var controller = new ExplorerFileController(io,
-                    () -> new dev.tuiframe.explorer.file.ExplorerOperations(dev.tuiframe.explorer.Explorer.Access.MANAGE_FILES, new ExplorerFileService()),
+                    () -> new dev.tuiframe.explorer.file.ExplorerOperations(dev.tuiframe.explorer.file.ExplorerOperations.Access.MANAGE_FILES, new ExplorerFileService()),
                     () -> List.of(new ExplorerFileController.Binding(subject, original)), accepted::add, () -> {});
                 controller.open(ExplorerFileService.Action.MOVE, folder, directory);
                 pending.remove().run(); io.collect();
@@ -140,7 +140,7 @@ class ExplorerMutationLifetimeTest {
             try (var io = new DocumentIoController(pending::add)) {
                 var accepted = new ArrayList<ExplorerFileController.Outcome>();
                 var controller = new ExplorerFileController(io,
-                    () -> new dev.tuiframe.explorer.file.ExplorerOperations(dev.tuiframe.explorer.Explorer.Access.MANAGE_FILES, new ExplorerFileService()),
+                    () -> new dev.tuiframe.explorer.file.ExplorerOperations(dev.tuiframe.explorer.file.ExplorerOperations.Access.MANAGE_FILES, new ExplorerFileService()),
                     () -> List.of(new ExplorerFileController.Binding(subject, expected)), accepted::add, () -> {});
                 controller.open(ExplorerFileService.Action.MOVE, alias, directory);
                 pending.remove().run(); io.collect();

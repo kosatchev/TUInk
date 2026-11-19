@@ -11,6 +11,7 @@ final class MarkdownProbeClasspath {
     static void addTo(Set<String> locations) throws Exception {
         for (String name : List.of(
             "dev.tuiframe.explorer.Explorer",
+            "dev.tuiframe.explorer.file.ExplorerFileService",
             "dev.tuink.markdown.preview.PreviewCoordinator",
             "dev.tuink.markdown.commonmark.CommonmarkMarkdownParser",
             "dev.tuink.markdown.math.builtin.BuiltinMathProvider",

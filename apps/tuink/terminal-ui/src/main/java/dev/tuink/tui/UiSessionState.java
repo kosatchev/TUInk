@@ -8,7 +8,8 @@ import dev.tuink.project.search.SearchPreferences;
 import dev.tuink.editor.storage.ResourceMode;
 
 final class UiSessionState {
-    final SidebarState sidebar = new SidebarState();
+    final ProjectContext project = new ProjectContext();
+    final SidebarState sidebar = new SidebarState(project);
     SearchPreferences searchPreferences = SearchPreferences.defaults();
     ProjectSearchSettingsDialog.State searchSettingsDialog;
     boolean showTabBarSetting;

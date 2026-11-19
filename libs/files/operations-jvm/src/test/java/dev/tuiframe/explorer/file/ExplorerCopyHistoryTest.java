@@ -3,7 +3,6 @@ package dev.tuiframe.explorer.file;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import dev.tuiframe.explorer.Explorer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -14,7 +13,7 @@ import org.junit.jupiter.api.io.TempDir;
 class ExplorerCopyHistoryTest {
     @TempDir Path directory;
     private final ExplorerFileService files = new ExplorerFileService();
-    private final ExplorerOperations operations = new ExplorerOperations(Explorer.Access.MANAGE_FILES, files);
+    private final ExplorerOperations operations = new ExplorerOperations(ExplorerOperations.Access.MANAGE_FILES, files);
 
     @Test
     void unchangedFileAndTreeCopiesCanBeUndoneAndRedone() throws Exception {
@@ -102,7 +101,7 @@ class ExplorerCopyHistoryTest {
         assertFalse(operations.undo().succeeded());
         assertEquals("saved edits", Files.readString(clone));
 
-        var other = new ExplorerOperations(Explorer.Access.MANAGE_FILES, files);
+        var other = new ExplorerOperations(ExplorerOperations.Access.MANAGE_FILES, files);
         Path second = Files.createDirectory(directory.resolve("second"));
         other.perform(ExplorerFileService.Action.COPY, files.inspect(source), second, "");
         Files.writeString(source, "new source contents");
@@ -258,7 +257,7 @@ class ExplorerCopyHistoryTest {
         operations.setProtectedRoot(source);
         assertTrue(operations.perform(ExplorerFileService.Action.COPY, files.inspect(source), destination, "").succeeded());
         assertTrue(operations.undo().succeeded());
-        var readonly = new ExplorerOperations(Explorer.Access.READ_ONLY, files);
+        var readonly = new ExplorerOperations(ExplorerOperations.Access.READ_ONLY, files);
         assertFalse(readonly.perform(ExplorerFileService.Action.COPY, files.inspect(source), destination, "").succeeded());
         assertFalse(operations.perform(ExplorerFileService.Action.COPY, files.inspect(source), source, "").succeeded());
         assertTrue(Files.exists(source.resolve("document.txt")));
@@ -271,7 +270,7 @@ class ExplorerCopyHistoryTest {
         Files.writeString(source.resolve("one.txt"), "one");
         Files.writeString(source.resolve("two.txt"), "two");
         Path destination = Files.createDirectory(directory.resolve("destination"));
-        var limited = new ExplorerOperations(Explorer.Access.MANAGE_FILES, files, 2, 4);
+        var limited = new ExplorerOperations(ExplorerOperations.Access.MANAGE_FILES, files, 2, 4);
         limited.perform(ExplorerFileService.Action.CREATE_FILE, null, directory, "previous.txt");
 
         var copied = limited.perform(ExplorerFileService.Action.COPY, files.inspect(source), destination, "");

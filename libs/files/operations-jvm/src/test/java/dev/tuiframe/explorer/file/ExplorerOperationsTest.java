@@ -1,7 +1,6 @@
 package dev.tuiframe.explorer.file;
 
 import static org.junit.jupiter.api.Assertions.*;
-import dev.tuiframe.explorer.Explorer;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,11 +17,11 @@ import org.junit.jupiter.api.io.TempDir;
 class ExplorerOperationsTest {
     @TempDir Path directory;
     private final ExplorerFileService files = new ExplorerFileService();
-    private final ExplorerOperations operations = new ExplorerOperations(Explorer.Access.MANAGE_FILES, files);
+    private final ExplorerOperations operations = new ExplorerOperations(ExplorerOperations.Access.MANAGE_FILES, files);
 
     @Test
     void readOnlyAdmissionRejectsEveryMutationIncludingHistory() throws Exception {
-        var readonly = new ExplorerOperations(Explorer.Access.READ_ONLY, files);
+        var readonly = new ExplorerOperations(ExplorerOperations.Access.READ_ONLY, files);
         Path source = Files.writeString(directory.resolve("source.txt"), "retained");
         Path parent = Files.createDirectory(directory.resolve("destination"));
         var target = files.inspect(source);
@@ -93,7 +92,7 @@ class ExplorerOperationsTest {
         assertEquals("new contents", Files.readString(file));
         assertTrue(operations.canUndo(), "A refused inverse must not consume the history entry");
 
-        var folders = new ExplorerOperations(Explorer.Access.MANAGE_FILES, files);
+        var folders = new ExplorerOperations(ExplorerOperations.Access.MANAGE_FILES, files);
         assertTrue(folders.perform(ExplorerFileService.Action.CREATE_DIRECTORY, null, directory, "folder").succeeded());
         Path folder = directory.resolve("folder");
         var before = files.inspect(folder);
@@ -204,7 +203,7 @@ class ExplorerOperationsTest {
             }
         };
         var service = new ExplorerFileService(provider);
-        var manager = new ExplorerOperations(Explorer.Access.MANAGE_FILES, service);
+        var manager = new ExplorerOperations(ExplorerOperations.Access.MANAGE_FILES, service);
         Path file = Files.writeString(directory.resolve("source.txt"), "retained");
         var target = service.inspect(file);
         try (var executor = Executors.newSingleThreadExecutor()) {
@@ -234,7 +233,7 @@ class ExplorerOperationsTest {
                     false, true, new IOException("cleanup incomplete"), Set.of(source.path()));
             }
         };
-        var manager = new ExplorerOperations(Explorer.Access.MANAGE_FILES, new ExplorerFileService(provider));
+        var manager = new ExplorerOperations(ExplorerOperations.Access.MANAGE_FILES, new ExplorerFileService(provider));
         manager.perform(ExplorerFileService.Action.CREATE_FILE, null, directory, "created.txt");
         Path file = directory.resolve("created.txt");
         var result = manager.perform(ExplorerFileService.Action.TRASH, files.inspect(file), null, null);

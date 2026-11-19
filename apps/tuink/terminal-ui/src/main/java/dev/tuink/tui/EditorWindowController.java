@@ -223,7 +223,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         this.explorerFiles = new ExplorerFileController(documentIo,
             () -> uiSessionState.sidebar.tree == null ? null : uiSessionState.sidebar.tree.operations(), this::fileOperationBindings,
             this::acceptFileOperation, eventLoop::invalidate);
-        this.projectSearch = new ProjectSearchController(uiSessionState.sidebar.search, eventLoop::invalidate);
+        this.projectSearch = new ProjectSearchController(uiSessionState.project, uiSessionState.sidebar.search, eventLoop::invalidate);
         this.snapshotSaves = new SnapshotSaveController(host, sessionContext, documentIo,
             eventLoop::invalidate, this::snapshotSaveCompleted);
         this.formatWorkflow = new DocumentFormatWorkflow(documentIo);
@@ -1426,7 +1426,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             searchRevisions.put(document.documentId(), tab.tabSession().model().revision());
             if (document.binding().resource() != null) searchNames.put(document.documentId(), document.binding().resource().id());
         }
-        if (projectSearch.tick(uiSessionState.sidebar.root(), this::projectSearchBuffers, searchRevisions, searchNames, System.nanoTime()))
+        if (projectSearch.tick(this::projectSearchBuffers, searchRevisions, searchNames, System.nanoTime()))
             eventLoop.invalidate();
         collectResourcePresence();
         collectExternalFiles();
@@ -3435,7 +3435,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         cancelFolderInspection(null);
         cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
         cancelDocumentPointerInteraction();
-        uiSessionState.sidebar.open(folder);
+        uiSessionState.project.open(folder);
+        uiSessionState.sidebar.open();
         projectSearch.reset();
         uiSessionState.sidebar.search.scope = null;
         tabStrip.invalidateLayout();
@@ -3444,7 +3445,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     private List<dev.tuink.project.search.jvm.JvmSearchSources.Buffer> projectSearchBuffers() {
         var result = new java.util.ArrayList<dev.tuink.project.search.jvm.JvmSearchSources.Buffer>();
-        Path root = uiSessionState.sidebar.root();
+        Path root = uiSessionState.project.root();
         if (root == null) return result;
         var captured = new java.util.HashSet<dev.tuink.editor.document.DocumentId>();
         for (var tab : tabs) {
@@ -3752,7 +3753,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 topMenu.close();
                 cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
                 cancelDocumentPointerInteraction();
-                explorerFiles.open(action, selected.path(), parent, explorer.root());
+                explorerFiles.open(action, selected.path(), parent, uiSessionState.project.root());
                 globalUi.explorerDialog = explorerFiles.dialog();
                 setModal(UiModalState.explorerFiles());
             }
@@ -3780,14 +3781,15 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 ui().openFileMode = true;
                 ui().pickerNotice = null;
                 ui().lastPickerDirectoryFailure = null;
-                openFileTree().setRoot(explorer.root() == null
-                    ? FilePickerOpenWorkflow.initialRoot(currentPresentationPath()) : explorer.root());
+                openFileTree().setRoot(uiSessionState.project.root() == null
+                    ? FilePickerOpenWorkflow.initialRoot(currentPresentationPath()) : uiSessionState.project.root());
                 ui().openFileFocusState.resetLocation(openFileTree().root());
                 ui().openFileFocusState.focus(OpenFileInputRouter.Focus.LIST);
             }
             case FOLDER_CLOSE -> {
                 cancelFolderInspection(null);
                 cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+                uiSessionState.project.close();
                 explorer.close();
                 explorer.visible = false;
                 projectSearch.reset();
@@ -3864,8 +3866,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (disposed || closingFileOperations) return;
         var result = outcome.result();
         var tree = uiSessionState.sidebar.tree;
-        if (tree != null && tree.operations() == outcome.operations())
-            tree.acceptOperation(result, outcome.historyAction(), uiSessionState.showFileHistoryNotificationsSetting, System.nanoTime());
+        // The mutation receipt belongs to the captured documents even after a
+        // folder change. Its tree, modal and focus effects require the old owner.
+        if (tree == null || tree.operations() != outcome.operations()) {
+            eventLoop.invalidate(); return;
+        }
+        tree.acceptOperation(result, outcome.historyAction(), uiSessionState.showFileHistoryNotificationsSetting, System.nanoTime());
         if (result.succeeded()) {
             cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
             globalUi.explorerDialog = null;
@@ -5350,6 +5356,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         externalFiles.close();
         disposed = true;
         pendingFolderInspection = null;
+        uiSessionState.project.close();
         uiSessionState.sidebar.close();
         systemClipboard.close();
         cancelPreviewReopen();

@@ -6,4 +6,5 @@ group = 'dev.tuiframe'
 
 dependencies {
     api project(':tuiframe-widgets')
+    api project(':file-operations-jvm')
 }

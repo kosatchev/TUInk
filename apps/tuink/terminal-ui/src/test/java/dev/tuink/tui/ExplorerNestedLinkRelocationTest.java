@@ -40,7 +40,7 @@ class ExplorerNestedLinkRelocationTest {
             try (var io = new DocumentIoController(pending::add)) {
                 var accepted = new ArrayList<ExplorerFileController.Outcome>();
                 var controller = new ExplorerFileController(io,
-                    () -> new dev.tuiframe.explorer.file.ExplorerOperations(dev.tuiframe.explorer.Explorer.Access.MANAGE_FILES, new ExplorerFileService()),
+                    () -> new dev.tuiframe.explorer.file.ExplorerOperations(dev.tuiframe.explorer.file.ExplorerOperations.Access.MANAGE_FILES, new ExplorerFileService()),
                     () -> List.of(new ExplorerFileController.Binding(subject, expected)), accepted::add, () -> {});
                 controller.open(ExplorerFileService.Action.MOVE, source, directory);
                 pending.remove().run();

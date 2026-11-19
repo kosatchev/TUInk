@@ -18,7 +18,7 @@ import java.util.List;
 final class SidebarState implements AutoCloseable {
     enum Content { FOLDERS, SEARCH }
     private static final Object TREE_SCOPE = new Object(), DIVIDER_SCOPE = new Object(), HEIGHT_SCOPE = new Object();
-    final ProjectContext project = new ProjectContext();
+    private final ProjectContext project;
     final ProjectSearchPanel search = new ProjectSearchPanel();
     private final EnumMap<Content, ToolPalette.State> headers = new EnumMap<>(Content.class);
     Content content = Content.FOLDERS, maximized;
@@ -30,7 +30,10 @@ final class SidebarState implements AutoCloseable {
     Splitter.State splitterState = Splitter.State.initial(), heightState = Splitter.State.initial();
     Placement placement, capturePlacement;
 
-    SidebarState() { for (var id : Content.values()) headers.put(id, ToolPalette.State.initial()); }
+    SidebarState(ProjectContext project) {
+        this.project = java.util.Objects.requireNonNull(project);
+        for (var id : Content.values()) headers.put(id, ToolPalette.State.initial());
+    }
     Path root() { return project.root(); }
     boolean canUndo() { return tree != null && !mutating && tree.operations().canUndo(); }
     boolean canRedo() { return tree != null && !mutating && tree.operations().canRedo(); }
@@ -90,9 +93,10 @@ final class SidebarState implements AutoCloseable {
         }
         return next;
     }
-    void open(Path root) {
+    void open() {
+        Path root = java.util.Objects.requireNonNull(project.root(), "Open a project before attaching its Files palette");
         if (tree != null) tree.close();
-        project.open(root); tree = Explorer.sidebar(root);
+        tree = Explorer.sidebar(root);
         content = maximized != null ? maximized : Content.FOLDERS;
         headerFocused = maximized == null && !expanded(content); visible = true; focused = true;
         splitterState = Splitter.State.initial(); heightState = Splitter.State.initial();
@@ -194,7 +198,7 @@ final class SidebarState implements AutoCloseable {
         }
     }
     @Override public void close() {
-        if (tree != null) tree.close(); tree = null; project.close();
+        if (tree != null) tree.close(); tree = null;
         // Layout preferences survive disposal so normal-exit settings capture can persist them.
         focused = false; placement = null; capturePlacement = null;
         splitterState = Splitter.State.initial(); heightState = Splitter.State.initial(); insertionRow = -1;

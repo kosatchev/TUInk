@@ -86,6 +86,9 @@ class ClipboardAdmissionIntegrationTest {
                 // checking recovery. Keep the same document and 64 MiB heap.
                 System.gc();
                 window.command(TuinkCommand.EDIT_COPY);
+                // Observe the result after the command's owner turns; one frame
+                // alone does not establish that pending UI actions completed.
+                window.await(() -> window.host.clipboard.text().equals("a".repeat(16)));
                 require(window.host.clipboard.text().equals("a".repeat(16)), "Small copy failed after refusal");
                 require(engine.undo(), "Undo history lost");
                 require(engine.redo(), "Redo history lost");

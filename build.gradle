@@ -80,7 +80,8 @@ def allowedProjectDependencies = [
     ':tuiframe-core'   : [] as Set,
     ':tuiframe-jline'  : [':tuiframe-core'] as Set,
     ':tuiframe-widgets': [':tuiframe-core'] as Set,
-    ':tuiframe-explorer': [':tuiframe-core', ':tuiframe-widgets'] as Set,
+    ':tuiframe-explorer': [':tuiframe-core', ':tuiframe-widgets', ':file-operations-jvm'] as Set,
+    ':file-operations-jvm': [] as Set,
     ':editor-contract' : [] as Set,
     ':editor-search-text': [':editor-contract'] as Set,
     ':project-search': [':editor-search-text', ':editor-contract'] as Set,
@@ -108,7 +109,8 @@ def expectedProjectGroups = [
     ':tuiframe-core'   : 'dev.tuiframe',
     ':tuiframe-jline'  : 'dev.tuiframe',
     ':tuiframe-widgets': 'dev.tuiframe',
-    ':tuiframe-explorer': 'dev.tuiframe'
+    ':tuiframe-explorer': 'dev.tuiframe',
+    ':file-operations-jvm': 'dev.tuiframe'
 ]
 def externallyDependencyFreeProductionConfigurations = [
     'annotationProcessor',

@@ -1,6 +1,7 @@
 package dev.tuink.project.search;
 
 import dev.tuink.core.SearchMatcher;
+import dev.tuink.core.SearchLimitException;
 import dev.tuink.core.SearchOperationContext;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentSnapshot;
@@ -39,6 +40,22 @@ public final class ProjectSearch {
     @FunctionalInterface public interface Lines {
         void accept(int line, CharSequence text) throws IOException;
     }
+    /** One logical file line, or a typed projection over an already decoded immutable input. */
+    public sealed interface Segment permits FileLine, TextProjection {}
+    public record FileLine(int line, CharSequence text) implements Segment {
+        public FileLine { if (line < 0) throw new IllegalArgumentException("Negative line"); Objects.requireNonNull(text); }
+    }
+    public enum ProjectionKind { SOURCE, TITLE, BODY }
+    /** Offsets address {@code text}; TITLE uses its decoded title, BODY uses the complete raw source. */
+    public record TextProjection(ProjectionKind kind, CharSequence text, int from, int to, int bodyStart) implements Segment {
+        public TextProjection {
+            requireProjection(kind); Objects.requireNonNull(text);
+            Objects.checkFromToIndex(from, to, text.length());
+            if (bodyStart < 0 || kind == ProjectionKind.BODY && from < bodyStart)
+                throw new IllegalArgumentException("Invalid projection boundary");
+        }
+    }
+    @FunctionalInterface public interface Projections { void accept(Segment segment) throws IOException; }
     @FunctionalInterface public interface SourceVisitor { void accept(Source source) throws IOException; }
     @FunctionalInterface public interface Sources { void visit(Control control, SourceVisitor visitor) throws IOException; }
     public interface Source {
@@ -47,14 +64,66 @@ public final class ProjectSearch {
         DocumentResource resource();
         default DocumentId documentId() { return null; }
         default long revision() { return -1; }
-        ReadVersion read(Control control, Lines lines) throws IOException;
+        default ReadVersion read(Control control, Lines lines) throws IOException {
+            throw new IOException("This source requires typed projections");
+        }
+        /**
+         * A successful return confirms the complete input's version. No match from this source
+         * is published before then, including when the result limit is reached during the read.
+         */
+        default ReadVersion readProjections(Control control, Projections projections) throws IOException {
+            return read(control, (line, text) -> projections.accept(new FileLine(line, text)));
+        }
     }
-    public record ReadVersion(ResourceVersion version, DocumentOpenMode mode) {
+    public record ReadVersion(ResourceVersion version, DocumentOpenMode mode, Object token) {
+        public ReadVersion(ResourceVersion version, DocumentOpenMode mode) { this(version, mode, version); }
         public ReadVersion { Objects.requireNonNull(mode); }
     }
     public record Target(String key, String label, DocumentResource resource, DocumentId documentId,
                          long revision, ReadVersion readVersion) {}
-    public record Match(Target target, int line, int start, int end, String snippet, int snippetOffset) {}
+    public sealed interface Range permits LineRange, ProjectionRange {
+        int start();
+        int end();
+        ProjectionKind kind();
+    }
+    public record LineRange(int line, int start, int end) implements Range {
+        public LineRange { if (line < 0) throw new IllegalArgumentException("Negative line"); requireRange(start, end); }
+        @Override public ProjectionKind kind() { return ProjectionKind.SOURCE; }
+    }
+    public record ProjectionRange(ProjectionKind kind, int start, int end, int bodyStart, int lineStart) implements Range {
+        public ProjectionRange(ProjectionKind kind, int start, int end, int bodyStart) { this(kind, start, end, bodyStart, -1); }
+        public ProjectionRange {
+            requireProjection(kind); requireRange(start, end);
+            if (bodyStart < 0 || lineStart < -1 || lineStart > start || kind == ProjectionKind.BODY && start < bodyStart)
+                throw new IllegalArgumentException("Invalid projection range");
+        }
+    }
+    /** SOURCE keys use a physical line; TITLE/BODY keys use a logical line's projection/raw offset. */
+    public record LineKey(ProjectionKind kind, int offset) {}
+    public record Match(Target target, Range range, String snippet, int snippetOffset) {
+        public Match(Target target, int line, int start, int end, String snippet, int snippetOffset) {
+            this(target, new LineRange(line, start, end), snippet, snippetOffset);
+        }
+        public Match { Objects.requireNonNull(target); Objects.requireNonNull(range); Objects.requireNonNull(snippet); }
+        public int start() { return range.start(); }
+        public int end() { return range.end(); }
+        /** A projected title/body has no fabricated physical line coordinate. */
+        public int line() {
+            if (range instanceof LineRange source) return source.line();
+            throw new IllegalStateException("Projected matches do not have a physical line coordinate");
+        }
+        public LineKey lineKey() {
+            return range instanceof LineRange source ? new LineKey(ProjectionKind.SOURCE, source.line())
+                : new LineKey(range.kind(), ((ProjectionRange) range).lineStart() < 0 ? range.start() : ((ProjectionRange) range).lineStart());
+        }
+    }
+    private static void requireProjection(ProjectionKind kind) {
+        Objects.requireNonNull(kind);
+        if (kind == ProjectionKind.SOURCE) throw new IllegalArgumentException("Use a file line for SOURCE coordinates");
+    }
+    private static void requireRange(int start, int end) {
+        if (start < 0 || end < start) throw new IllegalArgumentException("Invalid search range");
+    }
     public enum Outcome { COMPLETE, PARTIAL, LIMIT, CANCELLED, FAILED }
     public sealed interface Event permits BufferSearched, Matches, Progress, Issue, Finished {}
     /** An eligible live buffer was visited, including one with no matches. */
@@ -101,7 +170,7 @@ public final class ProjectSearch {
             sources.visit(context::checkpoint, source -> state.search(source, matcher));
             completion = new Finished(state.skipped == 0 ? Outcome.COMPLETE : Outcome.PARTIAL,
                 state.files, state.matches, state.skipped, "");
-        } catch (Limit stop) {
+        } catch (Limit | SearchLimitException stop) {
             completion = new Finished(Outcome.LIMIT, state.files, state.matches, state.skipped,
                 "Results limited; narrow the query or increase the result limit");
         } catch (CancellationException stop) {
@@ -136,24 +205,8 @@ public final class ProjectSearch {
             long[] bytes = {0};
             boolean[] limited = {false};
             try {
-                ReadVersion version = source.read(context::checkpoint, (line, text) -> {
-                    context.checkpoint();
-                    if (text.length() > MAX_LINE_LENGTH) throw new IOException("Logical line exceeds 1 Mi UTF-16 units");
-                    if (limited[0]) return;
-                    matcher.scanMatches(new CheckedText(text, context), (start, end) -> {
-                        int left = Math.max(0, start - 48);
-                        int right = Math.min(text.length(), Math.max(start + 160, Math.min(end + 48, start + 240)));
-                        if (left > 0 && Character.isLowSurrogate(text.charAt(left))) left--;
-                        if (right < text.length() && right > 0 && Character.isHighSurrogate(text.charAt(right - 1))) right--;
-                        long cost = 192L + (right - left) * 2L;
-                        if (matches + found.size() >= request.maximumMatches()
-                            || retained + bytes[0] + cost > RESULT_MEMORY_LIMIT) { limited[0] = true; return false; }
-                        String snippet = text.subSequence(left, right).toString();
-                        found.add(new PendingMatch(line, start, end, snippet, left));
-                        bytes[0] += cost;
-                        return true;
-                    }, context);
-                });
+                ReadVersion version = Objects.requireNonNull(source.readProjections(context::checkpoint,
+                    segment -> scan(source, segment, matcher, found, bytes, limited)), "confirmed source version");
                 context.checkpoint();
                 Target target = new Target(source.key(), source.label(), source.resource(), source.documentId(),
                     source.revision(), version);
@@ -162,7 +215,7 @@ public final class ProjectSearch {
                     ArrayList<Match> batch = new ArrayList<>();
                     for (int i = first; i < Math.min(found.size(), first + 128); i++) {
                         PendingMatch match = found.get(i);
-                        batch.add(new Match(target, match.line, match.start, match.end, match.snippet, match.offset));
+                        batch.add(new Match(target, match.range, match.snippet, match.offset));
                     }
                     events.accept(new Matches(batch));
                     matches += batch.size();
@@ -177,13 +230,64 @@ public final class ProjectSearch {
                 events.accept(new Progress(files, matches, skipped));
             }
         }
+        void scan(Source source, Segment segment, SearchMatcher matcher, List<PendingMatch> found, long[] bytes, boolean[] limited) throws IOException {
+            context.checkpoint();
+            if (segment instanceof FileLine line) {
+                scanLine(source, line.text(), 0, line.text().length(), line.line(), null, matcher, found, bytes, limited);
+            } else if (segment instanceof TextProjection projection) {
+                int first = projection.from();
+                // Match the file reader's logical-line semantics, including the empty EOF line.
+                for (;;) {
+                    context.checkpoint();
+                    int last = first;
+                    while (last < projection.to() && projection.text().charAt(last) != '\r' && projection.text().charAt(last) != '\n') {
+                        if ((last & 4095) == 0) context.checkpoint();
+                        if (last - first >= MAX_LINE_LENGTH) throw new IOException("Logical line exceeds 1 Mi UTF-16 units");
+                        last++;
+                    }
+                    scanLine(source, projection.text(), first, last, -1, projection, matcher, found, bytes, limited);
+                    if (last == projection.to()) break;
+                    first = last + 1;
+                    if (projection.text().charAt(last) == '\r' && first < projection.to() && projection.text().charAt(first) == '\n') first++;
+                }
+            }
+        }
+        void scanLine(Source source, CharSequence text, int first, int last, int line, TextProjection projection,
+                      SearchMatcher matcher, List<PendingMatch> found, long[] bytes, boolean[] limited) throws IOException {
+            if (last - first > MAX_LINE_LENGTH) throw new IOException("Logical line exceeds 1 Mi UTF-16 units");
+            if (limited[0]) return;
+            matcher.scanMatches(new CheckedText(text, first, last, context), (start, end) -> {
+                int left = Math.max(0, start - 48);
+                int right = Math.min(last - first, Math.max(start + 160, Math.min(end + 48, start + 240)));
+                if (left > 0 && Character.isLowSurrogate(text.charAt(first + left))) left--;
+                if (right < last - first && right > 0 && Character.isHighSurrogate(text.charAt(first + right - 1))) right--;
+                // Also bound adapter identities and the typed range retained with each hit.
+                long cost = 224L + 2L * (right - left + (long) source.key().length());
+                if (matches + found.size() >= request.maximumMatches()
+                    || retained + bytes[0] + cost > RESULT_MEMORY_LIMIT) { limited[0] = true; return false; }
+                Range range = projection == null ? new LineRange(line, start, end)
+                    : new ProjectionRange(projection.kind(), first + start, first + end, projection.bodyStart(), first);
+                found.add(new PendingMatch(range, text.subSequence(first + left, first + right).toString(),
+                    projection == null ? left : first + left));
+                bytes[0] += cost;
+                return true;
+            }, context);
+        }
     }
-    private record PendingMatch(int line, int start, int end, String snippet, int offset) {}
+    private record PendingMatch(Range range, String snippet, int offset) {}
     private static final class CheckedText implements CharSequence {
-        final CharSequence value; final SearchOperationContext context; int reads;
-        CheckedText(CharSequence value, SearchOperationContext context) { this.value = value; this.context = context; }
-        public int length() { return value.length(); }
-        public char charAt(int index) { if ((reads++ & 4095) == 0) context.checkpoint(); return value.charAt(index); }
-        public CharSequence subSequence(int start, int end) { return value.subSequence(start, end); }
+        final CharSequence value; final int first, last; final SearchOperationContext context; int reads;
+        CheckedText(CharSequence value, int first, int last, SearchOperationContext context) {
+            this.value = value; this.first = first; this.last = last; this.context = context;
+        }
+        public int length() { return last - first; }
+        public char charAt(int index) {
+            if ((reads++ & 4095) == 0) context.checkpoint();
+            return value.charAt(first + Objects.checkIndex(index, length()));
+        }
+        public CharSequence subSequence(int start, int end) {
+            Objects.checkFromToIndex(start, end, length());
+            return value.subSequence(first + start, first + end);
+        }
     }
 }

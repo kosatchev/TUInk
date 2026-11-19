@@ -15,6 +15,7 @@ class ProjectSearchWorkerFailureTest {
 
     @Test void unexpectedWorkerFailuresBecomePanelErrorsWithoutInvokingTheConsoleHandler() throws Exception {
         Files.writeString(root.resolve("note.txt"), "needle");
+        var project = new ProjectContext(); project.open(root);
         var panel = new ProjectSearchPanel(); panel.query.set("needle");
         AtomicReference<Throwable> uncaught = new AtomicReference<>();
         AtomicBoolean firstSignal = new AtomicBoolean(true);
@@ -23,13 +24,13 @@ class ProjectSearchWorkerFailureTest {
             if (thread.getName().equals("tuink-project-search")) uncaught.set(failure);
             else if (previous != null) previous.uncaughtException(thread, failure);
         });
-        try (var controller = new ProjectSearchController(panel, () -> {
+        try (var controller = new ProjectSearchController(project, panel, () -> {
             if (firstSignal.getAndSet(false)) throw new AssertionError("synthetic worker signal failure");
         })) {
             controller.request();
             long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
             do {
-                controller.tick(root, List::of, Map.of(), Map.of(), System.nanoTime());
+                controller.tick(List::of, Map.of(), Map.of(), System.nanoTime());
                 if (panel.error != null) break;
                 Thread.sleep(1);
             } while (System.nanoTime() < deadline);

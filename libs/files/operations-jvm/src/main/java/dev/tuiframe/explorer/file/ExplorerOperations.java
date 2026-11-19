@@ -1,6 +1,5 @@
 package dev.tuiframe.explorer.file;
 
-import dev.tuiframe.explorer.Explorer;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -13,12 +12,13 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Explorer-owned filesystem admission and bounded session history.
+ * Host-owned filesystem admission and bounded session history.
  *
  * <p>Mutating methods run on an I/O worker. Read-only history queries never wait
  * for that worker, so a menu or frame remains responsive during long transfers.</p>
  */
 public final class ExplorerOperations {
+    public enum Access { READ_ONLY, MANAGE_FILES }
     private static final int MAX_HISTORY = 100;
     private static final int MAX_COPY_ENTRIES = 10_000;
     private static final int MAX_GUARD_ENTRIES = 40_000;
@@ -38,7 +38,7 @@ public final class ExplorerOperations {
         History { undo = List.copyOf(undo); redo = List.copyOf(redo); }
     }
 
-    private final Explorer.Access access;
+    private final Access access;
     private final ExplorerFileService files;
     private final int maximumCopyEntries;
     private final int maximumGuardEntries;
@@ -46,11 +46,11 @@ public final class ExplorerOperations {
     private volatile History history = new History(List.of(), List.of(), null, 0);
     private volatile Path protectedRoot;
 
-    public ExplorerOperations(Explorer.Access access, ExplorerFileService files) {
+    public ExplorerOperations(Access access, ExplorerFileService files) {
         this(access, files, MAX_COPY_ENTRIES, MAX_GUARD_ENTRIES);
     }
 
-    ExplorerOperations(Explorer.Access access, ExplorerFileService files, int maximumCopyEntries, int maximumGuardEntries) {
+    ExplorerOperations(Access access, ExplorerFileService files, int maximumCopyEntries, int maximumGuardEntries) {
         this.access = Objects.requireNonNull(access, "access");
         this.files = Objects.requireNonNull(files, "files");
         if (maximumCopyEntries < 1 || maximumGuardEntries < 2 * maximumCopyEntries)
@@ -69,6 +69,25 @@ public final class ExplorerOperations {
     public String historyBarrier() { return history.barrier(); }
     public ExplorerFileService.Target inspect(Path path) throws IOException { return files.inspect(path); }
     public TrashProvider.Availability trashAvailability(Path path) { return files.trashAvailability(path); }
+
+    /** Explicit destination copy shares the same admission and guarded history as the Files palette. */
+    public ExplorerFileService.Result copyTo(ExplorerFileService.Target target, Path destination) {
+        if (!writable()) return failed(ExplorerFileService.Action.COPY, target.path(), "This explorer is read-only");
+        if (!busy.compareAndSet(false, true)) return failed(ExplorerFileService.Action.COPY, target.path(), "A file operation is already in progress");
+        try {
+            ExplorerFileService.CopyGuard guard = null; String unavailable = null;
+            try { guard = files.captureCopyGuard(target.path(), maximumCopyEntries); }
+            catch (IOException | RuntimeException failure) { unavailable = failure.getMessage(); }
+            var result = files.copyTo(target, destination);
+            try { acceptNew(result, guard, unavailable); }
+            catch (IOException | RuntimeException historyFailure) {
+                barrier("The copy completed, but its file undo history could not be recorded");
+            }
+            return result;
+        } catch (RuntimeException failure) {
+            return failed(ExplorerFileService.Action.COPY, target.path(), failure);
+        } finally { busy.set(false); }
+    }
 
     public HistoryEntry undoEntry() {
         var h = history;
@@ -150,7 +169,7 @@ public final class ExplorerOperations {
                     catch (IOException | RuntimeException changed) {
                         return failed(step.action(), source, "The copy source changed; copy it again to use its new contents");
                     }
-                    result = files.copy(step.copied().source().sourceTarget(), step.after().getParent(), step.copied().source());
+                    result = files.copyTo(step.copied().source().sourceTarget(), step.after(), step.copied().source());
                 }
             } else if (step.creation()) {
                 result = reverse ? files.removeEmptyCreated(step.expected())
@@ -320,7 +339,7 @@ public final class ExplorerOperations {
         history = new History(List.of(), List.of(), reason == null || reason.isBlank()
             ? "The operation cannot be safely recorded in file undo history" : reason, before.version() + 1);
     }
-    private boolean writable() { return access == Explorer.Access.MANAGE_FILES; }
+    private boolean writable() { return access == Access.MANAGE_FILES; }
     private boolean protectedEntry(Path path) {
         Path root = protectedRoot;
         if (root == null) return false;

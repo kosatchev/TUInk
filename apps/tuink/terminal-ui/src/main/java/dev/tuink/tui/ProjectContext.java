@@ -2,7 +2,7 @@ package dev.tuink.tui;
 
 import java.nio.file.Path;
 
-/** One window working folder, shared by folder navigation and project tools. */
+/** Window-owned working folder. Dock attachment and visibility do not change its lifetime. */
 final class ProjectContext {
     private Path root;
     private long generation;

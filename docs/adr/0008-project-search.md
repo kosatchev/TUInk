@@ -33,6 +33,9 @@ adapters consume one shared unsigned JGit artifact from Gradle build logic.
 The TUInk window owns `ProjectContext`, `SidebarState`, `ProjectSearchPanel` and
 `ProjectSearchController`. ProjectContext is the single working-root authority.
 SidebarState hosts independent Files and Search tool palettes in one dock.
+The window-owned context and the application/provider boundaries are specified
+further in [ADR 0009](0009-modular-application-and-workbench.md); the dock receives
+the context and does not own its lifetime.
 TUIframe's ToolPalette and PaletteDock provide reusable header interaction and
 geometry; TUInk owns saved layout preferences and the contents' lifetimes.
 The application captures document snapshots on their owner and supplies them to

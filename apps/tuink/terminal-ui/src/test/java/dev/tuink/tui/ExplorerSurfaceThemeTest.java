@@ -114,7 +114,7 @@ class ExplorerSurfaceThemeTest {
     void sidebarHeaderDividerAndEmptyAreaUseTheEditorSurface(UiStyles.Theme selectedTheme,
         boolean colorEnabled) {
         var app = app(selectedTheme);
-        try (var explorer = new SidebarState()) {
+        try (var explorer = new SidebarState(new ProjectContext())) {
             explorer.visible = true;
             var bounds = new Rect(0, 1, 80, 8);
             var placement = explorer.place(explorer.prepareLayout(bounds), new Rect(0, 0, 80, 10), true);
@@ -170,7 +170,7 @@ class ExplorerSurfaceThemeTest {
         assertEquals(CellColor.GRAY_188, expected.fg());
         assertEquals(CellColor.BLACK, expected.bg());
         assertFalse(expected.bold(), "The border color is independent of terminal bold colors");
-        try (var explorer = new SidebarState()) {
+        try (var explorer = new SidebarState(new ProjectContext())) {
             explorer.visible = true;
             for (boolean focused : new boolean[] {false, true}) {
                 explorer.focused = focused;

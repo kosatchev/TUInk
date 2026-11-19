@@ -4,7 +4,6 @@ import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.project.search.ProjectSearch;
 import dev.tuink.project.search.jvm.JvmSearchSources;
-import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +20,7 @@ import java.util.function.Supplier;
 final class ProjectSearchController implements AutoCloseable {
     private static final long DEBOUNCE = TimeUnit.MILLISECONDS.toNanos(200);
     private final Thread owner = Thread.currentThread();
+    private final ProjectContext project;
     private final ProjectSearchPanel panel;
     private final Runnable wakeup;
     private final ExecutorService worker = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(1), task -> {
@@ -28,7 +28,7 @@ final class ProjectSearchController implements AutoCloseable {
     });
     private final ArrayBlockingQueue<Reply> replies = new ArrayBlockingQueue<>(16);
     private Run running;
-    private long generation, due = Long.MIN_VALUE;
+    private long generation, projectGeneration, due = Long.MIN_VALUE;
     private boolean closed;
     private Map<DocumentId, Long> captured = Map.of();
     private Map<DocumentId, dev.tuink.editor.storage.ResourceId> capturedNames = Map.of();
@@ -39,20 +39,34 @@ final class ProjectSearchController implements AutoCloseable {
         final AtomicReference<ProjectSearch.Progress> progress = new AtomicReference<>();
         volatile boolean done;
     }
-    ProjectSearchController(ProjectSearchPanel panel, Runnable wakeup) { this.panel = panel; this.wakeup = wakeup; }
+    ProjectSearchController(ProjectContext project, ProjectSearchPanel panel, Runnable wakeup) {
+        this.project = java.util.Objects.requireNonNull(project);
+        this.panel = panel; this.wakeup = wakeup;
+        projectGeneration = project.generation();
+    }
     void changed(long now) {
-        requireOwner(); revoke();
+        requireOwner(); synchronizeProject(); revoke();
         panel.stale = !panel.groups.isEmpty();
         due = panel.preferences.automatic() && !panel.query.isEmpty() ? now + DEBOUNCE : Long.MIN_VALUE;
         panel.error = null; panel.dirty = true; panel.pending = due != Long.MIN_VALUE;
         if (panel.query.isEmpty()) { panel.reset(); captured = Map.of(); capturedNames = Map.of(); searchedBuffers.clear(); }
     }
     void request() {
-        requireOwner();
+        requireOwner(); synchronizeProject();
         if (panel.query.isEmpty()) { reset(); return; }
         revoke(); panel.error = null; panel.pending = true; panel.dirty = true; due = System.nanoTime();
     }
-    void reset() { requireOwner(); revoke(); due = Long.MIN_VALUE; captured = Map.of(); capturedNames = Map.of(); searchedBuffers.clear(); panel.reset(); }
+    void reset() {
+        requireOwner(); revoke(); projectGeneration = project.generation();
+        due = Long.MIN_VALUE; captured = Map.of(); capturedNames = Map.of(); searchedBuffers.clear(); panel.reset();
+    }
+    private boolean synchronizeProject() {
+        if (projectGeneration == project.generation()) return false;
+        // A reopened spelling still has a new lifetime. Revoke before collecting
+        // old progress/replies or authorizing navigation, independently of the dock.
+        reset(); panel.scope = null;
+        return true;
+    }
     void stop() {
         requireOwner(); collect();
         boolean currentResults = panel.resultGeneration == generation;
@@ -68,7 +82,7 @@ final class ProjectSearchController implements AutoCloseable {
         if (running != null) running.cancelled.set(true);
         replies.clear(); panel.running = false; panel.pending = false;
     }
-    boolean tick(Path root, Supplier<List<JvmSearchSources.Buffer>> buffers, Map<DocumentId, Long> revisions,
+    boolean tick(Supplier<List<JvmSearchSources.Buffer>> buffers, Map<DocumentId, Long> revisions,
                  Map<DocumentId, dev.tuink.editor.storage.ResourceId> names, long now) {
         requireOwner(); boolean changed = collect();
         for (var entry : captured.entrySet()) {
@@ -89,6 +103,7 @@ final class ProjectSearchController implements AutoCloseable {
         }
         if (!closed && due != Long.MIN_VALUE && now - due >= 0 && running == null) {
             due = Long.MIN_VALUE;
+            var root = project.root();
             if (root == null) { panel.pending = false; panel.error = "Open a folder to search"; return true; }
             try {
                 var request = new ProjectSearch.Request(panel.query.text(), new SearchOptions(!panel.caseSensitive, panel.mode, panel.wholeWord),
@@ -133,7 +148,7 @@ final class ProjectSearchController implements AutoCloseable {
         return changed;
     }
     private boolean collect() {
-        boolean changed = false;
+        boolean changed = synchronizeProject();
         if (running != null && !running.cancelled.get()) {
             var progress = running.progress.getAndSet(null);
             if (progress != null) { panel.accept(progress); changed = true; }
@@ -149,13 +164,14 @@ final class ProjectSearchController implements AutoCloseable {
         return changed;
     }
     long nanosUntilWakeup(long now) {
+        requireOwner(); synchronizeProject();
         long poll = running != null || !replies.isEmpty() ? TimeUnit.MILLISECONDS.toNanos(20) : -1L;
         if (due == Long.MIN_VALUE) return poll;
         long delay = Math.max(0L, due - now);
         if (running != null && delay == 0) return poll;
         return poll < 0 ? delay : Math.min(delay, poll);
     }
-    long generation() { return generation; }
+    long generation() { requireOwner(); synchronizeProject(); return generation; }
     private void requireOwner() { if (Thread.currentThread() != owner) throw new IllegalStateException("Search owner thread required"); }
     @Override public void close() { requireOwner(); closed = true; revoke(); due = Long.MIN_VALUE; worker.shutdownNow(); }
 }

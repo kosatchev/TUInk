@@ -20,8 +20,10 @@ class ExplorerTreeSelectionTest {
     @Test
     void rootAndChildShareTheSameSelectionAndTheTreeLeavesSpaceForOptionalPaletteHelp() throws Exception {
         Path child = Files.createFile(root.resolve("child.txt"));
-        try (var explorer = new SidebarState()) {
-            explorer.open(root);
+        var project = new ProjectContext();
+        project.open(root);
+        try (var explorer = new SidebarState(project)) {
+            explorer.open();
             awaitLoaded(explorer.tree);
             var body = new Rect(0, 1, 80, 12);
             var placement = explorer.place(explorer.prepareLayout(body), body, true);

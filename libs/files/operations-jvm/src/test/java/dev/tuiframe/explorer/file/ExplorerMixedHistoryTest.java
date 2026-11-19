@@ -4,7 +4,6 @@ import static dev.tuiframe.explorer.file.ExplorerFileService.Action.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import dev.tuiframe.explorer.Explorer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -23,7 +22,7 @@ class ExplorerMixedHistoryTest {
     @TempDir Path directory;
     private final List<Path> otherStores = new ArrayList<>();
     private final ExplorerFileService files = new ExplorerFileService();
-    private final ExplorerOperations operations = new ExplorerOperations(Explorer.Access.MANAGE_FILES, files);
+    private final ExplorerOperations operations = new ExplorerOperations(ExplorerOperations.Access.MANAGE_FILES, files);
 
     @AfterEach
     void removeOtherStoreFixtures() throws Exception {
@@ -169,7 +168,7 @@ class ExplorerMixedHistoryTest {
                 Files.move(replacement, target, StandardCopyOption.REPLACE_EXISTING);
             }
         });
-        var manager = new ExplorerOperations(Explorer.Access.MANAGE_FILES, service);
+        var manager = new ExplorerOperations(ExplorerOperations.Access.MANAGE_FILES, service);
         succeeded(manager.perform(RENAME, service.inspect(child), null, "renamed.txt"));
         succeeded(manager.perform(MOVE, service.inspect(folder), remote, ""));
         if (replaceRoot) {
@@ -203,7 +202,7 @@ class ExplorerMixedHistoryTest {
                 Files.setLastModifiedTime(destination, rootTime);
             }
         });
-        var manager = new ExplorerOperations(Explorer.Access.MANAGE_FILES, service);
+        var manager = new ExplorerOperations(ExplorerOperations.Access.MANAGE_FILES, service);
         succeeded(manager.perform(COPY, service.inspect(source), copies, ""));
         assertFalse(manager.canUndo(), "A copy replaced after publication cannot enter reversible file history");
         assertNotNull(manager.historyBarrier());

@@ -17,9 +17,10 @@ class ProjectSearchStopTest {
 
     @Test void stoppingAPendingQueryCannotAuthorizeResultsFromThePreviousQuery() throws Exception {
         Files.writeString(root.resolve("note.txt"), "needle");
+        var project = new ProjectContext(); project.open(root);
         var panel = new ProjectSearchPanel();
         panel.query.set("needle");
-        try (var controller = new ProjectSearchController(panel, () -> {})) {
+        try (var controller = new ProjectSearchController(project, panel, () -> {})) {
             search(controller, panel);
             panel.mode = SearchOptions.MatchMode.REGEX;
             panel.query.set("[");
@@ -37,9 +38,10 @@ class ProjectSearchStopTest {
 
     @Test void stoppingAnUnchangedQueryKeepsItsAcceptedResultsAvailableForNavigation() throws Exception {
         Files.writeString(root.resolve("note.txt"), "needle");
+        var project = new ProjectContext(); project.open(root);
         var panel = new ProjectSearchPanel();
         panel.query.set("needle");
-        try (var controller = new ProjectSearchController(panel, () -> {})) {
+        try (var controller = new ProjectSearchController(project, panel, () -> {})) {
             search(controller, panel);
             controller.stop();
             assertEquals(1, panel.matches());
@@ -52,7 +54,7 @@ class ProjectSearchStopTest {
         controller.request();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
         while (panel.finished == null && System.nanoTime() < deadline) {
-            controller.tick(root, List::of, Map.of(), Map.of(), System.nanoTime());
+            controller.tick(List::of, Map.of(), Map.of(), System.nanoTime());
             Thread.sleep(1);
         }
         assertNotNull(panel.finished);

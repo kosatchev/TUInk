@@ -166,7 +166,7 @@ class DocumentPathIntegrationTest {
     }
 
     private static String text(EditorWindowFixture window) {
-        return window.host.documentPaths.component(window.host, window.context, window.ui.sidebar.root()).text();
+        return window.host.documentPaths.component(window.host, window.context, window.ui.project.root()).text();
     }
     private void openFromExplorer(EditorWindowFixture window, Path target) throws Exception {
         openFromExplorer(window, target, directory);

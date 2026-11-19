@@ -78,7 +78,7 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
         this.navigation = Objects.requireNonNull(navigation);
         model = new FileTreeModel(root, showSizeColumn, showDateColumn,
             navigation == Navigation.BROWSE, navigation == Navigation.ROOTED);
-        operations = new ExplorerOperations(access, Objects.requireNonNull(files));
+        operations = new ExplorerOperations(ExplorerOperations.Access.valueOf(access.name()), Objects.requireNonNull(files));
         operations.setProtectedRoot(model.root());
     }
 

@@ -41,7 +41,8 @@ class ExplorerMenuTest {
         Path file = Files.writeString(directory.resolve("file.txt"), "text");
         var ui = UiSessionState.from(AppSettings.defaults());
         try (var explorer = ui.sidebar) {
-            explorer.open(directory);
+            ui.project.open(directory);
+            explorer.open();
             awaitTree(explorer);
             assertTrue(explorer.tree.select(directory));
             var root = menu(ui);

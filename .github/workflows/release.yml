@@ -118,6 +118,9 @@ jobs:
           bash -n apps/tuink/packaging/archive/install.sh apps/tuink/packaging/archive/uninstall.sh
           python3 -B apps/tuink/packaging/archive/test_archive_install.py
           python3 -B apps/tuink/packaging/debian/test_native_dependencies.py
+          python3 -B apps/tuink/packaging/debian/test_render_docs.py
+          python3 -B apps/tuink/packaging/test_repackage_release.py
+          python3 -B .github/scripts/test_release_notes.py
           python3 -B .github/scripts/test_publish_release.py
           python3 -B .github/scripts/test_release_dispatch.py
 
@@ -285,9 +288,13 @@ jobs:
             echo "Refusing to overwrite the existing release for $RELEASE_TAG (including a draft)." >&2
             exit 1
           fi
+          notes="$RUNNER_TEMP/tuink-release-notes-$RELEASE_VERSION.md"
+          python3 -B .github/scripts/render_release_notes.py \
+            --repo "$GH_REPO" --ref "$RELEASE_COMMIT" \
+            --source "docs/releases/$RELEASE_VERSION.md" --output "$notes"
           gh release create "$RELEASE_TAG" --repo "$GH_REPO" --verify-tag \
             --target "$RELEASE_COMMIT" --draft \
-            --title "TUInk $RELEASE_TAG" --notes-file "docs/releases/$RELEASE_VERSION.md"
+            --title "TUInk $RELEASE_TAG" --notes-file "$notes"
           gh release upload "$RELEASE_TAG" build/releases/* --repo "$GH_REPO"
           gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json assets,isDraft,tagName > "$RUNNER_TEMP/release.json"
           jq --exit-status --arg tag "$RELEASE_TAG" --arg version "$RELEASE_VERSION" '

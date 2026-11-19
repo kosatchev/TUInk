@@ -53,7 +53,8 @@ export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
 ```
 
 Without this variable, Debian archive and file timestamps default to
-2000-01-01 UTC.
+2000-01-01 UTC. The Debian changelog entry and manual-page month use the same
+epoch in UTC, so their dates change together with the package timestamp.
 Benchmark results are written separately below `build/performance/render/`;
 they are diagnostic build output and are not included in release archives.
 
@@ -155,6 +156,36 @@ published stable TUInk version remains Latest when older tags are published.
 The current workflow trains separate glibc and musl PGO profiles, then publishes
 all five application archives, one glibc PGO Debian package and `SHA256SUMS`.
 Older tags retain the artifact set defined by their own workflow.
+
+Release-note links and image URLs are rendered against the exact release
+commit before publication. The versioned Markdown keeps relative links for
+repository browsing; GitHub Release bodies use absolute source links and raw
+image URLs. The 0.28.0 notes also include an overview for users updating from
+the last public version, 0.20.0.
+
+## Repackage previously verified binaries
+
+For documentation, notices or packaging-metadata changes, an existing complete
+release can be packaged again without compiling the application or repeating
+its full test matrix:
+
+```bash
+python3 -B apps/tuink/packaging/repackage_release.py \
+  --audit-dir .local/repackage-0.28.0
+```
+
+Use a new audit directory. The helper requires all six previous packages,
+`SHA256SUMS`, the four native compiler receipts and their original classpath
+inputs, plus the Git compilation commit. It rejects application, version,
+dependency and compiler-configuration changes before excluding compilation
+tasks. `--dry-run` validates these requirements and records the task graph.
+
+The helper runs the ordinary Gradle archive, Debian and manifest tasks. It then
+verifies that all native executables, JVM JARs and compiler receipts retain
+their original bytes. Documentation and Debian dates are regenerated from the
+current source commit; the audit records both the packaging commit and the
+actual compilation commit. It does not claim that the binaries or the full
+tests were rerun. Application or compiler-input changes require a new build.
 
 ## Native archives
 

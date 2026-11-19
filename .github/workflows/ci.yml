@@ -28,6 +28,9 @@ jobs:
           bash -n apps/tuink/packaging/archive/install.sh apps/tuink/packaging/archive/uninstall.sh
           python3 -B apps/tuink/packaging/archive/test_archive_install.py
           python3 -B apps/tuink/packaging/debian/test_native_dependencies.py
+          python3 -B apps/tuink/packaging/debian/test_render_docs.py
+          python3 -B apps/tuink/packaging/test_repackage_release.py
+          python3 -B .github/scripts/test_release_notes.py
           python3 -B .github/scripts/test_publish_release.py
           python3 -B .github/scripts/test_release_dispatch.py
 

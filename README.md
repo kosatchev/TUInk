@@ -1064,6 +1064,7 @@ diagnostic material. These local directories are outside the source layout.
 - [Build, test, and native targets](docs/building.md)
 - [Release archives and Debian packaging](docs/packaging.md)
 - [README GIF recording instructions](docs/gif-recording.md)
+- [TUInk 0.21.0 release notes](docs/releases/0.21.0.md)
 - [TUInk 0.20.0 release notes](docs/releases/0.20.0.md)
 - [TUInk 0.19.0 release notes](docs/releases/0.19.0.md)
 - [TUInk 0.18.0 release notes](docs/releases/0.18.0.md)

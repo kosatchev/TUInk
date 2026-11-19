@@ -292,3 +292,42 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## 9) SnakeYAML Engine
+
+Artifact:
+- `org.snakeyaml:snakeyaml-engine:2.10`
+
+License:
+- Apache License, Version 2.0
+- SPDX: `Apache-2.0`
+
+Source:
+- [Official Maven Central POM](https://repo.maven.apache.org/maven2/org/snakeyaml/snakeyaml-engine/2.10/snakeyaml-engine-2.10.pom)
+- [Official source JAR](https://repo.maven.apache.org/maven2/org/snakeyaml/snakeyaml-engine/2.10/snakeyaml-engine-2.10-sources.jar)
+
+Notes:
+- Parses bounded YAML frontmatter for Notes. Parser types remain internal to
+  the Notes model implementation; this dependency has no runtime dependencies.
+- The source headers identify Copyright (c) 2018, SnakeYAML, and the three
+  vendored Google escaper classes identify Copyright (c) 2008 Google Inc.
+- Neither the binary nor source JAR contains a standalone LICENSE or NOTICE.
+  The complete Apache license, original source-header attributions and artifact
+  hashes are included in [the SnakeYAML Engine notice bundle](licenses/snakeyaml-engine-2.10/README.md).
+  All JVM and native distributions carry this application-dependency bundle.
+
+## 10) OpenJSON
+
+Artifact:
+- `com.github.openjson:openjson:1.0.13`
+
+License: Apache License, Version 2.0 (`Apache-2.0`).
+
+Source: https://github.com/openjson/openjson/tree/v1.0.13
+
+Used by Notes configuration.
+This Android-derived implementation retains Copyright (C) 2010 The Android
+Open Source Project. The complete Apache license, original source-header
+attributions and pinned artifact hashes are in the
+[OpenJSON notice bundle](licenses/openjson-1.0.13/README.md), included in every
+JVM and native distribution.

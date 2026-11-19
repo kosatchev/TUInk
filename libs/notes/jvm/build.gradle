@@ -1,0 +1,10 @@
+plugins { id 'java-library' }
+
+dependencies {
+    api project(':notes')
+    implementation project(':core')
+    implementation project(':editor-contract')
+    implementation project(':editor-storage-jvm')
+    implementation project(':file-operations-jvm')
+    implementation 'com.github.openjson:openjson:1.0.13'
+}

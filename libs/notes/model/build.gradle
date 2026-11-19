@@ -1,0 +1,6 @@
+plugins { id 'java-library' }
+
+dependencies {
+    api project(':project-search')
+    implementation 'org.snakeyaml:snakeyaml-engine:2.10'
+}

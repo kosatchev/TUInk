@@ -28,7 +28,7 @@ apply from: rootProject.file('gradle/scripts/clean.gradle')
 // compatibility claim for the remaining editor runtime.
 def java17Libraries = [':editor-search-text', ':project-search', ':unicode-text', ':editor-contract', ':core', ':editor-session',
                        ':highlight-regex', ':editor-diff-jgit', ':markdown-preview',
-                       ':markdown-commonmark', ':markdown-math', ':markdown-mermaid'] as Set
+                       ':markdown-commonmark', ':markdown-math', ':markdown-mermaid', ':notes'] as Set
 
 subprojects {
     pluginManager.withPlugin('java') {
@@ -81,11 +81,13 @@ def allowedProjectDependencies = [
     ':tuiframe-jline'  : [':tuiframe-core'] as Set,
     ':tuiframe-widgets': [':tuiframe-core'] as Set,
     ':tuiframe-explorer': [':tuiframe-core', ':tuiframe-widgets', ':file-operations-jvm'] as Set,
-    ':file-operations-jvm': [] as Set,
     ':editor-contract' : [] as Set,
     ':editor-search-text': [':editor-contract'] as Set,
     ':project-search': [':editor-search-text', ':editor-contract'] as Set,
     ':project-search-jvm': [':project-search', ':core', ':editor-storage-jvm', ':editor-contract'] as Set,
+    ':notes': [':project-search'] as Set,
+    ':notes-jvm': [':notes', ':core', ':editor-contract', ':editor-storage-jvm', ':file-operations-jvm'] as Set,
+    ':file-operations-jvm': [] as Set,
     ':core'            : [':unicode-text', ':editor-contract', ':editor-search-text'] as Set,
     ':editor-session'  : [':editor-contract', ':core'] as Set,
     ':editor-diff-jgit': [':editor-contract'] as Set,
@@ -94,7 +96,7 @@ def allowedProjectDependencies = [
     ':highlight-regex' : [':editor-contract', ':render'] as Set,
     ':tui'             : [':tuiframe-core', ':tuiframe-jline', ':tuiframe-widgets', ':tuiframe-explorer', ':editor-contract', ':core',
                          ':editor-session', ':project-search', ':project-search-jvm', ':render', ':highlight-regex', ':editor-diff-jgit',
-                         ':editor-storage-jvm', ':markdown-preview', ':markdown-commonmark',
+                         ':editor-storage-jvm', ':notes', ':notes-jvm', ':file-operations-jvm', ':markdown-preview', ':markdown-commonmark',
                          ':markdown-math', ':markdown-mermaid'] as Set,
     ':app'            : [':tui'] as Set
 ]
@@ -122,6 +124,7 @@ def externallyDependencyFreeProductionConfigurations = [
 ] as Set
 def projectsByPath = subprojects.collectEntries { [(it.path): it] }
 def portableRuntimeProjects = [
+    ':notes': [':notes', ':project-search', ':editor-search-text', ':editor-contract'] as Set,
     ':markdown-preview': [':markdown-preview', ':editor-contract'] as Set,
     ':markdown-math': [':markdown-math', ':markdown-preview', ':editor-contract'] as Set,
     ':markdown-mermaid': [':markdown-mermaid', ':markdown-preview', ':editor-contract'] as Set,
@@ -175,6 +178,7 @@ dependencies {
     portableJava17Consumer project(':editor-session')
     portableJava17Consumer project(':project-search')
     portableJava17Consumer project(':highlight-regex')
+    portableJava17Consumer project(':notes')
     add('coreJava17ApiConsumer', project(':core'))
     add('sessionJava17ApiConsumer', project(':editor-session'))
 }
@@ -292,7 +296,9 @@ def verifyProjectDependencies = tasks.register('verifyProjectDependencies') {
                         && component.moduleVersion?.group == 'org.commonmark'
                         && component.moduleVersion?.version == '0.24.0'
                         && component.moduleVersion?.name in ['commonmark', 'commonmark-ext-gfm-tables',
-                            'commonmark-ext-gfm-strikethrough', 'commonmark-ext-task-list-items'])) {
+                            'commonmark-ext-gfm-strikethrough', 'commonmark-ext-task-list-items'])
+                        && !(projectPath == ':notes' && component.moduleVersion?.group == 'org.snakeyaml'
+                            && component.moduleVersion?.name == 'snakeyaml-engine' && component.moduleVersion?.version == '2.10')) {
                         violations.add("${projectPath}:runtimeClasspath -> ${component.id.displayName}")
                     }
                 }
@@ -329,6 +335,38 @@ dependencies {
     add('markdownJava17ApiConsumer', project(':markdown-mermaid'))
 }
 def markdownProbeClasses = layout.buildDirectory.dir('compatibility/java17-markdown-api')
+def notesJava17ApiConsumer = configurations.create('notesJava17ApiConsumer') {
+    canBeConsumed = false
+    canBeResolved = true
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_API))
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+        attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+        attribute(org.gradle.api.attributes.java.TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 17)
+    }
+}
+dependencies { add('notesJava17ApiConsumer', project(':notes')) }
+def notesProbeClasses = layout.buildDirectory.dir('compatibility/java17-notes-api')
+def verifyNotesJava17Api = tasks.register('verifyNotesJava17Api', JavaCompile) {
+    group = 'verification'
+    description = 'Compile a Notes client using only the Java 17 Notes API variant.'
+    source(file('verification/compatibility/jvm/PortableNotesApiProbe.java'))
+    classpath = notesJava17ApiConsumer
+    destinationDirectory = notesProbeClasses
+    sourceCompatibility = '17'
+    targetCompatibility = '17'
+    options.release = 17
+    javaCompiler = providers.provider { projectsByPath[':notes'].tasks.named('compileJava', JavaCompile).get().javaCompiler.get() }
+}
+def verifyNotesJvm = tasks.register('verifyNotesJvm', JavaExec) {
+    group = 'verification'
+    description = 'Run Notes parsing, surgical edits, grouping and Unicode search on Java 17.'
+    dependsOn(verifyNotesJava17Api)
+    classpath = files(notesProbeClasses, java17Consumer)
+    mainClass = 'dev.tuink.compat.PortableNotesApiProbe'
+    maxHeapSize = '128m'
+    javaLauncher = projectsByPath[':notes'].javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+}
 def verifyMarkdownJava17Api = tasks.register('verifyMarkdownJava17Api', JavaCompile) {
     group = 'verification'
     description = 'Compile a Markdown/math/Mermaid client through the Java 17 public API variants.'
@@ -369,6 +407,7 @@ tasks.register('writeMarkdownRuntimeClasspath') {
 }
 
 tasks.named('check') {
+    dependsOn(verifyNotesJvm)
     dependsOn(verifyMarkdownJvm)
     dependsOn(verifyProjectDependencies)
     dependsOn(verifyCoreJava17Api)

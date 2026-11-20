@@ -27,7 +27,7 @@ final class PreviewPresentationView {
         var bounds = prepared.contentBounds(true);
         if (!preview.active) preview.activate(input.source(), input.tab().generation(), bounds, input.service());
         else preview.refresh(input.source(), input.tab().generation(), bounds, input.service());
-        preview.setSearchOptions(SearchController.toSearchOptions(window.tab().searchUi));
+        preview.syncSearchOptions(SearchController.toSearchOptions(window.tab().searchUi));
         var placement = preview.placement(MarkdownPreviewState.Placement.Focus.NONE);
         var chrome = prepared.finish(new WindowChrome.Content(surface, bounds,
             status(input, placement, prepared.documentPane().width()), null));

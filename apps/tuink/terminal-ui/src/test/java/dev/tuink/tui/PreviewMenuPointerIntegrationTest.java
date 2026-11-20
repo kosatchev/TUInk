@@ -131,17 +131,17 @@ class PreviewMenuPointerIntegrationTest {
     }
 
     private EditorWindowFixture window(String name, ActiveSurface.Kind kind) throws Exception {
+        var defaults = AppSettings.defaults(); var ui = UiSessionState.from(defaults);
+        ui.markdownOpenBothTabsSetting = false;
+        ui.markdownOpenInPreviewSetting = kind == ActiveSurface.Kind.FROZEN_PREVIEW;
         var window = new EditorWindowFixture(directory.resolve(name), "document.md", content(),
-            new AppSettingsSession(AppSettings.defaults(), TuiCliOptions.parse(new String[0])));
+            new AppSettingsSession(ui.settingsSnapshot(defaults.theme()), TuiCliOptions.parse(new String[0])));
         if (kind == ActiveSurface.Kind.SOURCE) return window;
-        window.event(KeyStroke.of(KeyStroke.Key.P, KeyStroke.Modifier.CTRL));
-        window.await(() -> window.preview().ready());
         if (kind == ActiveSurface.Kind.FROZEN_PREVIEW) {
-            window.event(KeyStroke.of(KeyStroke.Key.P, KeyStroke.Modifier.CTRL));
-            window.command(TuinkCommand.TAB_CLOSE);
-            window.await(() -> window.selected() instanceof PreviewTab preview
-                && preview.source() instanceof PreviewTab.ClosedSnapshot && window.preview().ready());
-        }
+            assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
+            assertTrue(window.tabs.isEmpty());
+        } else window.event(KeyStroke.of(KeyStroke.Key.P, KeyStroke.Modifier.CTRL));
+        window.await(() -> window.preview().ready());
         assertEquals(kind, window.controller.activeSurface().kind());
         return window;
     }

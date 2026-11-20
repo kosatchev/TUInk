@@ -57,11 +57,19 @@ public final class AppSettingsStore {
     private static final String KEY_AUTO_SELECTION_HIGHLIGHT = "ui.autoSelectionHighlight";
     private static final String KEY_MARKDOWN_OPEN_BOTH_TABS = "ui.markdownOpenBothTabs";
     private static final String KEY_MARKDOWN_OPEN_IN_PREVIEW = "ui.markdownOpenInPreview";
+    private static final String KEY_NOTES_MARKDOWN_OPEN_BOTH_TABS = "notes.markdownOpenBothTabs";
+    private static final String KEY_NOTES_MARKDOWN_OPEN_IN_PREVIEW = "notes.markdownOpenInPreview";
+    private static final String KEY_MARKDOWN_REPLACE_TAB_ON_TOGGLE = "ui.markdownReplaceTabOnToggle";
+    private static final String KEY_NOTES_MARKDOWN_REPLACE_TAB_ON_TOGGLE = "notes.markdownReplaceTabOnToggle";
     private static final String KEY_MARKDOWN_CODE_HIGHLIGHTING = "ui.markdownCodeHighlighting";
     private static final String KEY_MARKDOWN_VISUAL_COPY = "ui.markdownVisualCopy";
     private static final String KEY_AUTO_RELOAD_UNMODIFIED = "ui.autoReloadUnmodifiedFiles";
     private static final String KEY_AUTO_REFRESH_EXPLORER = "ui.autoRefreshExplorer";
     private static final String KEY_DRAG_SELECTED_TEXT = "ui.dragSelectedText";
+    private static final String RETIRED_KEY_REORDER_PALETTES = "ui.reorderPalettes";
+    private static final String RETIRED_KEY_REORDER_TABS = "ui.reorderTabs";
+    private static final String KEY_SHOW_HIDDEN_EXPLORER = "ui.showHiddenExplorer";
+    private static final String KEY_SHOW_EXPLORER_SIZES = "ui.showExplorerSizes";
     private static final String KEY_RESOURCE_MODE = "ui.resourceMode";
     private static final String KEY_LOG_AUTO_THRESHOLD = "ui.logAutoThresholdMiB";
     private static final String KEY_LOG_REFRESH_INTERVAL = "ui.logRefreshIntervalMs";
@@ -174,6 +182,13 @@ public final class AppSettingsStore {
     private static AppSettings parseSettings(Properties p, Path path, boolean repair) throws IOException {
         if (!repair) requireExactSchema(p, path);
         AppSettings defaults = AppSettings.defaults();
+        // These accidental current-format product controls are retired. Validate only;
+        // component reorderability is not an application preference. Loading never rewrites.
+        setting(repair, false, () -> parseOptionalBoolean(p, RETIRED_KEY_REORDER_PALETTES, false, path));
+        setting(repair, false, () -> parseOptionalBoolean(p, RETIRED_KEY_REORDER_TABS, false, path));
+        boolean markdownOpenBothTabs = setting(repair, defaults.markdownOpenBothTabs(), () -> parseBoolean(p, KEY_MARKDOWN_OPEN_BOTH_TABS, path));
+        boolean markdownOpenInPreview = setting(repair, defaults.markdownOpenInPreview(), () -> parseBoolean(p, KEY_MARKDOWN_OPEN_IN_PREVIEW, path));
+        boolean markdownReplaceTabOnToggle = setting(repair, false, () -> parseOptionalBoolean(p, KEY_MARKDOWN_REPLACE_TAB_ON_TOGGLE, false, path));
         return new AppSettings(
             setting(repair, defaults.showTabBar(), () -> parseBoolean(p, KEY_SHOW_TAB_BAR, path)),
             setting(repair, defaults.wrapLines(), () -> parseBoolean(p, KEY_WRAP_LINES, path)),
@@ -190,8 +205,8 @@ public final class AppSettingsStore {
             setting(repair, defaults.syntaxHighlighting(), () -> parseBoolean(p, KEY_SYNTAX_HIGHLIGHTING, path)),
             setting(repair, defaults.rainbowBrackets(), () -> parseBoolean(p, KEY_RAINBOW_BRACKETS, path)),
             setting(repair, defaults.autoSelectionHighlight(), () -> parseBoolean(p, KEY_AUTO_SELECTION_HIGHLIGHT, path)),
-            setting(repair, defaults.markdownOpenBothTabs(), () -> parseBoolean(p, KEY_MARKDOWN_OPEN_BOTH_TABS, path)),
-            setting(repair, defaults.markdownOpenInPreview(), () -> parseBoolean(p, KEY_MARKDOWN_OPEN_IN_PREVIEW, path)),
+            markdownOpenBothTabs,
+            markdownOpenInPreview,
             setting(repair, defaults.markdownCodeHighlighting(), () -> parseOptionalBoolean(p, KEY_MARKDOWN_CODE_HIGHLIGHTING, false, path)),
             setting(repair, defaults.gutterDiffMode(), () -> parseEnum(p, KEY_GUTTER_DIFF_MODE, GutterDiffMode.class, path)),
             setting(repair, defaults.tabWidth(), () -> parseTabWidth(p, path)),
@@ -211,7 +226,13 @@ public final class AppSettingsStore {
                 defaults.logAutoThresholdMiB(), path, 0, 100, 250, 500, 1000)),
             setting(repair, defaults.logRefreshIntervalMs(), () -> parseOptionalChoice(p, KEY_LOG_REFRESH_INTERVAL,
                 defaults.logRefreshIntervalMs(), path, 100, 250, 500, 1000, 2000)),
-            setting(repair, defaults.autoRefreshExplorer(), () -> parseOptionalBoolean(p, KEY_AUTO_REFRESH_EXPLORER, true, path))
+            setting(repair, defaults.autoRefreshExplorer(), () -> parseOptionalBoolean(p, KEY_AUTO_REFRESH_EXPLORER, true, path)),
+            setting(repair, defaults.showHiddenExplorer(), () -> parseOptionalBoolean(p, KEY_SHOW_HIDDEN_EXPLORER, false, path)),
+            setting(repair, markdownOpenBothTabs, () -> parseOptionalBoolean(p, KEY_NOTES_MARKDOWN_OPEN_BOTH_TABS, markdownOpenBothTabs, path)),
+            setting(repair, markdownOpenInPreview, () -> parseOptionalBoolean(p, KEY_NOTES_MARKDOWN_OPEN_IN_PREVIEW, markdownOpenInPreview, path)),
+            markdownReplaceTabOnToggle,
+            setting(repair, markdownReplaceTabOnToggle, () -> parseOptionalBoolean(p, KEY_NOTES_MARKDOWN_REPLACE_TAB_ON_TOGGLE, markdownReplaceTabOnToggle, path)),
+            setting(repair, defaults.showExplorerSizes(), () -> parseOptionalBoolean(p, KEY_SHOW_EXPLORER_SIZES, false, path))
         );
     }
 
@@ -313,6 +334,10 @@ public final class AppSettingsStore {
         p.setProperty(KEY_AUTO_SELECTION_HIGHLIGHT, Boolean.toString(settings.autoSelectionHighlight()));
         p.setProperty(KEY_MARKDOWN_OPEN_BOTH_TABS, Boolean.toString(settings.markdownOpenBothTabs()));
         p.setProperty(KEY_MARKDOWN_OPEN_IN_PREVIEW, Boolean.toString(settings.markdownOpenInPreview()));
+        p.setProperty(KEY_NOTES_MARKDOWN_OPEN_BOTH_TABS, Boolean.toString(settings.notesMarkdownOpenBothTabs()));
+        p.setProperty(KEY_NOTES_MARKDOWN_OPEN_IN_PREVIEW, Boolean.toString(settings.notesMarkdownOpenInPreview()));
+        p.setProperty(KEY_MARKDOWN_REPLACE_TAB_ON_TOGGLE, Boolean.toString(settings.markdownReplaceTabOnToggle()));
+        p.setProperty(KEY_NOTES_MARKDOWN_REPLACE_TAB_ON_TOGGLE, Boolean.toString(settings.notesMarkdownReplaceTabOnToggle()));
         if (settings.markdownCodeHighlighting()) {
             p.setProperty(KEY_MARKDOWN_CODE_HIGHLIGHTING, "true");
         }
@@ -320,6 +345,8 @@ public final class AppSettingsStore {
         p.setProperty(KEY_AUTO_RELOAD_UNMODIFIED, Boolean.toString(settings.autoReloadUnmodifiedFiles()));
         p.setProperty(KEY_AUTO_REFRESH_EXPLORER, Boolean.toString(settings.autoRefreshExplorer()));
         p.setProperty(KEY_DRAG_SELECTED_TEXT, Boolean.toString(settings.dragSelectedText()));
+        p.setProperty(KEY_SHOW_HIDDEN_EXPLORER, Boolean.toString(settings.showHiddenExplorer()));
+        p.setProperty(KEY_SHOW_EXPLORER_SIZES, Boolean.toString(settings.showExplorerSizes()));
         p.setProperty(KEY_RESOURCE_MODE, canonical(settings.resourceMode()));
         p.setProperty(KEY_LOG_AUTO_THRESHOLD, Integer.toString(settings.logAutoThresholdMiB()));
         p.setProperty(KEY_LOG_REFRESH_INTERVAL, Integer.toString(settings.logRefreshIntervalMs()));
@@ -608,12 +635,20 @@ public final class AppSettingsStore {
         Set<String> unknown = new java.util.HashSet<>(p.stringPropertyNames());
         unknown.removeAll(KEYS);
         unknown.remove(KEY_MARKDOWN_CODE_HIGHLIGHTING);
+        unknown.remove(KEY_NOTES_MARKDOWN_OPEN_BOTH_TABS);
+        unknown.remove(KEY_NOTES_MARKDOWN_OPEN_IN_PREVIEW);
+        unknown.remove(KEY_MARKDOWN_REPLACE_TAB_ON_TOGGLE);
+        unknown.remove(KEY_NOTES_MARKDOWN_REPLACE_TAB_ON_TOGGLE);
         unknown.remove(KEY_RIGHT_CLICK_CLIPBOARD);
         unknown.remove(KEY_MARKDOWN_VISUAL_COPY);
         unknown.remove(KEY_FILE_HISTORY_NOTIFICATIONS);
         unknown.remove(KEY_AUTO_RELOAD_UNMODIFIED);
         unknown.remove(KEY_AUTO_REFRESH_EXPLORER);
         unknown.remove(KEY_DRAG_SELECTED_TEXT);
+        unknown.remove(RETIRED_KEY_REORDER_PALETTES);
+        unknown.remove(RETIRED_KEY_REORDER_TABS);
+        unknown.remove(KEY_SHOW_HIDDEN_EXPLORER);
+        unknown.remove(KEY_SHOW_EXPLORER_SIZES);
         unknown.remove(KEY_RESOURCE_MODE);
         unknown.remove(KEY_LOG_AUTO_THRESHOLD);
         unknown.remove(KEY_LOG_REFRESH_INTERVAL);

@@ -2,6 +2,7 @@ package dev.tuink.tui;
 
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuiframe.input.KeyStroke;
+import dev.tuiframe.input.PointerDragPolicy;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.tui.command.TuinkCommand;
@@ -30,24 +31,18 @@ class ToolPalettesIntegrationTest {
         window.event(KeyStroke.of(KeyStroke.Key.END));
         window.event(KeyStroke.of(KeyStroke.Key.ENTER));
     }
-    private void holdForReorder(EditorWindowFixture window, SidebarState.Content id) {
-        var dock = window.ui.sidebar;
-        var press = dock.placement.header(id).view().state().press();
-        assertNotNull(press);
-        assertFalse(dock.tick(press.startedAt() + 499_999_999L));
-        assertTrue(dock.tick(press.startedAt() + 500_000_000L));
-        window.frame();
-    }
-    @Test void shortHeaderMotionDoesNotReorderOrCollapseEitherPalette() throws Exception {
+    @Test void heldHeaderMotionReordersWithoutCollapsingEitherPalette() throws Exception {
         try (var window = new EditorWindowFixture(root, false, List.of("original"))) {
             open(window); var dock = window.ui.sidebar;
             var search = dock.placement.header(SidebarState.Content.SEARCH).view().bounds();
             var files = dock.placement.header(SidebarState.Content.FOLDERS).view().bounds();
             window.pointer(PointerEvent.Kind.PRESS, search.y(), search.x() + 5);
+            var hold = dock.placement.header(SidebarState.Content.SEARCH).view().state().press();
+            dock.tick(hold.startedAt() + PointerDragPolicy.HOLD_NANOS); window.frame();
             window.pointer(PointerEvent.Kind.DRAG, files.y(), files.x() + 5);
-            assertEquals(-1, dock.insertionRow);
+            assertEquals(files.y(), dock.insertionRow);
             window.pointer(PointerEvent.Kind.RELEASE, files.y(), files.x() + 5);
-            assertTrue(dock.filesExpanded); assertTrue(dock.searchExpanded); assertFalse(dock.searchFirst);
+            assertTrue(dock.expanded(SidebarState.Content.FOLDERS)); assertTrue(dock.expanded(SidebarState.Content.SEARCH)); assertEquals(SidebarState.Content.SEARCH, dock.order().getFirst());
             assertEquals(-1L, dock.nanosUntilWakeup(System.nanoTime()));
         }
     }
@@ -57,11 +52,11 @@ class ToolPalettesIntegrationTest {
             window.event(new TextInput("needle")); window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             window.await(() -> dock.search.finished != null);
             var results = dock.search.rows; var selected = dock.selectedEntry();
-            assertTrue(dock.filesHints); assertTrue(dock.search.hintsVisible);
+            assertTrue(dock.hintsVisible(SidebarState.Content.FOLDERS)); assertTrue(dock.search.hintsVisible);
             var hint = dock.placement.filesBody().hintBounds();
             assertEquals(window.host.styles.windows().notifyInfo(), window.screenStyle(hint.y(), hint.x()));
             toggleHints(window, SidebarState.Content.FOLDERS);
-            assertFalse(dock.filesHints); assertTrue(dock.search.hintsVisible);
+            assertFalse(dock.hintsVisible(SidebarState.Content.FOLDERS)); assertTrue(dock.search.hintsVisible);
             assertTrue(dock.placement.filesBody().hintBounds().isEmpty());
             assertEquals(dock.placement.dock().slot(SidebarState.Content.FOLDERS).body().bottomExclusive(), dock.placement.tree().bounds().bottomExclusive());
             toggleHints(window, SidebarState.Content.SEARCH);
@@ -72,7 +67,7 @@ class ToolPalettesIntegrationTest {
             AppSettingsStoreFixtures.save(path, window.ui.settingsSnapshot(window.host.theme));
             var restored = UiSessionState.from(AppSettingsStoreFixtures.loadSnapshot(path).settings());
             assertEquals(dock.preferences(), restored.sidebar.preferences());
-            assertFalse(restored.sidebar.filesHints); assertFalse(restored.sidebar.search.hintsVisible);
+            assertFalse(restored.sidebar.hintsVisible(SidebarState.Content.FOLDERS)); assertFalse(restored.sidebar.search.hintsVisible);
             toggleHints(window, SidebarState.Content.FOLDERS);
             toggleHints(window, SidebarState.Content.SEARCH);
             assertFalse(dock.placement.filesBody().hintBounds().isEmpty()); assertNotNull(dock.placement.search().footer());
@@ -138,7 +133,7 @@ class ToolPalettesIntegrationTest {
                 var header = dock.placement.header(SidebarState.Content.SEARCH).view().bounds();
                 window.pointer(PointerEvent.Kind.PRESS, header.y(), header.x() + 5);
                 window.pointer(PointerEvent.Kind.RELEASE, header.y(), header.x() + 5);
-                assertEquals(expanded, dock.searchExpanded);
+                assertEquals(expanded, dock.expanded(SidebarState.Content.SEARCH));
             }
             var header = dock.placement.header(SidebarState.Content.SEARCH).view().bounds();
             int dots = header.rightExclusive() - 2;
@@ -172,7 +167,7 @@ class ToolPalettesIntegrationTest {
             assertTrue(dock.search.matches() > 0);
             var results = dock.search.rows;
             clickArrow(window, SidebarState.Content.SEARCH);
-            assertFalse(dock.searchExpanded); assertNull(dock.placement.search());
+            assertFalse(dock.expanded(SidebarState.Content.SEARCH)); assertNull(dock.placement.search());
             assertSame(tree, dock.tree); assertSame(results, dock.search.rows);
             clickArrow(window, SidebarState.Content.SEARCH);
             assertNotNull(dock.placement.search()); assertEquals("needle", dock.search.query.text());
@@ -196,11 +191,12 @@ class ToolPalettesIntegrationTest {
             var search = dock.placement.header(SidebarState.Content.SEARCH).view().bounds();
             var files = dock.placement.header(SidebarState.Content.FOLDERS).view().bounds();
             window.pointer(PointerEvent.Kind.PRESS, search.y(), search.x() + 5);
-            holdForReorder(window, SidebarState.Content.SEARCH);
+            var hold = dock.placement.header(SidebarState.Content.SEARCH).view().state().press();
+            dock.tick(hold.startedAt() + PointerDragPolicy.HOLD_NANOS); window.frame();
             window.pointer(PointerEvent.Kind.DRAG, files.y(), files.x() + 5);
             assertEquals(files.y(), dock.insertionRow);
             window.pointer(PointerEvent.Kind.RELEASE, files.y(), files.x() + 5);
-            assertTrue(dock.searchFirst);
+            assertEquals(SidebarState.Content.SEARCH, dock.order().getFirst());
             assertEquals(SidebarState.Content.SEARCH, dock.placement.dock().slots().getFirst().id());
             assertEquals(-1, dock.insertionRow); assertEquals(cursor, window.active().state().getCursor());
             assertFalse(window.editorView.isMouseSelecting());
@@ -211,20 +207,23 @@ class ToolPalettesIntegrationTest {
             open(window); var dock = window.ui.sidebar;
             var header = dock.placement.header(SidebarState.Content.SEARCH).view().bounds();
             window.pointer(PointerEvent.Kind.PRESS, header.y(), header.x() + 5);
-            holdForReorder(window, SidebarState.Content.SEARCH);
+            var hold = dock.placement.header(SidebarState.Content.SEARCH).view().state().press();
+            dock.tick(hold.startedAt() + PointerDragPolicy.HOLD_NANOS); window.frame();
             window.pointer(PointerEvent.Kind.DRAG, header.y() - 2, header.x() + 5);
             assertTrue(dock.insertionRow >= 0);
             window.resize(30, 100); assertEquals(-1, dock.insertionRow);
             window.pointer(PointerEvent.Kind.RELEASE, 1, 4);
-            assertFalse(dock.searchFirst);
+            assertEquals(SidebarState.Content.FOLDERS, dock.order().getFirst());
             header = dock.placement.header(SidebarState.Content.SEARCH).view().bounds();
             window.pointer(PointerEvent.Kind.PRESS, header.y(), header.x() + 5);
+            hold = dock.placement.header(SidebarState.Content.SEARCH).view().state().press();
+            dock.tick(hold.startedAt() + PointerDragPolicy.HOLD_NANOS); window.frame();
             window.pointer(PointerEvent.Kind.DRAG, header.y() - 2, header.x() + 5);
             window.command(TuinkCommand.EXPLORER_TOGGLE);
             assertFalse(dock.visible); assertEquals(-1, dock.insertionRow);
             window.pointer(PointerEvent.Kind.RELEASE, 1, 4);
             window.command(TuinkCommand.EXPLORER_TOGGLE);
-            assertFalse(dock.searchFirst); assertNotNull(dock.placement);
+            assertEquals(SidebarState.Content.FOLDERS, dock.order().getFirst()); assertNotNull(dock.placement);
         }
     }
     @Test void keyboardMenuMaximizesRestoresAndSmallTerminalsKeepTheSavedLayout() throws Exception {
@@ -245,7 +244,7 @@ class ToolPalettesIntegrationTest {
             assertEquals(before, dock.preferences());
             window.resize(40, 100); assertNotNull(dock.placement.tree()); assertEquals(before, dock.preferences());
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_UP, KeyStroke.Modifier.ALT));
-            assertTrue(dock.searchFirst);
+            assertEquals(SidebarState.Content.SEARCH, dock.order().getFirst());
             int width = dock.preferredWidth;
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT, KeyStroke.Modifier.CTRL));
             assertEquals(width + 2, dock.preferredWidth);
@@ -266,7 +265,7 @@ class ToolPalettesIntegrationTest {
             var restored = UiSessionState.from(session.initialSettings());
             assertEquals(expected, restored.sidebar.preferences());
             assertEquals(expected, session.preferences(restored.settingsSnapshot(window.host.theme)).palettes());
-            assertFalse(restored.sidebar.filesExpanded); assertTrue(restored.sidebar.searchExpanded);
+            assertFalse(restored.sidebar.expanded(SidebarState.Content.FOLDERS)); assertTrue(restored.sidebar.expanded(SidebarState.Content.SEARCH));
             assertEquals(List.of("original"), window.active().tabSession().model().snapshotLines());
         }
     }
@@ -274,9 +273,9 @@ class ToolPalettesIntegrationTest {
         try (var window = new EditorWindowFixture(root, false, List.of("original"))) {
             open(window); var dock = window.ui.sidebar;
             clickArrow(window, SidebarState.Content.SEARCH);
-            var before = dock.preferences(); assertFalse(dock.searchExpanded);
+            var before = dock.preferences(); assertFalse(dock.expanded(SidebarState.Content.SEARCH));
             maximizeFromHeaderMenu(window);
-            assertNotNull(dock.placement.search()); assertFalse(dock.searchExpanded);
+            assertNotNull(dock.placement.search()); assertFalse(dock.expanded(SidebarState.Content.SEARCH));
             maximizeFromHeaderMenu(window);
             assertEquals(before, dock.preferences()); assertNull(dock.placement.search());
         }

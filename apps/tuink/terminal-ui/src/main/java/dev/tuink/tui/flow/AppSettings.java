@@ -40,7 +40,13 @@ public record AppSettings(
     ResourceMode resourceMode,
     int logAutoThresholdMiB,
     int logRefreshIntervalMs,
-    boolean autoRefreshExplorer
+    boolean autoRefreshExplorer,
+    boolean showHiddenExplorer,
+    boolean notesMarkdownOpenBothTabs,
+    boolean notesMarkdownOpenInPreview,
+    boolean markdownReplaceTabOnToggle,
+    boolean notesMarkdownReplaceTabOnToggle,
+    boolean showExplorerSizes
 ) {
     public AppSettings {
         java.util.Objects.requireNonNull(projectSearch, "projectSearch");
@@ -54,6 +60,87 @@ public record AppSettings(
             && logRefreshIntervalMs != 1000 && logRefreshIntervalMs != 2000) {
             throw new IllegalArgumentException("Unsupported Log mode refresh interval");
         }
+    }
+
+    public AppSettings(boolean showTabBar, boolean wrapLines, boolean wrapWords, boolean readingMode,
+        boolean confirmOnClose, boolean mouseMode, boolean highlightActiveGutter, boolean smartHomeEnd,
+        boolean autoIndent, boolean autoPairs, boolean autoList, boolean visibleWhitespace,
+        boolean syntaxHighlighting, boolean rainbowBrackets, boolean autoSelectionHighlight,
+        boolean markdownOpenBothTabs, boolean markdownOpenInPreview, boolean markdownCodeHighlighting,
+        GutterDiffMode gutterDiffMode, int tabWidth, TabInsertMode tabInsertMode, UiStyles.Theme theme,
+        boolean rightClickClipboard, boolean markdownVisualCopy, boolean showFileHistoryNotifications,
+        boolean showDocumentPath, SearchPreferences projectSearch, PalettePreferences palettes,
+        boolean autoReloadUnmodifiedFiles, boolean dragSelectedText, ResourceMode resourceMode,
+        int logAutoThresholdMiB, int logRefreshIntervalMs, boolean autoRefreshExplorer,
+        boolean showHiddenExplorer,
+        boolean notesMarkdownOpenBothTabs, boolean notesMarkdownOpenInPreview,
+        boolean markdownReplaceTabOnToggle, boolean notesMarkdownReplaceTabOnToggle) {
+        this(showTabBar, wrapLines, wrapWords, readingMode, confirmOnClose, mouseMode, highlightActiveGutter,
+            smartHomeEnd, autoIndent, autoPairs, autoList, visibleWhitespace, syntaxHighlighting, rainbowBrackets,
+            autoSelectionHighlight, markdownOpenBothTabs, markdownOpenInPreview, markdownCodeHighlighting,
+            gutterDiffMode, tabWidth, tabInsertMode, theme, rightClickClipboard, markdownVisualCopy,
+            showFileHistoryNotifications, showDocumentPath, projectSearch, palettes, autoReloadUnmodifiedFiles,
+            dragSelectedText, resourceMode, logAutoThresholdMiB, logRefreshIntervalMs, autoRefreshExplorer,
+            showHiddenExplorer, notesMarkdownOpenBothTabs, notesMarkdownOpenInPreview, markdownReplaceTabOnToggle, notesMarkdownReplaceTabOnToggle, false);
+    }
+
+    public AppSettings(boolean showTabBar, boolean wrapLines, boolean wrapWords, boolean readingMode,
+        boolean confirmOnClose, boolean mouseMode, boolean highlightActiveGutter, boolean smartHomeEnd,
+        boolean autoIndent, boolean autoPairs, boolean autoList, boolean visibleWhitespace,
+        boolean syntaxHighlighting, boolean rainbowBrackets, boolean autoSelectionHighlight,
+        boolean markdownOpenBothTabs, boolean markdownOpenInPreview, boolean markdownCodeHighlighting,
+        GutterDiffMode gutterDiffMode, int tabWidth, TabInsertMode tabInsertMode, UiStyles.Theme theme,
+        boolean rightClickClipboard, boolean markdownVisualCopy, boolean showFileHistoryNotifications,
+        boolean showDocumentPath, SearchPreferences projectSearch, PalettePreferences palettes,
+        boolean autoReloadUnmodifiedFiles, boolean dragSelectedText, ResourceMode resourceMode,
+        int logAutoThresholdMiB, int logRefreshIntervalMs, boolean autoRefreshExplorer,
+        boolean showHiddenExplorer,
+        boolean notesMarkdownOpenBothTabs, boolean notesMarkdownOpenInPreview) {
+        this(showTabBar, wrapLines, wrapWords, readingMode, confirmOnClose, mouseMode, highlightActiveGutter,
+            smartHomeEnd, autoIndent, autoPairs, autoList, visibleWhitespace, syntaxHighlighting, rainbowBrackets,
+            autoSelectionHighlight, markdownOpenBothTabs, markdownOpenInPreview, markdownCodeHighlighting,
+            gutterDiffMode, tabWidth, tabInsertMode, theme, rightClickClipboard, markdownVisualCopy,
+            showFileHistoryNotifications, showDocumentPath, projectSearch, palettes, autoReloadUnmodifiedFiles,
+            dragSelectedText, resourceMode, logAutoThresholdMiB, logRefreshIntervalMs, autoRefreshExplorer,
+            showHiddenExplorer, notesMarkdownOpenBothTabs, notesMarkdownOpenInPreview, false, false);
+    }
+
+    public AppSettings(boolean showTabBar, boolean wrapLines, boolean wrapWords, boolean readingMode,
+        boolean confirmOnClose, boolean mouseMode, boolean highlightActiveGutter, boolean smartHomeEnd,
+        boolean autoIndent, boolean autoPairs, boolean autoList, boolean visibleWhitespace,
+        boolean syntaxHighlighting, boolean rainbowBrackets, boolean autoSelectionHighlight,
+        boolean markdownOpenBothTabs, boolean markdownOpenInPreview, boolean markdownCodeHighlighting,
+        GutterDiffMode gutterDiffMode, int tabWidth, TabInsertMode tabInsertMode, UiStyles.Theme theme,
+        boolean rightClickClipboard, boolean markdownVisualCopy, boolean showFileHistoryNotifications,
+        boolean showDocumentPath, SearchPreferences projectSearch, PalettePreferences palettes,
+        boolean autoReloadUnmodifiedFiles, boolean dragSelectedText, ResourceMode resourceMode,
+        int logAutoThresholdMiB, int logRefreshIntervalMs, boolean autoRefreshExplorer,
+        boolean showHiddenExplorer) {
+        this(showTabBar, wrapLines, wrapWords, readingMode, confirmOnClose, mouseMode, highlightActiveGutter,
+            smartHomeEnd, autoIndent, autoPairs, autoList, visibleWhitespace, syntaxHighlighting, rainbowBrackets,
+            autoSelectionHighlight, markdownOpenBothTabs, markdownOpenInPreview, markdownCodeHighlighting,
+            gutterDiffMode, tabWidth, tabInsertMode, theme, rightClickClipboard, markdownVisualCopy,
+            showFileHistoryNotifications, showDocumentPath, projectSearch, palettes, autoReloadUnmodifiedFiles,
+            dragSelectedText, resourceMode, logAutoThresholdMiB, logRefreshIntervalMs, autoRefreshExplorer,
+            showHiddenExplorer, markdownOpenBothTabs, markdownOpenInPreview);
+    }
+
+    public AppSettings(boolean showTabBar, boolean wrapLines, boolean wrapWords, boolean readingMode,
+        boolean confirmOnClose, boolean mouseMode, boolean highlightActiveGutter, boolean smartHomeEnd,
+        boolean autoIndent, boolean autoPairs, boolean autoList, boolean visibleWhitespace,
+        boolean syntaxHighlighting, boolean rainbowBrackets, boolean autoSelectionHighlight,
+        boolean markdownOpenBothTabs, boolean markdownOpenInPreview, boolean markdownCodeHighlighting,
+        GutterDiffMode gutterDiffMode, int tabWidth, TabInsertMode tabInsertMode, UiStyles.Theme theme,
+        boolean rightClickClipboard, boolean markdownVisualCopy, boolean showFileHistoryNotifications,
+        boolean showDocumentPath, SearchPreferences projectSearch, PalettePreferences palettes,
+        boolean autoReloadUnmodifiedFiles, boolean dragSelectedText, ResourceMode resourceMode,
+        int logAutoThresholdMiB, int logRefreshIntervalMs, boolean autoRefreshExplorer) {
+        this(showTabBar, wrapLines, wrapWords, readingMode, confirmOnClose, mouseMode, highlightActiveGutter,
+            smartHomeEnd, autoIndent, autoPairs, autoList, visibleWhitespace, syntaxHighlighting, rainbowBrackets,
+            autoSelectionHighlight, markdownOpenBothTabs, markdownOpenInPreview, markdownCodeHighlighting,
+            gutterDiffMode, tabWidth, tabInsertMode, theme, rightClickClipboard, markdownVisualCopy,
+            showFileHistoryNotifications, showDocumentPath, projectSearch, palettes, autoReloadUnmodifiedFiles,
+            dragSelectedText, resourceMode, logAutoThresholdMiB, logRefreshIntervalMs, autoRefreshExplorer, false);
     }
 
     public AppSettings(boolean showTabBar, boolean wrapLines, boolean wrapWords, boolean readingMode,

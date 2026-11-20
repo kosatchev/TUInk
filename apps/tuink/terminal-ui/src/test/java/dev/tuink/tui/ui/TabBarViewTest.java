@@ -43,6 +43,22 @@ class TabBarViewTest {
     };
 
     @Test
+    void thePerInstanceReorderCapabilitySurvivesEveryLayoutPath() {
+        var items = List.of(new TabBarView.TabItem(Path.of("a.txt"), false, false),
+            new TabBarView.TabItem(Path.of("b.txt"), false, false));
+        Rect bounds = new Rect(0, 1, 18, 1), clip = new Rect(0, 0, 18, 3);
+        var previous = TabBarView.build(items, 0, TabBar.State.initial()).place(bounds, clip);
+        assertTrue(previous.reorderable());
+        var view = TabBarView.build(items, 1, TabBar.State.initial(), false);
+        for (var placed : List.of(view.place(bounds, clip), view.placeRevealingActive(bounds, clip),
+            view.placeKeepingActiveVisible(bounds, clip, previous))) {
+            assertTrue(placed.enabled());
+            assertFalse(placed.reorderable()); assertFalse(placed.widgetPlacement().reorderable());
+            assertFalse(placed.withInsertionMarker(1).reorderable());
+        }
+    }
+
+    @Test
     void encodedLabelsKeepWholeEscapesAtEveryWidthAndTheirVisibleCloseButtonClosesTheSameItem() {
         assumeTrue(File.separatorChar == '/');
         Path path = Path.of(URI.create("file:///tmp/long-%FF-%FE-example.txt"));

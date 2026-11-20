@@ -97,18 +97,34 @@ Search, Stop and Refresh do not keep a filled background while unfocused.
 
 ## Moving objects with the mouse
 
-`PointerDragPolicy` defines a shared stationary 500 ms hold for object drag and
-drop. The file explorer, palette headers and optional selected-text moves all use
+`PointerDragPolicy` defines the shared stationary 500 ms hold for palette
+headers, tabs, file drag/drop and optional selected-text moves. They use
 its immutable `Gesture`. Movement before the deadline permanently cancels that
 press. Returning to the starting cell or waiting longer cannot rearm it; releasing
 and pressing again starts a fresh gesture. Holding alone only prepares the move;
 subsequent motion starts dragging. Each terminal cell of movement counts.
 
-Owners schedule `Gesture.nanosUntilWakeup(now)` / `ToolPalette.State.nanosUntilWakeup(now)`
+Owners schedule `Gesture.nanosUntilWakeup(now)`
 and call their tick method to prepare a stationary hold. The same transition also
 works on the first motion event after the deadline, without a preceding timer tick.
 Cancellation clears pending and active drags. Ordinary clicks, text selection,
 disclosure clicks, scrollbars and resize handles keep their immediate interaction.
+
+Palette headers and tabs retain this same hold/never-rearm contract;
+there is no separate immediate reorder gesture. `ToolPalette` exposes a
+per-instance `reorderable` capability and `TabBar` exposes it for its whole
+container, enabled by default. `TabBarDrag` honors the placed capability
+throughout a gesture. Disabling it cancels movement and retains ordinary
+clicks, close buttons, menus and sizing. Palette Move up/down commands obey
+the same capability. The owner retains the order and commits a drop only
+after validating the current presentation identities. These are reusable
+component/container properties, not global Settings controls in TUInk.
+
+`MultiSelectDropDown<T>` retains a set of checked options and emits immutable
+selection snapshots to its owner. Pointer clicks, Enter and Space toggle an
+option without closing the popup; Left, Escape and an outside click dismiss it.
+Updating options preserves checked values, highlighted identity and the open
+popup. Single-value controls continue using `DropDown<T>`.
 
 Selected-text moves require holding inside the existing range before motion.
 A quick drag starts ordinary selection immediately. Source owns a captured

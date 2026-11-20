@@ -24,7 +24,7 @@ class ExplorerMenuTest {
         var menu = menu(ui);
         assertEquals(List.of(FOLDER_OPEN, FOLDER_CLOSE, PROJECT_SEARCH_IN_FOLDER, EXPLORER_NEW_FILE, EXPLORER_NEW_DIRECTORY,
             EXPLORER_RENAME, EXPLORER_COPY, EXPLORER_MOVE, EXPLORER_TRASH, EXPLORER_DELETE, EXPLORER_UNDO,
-            EXPLORER_REDO, EXPLORER_REFRESH, EXPLORER_TOGGLE, EXPLORER_FOCUS,
+            EXPLORER_REDO, EXPLORER_REFRESH, EXPLORER_TOGGLE_HIDDEN, EXPLORER_TOGGLE_COMPACT_SIZES, EXPLORER_TOGGLE, EXPLORER_FOCUS,
             EXPLORER_CYCLE_WIDTH), commands(menu, TopMenuController.EXPLORER_INDEX));
         assertEquals(MENU_EXPLORER.id(), router.invocationFor(KeyStroke.of(KeyStroke.Key.F7)).orElseThrow().id());
         assertEquals(MENU_HELP.id(), router.invocationFor(KeyStroke.of(KeyStroke.Key.F6)).orElseThrow().id());
@@ -34,6 +34,17 @@ class ExplorerMenuTest {
             assertFalse(commands(other, index).contains(FOLDER_OPEN));
             assertFalse(commands(other, index).contains(EXPLORER_REFRESH));
         }
+    }
+
+    @Test
+    void compactSizeCheckmarkIsAnIndependentFilesPreferenceAndIsDisabledForNotes() {
+        var ui = UiSessionState.from(AppSettings.defaults());
+        assertEquals("[ ] Show compact sizes", item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).label());
+        assertTrue(item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).enabled());
+        ui.showExplorerSizesSetting = true;
+        assertEquals("[x] Show compact sizes", item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).label());
+        ui.sidebar.notesMode(true);
+        assertFalse(item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).enabled());
     }
 
     @Test

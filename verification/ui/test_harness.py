@@ -16,7 +16,9 @@ from run import expect_field_line, recovery_snapshot_present
 from terminal import Session, startup_ready
 from vt import Screen
 from markdown_preview import (EDITING_CLASSES, editing_instance_counts, paired_captions_present,
-                              rendered_preview_present, preview_selected, source_selected)
+                              rendered_preview_present, preview_selected, source_selected, single_presentation)
+from search_unification import PaintScreen, painted_token_cells, result_preview_selected
+from reordering import _palette_order, _tab_order
 
 
 class StartupObservationTest(unittest.TestCase):
@@ -50,6 +52,80 @@ class StartupObservationTest(unittest.TestCase):
         self.assertFalse(startup_ready(self.screen("File | --no name--", "Ln 1/1, Col 1/0"), "/tmp/project", True))
         self.assertFalse(startup_ready(self.screen("File | --no name--", "▾ Files", "▼ another/"), "/tmp/project", True))
         self.assertTrue(startup_ready(self.screen("File | --no name--", "▾ Files", "▼ project/"), "/tmp/project", True))
+
+
+class ReorderingObservationTest(unittest.TestCase):
+    @staticmethod
+    def session(*lines):
+        from types import SimpleNamespace
+        return SimpleNamespace(screen=SimpleNamespace(lines=lines))
+
+    def test_palette_order_uses_real_headers_for_files_and_notes(self):
+        files = self.session("File", "▾ Files  ⋮", "    Search.txt", "▾ Search  ⋮")
+        notes = self.session("File", "▾ Search  ⋮", "    Files note", "▾ Notes  ⋮")
+        self.assertEqual(("Files", "Search"), _palette_order(files))
+        self.assertEqual(("Search", "Notes"), _palette_order(notes, "Notes"))
+        self.assertIsNone(_palette_order(notes))
+
+    def test_collapsed_search_status_keeps_order_but_document_labels_are_not_headers(self):
+        session = self.session("File", "▸ Search · stopped  ⋮", "body Files and Search", "▾ Files  ⋮")
+        self.assertEqual(("Search", "Files"), _palette_order(session))
+        self.assertIsNone(_palette_order(self.session("File", "    ▾ Files", "    ▾ Search")))
+
+    def test_tab_order_requires_both_names_in_the_actual_strip(self):
+        session = self.session("File | bravo.txt", "[bravo.txt] [alpha.txt]", "alpha.txt bravo.txt")
+        self.assertEqual(("bravo.txt", "alpha.txt"), _tab_order(session))
+        self.assertIsNone(_tab_order(self.session("File", "[alpha.txt]", "bravo.txt")))
+
+
+class SearchResultPaintObservationTest(unittest.TestCase):
+    def test_document_match_color_survives_fragmented_sgr_and_caret_emphasis(self):
+        screen = PaintScreen(6, 100)
+        payload = b"\x1b[3;61H\x1b[30;106mnee\x1b[1;4mdle\x1b[0m after"
+        for byte in payload:
+            screen.feed(bytes([byte]))
+        self.assertEqual([(2, 60)], painted_token_cells(screen, "needle"))
+        self.assertFalse(screen.unknown)
+
+    def test_sidebar_query_snippet_or_plain_document_text_cannot_acknowledge_a_hit(self):
+        screen = PaintScreen(6, 100)
+        screen.feed(b"\x1b[3;4H\x1b[30;106mneedle\x1b[4;61H\x1b[0mneedle")
+        self.assertEqual([], painted_token_cells(screen, "needle"))
+        self.assertEqual([(2, 3)], painted_token_cells(screen, "needle", min_column=0))
+
+    def test_current_frame_overwrite_clear_and_scroll_retire_old_color_evidence(self):
+        screen = PaintScreen(7, 100)
+        screen.feed(b"\x1b[3;61H\x1b[30;106mneedle")
+        self.assertTrue(painted_token_cells(screen, "needle"))
+        screen.feed(b"\x1b[3;61H\x1b[0mneedle")
+        self.assertEqual([], painted_token_cells(screen, "needle"))
+        screen.feed(b"\x1b[4;61H\x1b[48;5;14mneedle\x1b[3;6r\x1b[1S")
+        self.assertEqual([(2, 60)], painted_token_cells(screen, "needle"))
+        screen.feed(b"\x1b[2J")
+        self.assertEqual([], painted_token_cells(screen, "needle"))
+
+    def test_reversed_colors_use_effective_background_and_resets_are_honored(self):
+        screen = PaintScreen(6, 100)
+        screen.feed(b"\x1b[3;61H\x1b[96;40;7mneedle\x1b[4;61H\x1b[27mneedle")
+        self.assertEqual([(2, 60)], painted_token_cells(screen, "needle"))
+        screen.feed(b"\x1b[3;61H\x1b[mneedle")
+        self.assertEqual([], painted_token_cells(screen, "needle"))
+
+    def test_partial_or_separated_colored_text_is_not_a_selected_literal_match(self):
+        screen = PaintScreen(6, 100)
+        screen.feed(b"\x1b[3;61H\x1b[106mnee\x1b[49mdle\x1b[4;61H\x1b[106mnee\x1b[4;70Hdle")
+        self.assertEqual([], painted_token_cells(screen, "needle"))
+
+    def test_geometry_oracle_terminal_queries_do_not_become_color_parameters(self):
+        screen = PaintScreen(6, 100)
+        screen.feed(b"\x1b[>0c\x1b[3;61H\x1b[106mneedle")
+        self.assertEqual([(2, 60)], painted_token_cells(screen, "needle"))
+        self.assertFalse(screen.unknown)
+
+    def test_preview_acknowledgement_accepts_real_snapshot_and_live_footers_only(self):
+        for mode in ("live", "snapshot"):
+            self.assertTrue(result_preview_selected("File\nbody\nPreview (" + mode + ") · Ctrl+P: source"))
+        self.assertFalse(result_preview_selected("File\nPreview (snapshot) · Ctrl+P: source\nLn 6/9, Col 14/19"))
 
 
 class ScreenTest(unittest.TestCase):
@@ -136,6 +212,15 @@ class MarkdownPreviewObservationTest(unittest.TestCase):
                       'File\n[a · Source] [a · Preview] [a · Preview]'):
             with self.subTest(frame=frame):
                 self.assertFalse(paired_captions_present(frame))
+
+    def test_single_presentation_uses_the_footer_and_rejects_a_still_visible_pair(self):
+        for footer in (' Ln 1/3, Col 1/6  Tab 1/1  Ctrl+P: Preview',
+                       ' Preview (live) | Tab 1/1 | Ctrl+P: source | Row 1/3 Col 1'):
+            with self.subTest(footer=footer):
+                self.assertTrue(single_presentation('File\n[document.md]\nbody\n' + footer))
+                self.assertFalse(single_presentation('File\n[document.md · Source] [document.md · Preview]\n' + footer))
+        self.assertFalse(single_presentation('File\nbody mentions Tab 1/1\n Ln 1/3, Col 1/6  Tab 1/2'))
+        self.assertFalse(single_presentation('File\n[document.md]\n Ln 1/3, Col 1/6  Tab 11/11'))
 
     def test_editing_histogram_counts_exact_classes_with_optional_module_annotations(self):
         histogram = ("12345:\n num     #instances         #bytes  class name (module)\n"

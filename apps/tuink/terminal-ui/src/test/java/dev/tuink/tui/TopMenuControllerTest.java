@@ -5,6 +5,7 @@ import static dev.tuink.tui.command.TuinkCommand.MENU_EDIT;
 import static dev.tuink.tui.command.TuinkCommand.MENU_EXPLORER;
 import static dev.tuink.tui.command.TuinkCommand.MENU_FILE;
 import static dev.tuink.tui.command.TuinkCommand.MENU_HELP;
+import static dev.tuink.tui.command.TuinkCommand.MENU_NOTES;
 import static dev.tuink.tui.command.TuinkCommand.MENU_SETTINGS;
 import static dev.tuink.tui.command.TuinkCommand.MENU_TABS;
 import static dev.tuink.tui.command.TuinkCommand.MENU_VIEW;
@@ -63,7 +64,7 @@ class TopMenuControllerTest {
     }
 
     @Test
-    void semanticMenuCommandsOpenAllSevenVisualMenuIndices() {
+    void semanticMenuCommandsOpenAllEightVisualMenuIndices() {
         TopMenuController controller = new TopMenuController();
         List<TuinkCommand> commands = List.of(
             MENU_FILE,
@@ -72,7 +73,8 @@ class TopMenuControllerTest {
             MENU_VIEW,
             MENU_TABS,
             MENU_SETTINGS,
-            MENU_HELP
+            MENU_HELP,
+            MENU_NOTES
         );
 
         for (int index = 0; index < commands.size(); index++) {

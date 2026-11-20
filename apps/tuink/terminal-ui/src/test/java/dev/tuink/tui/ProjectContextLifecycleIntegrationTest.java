@@ -44,8 +44,8 @@ class ProjectContextLifecycleIntegrationTest {
             sidebar.adopt(SidebarState.Content.SEARCH, change(ToolPalette.Action.MOVE_UP));
             sidebar.adopt(SidebarState.Content.FOLDERS, change(ToolPalette.Action.WIDER));
             window.resize(31, 112);
-            assertFalse(sidebar.searchExpanded);
-            assertTrue(sidebar.searchFirst);
+            assertFalse(sidebar.expanded(SidebarState.Content.SEARCH));
+            assertEquals(SidebarState.Content.SEARCH, sidebar.order().getFirst());
             assertSearchLifetime(window, scope, projectGeneration, searchGeneration);
             window.await(() -> panel.finished != null);
             assertNull(panel.error);

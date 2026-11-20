@@ -49,7 +49,8 @@ class ProjectSearchIntegrationTest {
             search(window, "^$"); assertEquals(1, window.ui.sidebar.search.matches());
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN)); window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
-            window.await(() -> !window.documentIo.busy());
+            window.await(() -> target.equals(dev.tuink.storage.jvm.JvmDocumentStorage.pathOf(window.active().state().getCurrentResource()))
+                && window.active().state().getCursor().line() == 1);
             assertEquals(target, dev.tuink.storage.jvm.JvmDocumentStorage.pathOf(window.active().state().getCurrentResource()));
             assertEquals(1, window.active().state().getCursor().line());
             assertEquals(0, window.active().state().getCursor().col());
@@ -75,7 +76,8 @@ class ProjectSearchIntegrationTest {
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
-            window.await(() -> !window.documentIo.busy());
+            window.await(() -> target.equals(dev.tuink.storage.jvm.JvmDocumentStorage.pathOf(window.active().state().getCurrentResource()))
+                && window.active().state().getSelectionAnchor() != null);
             assertEquals(target, dev.tuink.storage.jvm.JvmDocumentStorage.pathOf(window.active().state().getCurrentResource()));
             assertEquals(1, window.active().state().getCursor().line());
             assertEquals(9, window.active().state().getCursor().col());
@@ -156,10 +158,11 @@ class ProjectSearchIntegrationTest {
         Path file = Files.writeString(root.resolve("closed.txt"), "needle");
         try (var window = new EditorWindowFixture(root, false, List.of("original"))) {
             window.controller.openFolder(root); window.frame(); search(window, "needle");
+            var previous = window.ui.sidebar.search.finished;
             Files.writeString(file, "new first line\nneedle");
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN)); window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
-            window.await(() -> !window.documentIo.busy() && window.ui.sidebar.search.finished != null);
+            window.await(() -> window.ui.sidebar.search.finished != null && window.ui.sidebar.search.finished != previous);
             var group = window.ui.sidebar.search.groups.values().iterator().next();
             assertEquals(1, group.matches.getFirst().line());
         }

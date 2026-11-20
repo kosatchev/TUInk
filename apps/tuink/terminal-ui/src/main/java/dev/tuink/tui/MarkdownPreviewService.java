@@ -2,11 +2,14 @@ package dev.tuink.tui;
 
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentSnapshot;
+import dev.tuink.editor.document.ImmutableLineSource;
+import dev.tuink.editor.document.ImmutableText;
 import dev.tuink.editor.storage.FrozenDocumentSource;
 import dev.tuink.markdown.MarkdownDocument;
 import dev.tuink.markdown.MarkdownParser;
 import dev.tuink.markdown.ParseLimits;
 import dev.tuink.markdown.commonmark.CommonmarkMarkdownParser;
+import dev.tuink.notes.NoteDocument;
 import dev.tuink.render.markdown.MarkdownLayout;
 import dev.tuink.render.markdown.MathLayout;
 import dev.tuink.markdown.math.builtin.BuiltinMathProvider;
@@ -26,7 +29,7 @@ import java.util.concurrent.TimeUnit;
 
 /** One bounded worker per window; snapshots and detached results cross its boundary. */
 final class MarkdownPreviewService implements AutoCloseable {
-    private record Key(DocumentId id, long revision) {}
+    private record Key(DocumentId id, long revision, boolean bodyOnly) {}
     private record LayoutKey(Key source, int width) {}
     private record CachedModel(MarkdownDocument document, MarkdownPreviewBudget.Lease lease) {}
     private record Rendered(MarkdownLayout.Result result, MarkdownPreviewBudget.Lease lease) {}
@@ -119,7 +122,7 @@ final class MarkdownPreviewService implements AutoCloseable {
             this(key, snapshot, width, new StartGate(delayMillis), inputRetention);
         }
         private Work(LayoutKey key, DocumentSnapshot snapshot, int width, StartGate start, MarkdownPreviewBudget.Lease inputRetention) {
-            super(() -> { start.await(); return MarkdownPreviewService.this.render(snapshot, width, start); });
+            super(() -> { start.await(); return MarkdownPreviewService.this.render(snapshot, width, start, key.source().bodyOnly()); });
             this.key = key; this.start = start; this.inputRetention = inputRetention;
         }
         @Override public void run() {
@@ -162,9 +165,15 @@ final class MarkdownPreviewService implements AutoCloseable {
         return submit(snapshot, width, 0);
     }
     Task submit(DocumentSnapshot snapshot, int width, long delayMillis) {
+        return submit(snapshot, width, delayMillis, false);
+    }
+    Task submit(DocumentSnapshot snapshot, int width, boolean bodyOnly) {
+        return submit(snapshot, width, 0, bodyOnly);
+    }
+    Task submit(DocumentSnapshot snapshot, int width, long delayMillis, boolean bodyOnly) {
         synchronized (lock) {
             if (closed) throw new IllegalStateException("Preview service is closed");
-            var key = new LayoutKey(new Key(snapshot.documentId(), snapshot.revision()), width);
+            var key = new LayoutKey(new Key(snapshot.documentId(), snapshot.revision(), bodyOnly), width);
             Work shared = work.get(key);
             boolean create = shared == null || shared.obsolete;
             if (create) {
@@ -199,12 +208,13 @@ final class MarkdownPreviewService implements AutoCloseable {
     long retainedSourceBytes() { return budget.usedBytes(MarkdownPreviewBudget.Kind.SOURCE); }
     long retainedLayoutBytes() { return budget.usedBytes(MarkdownPreviewBudget.Kind.LAYOUT); }
     int cachedModelCount() { synchronized (lock) { return models.size(); } }
-    private Rendered render(DocumentSnapshot snapshot, int width, StartGate consumer) {
-        Key key = new Key(snapshot.documentId(), snapshot.revision());
+    private Rendered render(DocumentSnapshot snapshot, int width, StartGate consumer, boolean bodyOnly) {
+        Key key = new Key(snapshot.documentId(), snapshot.revision(), bodyOnly);
         MarkdownDocument document;
         synchronized (lock) { var cached = models.get(key); document = cached == null ? null : cached.document(); }
         if (document == null) {
-            document = parser.parse(readableSnapshot(snapshot), ParseLimits.DEFAULT, () -> Thread.currentThread().isInterrupted());
+            DocumentSnapshot readable = readableSnapshot(snapshot);
+            document = parser.parse(bodyOnly ? notesBody(readable) : readable, ParseLimits.DEFAULT, () -> Thread.currentThread().isInterrupted());
             synchronized (lock) {
                 checkRunning();
                 MarkdownPreviewBudget.Lease lease;
@@ -225,6 +235,42 @@ final class MarkdownPreviewService implements AutoCloseable {
             catch (MarkdownPreviewBudget.Refused refused) { clearModels(); lease = budget.result(result); }
             return new Rendered(result, lease);
         }
+    }
+
+    /** Only the parser input changes. Equal-length blanks preserve every full-Source line, column and UTF-16 offset. */
+    private DocumentSnapshot notesBody(DocumentSnapshot snapshot) {
+        ImmutableText first = snapshot.lineText(0);
+        if (!(first.length() == 3 && first.toString().equals("---")
+            || first.length() == 4 && first.toString().equals("\uFEFF---"))) return snapshot;
+        var prefix = new StringBuilder(); int closing = -1;
+        // The parser's own limit excludes the first delimiter; leave only that small delimiter overhead here.
+        int maximum = NoteDocument.MAX_FRONTMATTER_UNITS + 16;
+        for (int line = 0; line < snapshot.lineCount(); line++) {
+            checkRunning();
+            ImmutableText text = snapshot.lineText(line);
+            if ((long) prefix.length() + text.length() + 1 > maximum) return snapshot;
+            prefix.append(text);
+            if (line + 1 < snapshot.lineCount()) prefix.append('\n');
+            if (line > 0 && text.length() == 3 && text.toString().equals("---")) { closing = line; break; }
+        }
+        if (closing < 0) return snapshot;
+        NoteDocument note = NoteDocument.parse(prefix.toString(), "preview.md");
+        if (!note.editableMetadata() || note.frontmatterRange().isEmpty()) return snapshot;
+        var blanks = new ArrayList<ImmutableText>(closing + 1);
+        for (int line = 0; line <= closing; line++) {
+            checkRunning();
+            blanks.add(ImmutableText.of(" ".repeat(snapshot.lineText(line).length())));
+        }
+        List<ImmutableText> masked = List.copyOf(blanks);
+        ImmutableLineSource source = new ImmutableLineSource() {
+            @Override public int lineCount() { return snapshot.lineCount(); }
+            @Override public ImmutableText lineText(int line) {
+                return line < masked.size() ? masked.get(line) : snapshot.lineText(line);
+            }
+            @Override public int residentLineLength(int line) { return lineText(line).length(); }
+            @Override public long utf16Length() { return snapshot.source().utf16Length(); }
+        };
+        return DocumentSnapshot.fromSource(snapshot.documentId(), snapshot.revision(), source);
     }
 
     /** The parser's snapshot port remains resident; only this worker may load its bounded input. */

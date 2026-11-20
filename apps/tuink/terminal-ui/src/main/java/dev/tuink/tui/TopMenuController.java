@@ -4,6 +4,7 @@ import static dev.tuink.tui.command.TuinkCommand.MENU_EDIT;
 import static dev.tuink.tui.command.TuinkCommand.MENU_EXPLORER;
 import static dev.tuink.tui.command.TuinkCommand.MENU_FILE;
 import static dev.tuink.tui.command.TuinkCommand.MENU_HELP;
+import static dev.tuink.tui.command.TuinkCommand.MENU_NOTES;
 import static dev.tuink.tui.command.TuinkCommand.MENU_SETTINGS;
 import static dev.tuink.tui.command.TuinkCommand.MENU_TABS;
 import static dev.tuink.tui.command.TuinkCommand.MENU_VIEW;
@@ -22,6 +23,7 @@ final class TopMenuController {
     static final int TABS_INDEX = 4;
     static final int SETTINGS_INDEX = 5;
     static final int HELP_INDEX = 6;
+    static final int NOTES_INDEX = 7;
 
     enum SettingsPage { MAIN, RESOURCE_MODES, LOG_OPTIONS, LOG_AUTO_THRESHOLDS, LOG_REFRESH_INTERVALS }
 
@@ -114,6 +116,9 @@ final class TopMenuController {
         }
         if (MENU_EXPLORER.id().equals(id)) {
             return EXPLORER_INDEX;
+        }
+        if (MENU_NOTES.id().equals(id)) {
+            return NOTES_INDEX;
         }
         return -1;
     }

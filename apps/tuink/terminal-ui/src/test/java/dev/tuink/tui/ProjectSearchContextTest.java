@@ -25,7 +25,7 @@ class ProjectSearchContextTest {
         var project = new ProjectContext(); project.open(oldRoot);
         var panel = panel(oldRoot);
         var gate = new CompletionGate();
-        try (var controller = new ProjectSearchController(project, panel, gate)) {
+        try (var controller = new ProjectSearchController(project, new ProjectSearchStateAdapter(panel), gate)) {
             try {
                 startUntilQueued(controller, panel, gate);
                 long previousGeneration = controller.generation();
@@ -53,7 +53,7 @@ class ProjectSearchContextTest {
         var project = new ProjectContext(); project.open(root);
         var panel = panel(root);
         var gate = new CompletionGate();
-        try (var controller = new ProjectSearchController(project, panel, gate)) {
+        try (var controller = new ProjectSearchController(project, new ProjectSearchStateAdapter(panel), gate)) {
             try {
                 startUntilQueued(controller, panel, gate);
                 long previousGeneration = controller.generation();
@@ -80,7 +80,7 @@ class ProjectSearchContextTest {
         var project = new ProjectContext(); project.open(root);
         var panel = panel(root);
         var gate = new CompletionGate();
-        try (var controller = new ProjectSearchController(project, panel, gate)) {
+        try (var controller = new ProjectSearchController(project, new ProjectSearchStateAdapter(panel), gate)) {
             try {
                 startUntilQueued(controller, panel, gate);
                 long navigationGeneration = controller.generation();

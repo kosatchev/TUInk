@@ -173,15 +173,20 @@ class PreviewFindWorkflowIntegrationTest {
 
     private EditorWindowFixture window(ActiveSurface.Kind kind, List<String> source,
         SearchController.SearchUiOptions options) throws Exception {
+        var defaults = AppSettings.defaults(); var ui = UiSessionState.from(defaults);
+        ui.markdownOpenBothTabsSetting = false;
+        ui.markdownOpenInPreviewSetting = kind == ActiveSurface.Kind.FROZEN_PREVIEW;
         var window = new EditorWindowFixture(directory.resolve(kind.name()), "document.md", source,
-            new AppSettingsSession(AppSettings.defaults(), TuiCliOptions.parse(new String[0])));
-        window.selected().uiState().searchUi = options;
-        window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW); window.await(() -> window.preview().ready());
-        if (kind == ActiveSurface.Kind.FROZEN_PREVIEW) {
-            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW); window.command(TuinkCommand.TAB_CLOSE);
-            window.await(() -> window.selected() instanceof PreviewTab preview
-                && preview.source() instanceof PreviewTab.ClosedSnapshot && window.preview().ready());
+            new AppSettingsSession(ui.settingsSnapshot(defaults.theme()), TuiCliOptions.parse(new String[0])));
+        window.selected().uiState().searchUi = kind == ActiveSurface.Kind.FROZEN_PREVIEW
+            ? new SearchController.SearchUiOptions(options.caseSensitive(), options.matchMode(), false, options.wholeWord())
+            : options;
+        if (kind != ActiveSurface.Kind.FROZEN_PREVIEW) window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+        else {
+            assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
+            assertTrue(window.tabs.isEmpty());
         }
+        window.await(() -> window.preview().ready());
         return window;
     }
 

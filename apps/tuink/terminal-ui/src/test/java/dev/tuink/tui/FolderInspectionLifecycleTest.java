@@ -30,9 +30,7 @@ class FolderInspectionLifecycleTest {
             PreviewTab owner = openPreview(window);
             if (frozen) {
                 var presentationId = owner.presentationId();
-                window.command(TuinkCommand.TAB_PREVIOUS);
-                window.command(TuinkCommand.TAB_CLOSE);
-                owner = assertInstanceOf(PreviewTab.class, window.selected());
+                owner = window.captureStandalonePreview();
                 assertEquals(presentationId, owner.presentationId());
                 assertInstanceOf(PreviewTab.ClosedSnapshot.class, owner.source());
                 window.await(() -> window.preview().ready());

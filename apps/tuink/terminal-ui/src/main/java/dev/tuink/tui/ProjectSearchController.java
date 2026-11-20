@@ -2,176 +2,209 @@ package dev.tuink.tui;
 
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.search.SearchOptions;
+import dev.tuink.editor.storage.DocumentOpenMode;
+import dev.tuink.editor.storage.ResourceId;
 import dev.tuink.project.search.ProjectSearch;
+import dev.tuink.project.search.SearchPreferences;
 import dev.tuink.project.search.jvm.JvmSearchSources;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
-/** Window host for detached project search, independent of the document I/O executor. */
+/** Owner-thread search state and bounded worker protocol, independent of controls, focus and rendering. */
 final class ProjectSearchController implements AutoCloseable {
-    private static final long DEBOUNCE = TimeUnit.MILLISECONDS.toNanos(200);
+    record Input(String query, SearchOptions options, SearchPreferences preferences, String includes, String excludes,
+                 boolean respectIgnore, boolean hidden, DocumentOpenMode encoding, Path scope) {
+        Input {
+            Objects.requireNonNull(query); Objects.requireNonNull(options); Objects.requireNonNull(preferences);
+            Objects.requireNonNull(includes); Objects.requireNonNull(excludes); Objects.requireNonNull(encoding);
+        }
+    }
+    /** Batches retain accepted events; observations never repeatedly flatten/copy every match. */
+    record Observation(long resultEpoch, long scopeResetGeneration, long resultGeneration, boolean running, boolean pending,
+                       boolean dirty, boolean stale, long scanned, long skipped, ProjectSearch.Finished finished, String error,
+                       List<ProjectSearch.Matches> batches, List<ProjectSearch.Issue> issues, Set<String> staleGroups) {
+        Observation { batches = List.copyOf(batches); issues = List.copyOf(issues); staleGroups = Set.copyOf(staleGroups); }
+    }
+    interface Port {
+        Input input();
+        void adopt(Observation observation);
+        /** Captured on the owner; the returned function must be detached and safe on a worker. */
+        Function<Path, String> labels(Path root);
+    }
+
     private final Thread owner = Thread.currentThread();
     private final ProjectContext project;
-    private final ProjectSearchPanel panel;
-    private final Runnable wakeup;
-    private final ExecutorService worker = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(1), task -> {
-        Thread thread = new Thread(task, "tuink-project-search"); thread.setDaemon(true); return thread;
-    });
-    private final ArrayBlockingQueue<Reply> replies = new ArrayBlockingQueue<>(16);
-    private Run running;
-    private long generation, projectGeneration, due = Long.MIN_VALUE;
-    private boolean closed;
+    private final Port port;
+    private final SearchCoordinator<ProjectSearch.Event, ProjectSearch.Progress> execution;
+    private boolean active = true, resumeOnActivate;
+    private final ArrayList<ProjectSearch.Matches> batches = new ArrayList<>();
+    private final ArrayList<ProjectSearch.Issue> issues = new ArrayList<>();
+    private final Map<String, ProjectSearch.Target> targets = new LinkedHashMap<>();
+    private final Set<String> staleGroups = new HashSet<>();
+    private long projectGeneration;
+    private long resultEpoch, scopeResetGeneration, scanned, skipped;
+    private int matches;
+    private boolean closed, dirty, stale, observationDirty = true;
+    private ProjectSearch.Finished finished;
+    private String error;
+    private Observation cached;
     private Map<DocumentId, Long> captured = Map.of();
-    private Map<DocumentId, dev.tuink.editor.storage.ResourceId> capturedNames = Map.of();
-    private final java.util.Set<DocumentId> searchedBuffers = new java.util.HashSet<>();
-    private record Reply(long generation, ProjectSearch.Event event) {}
-    private static final class Run {
-        final AtomicBoolean cancelled = new AtomicBoolean();
-        final AtomicReference<ProjectSearch.Progress> progress = new AtomicReference<>();
-        volatile boolean done;
+    private Map<DocumentId, ResourceId> capturedNames = Map.of();
+    private final Set<DocumentId> searchedBuffers = new HashSet<>();
+    ProjectSearchController(ProjectContext project, Port port, Runnable wakeup) { this(project, port, wakeup, null); }
+    ProjectSearchController(ProjectContext project, Port port, Runnable wakeup, SearchWorker worker) {
+        this.project = Objects.requireNonNull(project); this.port = Objects.requireNonNull(port);
+        execution = new SearchCoordinator<>(worker, wakeup,
+            event -> event instanceof ProjectSearch.Progress progress ? progress : null,
+            event -> event instanceof ProjectSearch.Finished, this::accept, this::accept, () -> {
+                error = "Search ended before completion; refresh results"; observationDirty = true;
+            });
+        projectGeneration = project.generation(); publish();
     }
-    ProjectSearchController(ProjectContext project, ProjectSearchPanel panel, Runnable wakeup) {
-        this.project = java.util.Objects.requireNonNull(project);
-        this.panel = panel; this.wakeup = wakeup;
-        projectGeneration = project.generation();
+    void active(boolean value, long now) {
+        requireOwner(); if (active == value) return;
+        if (!value) {
+            resumeOnActivate = execution.pending() || execution.running() || execution.scheduled();
+            if (resumeOnActivate) stop(false);
+            else {
+                boolean currentResults = execution.resultGeneration() == execution.generation();
+                execution.revoke(); if (currentResults) execution.authorizeResults();
+            }
+        }
+        active = value;
+        if (value && resumeOnActivate) { resumeOnActivate = false; changed(now); }
+        observationDirty = true; publish();
     }
     void changed(long now) {
-        requireOwner(); synchronizeProject(); revoke();
-        panel.stale = !panel.groups.isEmpty();
-        due = panel.preferences.automatic() && !panel.query.isEmpty() ? now + DEBOUNCE : Long.MIN_VALUE;
-        panel.error = null; panel.dirty = true; panel.pending = due != Long.MIN_VALUE;
-        if (panel.query.isEmpty()) { panel.reset(); captured = Map.of(); capturedNames = Map.of(); searchedBuffers.clear(); }
+        requireOwner(); synchronizeProject(); execution.revoke();
+        Input input = port.input(); stale = !targets.isEmpty();
+        execution.schedule(now, false, input.preferences().automatic(), active && !input.query().isEmpty());
+        error = null; finished = null; dirty = true; resumeOnActivate = false; observationDirty = true;
+        if (input.query().isEmpty()) { clearResults(); captured = Map.of(); capturedNames = Map.of(); searchedBuffers.clear(); }
+        publish();
     }
     void request() {
         requireOwner(); synchronizeProject();
-        if (panel.query.isEmpty()) { reset(); return; }
-        revoke(); panel.error = null; panel.pending = true; panel.dirty = true; due = System.nanoTime();
+        if (port.input().query().isEmpty()) { reset(); return; }
+        execution.revoke(); error = null; dirty = true; finished = null; resumeOnActivate = false; observationDirty = true;
+        execution.schedule(System.nanoTime(), true, true, active); publish();
+    }
+    void preferencesChanged(long now) {
+        requireOwner();
+        if (!execution.pending()) return;
+        execution.revoke();
+        var input = port.input();
+        execution.schedule(now, false, input.preferences().automatic(), active && !input.query().isEmpty());
+        observationDirty = true; publish();
+    }
+    void markStale() {
+        requireOwner(); if (!stale) { stale = true; observationDirty = true; publish(); }
     }
     void reset() {
-        requireOwner(); revoke(); projectGeneration = project.generation();
-        due = Long.MIN_VALUE; captured = Map.of(); capturedNames = Map.of(); searchedBuffers.clear(); panel.reset();
+        requireOwner(); execution.revoke(); projectGeneration = project.generation();
+        resumeOnActivate = false; captured = Map.of(); capturedNames = Map.of(); searchedBuffers.clear(); clearResults(); publish();
     }
     private boolean synchronizeProject() {
         if (projectGeneration == project.generation()) return false;
-        // A reopened spelling still has a new lifetime. Revoke before collecting
-        // old progress/replies or authorizing navigation, independently of the dock.
-        reset(); panel.scope = null;
-        return true;
+        // A reopened spelling revokes progress, replies and navigation before collection.
+        scopeResetGeneration++; reset(); return true;
     }
-    void stop() {
+    void stop() { stop(true); }
+    private void stop(boolean explicit) {
         requireOwner(); collect();
-        boolean currentResults = panel.resultGeneration == generation;
-        revoke(); due = Long.MIN_VALUE;
-        panel.finished = new ProjectSearch.Finished(ProjectSearch.Outcome.CANCELLED, panel.scanned, panel.matches(), panel.skipped, "");
-        // A pending query may still display the previous query's ranges. Stop
-        // must not authorize those ranges against the new query and options.
-        if (currentResults) panel.resultGeneration = generation;
-        panel.dirty = false;
+        boolean currentResults = execution.resultGeneration() == execution.generation();
+        execution.revoke();
+        finished = new ProjectSearch.Finished(ProjectSearch.Outcome.CANCELLED, scanned, matches, skipped,
+            explicit ? "" : "Search mode changed");
+        if (currentResults) execution.authorizeResults();
+        if (explicit) resumeOnActivate = false;
+        dirty = false; observationDirty = true; publish();
     }
-    private void revoke() {
-        generation++;
-        if (running != null) running.cancelled.set(true);
-        replies.clear(); panel.running = false; panel.pending = false;
+    private void clearResults() {
+        resultEpoch++; batches.clear(); issues.clear(); targets.clear(); staleGroups.clear(); matches = 0;
+        finished = null; error = null; stale = false; scanned = 0; skipped = 0; dirty = false;
+        execution.clearResults(); observationDirty = true;
     }
     boolean tick(Supplier<List<JvmSearchSources.Buffer>> buffers, Map<DocumentId, Long> revisions,
-                 Map<DocumentId, dev.tuink.editor.storage.ResourceId> names, long now) {
+                 Map<DocumentId, ResourceId> names, long now) {
         requireOwner(); boolean changed = collect();
         for (var entry : captured.entrySet()) {
             if (!searchedBuffers.contains(entry.getKey())) continue;
             Long current = revisions.get(entry.getKey());
-            boolean renamed = !java.util.Objects.equals(names.get(entry.getKey()), capturedNames.get(entry.getKey()));
+            boolean renamed = !Objects.equals(names.get(entry.getKey()), capturedNames.get(entry.getKey()));
             if (current == null || !current.equals(entry.getValue()) || renamed) {
-                boolean wasStale = panel.stale;
-                panel.markStale(entry.getKey(), current == null ? -1 : current, renamed);
-                // Even a captured buffer with no old matches can make the coverage stale.
-                panel.stale = true;
-                changed |= !wasStale;
+                boolean wasStale = stale;
+                for (var target : targets.values()) if (entry.getKey().equals(target.documentId())
+                    && (target.revision() != (current == null ? -1 : current) || renamed))
+                    observationDirty |= staleGroups.add(target.key());
+                // A searched buffer with no old matches can also invalidate coverage.
+                stale = true; observationDirty |= !wasStale; changed |= !wasStale;
             }
         }
-        if (running != null && running.done && replies.isEmpty()) {
-            if (panel.running) { panel.running = false; panel.error = "Search ended before completion; refresh results"; }
-            running = null; changed = true;
-        }
-        if (!closed && due != Long.MIN_VALUE && now - due >= 0 && running == null) {
-            due = Long.MIN_VALUE;
-            var root = project.root();
-            if (root == null) { panel.pending = false; panel.error = "Open a folder to search"; return true; }
+        if (!closed && active && execution.ready(now)) {
+            Path root = project.root();
+            if (root == null) { execution.revoke(); error = "Open a folder to search"; observationDirty = true; publish(); return true; }
             try {
-                var request = new ProjectSearch.Request(panel.query.text(), new SearchOptions(!panel.caseSensitive, panel.mode, panel.wholeWord),
-                    panel.preferences.maximumMatches());
+                Input input = port.input();
+                var request = new ProjectSearch.Request(input.query(), input.options(), input.preferences().maximumMatches());
                 List<JvmSearchSources.Buffer> capturedBuffers = buffers.get();
                 HashMap<DocumentId, Long> next = new HashMap<>();
-                HashMap<DocumentId, dev.tuink.editor.storage.ResourceId> nextNames = new HashMap<>();
+                HashMap<DocumentId, ResourceId> nextNames = new HashMap<>();
                 for (var buffer : capturedBuffers) {
                     next.put(buffer.snapshot().documentId(), buffer.snapshot().revision());
                     nextNames.put(buffer.snapshot().documentId(), buffer.binding().resource().id());
                 }
-                captured = Map.copyOf(next);
-                capturedNames = Map.copyOf(nextNames);
-                searchedBuffers.clear();
-                var options = new JvmSearchSources.Options(panel.includes.text(), panel.excludes.text(), panel.respectIgnore,
-                    panel.hidden, panel.encoding, panel.preferences.maximumFileMiB());
-                var sources = new JvmSearchSources(root, panel.scope == null ? root : panel.scope, options, capturedBuffers,
-                    path -> dev.tuiframe.explorer.file.PathLabels.relative(root, path));
-                panel.reset(); panel.running = true;
-                Run run = new Run(); running = run;
-                long ticket = generation;
-                panel.resultGeneration = ticket;
-                // FutureTask contains unexpected worker failures. tick() observes run.done
-                // and reports an incomplete search; executor stack traces must not paint over TUI.
-                worker.submit(() -> {
-                    try {
-                        ProjectSearch.run(request, sources, run.cancelled::get, event -> {
-                            if (event instanceof ProjectSearch.Progress progress) { run.progress.set(progress); return; }
-                            try {
-                                while (!run.cancelled.get()) {
-                                    if (replies.offer(new Reply(ticket, event), 50, TimeUnit.MILLISECONDS)) { wakeup.run(); return; }
-                                }
-                                throw new CancellationException();
-                            } catch (InterruptedException stop) { Thread.currentThread().interrupt(); throw new CancellationException(); }
-                        });
-                    } finally { run.done = true; wakeup.run(); }
-                });
-            } catch (RuntimeException failure) { panel.error = failure.getMessage(); panel.running = false; panel.pending = false; }
-            catch (OutOfMemoryError exhausted) { panel.error = "Not enough memory to capture search inputs"; panel.running = false; panel.pending = false; }
-            return true;
+                captured = Map.copyOf(next); capturedNames = Map.copyOf(nextNames); searchedBuffers.clear();
+                var options = new JvmSearchSources.Options(input.includes(), input.excludes(), input.respectIgnore(),
+                    input.hidden(), input.encoding(), input.preferences().maximumFileMiB());
+                var sources = new JvmSearchSources(root, input.scope() == null ? root : input.scope(), options, capturedBuffers, port.labels(root));
+                clearResults();
+                execution.start((cancelled, events) -> ProjectSearch.run(request, sources, cancelled, events::accept));
+            } catch (RuntimeException failure) { execution.revoke(); error = failure.getMessage(); observationDirty = true; }
+            catch (OutOfMemoryError exhausted) { execution.revoke(); error = "Not enough memory to capture search inputs"; observationDirty = true; }
+            publish(); return true;
         }
-        return changed;
+        publish(); return changed;
     }
     private boolean collect() {
         boolean changed = synchronizeProject();
-        if (running != null && !running.cancelled.get()) {
-            var progress = running.progress.getAndSet(null);
-            if (progress != null) { panel.accept(progress); changed = true; }
-        }
-        for (int i = 0; i < 4; i++) {
-            Reply reply = replies.poll(); if (reply == null) break;
-            if (reply.generation == generation) {
-                if (reply.event instanceof ProjectSearch.BufferSearched buffer) searchedBuffers.add(buffer.documentId());
-                else panel.accept(reply.event);
-                changed = true;
-            }
-        }
-        return changed;
+        changed |= execution.collect(); observationDirty |= changed; return changed;
     }
-    long nanosUntilWakeup(long now) {
+    private void accept(ProjectSearch.Event event) {
+        if (event instanceof ProjectSearch.BufferSearched buffer) searchedBuffers.add(buffer.documentId());
+        else if (event instanceof ProjectSearch.Matches batch) {
+            batches.add(batch); matches += batch.matches().size();
+            for (var match : batch.matches()) targets.putIfAbsent(match.target().key(), match.target());
+        } else if (event instanceof ProjectSearch.Progress progress) {
+            scanned = progress.files(); skipped = progress.skipped();
+        } else if (event instanceof ProjectSearch.Issue issue) issues.add(issue);
+        else if (event instanceof ProjectSearch.Finished result) {
+            finished = result; scanned = result.files(); skipped = result.skipped(); dirty = false;
+            if (result.outcome() == ProjectSearch.Outcome.FAILED) error = result.reason();
+        }
+        observationDirty = true;
+    }
+    Observation observation() {
         requireOwner(); synchronizeProject();
-        long poll = running != null || !replies.isEmpty() ? TimeUnit.MILLISECONDS.toNanos(20) : -1L;
-        if (due == Long.MIN_VALUE) return poll;
-        long delay = Math.max(0L, due - now);
-        if (running != null && delay == 0) return poll;
-        return poll < 0 ? delay : Math.min(delay, poll);
+        if (observationDirty) {
+            cached = new Observation(resultEpoch, scopeResetGeneration, execution.resultGeneration(), execution.running(), execution.pending(), dirty, stale,
+                scanned, skipped, finished, error, batches, issues, staleGroups);
+            observationDirty = false;
+        }
+        return cached;
     }
-    long generation() { requireOwner(); synchronizeProject(); return generation; }
+    private void publish() { if (observationDirty) port.adopt(observation()); }
+    long nanosUntilWakeup(long now) { requireOwner(); synchronizeProject(); return execution.nanosUntilWakeup(now); }
+    long generation() { requireOwner(); synchronizeProject(); return execution.generation(); }
     private void requireOwner() { if (Thread.currentThread() != owner) throw new IllegalStateException("Search owner thread required"); }
-    @Override public void close() { requireOwner(); closed = true; revoke(); due = Long.MIN_VALUE; worker.shutdownNow(); }
+    @Override public void close() { requireOwner(); closed = true; execution.close(); observationDirty = true; publish(); }
 }

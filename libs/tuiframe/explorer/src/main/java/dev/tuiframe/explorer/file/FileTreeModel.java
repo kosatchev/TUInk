@@ -57,6 +57,7 @@ public final class FileTreeModel implements AutoCloseable {
     private boolean watchPolled;
     private long lastWatchPollNanos;
     private boolean showSizeColumn;
+    private boolean showCompactSizes;
     private boolean showDateColumn;
     private boolean showHiddenFiles;
     private volatile Snapshot snapshot;
@@ -136,8 +137,10 @@ public final class FileTreeModel implements AutoCloseable {
     }
 
     public boolean showSizeColumn() {
-        return showSizeColumn;
+        return showSizeColumn || showCompactSizes;
     }
+
+    public boolean showCompactSizes() { return showCompactSizes; }
 
     public boolean showDateColumn() {
         return showDateColumn;
@@ -226,6 +229,14 @@ public final class FileTreeModel implements AutoCloseable {
         rebuildFresh();
     }
 
+    /** File sizes reuse listing attributes; directory child counts are never requested in this mode. */
+    public void setShowCompactSizes(boolean enabled) {
+        ensureOpen();
+        if (showCompactSizes == enabled) return;
+        showCompactSizes = enabled;
+        rebuild();
+    }
+
     public void setShowDateColumn(boolean enabled) {
         ensureOpen();
         if (showDateColumn == enabled) {
@@ -273,7 +284,7 @@ public final class FileTreeModel implements AutoCloseable {
                     var next = new HashMap<>(directoryCache);
                     for (Path directory : changed) {
                         next.remove(directory);
-                        if (showSizeColumn || showDateColumn) next.remove(directory.getParent());
+                        if (showSizeColumn && !showCompactSizes || showDateColumn) next.remove(directory.getParent());
                     }
                     directoryCache = Map.copyOf(next);
                     rebuild();
@@ -325,7 +336,7 @@ public final class FileTreeModel implements AutoCloseable {
             // then publish a preallocated terminal snapshot even if it cannot allocate anymore.
             revision += MAX_METADATA_PUBLICATIONS + 2L;
             request = new LoadRequest(
-                root, Set.copyOf(expandedDirectories), showHiddenFiles, showSizeColumn, showDateColumn, generation,
+                root, Set.copyOf(expandedDirectories), showHiddenFiles, showSizeColumn(), showDateColumn, showCompactSizes, generation,
                 Map.copyOf(directoryCache), watcher,
                 failureSnapshot(root, revision, "not enough memory to load directory", FailureKind.MEMORY),
                 failureSnapshot(root, revision, "directory listing failed", FailureKind.READ),
@@ -375,7 +386,9 @@ public final class FileTreeModel implements AutoCloseable {
             }
             collapsedDepth = Integer.MAX_VALUE;
             boolean expanded = entry.kind() == Kind.DIRECTORY && request.expanded().contains(entry.path());
-            retained.add(entry.withExpanded(expanded));
+            Entry next = entry.withExpanded(expanded);
+            if (request.showCompactSizes() && entry.directory()) next = next.withMetadata("", next.dateValue());
+            retained.add(next);
             if (entry.kind() == Kind.DIRECTORY && !expanded) {
                 collapsedDepth = entry.depth();
             }
@@ -462,7 +475,7 @@ public final class FileTreeModel implements AutoCloseable {
                 String name = kind == Kind.ERROR ? child.name() + " <not a regular file>" : child.name();
                 state.add(new Entry(
                     new EntryId(normalized, kind), name, kind, expanded, frame.depth,
-                    kind == Kind.ERROR || !request.showSizeColumn() ? "" : PENDING_META,
+                    kind == Kind.ERROR || !request.showSizeColumn() || directoryEntry && request.showCompactSizes() ? "" : PENDING_META,
                     kind == Kind.ERROR || !request.showDateColumn() ? "" : PENDING_META
                 ).withIdentity(child.attributes()), child.attributes());
                 if (expanded) {
@@ -578,7 +591,7 @@ public final class FileTreeModel implements AutoCloseable {
             }
             BasicFileAttributes entryAttributes = state.attributes.get(index);
             String size = !request.showSizeColumn() ? ""
-                : entry.directory() ? formatDirectoryChildCount(entry.path(), state.budget)
+                : entry.directory() ? request.showCompactSizes() ? "" : formatDirectoryChildCount(entry.path(), state.budget)
                     : humanReadableSize(entryAttributes.size());
             String date = buildDateValue(entryAttributes, request.showDateColumn());
             Entry updated = entry.withMetadata(size, date);
@@ -752,7 +765,7 @@ public final class FileTreeModel implements AutoCloseable {
 
     private record LoadRequest(
         Path root, Set<Path> expanded, boolean showHiddenFiles,
-        boolean showSizeColumn, boolean showDateColumn, long generation,
+        boolean showSizeColumn, boolean showDateColumn, boolean showCompactSizes, long generation,
         Map<Path, CachedDirectory> directories, FileTreeWatcher watcher,
         Snapshot memoryFailure, Snapshot readFailure, Snapshot cancelled
     ) {

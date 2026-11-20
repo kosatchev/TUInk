@@ -17,7 +17,8 @@ The scenarios protect the following user behavior:
 | Scenario | Invariant |
 |---|---|
 | `search-interface` | The compact picker and wide direct mode buttons preserve semantics; regex errors, empty matches and no results are visible; full result locations and explained file filters work after resizing |
-| `tool-palettes` | Files and Search stay open together; collapse preserves results; captured header/divider drags reorder and resize; the keyboard menu maximizes/restores; a fresh process restores saved layout |
+| `tool-palettes` | Files and Search stay open together; collapse preserves results; a held header drag reorders, divider drags resize immediately; the keyboard menu maximizes/restores; a fresh process restores saved layout |
+| `reordering` | Default Files/Search, Notes/Search and tab titles require the same stationary 500 ms hold before movement; early movement stays cancelled after returning and waiting; held drag/drop preserves expansion, the active document and exact file bytes |
 | `external-file-changes` | Clean automatic reload, dirty-file instructions, confirmed overwrite/cancel, F1 → U and manual preference across launches |
 | `selected-text-move` | Opt-in stationary 500 ms multiline move, visible drop cursor, one Undo, immediate ordinary selection and persisted setting |
 | `reading` | Rejected edits preserve manual horizontal/vertical viewing position; actual cursor navigation resumes following |
@@ -28,6 +29,8 @@ The scenarios protect the following user behavior:
 | `tabs` | Save, Copy, and returning to a tab preserve its independent viewport |
 | `folder-explorer` | A CLI directory opens the left tree; Ctrl+E and Right/Enter open its child file, Ctrl+B and narrow resize preserve the expanded tree, and Escape returns to editing before Save writes the exact expected bytes |
 | `project-search` | The menu and Ctrl+Shift+F search closed files and live Source buffers, respect ignore rules, include hidden files, open the exact match, and preserve query/results across Folders and sidebar toggles; only an explicit Save changes the selected file |
+| `notes` | A configured CLI vault activates Notes; decoded-title and dirty-body hits navigate to full Source coordinates; live Preview Save preserves BOM, CRLF and unknown YAML; the modified date has separate Undo; exclusive Create skips an occupied filename with equal initial dates; Exit retains the original dirty Source and restores Files at the same root |
+| `search-views` | Files and Notes search an initially closed Markdown file beside a separate `keep.txt`; public Preview-only/Both preferences determine the opened tabs; the current result is painted in the document, Ctrl+P restores the exact Source selection and returns its highlight, and a hidden link destination reports the limitation without highlighting the visible label; all source bytes remain unchanged |
 | `regex-search` | Strict/Wildcard/Regex use the common matcher; invalid regex leaves the document intact, and a zero-width anchor navigates to an empty line |
 | `picker-navigation` | After moving to the parent with `..`, single clicks select, disclosure clicks and Left/Right expand or collapse, and a label double-click or Enter makes the directory the root without editing any files |
 | `history` | Undo/Redo through the real keymap preserve Unicode text and grouping |
@@ -78,6 +81,21 @@ For an already built install layout, select scenarios directly:
 python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" focus resize
 ```
 
+To reproduce palette and tab reordering without changing Settings:
+
+```sh
+python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" reordering
+```
+
+The script opens two separate Sources, then repeats the gesture in ordinary
+Files and an automatically configured Notes vault. First it sends press, early
+movement and return in one input write, waits over 500 ms and proves that a
+later move cannot reorder. A new press is positively acknowledged, held in the
+same cell for 650 ms, then moved and released at the other title. Captures show
+the insertion marker and final order; the manifest records the timing, exits
+and unchanged file hashes. No reorder preference is written. Per-instance
+`reorderable=false` behavior is covered by the widget tests.
+
 Unsupported settings also have a focused JVM/native gate:
 
 ```sh
@@ -90,6 +108,14 @@ preferences, CLI overrides, external-change conflicts, whole-file defaults and
 settings-before-recovery ordering. It verifies settings and document bytes and
 keeps queued recovery copies through Ctrl+Q. `--output-root` selects its logs;
 neither invocation uses the user's settings or desktop clipboard.
+
+`search-views` additionally replays a forced full repaint through the existing
+screen geometry oracle with a small SGR background observer. Its color evidence
+must come from document cells to the right of the sidebar, so the query or a
+result snippet cannot acknowledge Preview highlighting. Focused harness tests
+cover fragmented SGR, inherited colors, resets, overwrites and scrolls. This
+scenario checks Cyan's current-match color; it does not turn the general text
+oracle into a complete terminal color emulator.
 
 `--classpath` accepts installed JVM JARs, defaulting to
 `apps/tuink/launcher/build/install/tuink/lib/*`; `--output-root` selects the log directory.

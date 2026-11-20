@@ -170,10 +170,7 @@ class WindowModalPointerIntegrationTest {
             window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
             window.await(() -> window.preview().ready());
             if (kind == ActiveSurface.Kind.FROZEN_PREVIEW) {
-                window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
-                window.command(TuinkCommand.TAB_CLOSE);
-                window.await(() -> window.selected() instanceof PreviewTab preview
-                    && preview.source() instanceof PreviewTab.ClosedSnapshot && window.preview().ready());
+                window.captureStandalonePreview();
                 assertTrue(window.tabs.isEmpty());
             }
         }

@@ -173,14 +173,7 @@ class FrozenPreviewCloseIdentityIntegrationTest {
     }
 
     private static PreviewTab freezeSelectedSource(EditorWindowFixture window) throws Exception {
-        window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
-        window.await(() -> window.selected() instanceof PreviewTab && window.preview().ready());
-        window.command(TuinkCommand.TAB_PREVIOUS);
-        assertInstanceOf(TerminalEditorApp.EditorTab.class, window.selected());
-        window.command(TuinkCommand.TAB_CLOSE);
-        window.await(() -> window.selected() instanceof PreviewTab preview
-            && preview.source() instanceof PreviewTab.ClosedSnapshot && window.preview().ready());
-        return (PreviewTab) window.selected();
+        return window.captureStandalonePreview();
     }
 
     private static void armBothCloseQuestions(EditorWindowFixture window, Pair pair) {

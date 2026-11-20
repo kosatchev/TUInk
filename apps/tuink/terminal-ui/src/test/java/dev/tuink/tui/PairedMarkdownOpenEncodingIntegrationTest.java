@@ -43,9 +43,7 @@ class PairedMarkdownOpenEncodingIntegrationTest {
             };
             window.active().tabSession().engine().openExisting(JvmDocumentStorage.resource(window.document), mode);
             window.frame();
-            PairedMarkdownSaveIntegrationTest.open(window);
-            window.event(ctrl(KeyStroke.Key.P)); window.command(TuinkCommand.TAB_CLOSE);
-            window.await(() -> window.selected() instanceof PreviewTab p && p.source() instanceof PreviewTab.ClosedSnapshot);
+            window.captureStandalonePreview();
             reopen(window);
             assertEquals(List.of(text), window.active().tabSession().model().snapshotLines());
             assertEquals(encoding.charset(), window.active().documentSession().document().metadata().charset());
@@ -60,7 +58,7 @@ class PairedMarkdownOpenEncodingIntegrationTest {
         "CP866, UTF8, false, true", "CP866, UTF8, true, true",
         "UTF8, CP866, false, true", "UTF8, CP866, true, true"
     })
-    void hiddenPreviewReopensTheConfirmedEncodingAfterSave(DocumentEncoding original, DocumentEncoding saved,
+    void capturedHiddenPreviewReopensTheConfirmedEncodingAfterSave(DocumentEncoding original, DocumentEncoding saved,
                                                            boolean saveAs, boolean undoFormat) throws Exception {
         String text = "# Привет";
         try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("setup"))) {
@@ -86,14 +84,7 @@ class PairedMarkdownOpenEncodingIntegrationTest {
                 window.command(TuinkCommand.EDIT_UNDO);
                 assertEquals(original.charset(), window.active().documentSession().document().metadata().charset());
             }
-            window.command(TuinkCommand.TAB_CLOSE);
-            if (undoFormat) {
-                assertTrue(window.selected().uiState().modalState.isCloseTabConfirm());
-                window.event(KeyStroke.of(KeyStroke.Key.HOME));
-                window.event(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT));
-                window.event(KeyStroke.of(KeyStroke.Key.ENTER));
-            }
-            window.await(() -> window.selected() instanceof PreviewTab p && p.source() instanceof PreviewTab.ClosedSnapshot);
+            window.captureStandalonePreview();
             var frozen = PairedMarkdownSaveIntegrationTest.closed((PreviewTab) window.selected()).source();
             assertSame(shown.text(), frozen.text());
             assertSame(shown.metadata(), frozen.metadata());
@@ -165,15 +156,7 @@ class PairedMarkdownOpenEncodingIntegrationTest {
         Files.write(legacy, "Привет".getBytes(DocumentEncoding.WINDOWS_1251.charset()));
         try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# Original"))) {
             window.event(new TextInput("draft "));
-            window.event(ctrl(KeyStroke.Key.P));
-            window.await(() -> window.preview().ready());
-            var preview = (PreviewTab) window.selected();
-            window.event(ctrl(KeyStroke.Key.P));
-            window.ui.confirmOnCloseSetting = true;
-            window.event(ctrl(KeyStroke.Key.W));
-            window.event(KeyStroke.of(KeyStroke.Key.HOME));
-            window.event(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT));
-            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            var preview = window.captureStandalonePreview();
             assertTrue(window.tabs.isEmpty());
             assertNull(window.active());
             window.command(TuinkCommand.DOCUMENT_OPEN_ENCODING);

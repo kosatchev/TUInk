@@ -38,11 +38,14 @@ After `./gradlew :app:installDist`, run the real terminal preview smoke with
 `python3 -B verification/ui/markdown_preview.py --java /path/to/jdk-25/bin/java`.
 For a compiled native binary, pass
 `--binary apps/tuink/launcher/build/native/nativeCompile/tuink` instead. The smoke
-checks paired tabs, source closure and disk reread, snapshot saves, resize,
+checks paired tabs, last-view document lifetime, snapshot-only disk reread,
+snapshot saves, resize,
 read-only input, all eight formulas and both Mermaid diagrams. It writes
 terminal snapshots under `build/markdown-preview-pty`. For the JVM run, add
 `--jcmd /path/to/jdk-25/bin/jcmd` to check editing-engine, session and state
-instance counts across close and reopen: one, zero, then one new instance.
+instance counts: a linked Preview keeps its live document, while a standalone
+snapshot-only Preview has no editing engine. Closing and reopening a visible
+Source preserves the live document and its Undo history.
 
 Linux access ACL support calls libc directly. Neither the tests nor JVM and
 native distributions require the `acl` package or a separate `libacl` library.

@@ -135,6 +135,9 @@ final class AppSettingsSession {
             base.tabInsertMode(), theme, base.rightClickClipboard(), base.markdownVisualCopy(),
             base.showFileHistoryNotifications(), base.showDocumentPath(), base.projectSearch(), base.palettes(),
             base.autoReloadUnmodifiedFiles(), base.dragSelectedText(), base.resourceMode(),
-            base.logAutoThresholdMiB(), base.logRefreshIntervalMs(), base.autoRefreshExplorer());
+            base.logAutoThresholdMiB(), base.logRefreshIntervalMs(), base.autoRefreshExplorer(),
+            base.showHiddenExplorer(),
+            base.notesMarkdownOpenBothTabs(), base.notesMarkdownOpenInPreview(),
+            base.markdownReplaceTabOnToggle(), base.notesMarkdownReplaceTabOnToggle(), base.showExplorerSizes());
     }
 }

@@ -61,8 +61,7 @@ class DocumentPathIntegrationTest {
             window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
             window.await(() -> window.preview().ready());
             assertEquals("note.md", text(window));
-            window.command(TuinkCommand.TAB_PREVIOUS);
-            window.command(TuinkCommand.TAB_CLOSE);
+            window.captureStandalonePreview();
             assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
             assertEquals("note.md", text(window));
             window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);

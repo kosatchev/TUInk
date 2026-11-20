@@ -42,6 +42,13 @@ The application captures document snapshots on their owner and supplies them to
 the detached search; editor-session retains document and presentation ownership.
 TUIframe supplies ordinary controls and contains no project-search policy.
 
+The controller consumes immutable Input and publishes immutable Observation
+through an owner-only port. `ProjectSearchStateAdapter` captures the terminal
+controls and applies observations to the panel. Focus, disclosure and list
+selection stay in the panel; generations, debounce, limits and result admission
+stay in the controller. Progress-only observations retain the panel's prepared
+rows and selection. Worker closures never capture the controls port.
+
 The host retains at most one executing search and one debounced pending intent.
 The worker uses a bounded queue with explicit cancellable backpressure. UI turns
 drain a bounded number of events. Every reply carries the search generation;

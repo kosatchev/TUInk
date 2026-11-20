@@ -20,13 +20,16 @@ TUInk объединяет переносимый движок редактир�
 | `editor-search-text` | Общий matcher, Unicode ranges, вычислительные лимиты и отмена |
 | `project-search` | Переносимый поиск по источникам текста, события и полнота выдачи |
 | `project-search-jvm` | Обход файлов, ignore-правила, потоковое чтение и кодировки |
+| `notes` | Frontmatter, сохранные правки метаданных, группы и поиск по title/body; Java 17 |
+| `notes-jvm` | Проверка vault-конфигурации, ограниченный каталог и файловые операции Notes |
+| `file-operations-jvm` | Нейтральные файловые операции, receipts, история и порт системной корзины |
 | `editor-session` | Документы, views, presentations, I/O и recovery coordination |
 | `editor-storage-jvm` | Файловая система, атомарная запись и Linux metadata |
 | `editor-diff-jgit`, `highlight-regex` | Конкретные diff и syntax providers |
 | `markdown-preview` | Immutable Markdown, Math и Mermaid models и provider ports |
 | `markdown-commonmark`, `markdown-math`, `markdown-mermaid` | Парсеры и поддержанные поднаборы синтаксиса |
 | `tuiframe-core`, `tuiframe-jline`, `tuiframe-widgets` | Terminal runtime, cells, geometry, input, presenter и widgets |
-| `tuiframe-explorer` | Файловое дерево, drag, файловые операции, история и системная корзина |
+| `tuiframe-explorer` | Сканирование и терминальное файловое дерево, колонки и drag |
 | `render` | Терминальная геометрия редактора и Markdown, подготовленные строки и render plans |
 | `tui` | Окна, focus, команды, настройки и платформенные адаптеры приложения |
 | `app` | CLI entry point, launchers и упаковка |
@@ -35,6 +38,27 @@ TUInk объединяет переносимый движок редактир�
 не зависят от терминала, Markdown или JVM filesystem adapter. CommonMark types
 остаются внутри своего адаптера. TUIframe не знает документов, правил
 редактирования и прикладных команд TUInk.
+
+`UiSessionState` владеет сервисом файловых операций текущего поколения папки.
+Explorer получает его при подключении; Notes использует тот же сервис без
+терминального дерева. `ExplorerFileController.reconcile` вычисляет изменения
+привязок по реальной квитанции на worker, окно принимает их через session даже
+после смены папки. Эффекты прежней палитры требуют её актуального владельца.
+
+`PaletteModel` хранит коллекцию палитр с постоянными ID. Files/Search и
+Notes/Search имеют отдельное состояние расположения в пределах окна;
+скрытие панели не закрывает каталог или поиск. Старый формат предпочтений
+Files/Search сохранён.
+
+`NotesWorkbench` координирует vault, формы и обычные документные действия.
+Каталог получает захваченные владельцем immutable Source snapshots и
+дисковые записи; frozen Preview не подменяет live Source. Фоновое чтение
+не обращается к mutable session. Каталог имеет собственный ограниченный
+обработчик; поиск Files/Notes использует общую реализацию SearchCoordinator с
+ограниченной очередью, отменой и отзывом поколений и один оконный SearchWorker. Для внешних изменений
+состава используется явный Refresh без нового watcher или дискового индекса.
+Правки свойств и автоматического `modified` проходят через `WorkspaceEdit`,
+Undo, savepoint и recovery. Детали поведения описаны в [Notes](notes.md).
 
 JVM-приложение использует Java 25. Переносимые editor и Markdown modules
 сохраняют Java 17 API/bytecode; это само по себе не означает готовность
@@ -50,12 +74,16 @@ Mutable text, история и savepoint принадлежат document backen
 и выбранным представлением; frontend использует проекции этого реестра.
 
 Source и Preview образуют связанные presentations. Preview получает immutable
-snapshot, собственные selection и viewport. После закрытия Source он может
-сохранить `FrozenDocumentSource` с точным текстом, форматом и resource binding,
-освободив editing session и исходную Undo history. Последующие внешние Update
-имеют собственную историю frozen subject в текущем сеансе. Snapshot save использует тот же
+snapshot, собственные selection и viewport. Пока открыто любое связанное
+представление, живой документ сохраняет правки и Undo. При закрытии Source
+оставшийся Preview становится адаптером того же editing owner в одном
+видимом месте workspace; запрос сохранения относится к последнему представлению.
+Независимое открытие только в Preview может использовать `FrozenDocumentSource`
+с точным текстом, форматом и resource binding без создания editing session.
+Последующие внешние Update имеют собственную историю frozen subject в текущем сеансе. Snapshot save использует тот же
 `DocumentIoCoordinator`, что и живой документ, через `FrozenDocumentSession`.
 Подробности описаны в [ADR владения парой](adr/0007-paired-markdown-presentations.md).
+Правило последнего представления уточнено в [ADR переключения видов](adr/0011-markdown-view-switching-and-document-lifetime.md).
 
 Фоновая операция получает immutable input и явного владельца. Результат
 проверяется по document/presentation identity, revision, generation и lifetime
@@ -106,10 +134,32 @@ Terminal cells, ANSI, Unicode cell widths и window geometry остаются в
 навигации. Переход проверяет версию источника и использует обычное открытие
 документа и команды выделения.
 
+Переносимый ProjectSearch выполняет поиск по предоставленным источникам,
+включая типизированные LineRange и TITLE/BODY ProjectionRange. Notes предоставляет
+проекции названия/тела, читая подтверждённую заметку один раз; собственного цикла
+matcher/snippets/batches у Notes нет. Зависимость notes → project-search остаётся
+в Java 17 и не образует цикл.
+
+Общая реализация SearchCoordinator владеет выполнением, debounce, ограниченными
+очередями, отменой и generation; отдельные состояния используют один оконный
+SearchWorker. ProjectSearchController/NotesSearchController
+адаптируют захват, принадлежность и версии источников; не создают второй executor.
+ProjectSearchStateAdapter связывает owner-only controls с immutable Input/Observation.
+ProjectSearchPanel/View/Presentation/Results — единая реализация состояния формы,
+layout, paint, focus, навигации, статусов и выдачи обоих режимов. NotesSearchPanel
+остаётся адаптером Scope, заголовков и typed hits. Экземпляры UI-состояния Files
+и Notes отдельны; замена provider не смешивает запросы и результаты.
+
+Открытие результата использует общий typed target и проверку query/options,
+версии, binding, identity и intent. Выбор Source/Preview следует отдельным
+настройкам Files/Notes, а live документ имеет приоритет над диском.
+Диапазон Preview подтверждается source map той же версии и хранится отдельно
+от copy selection и локального Find. См. [ADR 0012](adr/0012-unified-search-and-result-navigation.md).
+
 Файловая mutation возвращает настоящий outcome даже после смены папки:
 привязки захваченных документов обновляются по receipt. Обновление дерева,
 фокуса, модальности и автоматическое открытие созданного файла допускаются
-только для того же экземпляра файловых операций. См.
+только для того же экземпляра файловых операций и подходящего режима палитры. См.
 [ADR 0008](adr/0008-project-search.md),
 [ADR 0009](adr/0009-modular-application-and-workbench.md) и
 [руководство](project-search.md).
@@ -130,13 +180,22 @@ TUIframe предоставляет универсальные `TreeView`, `Spli
 CLI различает существующую папку и документ до входа в event loop.
 
 Общий `PointerDragPolicy.Gesture` требует неподвижного удержания 500 мс для
-файлов, папок, палитр и выделенного текста. Раннее движение отменяет перенос
+заголовков палитр, вкладок, файлов, папок и выделенного текста. Раннее движение
+отменяет перенос
 до нового нажатия, даже после возврата на исходную позицию. После удержания
 движение в `Explorer` включает
 метку у указателя, подсветку назначения, раскрытие по hover и прокрутку у края.
 До отпускания файловая система не меняется; допустимый drop создаёт одно
 намерение Move. Pointer capture обеспечивает доставку за пределами строки;
 Escape, смена поверхности и изменение геометрии отменяют жест.
+
+Заголовки палитр и вкладок сохраняют тот же hold/never-rearm контракт;
+отдельного мгновенного жеста перестановки нет. `ToolPalette` имеет отключаемое
+свойство `reorderable` у экземпляра, а `TabBar` — у контейнера полосы вкладок.
+По умолчанию оно включено. Свойство запрещает перестановку, включая команды
+Move up/down палитры, сохраняя клики, закрытие, сворачивание и размеры.
+Отключение отзывает активный жест через capture owner. Это API компонентов
+TUIframe, без глобальных пользовательских флажков Settings в TUInk.
 
 `ExplorerOperations` и `ExplorerFileService` выполняют изменения и ведут
 ограниченную историю текущего экземпляра. Undo/Redo проверяют identity и занятые

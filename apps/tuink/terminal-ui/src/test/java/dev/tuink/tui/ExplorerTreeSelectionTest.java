@@ -22,7 +22,8 @@ class ExplorerTreeSelectionTest {
         Path child = Files.createFile(root.resolve("child.txt"));
         var project = new ProjectContext();
         project.open(root);
-        try (var explorer = new SidebarState(project)) {
+        try (var explorer = new SidebarState(project, () -> new dev.tuiframe.explorer.file.ExplorerOperations(
+            dev.tuiframe.explorer.file.ExplorerOperations.Access.MANAGE_FILES, new dev.tuiframe.explorer.file.ExplorerFileService()))) {
             explorer.open();
             awaitLoaded(explorer.tree);
             var body = new Rect(0, 1, 80, 12);
@@ -41,7 +42,7 @@ class ExplorerTreeSelectionTest {
             assertEquals(child, explorer.selectedEntry().path());
             assertFalse(explorer.selectedRoot());
             assertFalse(explorer.selectedDirectory());
-            explorer.filesHints = false;
+            explorer.hintsVisible(SidebarState.Content.FOLDERS, false);
             placement = explorer.place(explorer.prepareLayout(body), body, true);
             assertEquals(placement.dock().slot(SidebarState.Content.FOLDERS).body(), placement.tree().bounds());
             assertEquals(child, explorer.selectedEntry().path());

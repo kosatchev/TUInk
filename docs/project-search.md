@@ -1,12 +1,20 @@
 # Project search
 
+Files and Notes use the same search engine, coordinator, form, result renderer,
+status and input handling. Notes supplies title/body projections and a multi-select
+Scope; Files supplies folder sources and file Filters. Each mode retains its own
+query, options, selected areas, results, disclosure, scroll and focus state.
+The implementation and verification work is tracked in the
+[unification plan](search-unification-plan.md); its acceptance gates are recorded there.
+
 Project search reads the working folder, including files without an open tab.
 Use **View → Project search** or a distinct **Ctrl+Shift+F**. The left sidebar
 has independent **Files** and **Search** [tool palettes](tool-palettes.md); the document stays on the right.
 **Ctrl+E** expands Files and **Ctrl+B** hides or restores the whole dock.
 Both palettes can remain expanded. Collapsing retains folder expansion, the query, filters, results and scroll.
 Esc returns focus to the document. Hidden or collapsed palettes continue collecting the
-current bounded search. **Stop** cancels it. Changing or closing the working
+current bounded search. **Stop** cancels it. Switching Files/Notes revokes work from the old mode while retaining its UI state;
+returning does not silently restart a stopped run. Changing or closing the working
 folder cancels the old search and clears its results, retaining open documents.
 
 If no folder is open, Search offers **Open folder...**. The Explorer menu's
@@ -82,9 +90,25 @@ reads Markdown source rather than rendered Preview text.
 Results describe the versions actually searched. Editing or closing a captured
 Source marks the results outdated (`!` on its group). Use Refresh to update.
 Opening a match checks the current document revision or loaded byte fingerprint
-and verifies its range with the common matcher. Changed content triggers a
-fresh search instead of applying an old position. There is no filesystem
+and verifies its range with the same captured SearchOptions. Files and Notes then
+use one result-opening path, honoring their independent Markdown preferences.
+Source/Preview selection follows Open Markdown in Preview; Open both ensures a
+linked pair without a second editing owner. Existing views are retained, and an
+unsaved live document takes precedence over disk. The selected representation
+receives the confirmed position/highlight once its exact version is ready.
+A late callback cannot take focus or select an obsolete range. Changed content
+marks the result stale and follows the automatic/manual refresh policy instead
+of applying an old position. There is no filesystem
 watcher or atomic snapshot of the whole folder.
+
+A search-result transition to Markdown Preview uses the accepted source map,
+without rerunning the query over rendered text. Exact projected spans use search
+highlight roles; hidden syntax falls back to a related position with a visible
+message rather than an invented range. TITLE hits remain matches of the note's
+name projection and navigate to the body with a title-match notice. Local Ctrl+F
+and manual copy selection remain separate. A subsequent Ctrl+P carries the same
+confirmed search target until manual navigation or an edit revokes it. See
+[Markdown Preview](markdown-preview.md#search-result-navigation).
 
 ## Filters
 
@@ -128,7 +152,7 @@ bytes alone do not reject a text file.
 
 ## Defaults and limits
 
-**Settings → Project search...** edits persistent defaults. Current include/exclude,
+**Settings → Search...** edits persistent defaults. Current include/exclude,
 Add gitignore, Add hidden and encoding controls retain their window values. Automatic
 search and resource limits apply to subsequent runs in the current window.
 

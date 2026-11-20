@@ -74,12 +74,24 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
 
     public Explorer(Path root, boolean showSizeColumn, boolean showDateColumn, Access access,
         Navigation navigation, ExplorerFileService files) {
+        this(root, showSizeColumn, showDateColumn, access, navigation,
+            new ExplorerOperations(access == Access.MANAGE_FILES ? ExplorerOperations.Access.MANAGE_FILES
+                : ExplorerOperations.Access.READ_ONLY, Objects.requireNonNull(files)));
+    }
+
+    private Explorer(Path root, boolean showSizeColumn, boolean showDateColumn, Access access,
+        Navigation navigation, ExplorerOperations operations) {
         this.access = Objects.requireNonNull(access);
         this.navigation = Objects.requireNonNull(navigation);
+        this.operations = Objects.requireNonNull(operations);
         model = new FileTreeModel(root, showSizeColumn, showDateColumn,
             navigation == Navigation.BROWSE, navigation == Navigation.ROOTED);
-        operations = new ExplorerOperations(ExplorerOperations.Access.valueOf(access.name()), Objects.requireNonNull(files));
         operations.setProtectedRoot(model.root());
+    }
+
+    /** The host retains file history independently of this tree's attachment. */
+    public static Explorer sidebar(Path root, ExplorerOperations operations) {
+        return new Explorer(root, false, false, Access.MANAGE_FILES, Navigation.ROOTED, operations);
     }
 
     public static Explorer sidebar(Path root) { return new Explorer(root, false, false, Access.MANAGE_FILES); }
@@ -91,6 +103,7 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
     public ExplorerOperations operations() { return operations; }
     public Path root() { return model.root(); }
     public boolean showHiddenFiles() { return model.showHiddenFiles(); }
+    public boolean showCompactSizes() { return model.showCompactSizes(); }
     public boolean autoRefresh() { return model.autoRefresh(); }
     public void setAutoRefresh(boolean enabled) { model.setAutoRefresh(enabled); }
 
@@ -102,6 +115,13 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
         if (model.showHiddenFiles() == enabled) return;
         cancelPointerInteraction(PointerCaptureCancellation.SURFACE_CHANGED);
         model.setShowHiddenFiles(enabled);
+    }
+
+    /** Enables only cached file-size metadata, independently of legacy picker columns. */
+    public void setShowCompactSizes(boolean enabled) {
+        if (model.showCompactSizes() == enabled) return;
+        cancelPointerInteraction(PointerCaptureCancellation.SURFACE_CHANGED);
+        model.setShowCompactSizes(enabled);
     }
 
     public void setRoot(Path root) {

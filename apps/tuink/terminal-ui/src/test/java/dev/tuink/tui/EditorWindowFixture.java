@@ -93,6 +93,13 @@ final class EditorWindowFixture implements AutoCloseable {
             List.of(), null, documentExecutor, Runnable::run, documentName);
     }
 
+    EditorWindowFixture(Path directory, String documentName, boolean reading, List<String> lines,
+                        Executor documentExecutor, Executor searchExecutor) throws IOException {
+        this(directory, reading, lines, new AppSettingsSession(AppSettings.defaults(), TuiCliOptions.parse(new String[0])),
+            List.of(), null, documentExecutor, Runnable::run, documentName, null, true,
+            () -> new DocumentIoController(searchExecutor));
+    }
+
     EditorWindowFixture(Path directory, boolean reading, List<String> lines, Executor documentExecutor) throws IOException {
         this(directory, reading, lines,
             new AppSettingsSession(AppSettings.defaults(), TuiCliOptions.parse(new String[0])),
@@ -223,6 +230,17 @@ final class EditorWindowFixture implements AutoCloseable {
                                 TerminalEditorApp.RecoveryPersistence recoveryPersistence,
                                 Executor documentExecutor, Executor recoveryExecutor, String documentName,
                                 dev.tuink.editor.clipboard.ClipboardPort clipboard, boolean initialFrame) throws IOException {
+        this(directory, reading, lines, settingsSession, startupRecoveryEntries, recoveryPersistence, documentExecutor,
+            recoveryExecutor, documentName, clipboard, initialFrame, null);
+    }
+
+    private EditorWindowFixture(Path directory, boolean reading, List<String> lines,
+                                AppSettingsSession settingsSession,
+                                List<? extends RecoveryStore.PendingSnapshot> startupRecoveryEntries,
+                                TerminalEditorApp.RecoveryPersistence recoveryPersistence,
+                                Executor documentExecutor, Executor recoveryExecutor, String documentName,
+                                dev.tuink.editor.clipboard.ClipboardPort clipboard, boolean initialFrame,
+                                java.util.function.Supplier<DocumentIoController> navigationWorker) throws IOException {
         this.settingsSession = settingsSession;
         Files.createDirectories(directory);
         document = directory.resolve(documentName);
@@ -271,7 +289,7 @@ final class EditorWindowFixture implements AutoCloseable {
             renderer, filename, new SaveAsSuggestionStore(), presenter, query, replacement, context,
             new ArrayList<>(startupRecoveryEntries),
             new EditorWindowController.TerminalAccess(() -> width, () -> height, enabled -> {}, () -> mouseAvailable),
-            menu, ui, settingsSession, documentIo), clipboard);
+            menu, ui, settingsSession, documentIo), clipboard, navigationWorker);
         if (initialFrame) {
             try {
                 frame();
@@ -293,6 +311,43 @@ final class EditorWindowFixture implements AutoCloseable {
         var source = (TerminalEditorApp.EditorTab) selected();
         var preview = context.previewFor(source.documentSession().viewId());
         return preview == null ? null : preview.uiState().preview;
+    }
+
+    /**
+     * Construct an independent Frozen subject for snapshot-specific tests. This deliberately uses
+     * the low-level detach primitive, not the user's Source-tab close (which retains its live owner).
+     * An already accepted hidden Preview keeps its exact shown text/format and the current binding.
+     */
+    PreviewTab captureStandalonePreview() throws InterruptedException {
+        var selected = selected();
+        if (selected instanceof PreviewTab preview && preview.source() instanceof PreviewTab.ClosedSnapshot) return preview;
+        TerminalEditorApp.EditorTab source;
+        PreviewTab preview;
+        if (selected instanceof PreviewTab current) {
+            source = context.source(((PreviewTab.LiveSource) current.source()).viewId()); preview = current;
+        } else {
+            source = (TerminalEditorApp.EditorTab) selected;
+            preview = context.previewFor(source.documentSession().viewId());
+        }
+        if (preview == null || preview.uiState().preview.acceptedEnvelope() == null) {
+            if (!(selected() instanceof PreviewTab)) command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            await(() -> selected() instanceof PreviewTab && preview().ready());
+            preview = (PreviewTab) selected();
+        }
+        assertNotNull(source);
+        assertTrue(!preview.replacesSource(), "Standalone snapshot fixtures require a separate paired Preview");
+        var shown = preview.uiState().preview.sourceForFreeze();
+        var presentation = preview.presentationId();
+        context.remove(source.documentSession().viewId());
+        source.uiState().close();
+        frame();
+        await(() -> selected() instanceof PreviewTab current && current.presentationId().equals(presentation)
+            && current.source() instanceof PreviewTab.ClosedSnapshot && preview().ready());
+        var frozen = (PreviewTab) selected();
+        var captured = ((PreviewTab.ClosedSnapshot) frozen.source()).source();
+        org.junit.jupiter.api.Assertions.assertSame(shown.text(), captured.text());
+        org.junit.jupiter.api.Assertions.assertSame(shown.metadata(), captured.metadata());
+        return frozen;
     }
 
     int restore(List<RecoveryStore.Entry> entries) {

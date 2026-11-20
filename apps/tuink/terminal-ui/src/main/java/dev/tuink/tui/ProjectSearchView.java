@@ -23,7 +23,7 @@ final class ProjectSearchView {
     private ProjectSearchView() {}
     private static final int WIDE_MODES = 45;
     record Label(int y, String text) {}
-    record Popup(Target target, PlacedPopup<DropDown.Action> placement) {}
+    record Popup(Target target, PlacedPopup<?> placement) {}
     record StatusLine(int y, String text, WidgetStyleRole role) {}
     record Spec(Target id, String label, Kind action, boolean enabled, Boolean checked) {
         Spec(Target id, String label, Kind action, boolean enabled) { this(id, label, action, enabled, null); }
@@ -32,7 +32,7 @@ final class ProjectSearchView {
     static int minimumHeight(ProjectSearchPanel state, int paletteWidth) {
         int width = Math.max(0, paletteWidth - 2);
         int height = 2 + rows(optionSpecs(state, width), width) + rows(actionSpecs(state, width, null), width) + 5;
-        if (state.filters) height += (width < 23 ? 4 : 2) + rows(filterFlags(state), width) + 1 + (state.scope == null ? 0 : 1);
+        if (!state.notes() && state.filters) height += (width < 23 ? 4 : 2) + rows(filterFlags(state), width) + 1 + (state.scope == null ? 0 : 1);
         return state.hintsVisible ? height : height - 1;
     }
     private static List<Spec> optionSpecs(ProjectSearchPanel p, int width) {
@@ -48,8 +48,8 @@ final class ProjectSearchView {
         int count = ProjectSearchPresentation.activeFilters(p, root);
         String label = (p.filters ? "▾ " : "▸ ") + "Filters" + (width >= 33 ? " · " + count + " active" : width >= 20 ? " · " + count : ":" + count);
         boolean busy = p.running || p.pending;
-        return List.of(new Spec(Target.FILTERS, label, Kind.NONE, true),
-            new Spec(Target.FIND, busy ? "Stop" : p.stale ? "Refresh" : "Search", busy ? Kind.STOP : Kind.FIND, busy || !p.query.isEmpty()));
+        var find = new Spec(Target.FIND, busy ? "Stop" : p.stale ? "Refresh" : "Search", busy ? Kind.STOP : Kind.FIND, busy || !p.query.isEmpty());
+        return p.notes() ? List.of(find) : List.of(new Spec(Target.FILTERS, label, Kind.NONE, true), find);
     }
     private static List<Spec> filterFlags(ProjectSearchPanel p) {
         return List.of(new Spec(Target.IGNORE, "Add gitignore", Kind.CHANGED, true, !p.respectIgnore),
@@ -79,17 +79,18 @@ final class ProjectSearchView {
         if (!focused || !interactive || compact) p.dismissPopups();
         else if (p.wideModes) p.modes.dismissPopup();
         if (!p.filters) p.encodings.dismissPopup();
-        if (root == null) {
+        if (root == null && !p.notes()) {
             form.label("Search in files");
             form.buttons(List.of(new Spec(Target.ALL_FOLDER, "Open folder...", Kind.OPEN_FOLDER, true)));
         } else {
-            if (!compact) form.label("Folder: " + (p.scope == null || p.scope.equals(root) ? PathLabels.name(root) : PathLabels.relative(root, p.scope)));
+            if (!compact && !p.notes()) form.label("Folder: " + (p.scope == null || p.scope.equals(root) ? PathLabels.name(root) : PathLabels.relative(root, p.scope)));
             form.field(Target.QUERY, p.query, "Find: ", "Search text…");
             if (compact) form.buttons(List.of(actionSpecs(p, form.width, root).getLast()));
             else {
+                if (p.scopeControl() != null) form.noteScopes();
                 form.buttons(optionSpecs(p, form.width));
                 form.buttons(actionSpecs(p, form.width, root));
-                if (p.filters) {
+                if (p.filters && !p.notes()) {
                     form.field(Target.INCLUDES, p.includes, "Include: ", "e.g. *.java, *.md");
                     form.field(Target.EXCLUDES, p.excludes, "Exclude: ", "e.g. build/**, *.log");
                     form.buttons(filterFlags(p));
@@ -103,7 +104,7 @@ final class ProjectSearchView {
         int statusY = Math.min(form.y, Math.max(bounds.y(), form.footer - 1));
         if (compact) statusY = Math.max(bounds.y(), bounds.bottomExclusive() - 1);
         String prefix = status.role().equals(WidgetThemeKeys.NOTICE_ERROR) || status.role().equals(WidgetThemeKeys.NOTICE_WARNING) ? "! " : "";
-        if (bounds.height() > 0) statusLines.add(new StatusLine(statusY++, root == null ? "Open a folder to search" : prefix + status.title(), status.role()));
+        if (bounds.height() > 0) statusLines.add(new StatusLine(statusY++, root == null && !p.notes() ? "Open a folder to search" : prefix + status.title(), status.role()));
         int detailRoom = Math.min(2, Math.max(0, form.footer - statusY - (p.rows.isEmpty() ? 0 : 2)));
         String detail = status.detail();
         if (detail.startsWith(status.title())) detail = detail.substring(status.title().length()).strip();
@@ -115,12 +116,15 @@ final class ProjectSearchView {
         }
         int listTop = Math.min(form.footer, statusY);
         Rect listBounds = new Rect(form.x, listTop, form.width, compact ? 0 : Math.max(0, form.footer - listTop));
-        var list = new ListView(p.rows.size(), ignored -> "", p.listState).layout(listBounds);
+        var capturedRows = p.rows;
+        var activation = new ProjectSearchPanel.Activation();
+        var list = new ListView(capturedRows.size(), ignored -> "", p.listState).layout(listBounds);
         p.listState = list.state();
-        form.targets.add(new RoutedTarget<>(Target.RESULTS, list.mapOutput(p::adoptList), form.space, true,
+        form.targets.add(new RoutedTarget<>(Target.RESULTS, list.mapOutput(event -> p.adoptList(event, capturedRows, activation)), form.space, true,
             interactive && listBounds.height() > 0));
         if (form.popups.stream().noneMatch(popup -> popup.target() == Target.MODE)) p.modes.dismissPopup();
         if (form.popups.stream().noneMatch(popup -> popup.target() == Target.ENCODING)) p.encodings.dismissPopup();
+        if (p.scopeControl() != null && form.popups.stream().noneMatch(popup -> popup.target() == Target.SCOPE)) p.scopeControl().dismissPopup();
         var ids = form.targets.stream().map(RoutedTarget::id).toList();
         var scope = new FocusScope<>(p, FocusResetPolicy.FIRST_FOCUSABLE, form.targets, ids, ids);
         p.focus.context(scope, Target.QUERY);
@@ -131,7 +135,7 @@ final class ProjectSearchView {
         String hint = ProjectSearchPresentation.hint(p, root);
         return new Placement(p, bounds, scope, list, List.copyOf(form.labels), List.copyOf(form.popups),
             ProjectSearchResults.snapshot(p, list), List.copyOf(statusLines), form.bodyLayout.hintBounds().isEmpty() ? null : new Label(form.footer, hint),
-            form.bodyLayout, focused, interactive);
+            form.bodyLayout, focused, interactive, capturedRows, p.resultGeneration, activation);
     }
     private static List<String> wrap(String source, int width, int maximum) {
         if (source.isEmpty() || width <= 0 || maximum <= 0) return List.of();
@@ -196,6 +200,19 @@ final class ProjectSearchView {
             } else state.encodings.dismissPopup();
             y++;
         }
+        void noteScopes() {
+            var widget = state.scopeControl();
+            String label = "Scope: ";
+            int indent = width >= 15 ? CellText.width(label) : 0;
+            if (y < controlBottom && width - indent >= 3) {
+                if (indent > 0) labels.add(new Label(y, label));
+                var placed = widget.layout(new Rect(x + indent, y, width - indent, 1), bounds);
+                popups.add(new Popup(Target.SCOPE, placed));
+                targets.add(new RoutedTarget<>(Target.SCOPE, placed.mapOutput(action -> action == MultiSelectDropDown.Action.SELECTION_CHANGED
+                    ? Kind.SCOPE_CHANGED : Kind.NONE), space, true, interactive));
+            } else widget.dismissPopup();
+            y++;
+        }
         <T> void dropDown(Target id, DropDown<T> widget, Rect rect, java.util.function.Consumer<T> selected) {
             var placed = widget.layout(rect, bounds);
             popups.add(new Popup(id, placed));
@@ -207,7 +224,9 @@ final class ProjectSearchView {
     }
     record Placement(ProjectSearchPanel state, Rect bounds, FocusScope<Target, Kind> scope, ListView.Placement list,
                      List<Label> labels, List<Popup> popups, List<ProjectSearchResults.Line> resultRows,
-                     List<StatusLine> status, Label footer, ToolPalette.BodyLayout bodyLayout, boolean focused, boolean interactive) {
+                     List<StatusLine> status, Label footer, ToolPalette.BodyLayout bodyLayout, boolean focused, boolean interactive,
+                     List<ProjectSearchPanel.Row> capturedRows, long generation, ProjectSearchPanel.Activation activation) {
+        dev.tuink.project.search.ProjectSearch.Match openedMatch() { return activation.match; }
         boolean popupOpen() { return popups.stream().anyMatch(popup -> popup.placement().popupOpen()); }
         Optional<Point> cursor() {
             if (!focused || !interactive || popupOpen()) return Optional.empty();
@@ -231,7 +250,7 @@ final class ProjectSearchView {
                     state.focus.focus(scope, Target.RESULTS); return Kind.NONE;
                 }
                 if (state.focus.focused().orElse(null) == Target.RESULTS && (key.key() == KeyStroke.Key.ARROW_LEFT || key.key() == KeyStroke.Key.ARROW_RIGHT)) {
-                    state.toggleSelected(key.key() == KeyStroke.Key.ARROW_RIGHT); return Kind.NONE;
+                    if (state.rows == capturedRows) state.toggleSelected(key.key() == KeyStroke.Key.ARROW_RIGHT); return Kind.NONE;
                 }
             }
             var route = state.focus.route(scope, event);
@@ -239,8 +258,11 @@ final class ProjectSearchView {
             var id = route.target().orElseThrow().id();
             var result = FieldInputDispatcher.event(state.focusedField(), event, 4096,
                 input -> route.target().orElseThrow().placement().handle(input, route.context().orElseThrow()), Kind.REJECTED);
-            state.focus.apply(scope, id, result.focusRequest()); capture.observe(surfaceId, scope, id, result);
+            state.focus.apply(scope, id, result.focusRequest());
+            if (capture != null) capture.observe(surfaceId, scope, id, result);
             if (result.output().isEmpty()) return Kind.NONE;
+            if (result.output().orElseThrow() == Kind.REJECTED) state.inputError = "Search input is limited to 4096 characters";
+            else if (result.output().orElseThrow() == Kind.CHANGED) { state.error = null; state.inputError = null; }
             switch (id) {
                 case MODE_STRICT, MODE_WILDCARD, MODE_REGEX -> { return state.chooseMode(ProjectSearchPanel.targetMode(id)); }
                 case CASE -> state.caseSensitive = !state.caseSensitive;

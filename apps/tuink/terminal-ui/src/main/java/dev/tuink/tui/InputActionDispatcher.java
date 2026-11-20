@@ -49,6 +49,10 @@ final class InputActionDispatcher {
         Objects.requireNonNull(onWrapEnabled, "onWrapEnabled");
         String statusMessage;
         switch (command) {
+            case MENU_NOTES -> {
+                Objects.requireNonNull(topMenu, "topMenu").openFor(CommandInvocation.of(TuinkCommand.MENU_NOTES.id()));
+                return DispatchResult.handled(null);
+            }
             case MENU_EXPLORER -> {
                 Objects.requireNonNull(topMenu, "topMenu").openFor(CommandInvocation.of(TuinkCommand.MENU_EXPLORER.id()));
                 return DispatchResult.handled(null);
@@ -105,14 +109,37 @@ final class InputActionDispatcher {
                 return DispatchResult.handled(statusMessage);
             }
             case SETTINGS_TOGGLE_MARKDOWN_OPEN_BOTH_TABS -> {
+                if (ui.sidebar.notesMode()) return DispatchResult.handled("Change Markdown opening in the Notes menu", StatusLevel.WARNING);
                 ui.markdownOpenBothTabsSetting = !ui.markdownOpenBothTabsSetting;
                 return DispatchResult.handled(ui.markdownOpenBothTabsSetting
                     ? "Markdown opens both Source and Preview tabs" : "Markdown opens one tab");
             }
             case SETTINGS_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW -> {
+                if (ui.sidebar.notesMode()) return DispatchResult.handled("Change Markdown opening in the Notes menu", StatusLevel.WARNING);
                 ui.markdownOpenInPreviewSetting = !ui.markdownOpenInPreviewSetting;
                 return DispatchResult.handled(ui.markdownOpenInPreviewSetting
                     ? "Markdown opens in Preview" : "Markdown opens in Source");
+            }
+            case NOTES_TOGGLE_MARKDOWN_OPEN_BOTH_TABS -> {
+                ui.notesMarkdownOpenBothTabsSetting = !ui.notesMarkdownOpenBothTabsSetting;
+                return DispatchResult.handled(ui.notesMarkdownOpenBothTabsSetting
+                    ? "Notes open both Source and Preview tabs" : "Notes open one Markdown tab");
+            }
+            case NOTES_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW -> {
+                ui.notesMarkdownOpenInPreviewSetting = !ui.notesMarkdownOpenInPreviewSetting;
+                return DispatchResult.handled(ui.notesMarkdownOpenInPreviewSetting
+                    ? "Notes open in Preview" : "Notes open in Source");
+            }
+            case SETTINGS_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE -> {
+                if (ui.sidebar.notesMode()) return DispatchResult.handled("Change Markdown presentation in the Notes menu", StatusLevel.WARNING);
+                ui.markdownReplaceTabOnToggleSetting = !ui.markdownReplaceTabOnToggleSetting;
+                return DispatchResult.handled(ui.markdownReplaceTabOnToggleSetting
+                    ? "Markdown Ctrl+P replaces the current tab" : "Markdown Ctrl+P uses paired tabs");
+            }
+            case NOTES_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE -> {
+                ui.notesMarkdownReplaceTabOnToggleSetting = !ui.notesMarkdownReplaceTabOnToggleSetting;
+                return DispatchResult.handled(ui.notesMarkdownReplaceTabOnToggleSetting
+                    ? "Notes Ctrl+P replaces the current tab" : "Notes Ctrl+P uses paired tabs");
             }
             case SETTINGS_TOGGLE_MARKDOWN_CODE_SYNTAX -> {
                 var availability = surface.availability(command);

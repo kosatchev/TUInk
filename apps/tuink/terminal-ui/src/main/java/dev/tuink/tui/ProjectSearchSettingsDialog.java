@@ -60,7 +60,7 @@ final class ProjectSearchSettingsDialog {
         int width = Math.min(66, viewport.width()), height = Math.min(16, viewport.height());
         Rect bounds = new Rect(viewport.x() + (viewport.width() - width) / 2,
             viewport.y() + (viewport.height() - height) / 2, width, height);
-        var frame = new Modal(width, height, "Project search defaults").layout(bounds);
+        var frame = new Modal(width, height, "Search defaults").layout(bounds);
         var space = FocusSpace.root(viewport);
         ArrayList<RoutedTarget<Target, Runnable>> targets = new ArrayList<>();
         ArrayList<Label> labels = new ArrayList<>();
@@ -70,11 +70,11 @@ final class ProjectSearchSettingsDialog {
         if (compact) state.encodings.dismissPopup();
         if (!compact) {
             check(targets, Target.AUTOMATIC, "Search while typing", state.automatic, () -> state.automatic = !state.automatic, x, y++, space);
-            check(targets, Target.IGNORE, "Add gitignore", !state.ignore, () -> state.ignore = !state.ignore, x, y++, space);
-            check(targets, Target.HIDDEN, "Add hidden", state.hidden, () -> state.hidden = !state.hidden, x, y++, space);
-            field(targets, labels, Target.EXCLUSIONS, state.exclusions, "Exclude: ", x, y++, width - 4, space);
-            labels.add(new Label(y, "Encoding: "));
-            encoding = state.encodings.layout(new Rect(x + 10, y++, state.encodings.width(), 1), new Rect(bounds.x() + 1, bounds.y() + 1, Math.max(0, bounds.width() - 2), Math.max(0, bounds.height() - 2)));
+            check(targets, Target.IGNORE, "Files: add gitignore", !state.ignore, () -> state.ignore = !state.ignore, x, y++, space);
+            check(targets, Target.HIDDEN, "Files: add hidden", state.hidden, () -> state.hidden = !state.hidden, x, y++, space);
+            field(targets, labels, Target.EXCLUSIONS, state.exclusions, "Files exclude: ", x, y++, width - 4, space);
+            labels.add(new Label(y, "Files encoding: "));
+            encoding = state.encodings.layout(new Rect(x + 16, y++, state.encodings.width(), 1), new Rect(bounds.x() + 1, bounds.y() + 1, Math.max(0, bounds.width() - 2), Math.max(0, bounds.height() - 2)));
             targets.add(new RoutedTarget<>(Target.ENCODING, encoding.mapOutput(action -> (Runnable) () -> {
                 if (action == DropDown.Action.VALUE_CHANGED) state.encoding = state.encodings.value();
             }), space, true, true));

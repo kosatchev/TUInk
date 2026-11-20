@@ -24,22 +24,44 @@ final class PreviewTab implements WindowTab {
     private final Source source;
     private final long generation;
     private final TabUiState uiState;
+    private final boolean replacesSource;
+    private final java.lang.ref.WeakReference<FrozenDocumentSource> admittedRead;
 
     PreviewTab(TerminalEditorApp.EditorTab editor) {
         this(PresentationId.create(), editor.groupId(),
             new LiveSource(editor.documentSession().document().documentId(), editor.documentSession().viewId()),
-            0, new TabUiState());
+            0, new TabUiState(), false);
         var options = editor.uiState().searchUi;
         uiState.searchUi = new SearchController.SearchUiOptions(options.caseSensitive(), options.matchMode(), false, options.wholeWord());
     }
 
+    static PreviewTab replacing(TerminalEditorApp.EditorTab editor, long generation) {
+        return new PreviewTab(editor.presentationId(), editor.groupId(),
+            new LiveSource(editor.documentSession().document().documentId(), editor.documentSession().viewId()),
+            generation, editor.uiState(), true);
+    }
+
+    /** A clean, already validated read can enter Preview without allocating an editing engine. */
+    static PreviewTab standalone(FrozenDocumentSource source) {
+        return new PreviewTab(PresentationId.create(), PresentationGroupId.create(),
+            new ClosedSnapshot(FrozenDocumentSession.create(source, false)), 0, new TabUiState(), false,
+            new java.lang.ref.WeakReference<>(source));
+    }
+
     private PreviewTab(PresentationId presentationId, PresentationGroupId groupId, Source source,
-        long generation, TabUiState uiState) {
+        long generation, TabUiState uiState, boolean replacesSource) {
+        this(presentationId, groupId, source, generation, uiState, replacesSource, null);
+    }
+
+    private PreviewTab(PresentationId presentationId, PresentationGroupId groupId, Source source,
+        long generation, TabUiState uiState, boolean replacesSource, java.lang.ref.WeakReference<FrozenDocumentSource> admittedRead) {
         this.presentationId = Objects.requireNonNull(presentationId);
         this.groupId = Objects.requireNonNull(groupId);
         this.source = Objects.requireNonNull(source);
         this.generation = generation;
         this.uiState = Objects.requireNonNull(uiState);
+        this.replacesSource = replacesSource;
+        this.admittedRead = admittedRead;
     }
 
     @Override public PresentationId presentationId() { return presentationId; }
@@ -47,16 +69,20 @@ final class PreviewTab implements WindowTab {
     @Override public TabUiState uiState() { return uiState; }
     Source source() { return source; }
     long generation() { return generation; }
+    boolean replacesSource() { return replacesSource; }
+    /** Proof is invalidated by any replacement envelope; it never retains an old snapshot's memory. */
+    boolean provesRead(FrozenDocumentSource captured) { return admittedRead != null && admittedRead.get() == captured; }
 
     PreviewTab freeze(FrozenDocumentSource captured) { return freeze(captured, false); }
 
     PreviewTab freeze(FrozenDocumentSource captured, boolean retainedLocalEdits) {
+        if (replacesSource) throw new IllegalStateException("A replacement Preview retires with its editing owner");
         return new PreviewTab(presentationId, groupId, new ClosedSnapshot(FrozenDocumentSession.create(captured, retainedLocalEdits)),
-            Math.incrementExact(generation), uiState);
+            Math.incrementExact(generation), uiState, false);
     }
 
     PreviewTab saved() {
-        return new PreviewTab(presentationId, groupId, source, Math.incrementExact(generation), uiState);
+        return new PreviewTab(presentationId, groupId, source, Math.incrementExact(generation), uiState, replacesSource, admittedRead);
     }
 
     void close() {
@@ -67,6 +93,6 @@ final class PreviewTab implements WindowTab {
     PreviewTab relink(TerminalEditorApp.EditorTab editor) {
         return new PreviewTab(presentationId, groupId,
             new LiveSource(editor.documentSession().document().documentId(), editor.documentSession().viewId()),
-            Math.incrementExact(generation), uiState);
+            Math.incrementExact(generation), uiState, replacesSource);
     }
 }

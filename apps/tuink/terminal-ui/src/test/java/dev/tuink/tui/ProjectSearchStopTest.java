@@ -20,7 +20,7 @@ class ProjectSearchStopTest {
         var project = new ProjectContext(); project.open(root);
         var panel = new ProjectSearchPanel();
         panel.query.set("needle");
-        try (var controller = new ProjectSearchController(project, panel, () -> {})) {
+        try (var controller = new ProjectSearchController(project, new ProjectSearchStateAdapter(panel), () -> {})) {
             search(controller, panel);
             panel.mode = SearchOptions.MatchMode.REGEX;
             panel.query.set("[");
@@ -41,7 +41,7 @@ class ProjectSearchStopTest {
         var project = new ProjectContext(); project.open(root);
         var panel = new ProjectSearchPanel();
         panel.query.set("needle");
-        try (var controller = new ProjectSearchController(project, panel, () -> {})) {
+        try (var controller = new ProjectSearchController(project, new ProjectSearchStateAdapter(panel), () -> {})) {
             search(controller, panel);
             controller.stop();
             assertEquals(1, panel.matches());

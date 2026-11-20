@@ -9,9 +9,27 @@ import dev.tuink.editor.storage.ResourceMode;
 
 final class UiSessionState {
     final ProjectContext project = new ProjectContext();
-    final SidebarState sidebar = new SidebarState(project);
+    dev.tuiframe.explorer.file.ExplorerFileService fileService = new dev.tuiframe.explorer.file.ExplorerFileService();
+    dev.tuiframe.explorer.file.ExplorerOperations fileOperations = newFileOperations(fileService);
+    final SidebarState sidebar = new SidebarState(project, () -> fileOperations);
+
+    void openProject(java.nio.file.Path root) {
+        project.open(root);
+        fileService = new dev.tuiframe.explorer.file.ExplorerFileService();
+        fileOperations = newFileOperations(fileService);
+        fileOperations.setProtectedRoot(project.root());
+        sidebar.open();
+    }
+
+    private static dev.tuiframe.explorer.file.ExplorerOperations newFileOperations(dev.tuiframe.explorer.file.ExplorerFileService service) {
+        return new dev.tuiframe.explorer.file.ExplorerOperations(
+            dev.tuiframe.explorer.file.ExplorerOperations.Access.MANAGE_FILES,
+            service);
+    }
     SearchPreferences searchPreferences = SearchPreferences.defaults();
     ProjectSearchSettingsDialog.State searchSettingsDialog;
+    NotesDialogs.State notesDialog;
+    boolean notesAvailable, notesAutomatic;
     boolean showTabBarSetting;
     boolean showDocumentPathSetting = true;
     boolean wrapLinesSetting;
@@ -22,6 +40,8 @@ final class UiSessionState {
     boolean autoReloadUnmodifiedFilesSetting = true;
     boolean autoRefreshExplorerSetting = true;
     boolean dragSelectedTextSetting;
+    boolean showHiddenExplorerSetting;
+    boolean showExplorerSizesSetting;
     ResourceMode resourceModeSetting = ResourceMode.AUTO;
     int logAutoThresholdMiBSetting;
     int logRefreshIntervalMsSetting = 250;
@@ -37,6 +57,10 @@ final class UiSessionState {
     boolean autoSelectionHighlightSetting;
     boolean markdownOpenBothTabsSetting;
     boolean markdownOpenInPreviewSetting;
+    boolean notesMarkdownOpenBothTabsSetting;
+    boolean notesMarkdownOpenInPreviewSetting;
+    boolean markdownReplaceTabOnToggleSetting;
+    boolean notesMarkdownReplaceTabOnToggleSetting;
     boolean markdownCodeHighlightingSetting;
     boolean markdownVisualCopySetting;
     boolean showFileHistoryNotificationsSetting = true;
@@ -55,7 +79,10 @@ final class UiSessionState {
             tabInsertModeSetting, theme, rightClickClipboardSetting, markdownVisualCopySetting,
             showFileHistoryNotificationsSetting, showDocumentPathSetting, searchPreferences, sidebar.preferences(),
             autoReloadUnmodifiedFilesSetting, dragSelectedTextSetting, resourceModeSetting,
-            logAutoThresholdMiBSetting, logRefreshIntervalMsSetting, autoRefreshExplorerSetting);
+            logAutoThresholdMiBSetting, logRefreshIntervalMsSetting, autoRefreshExplorerSetting,
+            showHiddenExplorerSetting,
+            notesMarkdownOpenBothTabsSetting, notesMarkdownOpenInPreviewSetting,
+            markdownReplaceTabOnToggleSetting, notesMarkdownReplaceTabOnToggleSetting, showExplorerSizesSetting);
     }
 
     static UiSessionState from(AppSettings settings) {
@@ -68,6 +95,7 @@ final class UiSessionState {
         sidebar.defaults(settings.palettes());
         searchPreferences = settings.projectSearch();
         sidebar.search.defaults(searchPreferences);
+        sidebar.notesSearch.defaults(searchPreferences);
         showTabBarSetting = settings.showTabBar();
         showDocumentPathSetting = settings.showDocumentPath();
         wrapLinesSetting = settings.wrapLines();
@@ -78,6 +106,10 @@ final class UiSessionState {
         autoReloadUnmodifiedFilesSetting = settings.autoReloadUnmodifiedFiles();
         autoRefreshExplorerSetting = settings.autoRefreshExplorer();
         dragSelectedTextSetting = settings.dragSelectedText();
+        showHiddenExplorerSetting = settings.showHiddenExplorer();
+        sidebar.showHiddenFiles(showHiddenExplorerSetting);
+        showExplorerSizesSetting = settings.showExplorerSizes();
+        sidebar.showCompactSizes(showExplorerSizesSetting);
         resourceModeSetting = settings.resourceMode();
         logAutoThresholdMiBSetting = settings.logAutoThresholdMiB();
         logRefreshIntervalMsSetting = settings.logRefreshIntervalMs();
@@ -93,6 +125,10 @@ final class UiSessionState {
         autoSelectionHighlightSetting = settings.autoSelectionHighlight();
         markdownOpenBothTabsSetting = settings.markdownOpenBothTabs();
         markdownOpenInPreviewSetting = settings.markdownOpenInPreview();
+        notesMarkdownOpenBothTabsSetting = settings.notesMarkdownOpenBothTabs();
+        notesMarkdownOpenInPreviewSetting = settings.notesMarkdownOpenInPreview();
+        markdownReplaceTabOnToggleSetting = settings.markdownReplaceTabOnToggle();
+        notesMarkdownReplaceTabOnToggleSetting = settings.notesMarkdownReplaceTabOnToggle();
         markdownCodeHighlightingSetting = settings.markdownCodeHighlighting();
         markdownVisualCopySetting = settings.markdownVisualCopy();
         showFileHistoryNotificationsSetting = settings.showFileHistoryNotifications();

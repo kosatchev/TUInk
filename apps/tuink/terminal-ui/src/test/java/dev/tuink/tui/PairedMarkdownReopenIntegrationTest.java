@@ -241,10 +241,7 @@ class PairedMarkdownReopenIntegrationTest {
     }
 
     private static PreviewTab freezeClean(EditorWindowFixture window) throws InterruptedException {
-        var preview = open(window);
-        window.event(ctrl(KeyStroke.Key.P)); window.command(TuinkCommand.TAB_CLOSE);
-        window.await(() -> window.selected() instanceof PreviewTab selected && selected.source() instanceof PreviewTab.ClosedSnapshot);
-        window.await(() -> window.preview().ready()); return (PreviewTab) window.selected();
+        return window.captureStandalonePreview();
     }
     private static void select(EditorWindowFixture window, PresentationId id) {
         for (int step = 0; step <= window.context.presentations().size(); step++) {

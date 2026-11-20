@@ -199,11 +199,7 @@ class ExplorerCopyIntegrationTest {
     void copyingFromFrozenPreviewKeepsItsSnapshotAndOriginalResource() throws Exception {
         Path destination = Files.createDirectory(directory.resolve("destination"));
         try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# original"))) {
-            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
-            window.await(() -> window.preview().ready());
-            window.command(TuinkCommand.TAB_PREVIOUS);
-            window.command(TuinkCommand.TAB_CLOSE);
-            var preview = assertInstanceOf(PreviewTab.class, window.selected());
+            var preview = window.captureStandalonePreview();
             var frozen = assertInstanceOf(PreviewTab.ClosedSnapshot.class, preview.source());
             var text = frozen.source().text();
             var binding = frozen.source().binding();

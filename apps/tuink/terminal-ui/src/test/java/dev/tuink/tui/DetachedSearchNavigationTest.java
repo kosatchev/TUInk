@@ -72,4 +72,21 @@ class DetachedSearchNavigationTest {
         assertEquals(0, reads.get());
         assertFalse(search.busy());
     }
+
+    @Test void cancellationRevokesTheNestedPreparedReadOnTheOwnerBeforeItsProviderCanStart() {
+        var jobs = new ArrayDeque<Runnable>();
+        var prepared = new dev.tuink.editor.session.document.PreparedDocumentOpen(
+            dev.tuink.storage.jvm.JvmDocumentStorage.resource(java.nio.file.Path.of("/missing-search-result.md")),
+            dev.tuink.editor.storage.DocumentOpenMode.DETECT, false);
+        try (var search = new DetachedSearchNavigation(() -> {}, () -> new DocumentIoController(jobs::add))) {
+            Thread owner = Thread.currentThread();
+            search.perform(operation -> prepared.read(), () -> true, value -> fail("Cancelled read published"), error -> fail(error), () -> {
+                assertSame(owner, Thread.currentThread()); prepared.cancel();
+            });
+            assertFalse(prepared.cancelled());
+            search.cancel();
+            assertTrue(prepared.cancelled(), "Cancelling only the outer operation would leave decoder/file I/O authorized");
+            jobs.removeFirst().run(); assertFalse(search.busy());
+        }
+    }
 }

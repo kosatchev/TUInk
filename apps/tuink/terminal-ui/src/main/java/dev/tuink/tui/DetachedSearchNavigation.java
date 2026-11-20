@@ -31,14 +31,19 @@ final class DetachedSearchNavigation implements AutoCloseable {
 
     /** A newer request immediately revokes the previous request's admission. */
     <T> void perform(Work<T> work, BooleanSupplier current, Consumer<T> accept, Consumer<IOException> failure) {
+        perform(work, current, accept, failure, () -> {});
+    }
+
+    <T> void perform(Work<T> work, BooleanSupplier current, Consumer<T> accept, Consumer<IOException> failure, Runnable onCancel) {
         requireOwner();
         Objects.requireNonNull(work);
         Objects.requireNonNull(current);
         Objects.requireNonNull(accept);
         Objects.requireNonNull(failure);
+        Objects.requireNonNull(onCancel);
         if (closed) return;
         cancel();
-        Request request = new Request(new StorageOperation(StorageOperation.Phase.STAGING), current);
+        Request request = new Request(new StorageOperation(StorageOperation.Phase.STAGING), current, onCancel);
         pending = request;
         try {
             if (worker == null) worker = Objects.requireNonNull(workerFactory.get());
@@ -55,11 +60,12 @@ final class DetachedSearchNavigation implements AutoCloseable {
                 if (!closed && request.current.getAsBoolean()) {
                     if (completion.succeeded()) accept.accept(completion.value());
                     else failure.accept(completion.failure());
-                }
+                } else request.onCancel.run();
                 wakeup.run();
             });
         } catch (RuntimeException | OutOfMemoryError unavailable) {
             pending = null;
+            request.onCancel.run();
             failure.accept(new IOException("Cannot start detached search", unavailable));
             wakeup.run();
         }
@@ -87,6 +93,7 @@ final class DetachedSearchNavigation implements AutoCloseable {
         pending = null;
         if (previous == null) return false;
         previous.operation.requestCancellation();
+        previous.onCancel.run();
         if (worker != null) worker.cancelRead();
         wakeup.run();
         return true;
@@ -112,5 +119,5 @@ final class DetachedSearchNavigation implements AutoCloseable {
         if (Thread.currentThread() != owner) throw new IllegalStateException("Search navigation belongs to its UI owner");
     }
 
-    private record Request(StorageOperation operation, BooleanSupplier current) {}
+    private record Request(StorageOperation operation, BooleanSupplier current, Runnable onCancel) {}
 }

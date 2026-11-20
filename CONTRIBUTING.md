@@ -64,9 +64,16 @@ Use the [repository layout](README.md#repository-layout) to place new code:
   API, engine, and session modules.
 - `libs/project/` owns project-level services. Project search has a portable
   coordinator and a JVM filesystem adapter; windows own its lifecycle and UI.
+- `libs/notes/` owns the portable Notes metadata/grouping/search model and its
+  JVM vault adapter. YAML library types stay inside the metadata parser; Notes
+  workflows and terminal controls belong to the application.
+- `libs/files/operations-jvm/` owns neutral guarded file operations, their
+  receipts, history and the operating-system trash port. A window owns the
+  service; Files and Notes share it. TUInk reconciles receipts with document
+  bindings, including partial publication and frozen subjects.
 - `libs/tuiframe/` owns reusable terminal runtime, widgets and the filesystem
-  explorer without editor or application policy. `tuiframe-explorer` owns file
-  operations and history; TUInk adapts receipts to document bindings.
+  explorer without editor or application policy. `tuiframe-explorer` owns the
+  tree, terminal columns, pointer interaction and its scanning lifetime.
   `libs/unicode-text/` owns the independent text primitive.
 - Unit tests belong in their module's `src/test`. Shared fixtures, complete
   application scenarios, performance tools, and external compatibility probes

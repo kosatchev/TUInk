@@ -297,6 +297,15 @@ marker и строгий отказ с сохранением исходного
 является Markdown Preview. Generic membership остаётся в `EditorWorkspace`;
 поведение Diff и его frontend adapters размещаются в Git-интеграции.
 
+Общий контракт B2 подготовлен: новая projection поставляет нужные
+`PresentationCommands`, а документ, save и Undo не возникают автоматически.
+Copy/search/export/reveal используют отдельные порты; поздняя UI-команда
+проверяет presentation identity и generation. Реальный Diff adapter и его
+render/input приёмка входят в этот этап. Для B4 переиспользовать admission
+Files/Notes, выделив resource/range часть из `SearchResultOpenRequest` при
+появлении цели Diff. Указать сторону сравнения, ожидаемую версию и активацию;
+поисковый query для такого перехода не требуется.
+
 ## 8 Ветки и история
 
 Просмотр веток реализуется до переключения. Первая версия показывает:

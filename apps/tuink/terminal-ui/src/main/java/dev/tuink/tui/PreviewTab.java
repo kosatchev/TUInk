@@ -9,7 +9,7 @@ import dev.tuink.editor.session.document.FrozenDocumentSession;
 import java.util.Objects;
 
 /** Immutable membership attachment. Only the tab's UI state is retained across binding changes. */
-final class PreviewTab implements WindowTab {
+final class PreviewTab implements DocumentPresentation {
     sealed interface Source permits LiveSource, ClosedSnapshot {}
     record LiveSource(DocumentId documentId, ViewId viewId) implements Source {
         LiveSource { Objects.requireNonNull(documentId); Objects.requireNonNull(viewId); }
@@ -68,7 +68,19 @@ final class PreviewTab implements WindowTab {
     @Override public PresentationGroupId groupId() { return groupId; }
     @Override public TabUiState uiState() { return uiState; }
     Source source() { return source; }
-    long generation() { return generation; }
+    @Override public long generation() { return generation; }
+    @Override public ViewId editingViewId() { return source instanceof LiveSource live ? live.viewId() : null; }
+    @Override public ActiveSurface.Kind kind() {
+        return source instanceof ClosedSnapshot ? ActiveSurface.Kind.FROZEN_PREVIEW : ActiveSurface.Kind.LIVE_PREVIEW;
+    }
+    @Override public DocumentId documentId() {
+        return source instanceof LiveSource live ? live.documentId() : ((ClosedSnapshot) source).subject().documentId();
+    }
+    @Override public dev.tuink.editor.session.document.DocumentSaveSubject documentSubject(TerminalEditorApp.SessionContext workspace) {
+        if (source instanceof ClosedSnapshot frozen) return frozen.subject();
+        var owner = workspace.source(editingViewId());
+        return owner == null ? null : owner.documentSession().document();
+    }
     boolean replacesSource() { return replacesSource; }
     /** Proof is invalidated by any replacement envelope; it never retains an old snapshot's memory. */
     boolean provesRead(FrozenDocumentSource captured) { return admittedRead != null && admittedRead.get() == captured; }

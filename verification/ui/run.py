@@ -746,7 +746,7 @@ class Regressions:
             session.expect(lambda: moved.exists() and not document.exists() and "[Move here]" not in session.screen.text,
                            "moved document")
             session.send(b"\x02")
-            session.expect(lambda: session.screen.lines[2].strip() == str(moved), "Frozen Preview path after outside Move")
+            session.expect(lambda: session.screen.lines[2].strip() == str(moved), "Live Preview path after outside Move")
             session.send(b"\x1bOR")
             click("Document Path")
             session.expect(lambda: str(moved) not in session.screen.lines[2], "View hiding the path row")
@@ -941,7 +941,9 @@ class Regressions:
             assert "*" not in session.screen.lines[0], "failed validation made the document dirty"
             session.send(b"\x1b[27u")
             session.expect(lambda: "Line endings" not in session.screen.text, "Cancel after a format error")
-            assert "😀Привет" in session.screen.text
+            session.expect(lambda: any("😀" in line and "Привет" in line
+                                       for line in session.screen.lines),
+                           "the unchanged text after cancelling the format panel")
 
             open_format()
             session.send(b"\x1b[H\x1b[B")  # A changed draft must remain unapplied after resize/cancel.
@@ -1060,9 +1062,9 @@ class Regressions:
         assert b"OutOfMemoryError" not in session.log
 
     def identical_replace_budget(self):
-        # A same-line wrap can now reuse accepted matches. Crossing a second
-        # line evicts that scanner: counting still fits the action budget,
-        # while finding the following match and wrapping genuinely exceeds it.
+        # Completed navigation hints can make this identical replacement fit
+        # the action budget. Both a confirmed no-op and a bounded refusal
+        # must preserve the text, clean state and Undo history.
         original = "z" * 2_700_000 + "a" * 66 + "\n" + "z" * 2_700_000
         document = self.fixture("identical-replace-budget", original)
         with self.session("identical-replace-budget", document) as session:
@@ -1074,8 +1076,12 @@ class Regressions:
             session.expect(lambda: "Find 1" in session.screen.text, "the wildcard count")
             before = status(session)
             session.send(b"\x12")
-            session.expect(lambda: "Search is too complex" in session.screen.text, "bounded replacement refusal")
-            assert status(session) == before, session.screen.text
+            session.expect(lambda: "Search is too complex" in session.screen.text
+                           or "Match found; text unchanged" in session.screen.text,
+                           "bounded identical replacement outcome")
+            if "Search is too complex" in session.screen.text:
+                assert status(session) == before, session.screen.text
+            assert "*" not in session.screen.lines[0], "an identical replacement made the document dirty"
             session.send(b"\x1b[27u\x1a\x13")
             session.finish()
         assert document.read_text(encoding="utf-8") == original

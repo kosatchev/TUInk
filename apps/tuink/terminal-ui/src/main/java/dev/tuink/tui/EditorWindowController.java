@@ -519,8 +519,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         TabUiState owner = recipient.state();
         if (owner.openFileTree == null) {
             WindowTab tab = sessionContext.presentation(recipient.presentationId());
+            var subject = documentSubject(tab);
             Path path = tab instanceof TerminalEditorApp.EditorTab source ? JvmDocumentStorage.pathOf(source.state().getCurrentResource())
-                : tab instanceof PreviewTab preview ? JvmDocumentStorage.pathOf(previewSource(preview).binding().resource()) : null;
+                : subject == null ? null : JvmDocumentStorage.pathOf(subject.binding().resource());
             owner.openFileTree = new Explorer(FilePickerOpenWorkflow.initialRoot(path), true, true);
         }
         return owner.openFileTree;
@@ -581,7 +582,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         WindowTab current = sessionContext.activePresentation();
         if (current instanceof TerminalEditorApp.EditorTab editor)
             return JvmDocumentStorage.pathOf(editor.uiState().log != null ? editor.uiState().log.resource : editor.state().getCurrentResource());
-        return JvmDocumentStorage.pathOf(previewSource((PreviewTab) current).binding().resource());
+        var subject = documentSubject(current);
+        return subject == null ? null : JvmDocumentStorage.pathOf(subject.binding().resource());
     }
 
     private void checkCurrentResourcePresence() {
@@ -593,11 +595,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private dev.tuink.editor.session.document.DocumentSaveSubject currentDocumentSubject() {
-        WindowTab current = sessionContext.activePresentation();
-        if (current instanceof TerminalEditorApp.EditorTab editor) return editor.documentSession().document();
-        if (((PreviewTab) current).source() instanceof PreviewTab.ClosedSnapshot frozen) return frozen.subject();
-        var source = sessionContext.source(((PreviewTab.LiveSource) ((PreviewTab) current).source()).viewId());
-        return source == null ? null : source.documentSession().document();
+        return documentSubject(sessionContext.activePresentation());
+    }
+
+    private dev.tuink.editor.session.document.DocumentSaveSubject documentSubject(WindowTab presentation) {
+        return presentation instanceof DocumentPresentation document ? document.documentSubject(sessionContext) : null;
     }
 
     private void collectResourcePresence() {
@@ -662,9 +664,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     private void externalStatus(dev.tuink.editor.session.document.DocumentSaveSubject subject, String message, boolean error) {
         WindowTab selected = sessionContext.activePresentation();
-        WindowTab owner = TerminalEditorApp.documentId(selected).equals(subject.documentId()) ? selected
+        WindowTab owner = subject.documentId().equals(TerminalEditorApp.documentId(selected)) ? selected
             : sessionContext.presentations().stream()
-                .filter(tab -> TerminalEditorApp.documentId(tab).equals(subject.documentId())).findFirst().orElse(null);
+                .filter(tab -> subject.documentId().equals(TerminalEditorApp.documentId(tab))).findFirst().orElse(null);
         if (owner == null) return;
         var recipient = UiRecipient.presentation(owner, UiRecipient.Flow.LOCAL);
         if (error) notice(recipient).error(message);
@@ -760,31 +762,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     private void switchMarkdownPresentation() {
         WindowTab current = sessionContext.activePresentation();
-        if (current instanceof PreviewTab preview) {
-            var state = preview.uiState().preview;
-            var resultTarget = state.resultTarget();
-            var source = state.ready()
-                ? MarkdownPreviewActions.sourcePosition(state.result.document(), state.cursorOffset()) : null;
-            if (preview.source() instanceof PreviewTab.LiveSource live) {
-                var editor = sessionContext.source(live.viewId());
-                if ((preview.replacesSource() || replaceMarkdownTab(editor)) && replacingViewBusy(editor)) {
-                    notice().info("Finish the document operation before switching Markdown views"); return;
-                }
-                if (!preview.replacesSource() && replaceMarkdownTab(editor)) {
-                    if (editor.uiState().awaitingAnswer()) { notice().info("Finish the Source dialog before replacing its tab"); return; }
-                    editor.uiState().adoptPreviewState(preview.uiState());
-                    editor.uiState().preview.suspend();
-                    editor.uiState().presentationGeneration = Math.incrementExact(Math.max(editor.uiState().presentationGeneration, preview.generation()));
-                    sessionContext.removePreview(preview.presentationId()); preview.close();
-                    activateTab(sessionContext.indexOf(live.viewId())); revealSource(editor, source, resultTarget);
-                    cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
-                    cancelDocumentPointerInteraction(); invalidatePresentationUi(); return;
-                }
-            }
-            openPreviewSource(preview, source, resultTarget);
+        var reveal = presentationCommands(current).revealSource();
+        if (reveal != null) {
+            presentationCommandTarget().revealSource(sessionContext, globalUi);
             return;
         }
-        var editor = (TerminalEditorApp.EditorTab) current;
+        if (!(current instanceof TerminalEditorApp.EditorTab editor)) return;
         var resultTarget = sourceResultTarget(editor);
         PreviewTab preview = replaceMarkdownTab(editor) ? ensureReplacingPreview(editor) : ensureMarkdownPreview(editor);
         if (preview != null) {
@@ -795,6 +778,30 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (preview != null) activatePresentation(sessionContext.presentations().indexOf(preview));
         eventLoop.invalidate();
+    }
+
+    private void revealPreviewSource(PreviewTab preview) {
+        var state = preview.uiState().preview;
+        var resultTarget = state.resultTarget();
+        var source = state.ready()
+            ? MarkdownPreviewActions.sourcePosition(state.result.document(), state.cursorOffset()) : null;
+        if (preview.source() instanceof PreviewTab.LiveSource live) {
+            var editor = sessionContext.source(live.viewId());
+            if ((preview.replacesSource() || replaceMarkdownTab(editor)) && replacingViewBusy(editor)) {
+                notice().info("Finish the document operation before switching Markdown views"); return;
+            }
+            if (!preview.replacesSource() && replaceMarkdownTab(editor)) {
+                if (editor.uiState().awaitingAnswer()) { notice().info("Finish the Source dialog before replacing its tab"); return; }
+                editor.uiState().adoptPreviewState(preview.uiState());
+                editor.uiState().preview.suspend();
+                editor.uiState().presentationGeneration = Math.incrementExact(Math.max(editor.uiState().presentationGeneration, preview.generation()));
+                sessionContext.removePresentation(preview.presentationId()); preview.close();
+                activateTab(sessionContext.indexOf(live.viewId())); revealSource(editor, source, resultTarget);
+                cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+                cancelDocumentPointerInteraction(); invalidatePresentationUi(); return;
+            }
+        }
+        openPreviewSource(preview, source, resultTarget);
     }
 
     private boolean replaceMarkdownTab(TerminalEditorApp.EditorTab editor) {
@@ -827,7 +834,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (paired != null) {
             editor.uiState().adoptPreviewState(paired.uiState());
-            sessionContext.removePreview(paired.presentationId()); paired.close();
+            sessionContext.removePresentation(paired.presentationId()); paired.close();
         }
         var preview = PreviewTab.replacing(editor, generation);
         sessionContext.showPreview(preview, editor.documentSession().viewId());
@@ -1425,7 +1432,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (selected instanceof PreviewTab preview) {
             if (!discardConfirmed && uiSessionState.confirmOnCloseSetting && unsavedSnapshot(preview)
                 && sessionContext.presentations().stream().noneMatch(other -> other != preview
-                    && TerminalEditorApp.documentId(other).equals(TerminalEditorApp.documentId(preview)))) {
+                    && Objects.equals(TerminalEditorApp.documentId(other), TerminalEditorApp.documentId(preview)))) {
                 activatePresentation(index);
                 snapshotCloses.put(preview.presentationId(), new SnapshotClose(preview.presentationId(), ((PreviewTab.ClosedSnapshot) preview.source()).subject(), false));
                 setModal(UiModalState.closeTabConfirm(0));
@@ -1446,12 +1453,19 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (sessionContext.activePresentation() == preview)
                 cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
             snapshotCloses.remove(preview.presentationId());
-            sessionContext.removePreview(preview.presentationId());
+            sessionContext.removePresentation(preview.presentationId());
             preview.close();
             eventLoop.invalidate();
             return;
         }
-        var tab = (TerminalEditorApp.EditorTab) selected;
+        if (!(selected instanceof TerminalEditorApp.EditorTab tab)) {
+            if (sessionContext.presentations().size() == 1) sessionContext.addAll(List.of(host.newEditorTab()));
+            cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+            sessionContext.removePresentation(selected.presentationId());
+            selected.uiState().close();
+            eventLoop.invalidate();
+            return;
+        }
         int sourceIndex = sessionContext.indexOf(tab.documentSession().viewId());
         ViewId viewId = tab.documentSession().viewId();
         if (openingUi != null && (openingUi.view.preview() != null || openingUi.recipient.state().log != null)
@@ -1626,14 +1640,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (notes.catalog.configuration() != null) notes.mode(true); else notes.settings(true);
         }
         for (WindowTab presentation : sessionContext.presentations()) {
-            Path path;
-            if (presentation instanceof TerminalEditorApp.EditorTab source) path = JvmDocumentStorage.boundPhysicalPath(source.documentSession().document().binding());
-            else if (((PreviewTab) presentation).source() instanceof PreviewTab.ClosedSnapshot frozen)
-                path = JvmDocumentStorage.boundPhysicalPath(frozen.source().binding());
-            else {
-                var source = sessionContext.source(((PreviewTab.LiveSource) ((PreviewTab) presentation).source()).viewId());
-                path = source == null ? null : JvmDocumentStorage.boundPhysicalPath(source.documentSession().document().binding());
-            }
+            if (!(presentation instanceof DocumentPresentation)) continue;
+            var subject = documentSubject(presentation);
+            Path path = subject == null ? null : JvmDocumentStorage.boundPhysicalPath(subject.binding());
             presentation.uiState().preview.notesBodyOnly(uiSessionState.sidebar.notesMode() && notes.catalog.contains(path));
         }
         collectResourcePresence();
@@ -1680,7 +1689,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             applyOpenFileResult(currentRecipient(), ready, -1, context);
             eventLoop.invalidate();
         }
-        if (sessionContext.activePresentation() instanceof PreviewTab) {
+        if (!(sessionContext.activePresentation() instanceof TerminalEditorApp.EditorTab)) {
             gutterPreparation.cancel();
             model = null; state = null; engine = null; renderPlanBuilder = null;
             viewportController = null; navigation = null; plan = null;
@@ -1987,23 +1996,19 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     /** Filename metadata is sufficient: capabilities never capture text or access storage. */
     private LanguageId presentationLanguage(WindowTab presentation) {
-        DocumentResource resource;
+        DocumentResource resource = null;
         if (presentation instanceof TerminalEditorApp.EditorTab editor) resource = editor.uiState().log != null
             ? editor.uiState().log.resource : editor.state().getCurrentResource();
-        else if (((PreviewTab) presentation).source() instanceof PreviewTab.ClosedSnapshot frozen)
-            resource = frozen.source().binding().resource();
         else {
-            var source = sessionContext.source(((PreviewTab.LiveSource) ((PreviewTab) presentation).source()).viewId());
-            resource = source == null ? null : source.state().getCurrentResource();
+            var subject = documentSubject(presentation);
+            if (subject != null) resource = subject.binding().resource();
         }
         return LanguageRegistry.forFileName(resource == null ? null : resource.nameHint());
     }
 
     ActiveSurface activeSurface() {
         WindowTab presentation = sessionContext.activePresentation();
-        ActiveSurface.Kind kind = presentation instanceof TerminalEditorApp.EditorTab ? ActiveSurface.Kind.SOURCE
-            : ((PreviewTab) presentation).source() instanceof PreviewTab.ClosedSnapshot
-                ? ActiveSurface.Kind.FROZEN_PREVIEW : ActiveSurface.Kind.LIVE_PREVIEW;
+        ActiveSurface.Kind kind = presentation.kind();
         UiModalState modal = modalState();
         ActiveSurface.ModalScope scope = globalModal(modal) ? ActiveSurface.ModalScope.WINDOW
             : modal.isNone() && !ui().openFileMode ? ActiveSurface.ModalScope.NONE : ActiveSurface.ModalScope.PRESENTATION;
@@ -2025,7 +2030,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 && !uiSessionState.sidebar.headerFocused && (uiSessionState.sidebar.notesMode()
                     ? uiSessionState.sidebar.notesSearch.focusedField() != null : uiSessionState.sidebar.search.focusedField() != null)
                 ? ActiveSurface.Focus.EDITABLE_TEXT : ActiveSurface.Focus.CONTROL;
-        else if (modal.isNone() && kind != ActiveSurface.Kind.SOURCE && ui().preview.searchVisible && !ui().searchEditorFocused)
+        else if (modal.isNone() && presentation instanceof PreviewTab && ui().preview.searchVisible && !ui().searchEditorFocused)
             focus = previewQueryFocused() ? ActiveSurface.Focus.EDITABLE_TEXT : ActiveSurface.Focus.CONTROL;
         else if (modal.isNone() && kind == ActiveSurface.Kind.SOURCE && ui().searchMode && !ui().searchEditorFocused)
             focus = SearchController.isSearchFieldFocus(host.currentSearchFocus())
@@ -2044,7 +2049,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     && !host.externalNotices.busy(TerminalEditorApp.documentId(presentation)),
                 currentDocumentSubject() != null && currentDocumentSubject().canUndoExternal(),
                 currentDocumentSubject() != null && currentDocumentSubject().canRedoExternal())
-            .withLogMode(logActive());
+            .withLogMode(logActive())
+            .withCapabilities(presentationCommands(presentation).capabilities());
     }
 
     private void applyUiIntent(InputActionDispatcher.Intent intent) {
@@ -4745,17 +4751,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             requestExternalReload();
             return;
         }
-        if (surface.kind() == ActiveSurface.Kind.FROZEN_PREVIEW && surface.focus() == ActiveSurface.Focus.CONTENT
+        if (surface.focus() == ActiveSurface.Focus.CONTENT
             && (availability == TuinkCommand.EDIT_UNDO || availability == TuinkCommand.EDIT_REDO)) {
-            var subject = currentDocumentSubject();
-            try {
-                if (subject != null && (availability == TuinkCommand.EDIT_UNDO ? subject.undoExternal() : subject.redoExternal()))
-                    refreshExternalPresentations(subject);
-            } catch (dev.tuink.core.DocumentEditLimitException exhausted) {
-                notice().error("Not enough memory to restore the preview snapshot; current text and history were kept");
-            }
-            eventLoop.invalidate();
-            return;
+            if (presentationCommandTarget().dispatch(availability, sessionContext, globalUi)) return;
         }
         if (readSystemClipboard && availability == TuinkCommand.EDIT_PASTE
             && surface.focus() != ActiveSurface.Focus.CONTROL) {
@@ -5011,7 +5009,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                         focusDocument();
                     ui().preview.pointer(pointer.event());
                 }
-                else runDocumentPointerAction(() -> handleDocumentPointer(pointer.event()));
+                else if (sessionContext.activePresentation() instanceof TerminalEditorApp.EditorTab)
+                    runDocumentPointerAction(() -> handleDocumentPointer(pointer.event()));
             } else if (ui().preview.active && gesture.motion() instanceof WindowInput.Pan pan)
                 ui().preview.scroll(pan.rows(), pan.columns());
             else if (gesture.motion() instanceof WindowInput.Pan) ui().searchResultTarget = null;
@@ -5020,10 +5019,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         TuinkCommand resolvedCommand = key instanceof WindowInput.Command resolved
             && resolved.route() instanceof CommandRouter.RoutedAction action ? action.action() : null;
+        if (resolvedCommand != null && presentationCommandTarget().dispatch(resolvedCommand, sessionContext, globalUi)) return;
         if (ui().preview.active) {
             if (resolvedCommand != null) handlePreviewContentCommand(resolvedCommand);
             return;
         }
+        if (!(sessionContext.activePresentation() instanceof TerminalEditorApp.EditorTab)) return;
         if (key instanceof WindowInput.Text text && text.pasted()) {
             if (text.truncated()) {
                 notice().error("Paste is too large and was not inserted");
@@ -5276,11 +5277,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             default -> null;
         };
         if (purpose != null) {
-            boolean preview = sessionContext.activePresentation() instanceof PreviewTab;
-            if (preview && purpose != DocumentFormatDialogView.Purpose.OPEN) {
+            var presentation = sessionContext.activePresentation();
+            var source = presentation instanceof TerminalEditorApp.EditorTab editor ? editor : null;
+            if (source == null && purpose != DocumentFormatDialogView.Purpose.OPEN) {
                 notice().info("Use the source tab to change or reopen its format"); return true;
             }
-            if (documentIo.busy() || !preview && activeDocument().document().io().busy()) {
+            if (documentIo.busy() || source != null && source.documentSession().document().io().busy()) {
                 notice().info("A file operation is already in progress");
                 return true;
             }
@@ -5292,12 +5294,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
             ui().openFileMode = false;
             dev.tuink.editor.format.DocumentFormatSummary summary;
-            if (preview) {
-                FrozenDocumentSource captured = previewSource((PreviewTab) sessionContext.activePresentation());
+            if (presentation instanceof PreviewTab preview) {
+                FrozenDocumentSource captured = previewSource(preview);
                 boolean finalNewline = captured.text().lineCount() > 1
                     && captured.text().lineText(captured.text().lineCount() - 1).isEmpty();
                 summary = dev.tuink.editor.format.DocumentFormatSummary.from(captured.metadata(), finalNewline);
-            } else summary = activeDocument().document().formatSummary();
+            } else if (source != null) summary = source.documentSession().document().formatSummary();
+            else summary = dev.tuink.editor.format.DocumentFormatSummary.from(
+                dev.tuink.editor.storage.DocumentFileMetadata.newDocument(1), false);
             ui().formatDialog = new DocumentFormatDialogView.State(purpose, summary, DocumentFormatDialogView.Target.ENCODING);
             UiModalState modal = UiModalState.documentFormat();
             setModal(activeEditingView() == null ? modal : modal.bindTo(activeEditingView()));
@@ -6311,6 +6315,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private void executeSaveCommand(TuinkCommand command) {
+        presentationCommandTarget().dispatch(command, sessionContext, globalUi);
+    }
+
+    private void executeDocumentSaveCommand(TuinkCommand command) {
         WindowTab presentation = sessionContext.activePresentation();
         if (presentation instanceof PreviewTab preview && preview.source() instanceof PreviewTab.ClosedSnapshot) {
             if (documentIo.busy()) { notice().info("A file operation is already in progress"); return; }
@@ -6340,31 +6348,94 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private void executeCommonContentCommand(TuinkCommand command) {
-        if (ui().preview.active) {
-            MarkdownPreviewState preview = ui().preview;
-            switch (command) {
-                case EDIT_COPY -> {
-                    if (preview.ready()) {
-                        String copied;
-                        try {
-                            copied = preview.copyText(uiSessionState.markdownVisualCopySetting);
-                        } catch (dev.tuink.render.markdown.MarkdownVisualCopy.LimitException | OutOfMemoryError refused) {
-                            notice().error("The selected Markdown is too large to copy; clipboard unchanged");
-                            return;
+        presentationCommandTarget().dispatch(command, sessionContext, globalUi);
+    }
+
+    private PresentationCommands.Target presentationCommandTarget() {
+        var presentation = sessionContext.activePresentation();
+        return new PresentationCommands.Target(UiRecipient.presentation(presentation, UiRecipient.Flow.LOCAL),
+            presentationCommands(presentation));
+    }
+
+    /** Only these adapters know the concrete presentation; the common router knows typed ports. */
+    private PresentationCommands presentationCommands(WindowTab presentation) {
+        if (presentation instanceof TerminalEditorApp.EditorTab source) {
+            return new PresentationCommands(
+                action -> executeSourceContentCommand(action == PresentationCommands.CopyAction.COPY
+                    ? TuinkCommand.EDIT_COPY : TuinkCommand.EDIT_SELECT_ALL),
+                action -> {
+                    switch (action) {
+                        case OPEN -> executeSourceContentCommand(TuinkCommand.SEARCH_OPEN);
+                        case NEXT, PREVIOUS -> {
+                            if (source.uiState().searchMode) executeSearchDocumentCommand(action == PresentationCommands.SearchAction.NEXT
+                                ? TuinkCommand.SEARCH_NEXT : TuinkCommand.SEARCH_PREVIOUS);
                         }
-                        host.clipboard.setText(copied);
-                        notice().info("Copied Markdown preview text");
+                        case CLOSE -> {
+                            source.uiState().searchMode = false;
+                            source.uiState().searchFocusManager.deactivate(TerminalEditorApp.SEARCH_SCOPE_ID);
+                        }
                     }
-                }
-                case EDIT_SELECT_ALL -> preview.selectAll();
-                case SEARCH_OPEN -> {
-                    preview.beginSearch(); ui().searchEditorFocused = false;
-                    ui().pendingSearchFocus = SearchFocus.FIND;
-                }
-                default -> throw new IllegalArgumentException("Not a common content operation");
-            }
+                },
+                action -> executeDocumentSaveCommand(action == PresentationCommands.SaveAction.SAVE
+                    ? TuinkCommand.DOCUMENT_SAVE : TuinkCommand.DOCUMENT_SAVE_AS), null, null,
+                new PresentationCommands.History(PresentationCommands.HistoryOwner.DOCUMENT_TEXT,
+                    () -> true, () -> true,
+                    action -> executeSourceContentCommand(action == PresentationCommands.HistoryAction.UNDO
+                        ? TuinkCommand.EDIT_UNDO : TuinkCommand.EDIT_REDO)));
+        }
+        if (presentation instanceof PreviewTab tab) {
+            var preview = tab.uiState().preview;
+            var subject = tab.source() instanceof PreviewTab.ClosedSnapshot frozen ? frozen.subject() : null;
+            return new PresentationCommands(
+                action -> {
+                    if (action == PresentationCommands.CopyAction.SELECT_ALL) preview.selectAll();
+                    else copyPreviewContent(preview);
+                },
+                action -> {
+                    switch (action) {
+                        case OPEN -> {
+                            preview.beginSearch(); tab.uiState().searchEditorFocused = false;
+                            tab.uiState().pendingSearchFocus = SearchFocus.FIND;
+                        }
+                        case NEXT -> preview.nextMatch(false);
+                        case PREVIOUS -> preview.nextMatch(true);
+                        case CLOSE -> {
+                            preview.searchVisible = false;
+                            tab.uiState().searchFocusManager.deactivate(TerminalEditorApp.SEARCH_SCOPE_ID);
+                        }
+                    }
+                },
+                action -> executeDocumentSaveCommand(action == PresentationCommands.SaveAction.SAVE
+                    ? TuinkCommand.DOCUMENT_SAVE : TuinkCommand.DOCUMENT_SAVE_AS), null,
+                () -> revealPreviewSource(tab),
+                subject == null ? null : new PresentationCommands.History(PresentationCommands.HistoryOwner.FROZEN_SUBJECT,
+                    subject::canUndoExternal, subject::canRedoExternal, action -> {
+                        try {
+                            if (action == PresentationCommands.HistoryAction.UNDO ? subject.undoExternal() : subject.redoExternal())
+                                refreshExternalPresentations(subject);
+                        } catch (DocumentEditLimitException exhausted) {
+                            notice().error("Not enough memory to restore the preview snapshot; current text and history were kept");
+                        }
+                        eventLoop.invalidate();
+                    }));
+        }
+        return presentation.commands();
+    }
+
+    private void copyPreviewContent(MarkdownPreviewState preview) {
+        if (!preview.ready()) return;
+        String copied;
+        try {
+            copied = preview.copyText(uiSessionState.markdownVisualCopySetting);
+        } catch (dev.tuink.render.markdown.MarkdownVisualCopy.LimitException | OutOfMemoryError refused) {
+            notice().error("The selected Markdown is too large to copy; clipboard unchanged");
             return;
         }
+        host.clipboard.setText(copied);
+        notice().info("Copied Markdown preview text");
+    }
+
+    private void executeSourceContentCommand(TuinkCommand command) {
         var result = dispatchInputAction(command);
         viewportController.onCommandResult(result.viewportPolicy());
         if (result.intent() == InputActionDispatcher.Intent.FIND) {
@@ -6584,9 +6655,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             case CURSOR_END, CURSOR_SELECT_END -> preview.moveSelection(PreviewSelection.Move.END, extend);
             case CURSOR_DOCUMENT_START, CURSOR_SELECT_DOCUMENT_START -> preview.moveSelection(PreviewSelection.Move.START, extend);
             case CURSOR_DOCUMENT_END, CURSOR_SELECT_DOCUMENT_END -> preview.moveSelection(PreviewSelection.Move.DOCUMENT_END, extend);
-            case SEARCH_NEXT -> preview.nextMatch(false);
-            case SEARCH_PREVIOUS -> preview.nextMatch(true);
-            case SEARCH_CLOSE -> preview.searchVisible = false;
             case VIEW_PREVIEW_NEXT_HEADING, VIEW_PREVIEW_PREVIOUS_HEADING -> {
                 if (preview.ready()) {
                     var headings = dev.tuink.markdown.MarkdownNavigation.headings(preview.result.document());

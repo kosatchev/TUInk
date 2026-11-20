@@ -36,7 +36,7 @@ class PreviewMenuPointerIntegrationTest {
             new Setting(TuinkCommand.MENU_SETTINGS, "Right-click: copy/paste", ui -> ui.rightClickClipboardSetting),
             new Setting(TuinkCommand.MENU_SETTINGS, "MD copy as displayed", ui -> ui.markdownVisualCopySetting),
             new Setting(TuinkCommand.MENU_SETTINGS, "MD code syntax", ui -> ui.markdownCodeHighlightingSetting));
-        for (var kind : ActiveSurface.Kind.values()) {
+        for (var kind : TestSurfaces.documentKinds()) {
             try (var window = window("checkbox-" + kind, kind)) {
                 var presentation = window.selected().presentationId();
                 if (kind != ActiveSurface.Kind.SOURCE) selectPreviewText(window);
@@ -58,7 +58,7 @@ class PreviewMenuPointerIntegrationTest {
     }
 
     @Test void fileOpenMouseActionReachesTheCommonWorkflowFromEveryPresentation() throws Exception {
-        for (var kind : ActiveSurface.Kind.values()) {
+        for (var kind : TestSurfaces.documentKinds()) {
             try (var window = window("open-" + kind, kind)) {
                 var presentation = window.selected().presentationId();
                 if (kind != ActiveSurface.Kind.SOURCE) selectPreviewText(window);

@@ -7,6 +7,10 @@ import dev.tuink.editor.language.LanguageId;
 final class TestSurfaces {
     private TestSurfaces() {}
 
+    static ActiveSurface.Kind[] documentKinds() {
+        return new ActiveSurface.Kind[] { ActiveSurface.Kind.SOURCE, ActiveSurface.Kind.LIVE_PREVIEW, ActiveSurface.Kind.FROZEN_PREVIEW };
+    }
+
     static ActiveSurface source(boolean reading) {
         return new ActiveSurface(new PresentationId("isolated-source"), ActiveSurface.Kind.SOURCE,
             ActiveSurface.Focus.CONTENT, ActiveSurface.ModalScope.NONE, reading, false, false, true, true, false, LanguageId.MARKDOWN);

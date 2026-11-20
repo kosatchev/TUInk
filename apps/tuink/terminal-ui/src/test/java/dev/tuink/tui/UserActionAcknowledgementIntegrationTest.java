@@ -17,7 +17,7 @@ class UserActionAcknowledgementIntegrationTest {
     @TempDir Path directory;
 
     @ParameterizedTest
-    @EnumSource(ActiveSurface.Kind.class)
+    @EnumSource(value = ActiveSurface.Kind.class, names = {"SOURCE", "LIVE_PREVIEW", "FROZEN_PREVIEW"})
     void keyboardAndPointerNavigationAcknowledgeThePreviousError(ActiveSurface.Kind kind) throws Exception {
         try (var window = window(kind)) {
             window.notification.error("Previous action failed");
@@ -36,7 +36,7 @@ class UserActionAcknowledgementIntegrationTest {
     }
 
     @ParameterizedTest
-    @EnumSource(ActiveSurface.Kind.class)
+    @EnumSource(value = ActiveSurface.Kind.class, names = {"SOURCE", "LIVE_PREVIEW", "FROZEN_PREVIEW"})
     void saveAsKeepsItsFailureUntilTheFilenameActuallyChanges(ActiveSurface.Kind kind) throws Exception {
         try (var window = window(kind)) {
             window.command(TuinkCommand.DOCUMENT_SAVE_AS);

@@ -14,7 +14,7 @@ class SharedApplicationCommandIntegrationTest {
     @TempDir Path directory;
 
     @Test void keyboardAndMenuOpenResetPickerForSourceLiveAndFrozenPreview() throws Exception {
-        for (var kind : ActiveSurface.Kind.values()) {
+        for (var kind : TestSurfaces.documentKinds()) {
             for (boolean menu : new boolean[] {false, true}) {
                 try (var window = new EditorWindowFixture(directory.resolve(kind + "-" + menu), "document.md", false, List.of("# Original"))) {
                     select(window, kind);

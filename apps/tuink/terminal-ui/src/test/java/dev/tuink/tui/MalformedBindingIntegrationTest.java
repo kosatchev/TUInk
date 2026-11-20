@@ -17,7 +17,7 @@ class MalformedBindingIntegrationTest {
     @TempDir Path directory;
 
     @Test void malformedBindingsCannotEditFindSaveAsOrOpenLocationForAnyPresentation() throws Exception {
-        for (var kind : ActiveSurface.Kind.values()) {
+        for (var kind : TestSurfaces.documentKinds()) {
             try (var window = window("fields-" + kind, kind)) {
                 window.command(TuinkCommand.SEARCH_OPEN);
                 window.event(new TextInput("needle"));

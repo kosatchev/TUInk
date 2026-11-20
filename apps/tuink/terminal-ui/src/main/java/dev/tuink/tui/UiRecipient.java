@@ -18,10 +18,8 @@ record UiRecipient(Scope scope, PresentationId presentationId, ViewId viewId,
     }
 
     static UiRecipient presentation(WindowTab tab, Flow flow) {
-        ViewId view = tab instanceof TerminalEditorApp.EditorTab source ? source.documentSession().viewId()
-            : ((PreviewTab) tab).source() instanceof PreviewTab.LiveSource live ? live.viewId() : null;
-        return new UiRecipient(Scope.PRESENTATION, tab.presentationId(), view,
-            tab instanceof PreviewTab preview ? preview.generation() : tab.uiState().presentationGeneration, tab.uiState(), flow);
+        return new UiRecipient(Scope.PRESENTATION, tab.presentationId(), tab.editingViewId(),
+            tab.generation(), tab.uiState(), flow);
     }
 
     static UiRecipient window(TabUiState state, ViewId subject) {
@@ -33,10 +31,7 @@ record UiRecipient(Scope scope, PresentationId presentationId, ViewId viewId,
         if (scope == Scope.WINDOW) return state == windowUi;
         WindowTab tab = workspace.presentation(presentationId);
         if (tab == null || tab.uiState() != state) return false;
-        if (tab instanceof PreviewTab preview) return preview.generation() == generation
-            && Objects.equals(viewId, preview.source() instanceof PreviewTab.LiveSource live ? live.viewId() : null);
-        return tab instanceof TerminalEditorApp.EditorTab source && generation == state.presentationGeneration
-            && Objects.equals(viewId, source.documentSession().viewId());
+        return tab.generation() == generation && Objects.equals(viewId, tab.editingViewId());
     }
 
     UiRecipient afterAcceptedSaveRebind(PreviewTab next, DocumentIoCoordinator.Work operation,

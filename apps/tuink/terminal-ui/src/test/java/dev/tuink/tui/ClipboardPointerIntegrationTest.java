@@ -43,7 +43,7 @@ class ClipboardPointerIntegrationTest {
         }
     }
 
-    @ParameterizedTest @EnumSource(ActiveSurface.Kind.class)
+    @ParameterizedTest @EnumSource(value = ActiveSurface.Kind.class, names = {"SOURCE", "LIVE_PREVIEW", "FROZEN_PREVIEW"})
     void disabledSettingLeavesSelectionAndClipboardUntouched(ActiveSurface.Kind kind) throws Exception {
         try (var window = window(kind)) {
             assertFalse(window.ui.rightClickClipboardSetting);

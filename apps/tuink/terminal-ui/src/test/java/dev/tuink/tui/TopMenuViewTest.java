@@ -79,9 +79,10 @@ class TopMenuViewTest {
                 MenuBar.State.open(TopMenuController.VIEW_INDEX), TestSurfaces.source(preferences).withKind(kind));
             var toggle = item(menu, TopMenuController.VIEW_INDEX, 0);
             assertEquals(dev.tuink.tui.command.TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW.id(), toggle.value().id());
-            assertEquals(kind == ActiveSurface.Kind.SOURCE ? "MD Preview" : "MD Source", toggle.label());
+            assertEquals(kind == ActiveSurface.Kind.LIVE_PREVIEW || kind == ActiveSurface.Kind.FROZEN_PREVIEW
+                ? "MD Source" : "MD Preview", toggle.label());
             assertEquals("Ctrl+P", toggle.hint());
-            assertTrue(toggle.enabled());
+            assertEquals(kind != ActiveSurface.Kind.PROJECTION, toggle.enabled());
         }
     }
 

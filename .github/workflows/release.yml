@@ -293,12 +293,12 @@ jobs:
             --repo "$GH_REPO" --ref "$RELEASE_COMMIT" \
             --source "docs/releases/$RELEASE_VERSION.md" --output "$notes"
           gh release create "$RELEASE_TAG" --repo "$GH_REPO" --verify-tag \
-            --target "$RELEASE_COMMIT" --draft \
+            --target "$RELEASE_COMMIT" --draft --prerelease=false \
             --title "TUInk $RELEASE_TAG" --notes-file "$notes"
           gh release upload "$RELEASE_TAG" build/releases/* --repo "$GH_REPO"
-          gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json assets,isDraft,tagName > "$RUNNER_TEMP/release.json"
+          gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json assets,isDraft,isPrerelease,tagName > "$RUNNER_TEMP/release.json"
           jq --exit-status --arg tag "$RELEASE_TAG" --arg version "$RELEASE_VERSION" '
-            .isDraft == true and .tagName == $tag and
+            .isDraft == true and .isPrerelease == false and .tagName == $tag and
             ([.assets[].name] | sort) == ([
               "SHA256SUMS",
               "tuink-" + $version + ".zip",
@@ -316,5 +316,9 @@ jobs:
           git fetch --no-tags origin "refs/tags/$RELEASE_TAG"
           [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" == "$RELEASE_COMMIT" ]]
           python3 -B .github/scripts/publish_release.py --repo "$GH_REPO" --tag "$RELEASE_TAG"
-          gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json isDraft,url \
-            --jq 'if .isDraft then error("Release is still a draft") else .url end'
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/published-release.json"
+          jq --exit-status --arg tag "$RELEASE_TAG" \
+            --arg url "https://github.com/$GH_REPO/releases/tag/$RELEASE_TAG" \
+            '.tag_name == $tag and .draft == false and .prerelease == false and .html_url == $url' \
+            "$RUNNER_TEMP/published-release.json"
+          jq --raw-output .html_url "$RUNNER_TEMP/published-release.json"

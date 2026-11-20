@@ -2,6 +2,7 @@
 
 Each release documents changes since its predecessor. Screenshots show actual terminal output captured from that release's JVM build.
 
+- [TUInk 0.22.0](0.22.0.md) — Markdown notes.
 - [TUInk 0.21.0](0.21.0.md) — Large files and live logs.
 
 ## Earlier releases

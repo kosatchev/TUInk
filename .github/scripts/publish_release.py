@@ -36,8 +36,21 @@ def publish_release(repo, tag):
                 or type(release.get("draft")) is not bool
                 or type(release.get("prerelease")) is not bool):
             raise ValueError("Incomplete GitHub release metadata")
-    current = [release for release in releases if release["tag_name"] == tag]
-    if len(current) != 1 or not current[0]["draft"] or current[0]["prerelease"]:
+    # A draft's pending tag can resolve through gh's direct lookup before the
+    # REST collection exposes that tag_name. Use the collection for ordering
+    # published releases, not as proof that the verified draft exists.
+    if sum(release["tag_name"] == tag for release in releases) > 1:
+        raise ValueError("Multiple release records for " + tag)
+    response = subprocess.run(
+        ["gh", "release", "view", tag, "--repo", repo,
+         "--json", "tagName,isDraft,isPrerelease"],
+        check=True, text=True, capture_output=True,
+    )
+    current = json.loads(response.stdout)
+    if (not isinstance(current, dict) or current.get("tagName") != tag
+            or type(current.get("isDraft")) is not bool
+            or type(current.get("isPrerelease")) is not bool
+            or not current["isDraft"] or current["isPrerelease"]):
         raise ValueError("Expected exactly one verified stable draft for " + tag)
 
     candidates = [tag] + [
@@ -47,10 +60,21 @@ def publish_release(repo, tag):
     ]
     latest = max(candidates, key=stable_version)
     subprocess.run(
-        ["gh", "release", "edit", tag, "--repo", repo, "--draft=false",
+        ["gh", "release", "edit", tag, "--repo", repo,
+         "--tag", tag, "--verify-tag", "--prerelease=false", "--draft=false",
          "--latest=" + str(latest == tag).lower()],
         check=True,
     )
+    response = subprocess.run(
+        ["gh", "api", f"repos/{repo}/releases/tags/{tag}"],
+        check=True, text=True, capture_output=True,
+    )
+    published = json.loads(response.stdout)
+    if (not isinstance(published, dict) or published.get("tag_name") != tag
+            or published.get("draft") is not False
+            or published.get("prerelease") is not False
+            or published.get("html_url") != f"https://github.com/{repo}/releases/tag/{tag}"):
+        raise ValueError("Published release does not match the canonical stable tag: " + tag)
     if latest != tag:
         # Also repair an earlier accidental Latest selection when backfilling.
         subprocess.run(

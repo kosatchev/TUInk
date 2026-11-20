@@ -170,10 +170,7 @@ public class TerminalEditorApp {
     }
 
     static DocumentId documentId(WindowTab presentation) {
-        if (presentation instanceof EditorTab source) return source.documentSession().document().documentId();
-        var preview = (PreviewTab) presentation;
-        return preview.source() instanceof PreviewTab.LiveSource live ? live.documentId()
-            : ((PreviewTab.ClosedSnapshot) preview.source()).subject().documentId();
+        return presentation instanceof DocumentPresentation document ? document.documentId() : null;
     }
 
     /** Presentation-only hint; a deleted original must never become an implicit save target. */
@@ -1998,16 +1995,15 @@ public class TerminalEditorApp {
     List<TabBarView.TabItem> toPresentationTabItems(SessionContext context, boolean[] sourceMatchFlags) {
         List<TabBarView.TabItem> result = new ArrayList<>();
         for (WindowTab tab : context.presentations()) {
-            EditorTab source = tab instanceof EditorTab editor ? editor
-                : ((PreviewTab) tab).source() instanceof PreviewTab.LiveSource live ? context.source(live.viewId()) : null;
-            var resource = source == null ? ((PreviewTab.ClosedSnapshot) ((PreviewTab) tab).source()).source().binding().resource()
-                : source.state().getCurrentResource();
+            EditorTab source = tab.editingViewId() == null ? null : context.source(tab.editingViewId());
+            var subject = tab instanceof DocumentPresentation document ? document.documentSubject(context) : null;
+            var resource = subject == null ? null : subject.binding().resource();
             if (source != null && source.uiState().log != null) resource = source.uiState().log.resource;
             int index = source == null ? -1 : context.indexOf(source.documentSession().viewId());
             boolean match = tab instanceof EditorTab && sourceMatchFlags != null && index >= 0
                 && index < sourceMatchFlags.length && sourceMatchFlags[index];
             String qualifier = tab instanceof PreviewTab ? "Preview"
-                : context.previewFor(source.documentSession().viewId()) == null ? "" : "Source";
+                : source == null ? "View" : context.previewFor(source.documentSession().viewId()) == null ? "" : "Source";
             if (tab.uiState().log != null) qualifier = "Log";
             Path file = JvmDocumentStorage.pathOf(resource);
             boolean deletedDraft = file == null && deletedDraftCaption(tab) != null;
@@ -2015,8 +2011,7 @@ public class TerminalEditorApp {
                 file = deletedDraftCaption(tab);
                 qualifier = qualifier.isEmpty() ? "Draft" : qualifier + ", Draft";
             }
-            boolean externalDraft = source == null && ((PreviewTab.ClosedSnapshot) ((PreviewTab) tab).source())
-                .subject().unsavedExternalChanges();
+            boolean externalDraft = source == null && subject != null && subject.unsavedExternalChanges();
             result.add(new TabBarView.TabItem(file, deletedDraft || externalDraft || source != null && source.state().isDirty(),
                 match, tab.uiState().hasSearch(), tab.uiState().awaitingAnswer(), qualifier));
         }
@@ -2052,7 +2047,7 @@ public class TerminalEditorApp {
         TabUiState uiState,
         PresentationId presentationId,
         PresentationGroupId groupId
-    ) implements WindowTab {
+    ) implements DocumentPresentation {
         EditorTab(TuiDocumentSession documentSession, RenderPlanBuilder renderPlanBuilder) {
             this(documentSession, renderPlanBuilder, new ViewportController(), new EditorViewNavigation(documentSession.view().engine(), documentSession::navigate));
         }
@@ -2084,6 +2079,13 @@ public class TerminalEditorApp {
 
         TabSession tabSession() {
             return documentSession.view();
+        }
+
+        @Override public ActiveSurface.Kind kind() { return ActiveSurface.Kind.SOURCE; }
+        @Override public ViewId editingViewId() { return documentSession.viewId(); }
+        @Override public DocumentId documentId() { return documentSession.document().documentId(); }
+        @Override public dev.tuink.editor.session.document.DocumentSaveSubject documentSubject(SessionContext workspace) {
+            return documentSession.document();
         }
 
         private TextModel model() {
@@ -2190,9 +2192,7 @@ public class TerminalEditorApp {
         }
         EditorTab active() {
             var tab = activePresentation();
-            if (tab instanceof EditorTab editor) return editor;
-            var source = ((PreviewTab) tab).source();
-            return source instanceof PreviewTab.LiveSource live ? source(live.viewId()) : null;
+            return tab.editingViewId() == null ? null : source(tab.editingViewId());
         }
         ViewId activeViewId() { return active() == null ? null : active().documentSession().viewId(); }
         PreviewTab previewFor(ViewId viewId) {
@@ -2217,8 +2217,12 @@ public class TerminalEditorApp {
         }
         void addStandalonePreview(PreviewTab preview) {
             if (!(preview.source() instanceof PreviewTab.ClosedSnapshot)) throw new IllegalArgumentException("Standalone Preview requires an admitted snapshot");
+            addProjection(preview);
+        }
+        void addProjection(WindowTab tab) {
+            if (tab instanceof EditorTab) throw new IllegalArgumentException("An editing view requires document membership");
             workspace.insert(workspace.presentations().size(),
-                new EditorWorkspace.Presentation<>(preview.presentationId(), preview.groupId(), EditorWorkspace.Projection.INSTANCE, preview), false);
+                new EditorWorkspace.Presentation<>(tab.presentationId(), tab.groupId(), EditorWorkspace.Projection.INSTANCE, tab), false);
         }
         void updatePreview(PreviewTab preview) {
             if (preview.replacesSource()) {
@@ -2250,7 +2254,7 @@ public class TerminalEditorApp {
             EditorTab owner = source(viewId);
             return owner == null ? -1 : workspace.indexOf(owner.presentationId());
         }
-        void removePreview(PresentationId id) {
+        void removePresentation(PresentationId id) {
             WindowTab visible = presentation(id);
             if (visible instanceof PreviewTab preview && preview.replacesSource()) remove(((PreviewTab.LiveSource) preview.source()).viewId());
             else workspace.removePresentation(id);

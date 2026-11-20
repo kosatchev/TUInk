@@ -155,7 +155,7 @@ final class WindowChrome {
         int pathNoticeRows = windowPrompt ? 0
             : (pathDeleted == null ? 0 : pathDeleted.preferredHeight(documentPane.width()))
                 + (pathExternal == null ? 0 : pathExternal.preferredHeight(documentPane.width()));
-        if (input.preferences().showDocumentPathSetting && documentPane.width() > 0
+        if (pathDocument != null && input.preferences().showDocumentPathSetting && documentPane.width() > 0
             && input.rows() - 1 - top - prompt.height() - notification.height() - pathNoticeRows >= 2) {
             pathBar = host.documentPaths.component(host, input.context(), input.preferences().project.root())
                 .layout(new Rect(documentPane.x(), top, documentPane.width(), 1));

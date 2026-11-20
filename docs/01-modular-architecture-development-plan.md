@@ -173,6 +173,15 @@ defaults. Если необходим несовместимый формат, �
 
 ### B2 Возможности представлений
 
+**Подготовлено перед Git:** открытый контракт `WindowTab`, отдельный
+`DocumentPresentation` и порты `PresentationCommands` для copy/search/save,
+export, reveal source и history. `ActiveSurface` различает обычную projection
+и Markdown; UI address проверяет ID/generation/view/state. Source и live/frozen
+Preview подключены через адаптеры окна. Контракт проекции без документа
+проверяется отдельно, включая export и отказ поздних команд после смены
+selection, rebind или удаления вкладки. Приёмка настоящего Diff и его
+render/input adapter остаётся в G1.
+
 **Когда:** перед первым новым представлением кроме Source/Markdown Preview;
 в рекомендуемом порядке это Git Diff.
 
@@ -225,6 +234,15 @@ defaults. Если необходим несовместимый формат, �
 проверкой дисковой версии до admission; отдельная проверка TITLE/BODY.
 `ProjectSearchController` отделён от controls через immutable Input/Observation;
 Notes Search получает захваченный выбранный набор и отдельный controller.
+
+**Проверка перед Git:** общий поиск Files/Notes уже использует
+`SearchResultOpenRequest.Version`, immutable range resolution и проверку
+исходного `UiRecipient` вместе с пользовательским intent. Повторно выделять
+search coordinator или создавать второй opener не требуется. Сам запрос пока
+содержит query/options и поисковую политику Source/Preview. При переходах из
+настоящего Diff в G1 нужно выделить из него общий resource/range admission,
+передав сторону сравнения, ожидаемую версию и явную политику активации; Git
+не должен подставлять фиктивный поисковый запрос. Полный B4 этим не закрыт.
 
 **Когда:** навигация — при первом новом потребителе переходов, обычно Notes
 или Git Diff; управление поиском — при Notes Search или Desktop Search.

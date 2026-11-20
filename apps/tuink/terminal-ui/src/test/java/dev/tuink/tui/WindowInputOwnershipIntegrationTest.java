@@ -16,7 +16,7 @@ class WindowInputOwnershipIntegrationTest {
     @TempDir Path directory;
 
     @Test void normalAndBlockingContentUseTheSameDragAndCapturedReleaseForEveryPresentation() throws Exception {
-        for (var kind : ActiveSurface.Kind.values()) {
+        for (var kind : TestSurfaces.documentKinds()) {
             String ordinary;
             try (var window = window("ordinary-" + kind, kind)) {
                 ordinary = dragAndCopy(window);

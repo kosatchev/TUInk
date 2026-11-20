@@ -85,6 +85,21 @@ snapshot, собственные selection и viewport. Пока открыто 
 Подробности описаны в [ADR владения парой](adr/0007-paired-markdown-presentations.md).
 Правило последнего представления уточнено в [ADR переключения видов](adr/0011-markdown-view-switching-and-document-lifetime.md).
 
+`WindowTab` описывает identity, generation и UI lifetime; документ необязателен
+и доступен через отдельный `DocumentPresentation`. Общие команды используют
+типизированные порты `PresentationCommands`: copy, search, save, export,
+reveal source и history. `ActiveSurface` получает immutable capabilities этих
+портов; обычная projection не считается Markdown Preview и не получает
+редактирование или сохранение чужого документа. Source/live Preview сохраняют
+документ, frozen Preview — свой subject; текстовая история и история внешних
+Update снимка имеют разных владельцев. Файловая история остаётся у сервиса
+операций; Git-действия подключаются своей подсистемой.
+
+Адрес UI-команды включает presentation ID, generation, editing view при его
+наличии и конкретное UI state. Перестановка вкладок сохраняет адрес; retirement
+и rebind отзывают его. Команда содержимого для уже не выбранного представления
+отклоняется; начатое I/O продолжает проверять собственного владельца и receipt.
+
 Фоновая операция получает immutable input и явного владельца. Результат
 проверяется по document/presentation identity, revision, generation и lifetime
 до публикации. Выбранная в момент завершения вкладка не становится новым

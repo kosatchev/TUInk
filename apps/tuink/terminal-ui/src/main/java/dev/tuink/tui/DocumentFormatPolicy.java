@@ -22,9 +22,9 @@ final class DocumentFormatPolicy {
             return new Decision(false, "A file operation is already in progress");
         return switch (purpose) {
             case OPEN -> ALLOW;
-            case REOPEN -> surface.preview()
+            case REOPEN -> surface.kind() != ActiveSurface.Kind.SOURCE
                 ? new Decision(false, "Use the source tab to reopen its encoding") : ALLOW;
-            case FORMAT -> surface.preview()
+            case FORMAT -> surface.kind() != ActiveSurface.Kind.SOURCE
                 ? new Decision(false, "Use the source tab to change its format")
                 : surface.reading() ? new Decision(false, "Reading mode: format changes are disabled") : ALLOW;
         };

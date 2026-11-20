@@ -33,7 +33,7 @@ class ActiveSurfaceTest {
             var content = new ActiveSurface(PresentationId.create(), kind, ActiveSurface.Focus.CONTENT,
                 ActiveSurface.ModalScope.NONE, true, false, false, true, true, true, LanguageId.MARKDOWN);
             assertFalse(content.allows(TuinkCommand.EDIT_PASTE));
-            assertTrue(content.allows(TuinkCommand.EDIT_COPY));
+            assertEquals(kind != ActiveSurface.Kind.PROJECTION, content.allows(TuinkCommand.EDIT_COPY));
             var field = content.withFocus(ActiveSurface.Focus.EDITABLE_TEXT);
             assertTrue(field.allows(TuinkCommand.EDIT_PASTE));
             assertTrue(field.allows(TuinkCommand.EDIT_CUT));
@@ -76,7 +76,7 @@ class ActiveSurfaceTest {
                     var surface = new ActiveSurface(PresentationId.create(), kind, ActiveSurface.Focus.CONTENT,
                         modal, false, false, false, true, true, true, language);
                     boolean allowed = modal != ActiveSurface.ModalScope.WINDOW
-                        && (kind != ActiveSurface.Kind.SOURCE || language == LanguageId.MARKDOWN);
+                        && (surface.preview() || kind == ActiveSurface.Kind.SOURCE && language == LanguageId.MARKDOWN);
                     assertEquals(allowed, surface.allows(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW),
                         language + " / " + kind + " / " + modal);
                     assertEquals(surface.language(), surface.withRuntime(false, false).language());

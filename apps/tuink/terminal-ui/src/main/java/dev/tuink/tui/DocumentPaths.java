@@ -23,15 +23,13 @@ final class DocumentPaths {
 
     PathBar component(TerminalEditorApp host, TerminalEditorApp.SessionContext context, Path root) {
         WindowTab presentation = context.activePresentation();
-        Path path;
+        Path path = null;
         if (presentation instanceof TerminalEditorApp.EditorTab editor)
             path = JvmDocumentStorage.pathOf(editor.uiState().log != null ? editor.uiState().log.resource
                 : editor.documentSession().document().binding().resource());
-        else if (((PreviewTab) presentation).source() instanceof PreviewTab.ClosedSnapshot frozen)
-            path = JvmDocumentStorage.pathOf(frozen.source().binding().resource());
-        else {
-            var live = (PreviewTab.LiveSource) ((PreviewTab) presentation).source();
-            path = JvmDocumentStorage.pathOf(context.source(live.viewId()).documentSession().document().binding().resource());
+        else if (presentation instanceof DocumentPresentation document) {
+            var subject = document.documentSubject(context);
+            if (subject != null) path = JvmDocumentStorage.pathOf(subject.binding().resource());
         }
         boolean draft = path == null && host.deletedDraftCaption(presentation) != null;
         if (draft) path = host.deletedDraftCaption(presentation);

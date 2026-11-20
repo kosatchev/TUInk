@@ -28,7 +28,7 @@ class WindowModalPointerIntegrationTest {
     @TempDir Path directory;
 
     @ParameterizedTest
-    @EnumSource(ActiveSurface.Kind.class)
+    @EnumSource(value = ActiveSurface.Kind.class, names = {"SOURCE", "LIVE_PREVIEW", "FROZEN_PREVIEW"})
     void pickerDoubleClickOpensTheDisplayedFileForEveryPresentation(ActiveSurface.Kind kind) throws Exception {
         try (var window = window("double", kind)) {
             var owner = window.selected();
@@ -42,7 +42,7 @@ class WindowModalPointerIntegrationTest {
     }
 
     @ParameterizedTest
-    @EnumSource(ActiveSurface.Kind.class)
+    @EnumSource(value = ActiveSurface.Kind.class, names = {"SOURCE", "LIVE_PREVIEW", "FROZEN_PREVIEW"})
     void pickerOkUsesTheMouseSelectedRowForEveryPresentation(ActiveSurface.Kind kind) throws Exception {
         try (var window = window("ok", kind)) {
             var owner = window.selected();
@@ -56,7 +56,7 @@ class WindowModalPointerIntegrationTest {
     }
 
     @ParameterizedTest
-    @EnumSource(ActiveSurface.Kind.class)
+    @EnumSource(value = ActiveSurface.Kind.class, names = {"SOURCE", "LIVE_PREVIEW", "FROZEN_PREVIEW"})
     void pickerLocationAndCancelBelongToTheVisibleDialog(ActiveSurface.Kind kind) throws Exception {
         try (var window = window("location", kind)) {
             var owner = window.selected();
@@ -75,7 +75,7 @@ class WindowModalPointerIntegrationTest {
     }
 
     @ParameterizedTest
-    @EnumSource(ActiveSurface.Kind.class)
+    @EnumSource(value = ActiveSurface.Kind.class, names = {"SOURCE", "LIVE_PREVIEW", "FROZEN_PREVIEW"})
     void compactPickerCancelsTheOldFieldCaptureAndItsVisibleCloseButtonWorks(ActiveSurface.Kind kind) throws Exception {
         try (var window = window("compact-picker", kind)) {
             var owner = window.selected();
@@ -103,7 +103,7 @@ class WindowModalPointerIntegrationTest {
     }
 
     @ParameterizedTest
-    @EnumSource(ActiveSurface.Kind.class)
+    @EnumSource(value = ActiveSurface.Kind.class, names = {"SOURCE", "LIVE_PREVIEW", "FROZEN_PREVIEW"})
     void helpWheelAndCloseFollowThePaintedFrameAcrossResize(ActiveSurface.Kind kind) throws Exception {
         try (var window = window("help", kind)) {
             var owner = window.selected();
@@ -159,7 +159,7 @@ class WindowModalPointerIntegrationTest {
     }
 
     private static Stream<Arguments> encodingModes() {
-        return Stream.of(ActiveSurface.Kind.values())
+        return Stream.of(TestSurfaces.documentKinds())
             .flatMap(kind -> Stream.of(Arguments.of(kind, true), Arguments.of(kind, false)));
     }
 

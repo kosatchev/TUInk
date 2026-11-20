@@ -157,7 +157,7 @@ class SnapshotSaveControllerTest {
             fixture.saves.saveCurrent(preview);
             fixture.runWorker();
             String status = preview.uiState().notification.message;
-            fixture.context.removePreview(preview.presentationId());
+            fixture.context.removePresentation(preview.presentationId());
             preview.close();
             assertTrue(fixture.io.collect());
             assertEquals(1, subject.generation());
@@ -315,7 +315,7 @@ class SnapshotSaveControllerTest {
     void windowCloseRevokesQueuedSnapshotPreparationAfterItsUiRetires() throws Exception {
         try (var fixture = fixture()) {
             fixture.saves.saveCurrent(fixture.preview);
-            fixture.context.removePreview(fixture.preview.presentationId());
+            fixture.context.removePresentation(fixture.preview.presentationId());
             fixture.preview.close();
             fixture.saves.cancelPendingForClose();
             assertFalse(fixture.io.busy());

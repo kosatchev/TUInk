@@ -108,6 +108,13 @@ final class MarkdownPreviewPainter {
             canvas.put(content.x() + placement.caret().column() - left, row, " ",
                 new CellStyle(body.fg(), body.bg(), true, true));
         }
+        var marker = placement.resultMarker();
+        if (marker != null && marker.row() == lineIndex && endColumn >= 0 && marker.column() >= endColumn
+            && marker.column() >= left && marker.column() < left + columns) {
+            var style = overlay.currentSearch;
+            canvas.put(content.x() + marker.column() - left, row, " ",
+                new CellStyle(style.fg(), style.bg(), style.bold(), true));
+        }
     }
 
     /** Materializes mapped spans only inside the admitted cache factory, never on a cache hit. */
@@ -166,7 +173,7 @@ final class MarkdownPreviewPainter {
         private CellStyle lineBody;
         private boolean blockLine, blockBackground;
         private MarkdownLayout.Line line;
-        private int offset, runIndex, syntaxIndex, caretStart;
+        private int offset, runIndex, syntaxIndex, caretStart, markerStart;
         private boolean rebuildBase;
 
         PreviewOverlay(MarkdownPreviewState.Placement placement, UiStyles.Palette palette, boolean color) {
@@ -218,10 +225,14 @@ final class MarkdownPreviewPainter {
             while (syntaxIndex < line.syntax().size() && line.syntax().get(syntaxIndex).end() <= offset) syntaxIndex++;
             caretStart = placement.contentFocused() && placement.caret() != null && placement.caret().row() == row
                 ? metrics.offsetForVisualColumn(placement.caret().column(), TerminalText.Bias.FLOOR) : -1;
+            var marker = placement.resultMarker();
+            markerStart = marker != null && marker.row() == row
+                ? metrics.offsetForVisualColumn(marker.column(), TerminalText.Bias.FLOOR) : -1;
         }
         @Override public CellStyle resolve(int start, int end, CellStyle base) {
             int absoluteStart = offset + start, absoluteEnd = offset + end;
-            if (rebuildBase || selection != null || currentMatch != null || !placement.searchMatches().isEmpty()) {
+            if (rebuildBase || selection != null || currentMatch != null || !placement.searchMatches().isEmpty()
+                || placement.resultMatch() != null) {
                 while (runIndex < line.runs().size() && line.runs().get(runIndex).end() <= absoluteStart) runIndex++;
                 var run = runIndex < line.runs().size() ? line.runs().get(runIndex) : null;
                 if (run != null && run.start() > absoluteStart) run = null;
@@ -240,8 +251,10 @@ final class MarkdownPreviewPainter {
                     if (overlaps(placement.searchMatches(), from, to)) base = search;
                     if (currentMatch != null && currentMatch.intersects(from, to)) base = currentSearch;
                     if (selection != null && selection.intersects(from, to)) base = selected;
+                    if (placement.resultMatch() != null && overlaps(placement.resultMatch().ranges(), from, to)) base = currentSearch;
                 }
             }
+            if (absoluteStart == markerStart) base = new CellStyle(currentSearch.fg(), currentSearch.bg(), currentSearch.bold(), true);
             if (absoluteStart == caretStart) base = new CellStyle(base.fg(), base.bg(), true, true);
             return base;
         }

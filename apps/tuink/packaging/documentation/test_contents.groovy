@@ -5,9 +5,9 @@ import groovy.io.FileType
 Set<String> common = ['README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SECURITY.md',
     'docs/assets/tuink-menus.gif', 'docs/assets/tuink-tabs.gif'] as Set
 Map<String, List<String>> requiredNotices = [
-    jvm: ['openjson-1.0.13'],
-    glibc: ['oracle-graalvm-25.0.4', 'openjson-1.0.13'],
-    musl: ['oracle-graalvm-25.0.4', 'musl-1.2.6', 'zlib-1.3.2', 'openjson-1.0.13']
+    jvm: ['snakeyaml-engine-2.10', 'openjson-1.0.13'],
+    glibc: ['oracle-graalvm-25.0.4', 'snakeyaml-engine-2.10', 'openjson-1.0.13'],
+    musl: ['oracle-graalvm-25.0.4', 'musl-1.2.6', 'zlib-1.3.2', 'snakeyaml-engine-2.10', 'openjson-1.0.13']
 ]
 assert bundles.keySet() == requiredNotices.keySet()
 bundles.each { String target, File directory ->
@@ -32,7 +32,7 @@ bundles.each { String target, File directory ->
     assert readme.contains('](docs/assets/tuink-menus.gif)')
     assert readme.contains('](SECURITY.md)')
     String notices = new File(directory, 'THIRD_PARTY_NOTICES.md').getText('UTF-8')
-    ['oracle-graalvm-25.0.4', 'musl-1.2.6', 'zlib-1.3.2', 'openjson-1.0.13'].each { bundle ->
+    ['oracle-graalvm-25.0.4', 'musl-1.2.6', 'zlib-1.3.2', 'snakeyaml-engine-2.10', 'openjson-1.0.13'].each { bundle ->
         String destination = "licenses/${bundle}/README.md"
         String rendered = requiredNotices[target].contains(bundle) ? destination
             : "https://github.com/kosatchev/tuink/blob/${documentationRef}/${destination}"

@@ -24,8 +24,9 @@ public final class TabBarView {
     private final List<TabBar.Item> items;
     private final int activeIndex;
     private final TabBar.State state;
+    private final boolean reorderable;
 
-    private TabBarView(List<TabItem> tabs, int activeIndex, TabBar.State state) {
+    private TabBarView(List<TabItem> tabs, int activeIndex, TabBar.State state, boolean reorderable) {
         Objects.requireNonNull(tabs, "tabs");
         ArrayList<TabBar.Item> mapped = new ArrayList<>(tabs.size());
         for (TabItem tab : List.copyOf(tabs)) {
@@ -40,10 +41,15 @@ public final class TabBarView {
         this.items = List.copyOf(mapped);
         this.activeIndex = activeIndex;
         this.state = Objects.requireNonNull(state, "state");
+        this.reorderable = reorderable;
     }
 
     public static TabBarView build(List<TabItem> tabs, int activeIndex, TabBar.State state) {
-        return new TabBarView(tabs, activeIndex, state);
+        return build(tabs, activeIndex, state, true);
+    }
+
+    public static TabBarView build(List<TabItem> tabs, int activeIndex, TabBar.State state, boolean reorderable) {
+        return new TabBarView(tabs, activeIndex, state, reorderable);
     }
 
     /**
@@ -87,14 +93,14 @@ public final class TabBarView {
     /** Keeps a visible active tab in view when its label or preceding labels change. */
     public Placement placeKeepingActiveVisible(Rect bounds, Rect interactionClip, Placement previous) {
         Objects.requireNonNull(previous, "previous");
-        TabBar.Placement widgetPlacement = new TabBar(items, activeIndex, state)
+        TabBar.Placement widgetPlacement = new TabBar(items, activeIndex, state, reorderable)
             .layoutKeepingActiveVisible(Objects.requireNonNull(bounds, "bounds"), previous.widgetPlacement);
         return placement(widgetPlacement, interactionClip);
     }
 
     private Placement place(Rect bounds, Rect interactionClip, boolean revealActive) {
         Rect requiredBounds = Objects.requireNonNull(bounds, "bounds");
-        TabBar widget = new TabBar(items, activeIndex, state);
+        TabBar widget = new TabBar(items, activeIndex, state, reorderable);
         TabBar.Placement widgetPlacement = revealActive
             ? widget.layoutRevealingActive(requiredBounds)
             : widget.layout(requiredBounds);
@@ -140,6 +146,8 @@ public final class TabBarView {
         }
 
         public TabBar.Placement widgetPlacement() { return widgetPlacement; }
+
+        public boolean reorderable() { return enabled() && widgetPlacement.reorderable(); }
 
         public Placement withInsertionMarker(int index) { return new Placement(widgetPlacement, context, index); }
 

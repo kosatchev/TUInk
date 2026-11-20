@@ -109,8 +109,7 @@ class MalformedBindingIntegrationTest {
         if (kind == ActiveSurface.Kind.SOURCE) return window;
         window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW); window.await(() -> window.preview().ready());
         if (kind == ActiveSurface.Kind.FROZEN_PREVIEW) {
-            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW); window.command(TuinkCommand.TAB_CLOSE);
-            window.await(() -> window.selected() instanceof PreviewTab preview && preview.source() instanceof PreviewTab.ClosedSnapshot);
+            window.captureStandalonePreview();
         }
         return window;
     }

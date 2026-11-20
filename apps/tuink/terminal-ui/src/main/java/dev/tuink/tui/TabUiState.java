@@ -16,7 +16,9 @@ import java.util.Objects;
 
 /** Retained controls, dialog state, and Help reflow anchor for one terminal view. */
 final class TabUiState implements AutoCloseable {
-    final MarkdownPreviewState preview = new MarkdownPreviewState();
+    MarkdownPreviewState preview = new MarkdownPreviewState();
+    PreviewTab replacingPreview;
+    long presentationGeneration;
     PartialViewState partialView;
     LogModeController log;
     TerminalEditorApp.NotificationState logNotification;
@@ -24,6 +26,8 @@ final class TabUiState implements AutoCloseable {
     TextField searchReplaceInput;
     TextField saveAsInput;
     SearchController.SearchUiOptions searchUi = SearchController.SearchUiOptions.DEFAULT;
+    SearchResultTarget searchResultTarget;
+    long searchResultNavigationRevision = -1;
     final dev.tuiframe.widget.DropDown<dev.tuink.editor.search.SearchOptions.MatchMode> searchModes =
         dev.tuink.tui.ui.SearchControls.modes(dev.tuink.editor.search.SearchOptions.MatchMode.SUBSTRING);
     boolean searchMode;
@@ -86,10 +90,19 @@ final class TabUiState implements AutoCloseable {
 
     boolean awaitingAnswer() { return openFileMode || !modalState.isNone(); }
 
+    /** Move an existing paired Preview's retained view into its single-slot editing owner. */
+    void adoptPreviewState(TabUiState previous) {
+        if (previous == this) return;
+        var detached = new MarkdownPreviewState();
+        preview.close(); preview = previous.preview; previous.preview = detached;
+    }
+
     /** Retiring a view abandons its reads and prompts while document writes keep their own lifetime. */
     @Override public void close() {
         if (closed) return;
         closed = true;
+        searchResultTarget = null;
+        replacingPreview = null;
         if (log != null) { log.close(); log = null; }
         if (partialView != null) { partialView.close(); partialView = null; }
         searchPresentation.close();

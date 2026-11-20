@@ -7,25 +7,39 @@ open beside Source or Markdown Preview. Ctrl+B hides or restores the whole dock.
 Esc returns focus to the document; in an open palette menu the first Esc closes
 the menu.
 
+In [Notes mode](notes.md), the same dock shows **Notes** and the same **Search**
+form/state/rendering/input implementation with title/body sources and a
+multi-select Scope in place of file Filters. Ctrl+E focuses the notes overview, Ctrl+Shift+F focuses
+its query, and Ctrl+N opens the new-note form. Ordinary Files/Search and
+Notes/Search keep separate layout and control state in the window. Persisted
+palette settings still describe the ordinary Files/Search layout; switching
+modes does not change the working folder or discard documents.
+
 Click the header title or its arrow once to collapse or expand the palette. A collapsed
 palette occupies one header row. Collapsing retains its contents, selection,
-scroll position and query. Project search continues collecting bounded results;
-its collapsed header shows progress or the result count. Stop in Search is the
+scroll position and query. The active mode's search continues collecting bounded results;
+its collapsed header shows progress, completion, stale, stopped, limited or error
+state. Switching Files/Notes revokes the old mode's work while retaining its
+independent presentation state. Stop in Search is the
 explicit cancellation action.
 
 Drag the vertical boundary beside the editor to resize the dock. When both
 palette bodies fit, drag their horizontal divider to resize their heights.
-Minimum heights keep the controls usable. Drag a header by its title to move a
-palette above or below its neighbour after holding the left mouse button without
-moving for 500 ms; the insertion line appears when motion starts after that hold.
-Files, selected text and palette titles use TUIframe's shared gesture. Any motion
-before the deadline cancels the move for this press, even after returning to the
-starting cell and waiting. Release and press again to retry; cancelled title motion
-never collapses the palette.
+Minimum heights keep the controls usable. To move a palette above or below its
+neighbour, press its title, hold the pointer in that exact terminal cell for
+500 ms, then move. An insertion line appears; releasing commits the new order.
+Moving before the 500 ms interval cancels reordering until release. Returning
+to the press cell and waiting longer cannot re-arm that press; start a new one.
+Holding without movement does not start a drag. Files/Search, Notes/Search and
+tab titles use this same rule. Splitters and ordinary selection move immediately.
+The TUIframe components expose a per-instance `reorderable` property, enabled by
+default. A component created with `false` rejects pointer and menu/keyboard
+reordering while retaining its clicks, expansion, menus and resizing. There are
+no global Reorder palettes or Reorder tabs settings in TUInk.
 Release outside the dock to cancel a move. Hiding the dock, opening a modal or
 resizing the terminal cancels a captured gesture.
 
-Ordinary Files and Search text, labels and counters share a fixed
+Files, Notes and their Search text, labels and counters share a fixed
 light-gray-on-black body. Headers use the theme's accent, with a separate focused
 style, as provided by TUIframe. Search status and help rows use semantic notice
 colors. Both palettes have contextual help, enabled by default. The selected
@@ -66,7 +80,7 @@ Search query reaches its header. With a header focused:
 - Up/Down selects the other header.
 - Enter toggles expansion; Left collapses and Right expands or enters the body.
 - Space opens the operations menu; Up/Down selects, Enter activates, Esc closes.
-- Alt+Up/Down moves the palette.
+- Alt+Up/Down moves the palette when reordering is enabled.
 - Ctrl+Up/Down makes it shorter/taller; Ctrl+Left/Right makes the dock narrower/wider.
 
 These keys are scoped to headers. The document, file tree and query retain their

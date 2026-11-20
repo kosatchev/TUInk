@@ -102,10 +102,7 @@ class WindowInputOwnershipIntegrationTest {
         window.event(KeyStroke.of(KeyStroke.Key.P, KeyStroke.Modifier.CTRL));
         window.await(() -> window.preview().ready());
         if (kind == ActiveSurface.Kind.FROZEN_PREVIEW) {
-            window.event(KeyStroke.of(KeyStroke.Key.P, KeyStroke.Modifier.CTRL));
-            window.command(TuinkCommand.TAB_CLOSE);
-            window.await(() -> window.selected() instanceof PreviewTab preview
-                && preview.source() instanceof PreviewTab.ClosedSnapshot && window.preview().ready());
+            window.captureStandalonePreview();
         }
         return window;
     }

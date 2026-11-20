@@ -218,13 +218,7 @@ class DeletedDraftLifecycleIntegrationTest {
 
     private static PreviewTab frozenDeleted(EditorWindowFixture window) throws Exception {
         openExplorer(window);
-        window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
-        window.await(() -> window.selected() instanceof PreviewTab && window.preview().ready());
-        window.command(TuinkCommand.TAB_PREVIOUS);
-        window.command(TuinkCommand.TAB_CLOSE);
-        window.await(() -> window.selected() instanceof PreviewTab preview && preview.source() instanceof PreviewTab.ClosedSnapshot
-            && window.preview().ready());
-        var preview = (PreviewTab) window.selected();
+        var preview = window.captureStandalonePreview();
         assertTrue(window.tabs.isEmpty());
         deleteAndRefresh(window, closed(preview).documentId());
         assertNull(closed(preview).binding().resource());

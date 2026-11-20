@@ -35,6 +35,28 @@ class AppSettingsStoreTest {
     }
 
     @Test
+    void explorerHiddenVisibilityDefaultsOffForOlderSettingsAndRoundTripsIndependentlyFromSearch() throws IOException {
+        Path path = tempDir.resolve("hidden.properties");
+        assertFalse(AppSettings.defaults().showHiddenExplorer());
+        assertFalse(AppSettingsStore.load(path).showHiddenExplorer());
+        AppSettingsStore.save(path, AppSettings.defaults());
+        String legacy = Files.readString(path).lines().filter(line -> !line.startsWith("ui.showHiddenExplorer="))
+            .collect(java.util.stream.Collectors.joining("\n"));
+        Files.writeString(path, legacy);
+        assertFalse(AppSettingsStore.load(path).showHiddenExplorer());
+
+        Files.writeString(path, legacy + "\nui.showHiddenExplorer=true\n");
+        var enabled = AppSettingsStore.load(path);
+        assertTrue(enabled.showHiddenExplorer());
+        assertEquals(AppSettings.defaults().projectSearch(), enabled.projectSearch());
+        AppSettingsStore.save(path, enabled);
+        assertEquals(enabled, AppSettingsStore.load(path));
+        assertTrue(Files.readString(path).contains("ui.showHiddenExplorer=true"));
+        Files.writeString(path, legacy + "\nui.showHiddenExplorer=yes\n");
+        assertThrows(AppSettingsStore.UnsupportedSettingsException.class, () -> AppSettingsStore.load(path));
+    }
+
+    @Test
     void aValidSettingsFileAtTheSizeLimitCanBeLoadedAndSaved() throws IOException {
         Path path = tempDir.resolve("tuink.properties");
         AppSettingsStore.save(path, AppSettings.defaults());

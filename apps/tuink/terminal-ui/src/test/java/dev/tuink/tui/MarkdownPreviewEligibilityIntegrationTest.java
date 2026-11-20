@@ -116,12 +116,12 @@ class MarkdownPreviewEligibilityIntegrationTest {
     @ParameterizedTest
     @EnumSource(value = ActiveSurface.Kind.class, names = {"LIVE_PREVIEW", "FROZEN_PREVIEW"})
     void savingAnExistingPreviewWithAnotherExtensionPreservesItAndAlwaysAllowsReturningToSource(ActiveSurface.Kind kind) throws Exception {
-        try (var window = window("preview-rename-" + kind, "initial.md")) {
-            window.event(ctrlP()); window.await(() -> window.preview().ready());
+        try (var window = window("preview-rename-" + kind, "initial.md", kind == ActiveSurface.Kind.FROZEN_PREVIEW)) {
             if (kind == ActiveSurface.Kind.FROZEN_PREVIEW) {
-                window.event(ctrlP()); window.command(TuinkCommand.TAB_CLOSE);
-                window.await(() -> window.selected() instanceof PreviewTab p && p.source() instanceof PreviewTab.ClosedSnapshot && window.preview().ready());
-            }
+                assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
+                assertTrue(window.tabs.isEmpty());
+            } else window.event(ctrlP());
+            window.await(() -> window.preview().ready());
             var preview = assertInstanceOf(PreviewTab.class, window.selected());
             var sourceText = preview.uiState().preview.sourceForFreeze().text();
             Path target = window.document.resolveSibling("saved.txt");
@@ -155,9 +155,14 @@ class MarkdownPreviewEligibilityIntegrationTest {
     }
 
     private EditorWindowFixture window(String directoryName, String name) throws Exception {
+        return window(directoryName, name, false);
+    }
+    private EditorWindowFixture window(String directoryName, String name, boolean previewOnly) throws Exception {
+        var defaults = AppSettings.defaults(); var ui = UiSessionState.from(defaults);
+        ui.markdownOpenBothTabsSetting = false; ui.markdownOpenInPreviewSetting = previewOnly;
         return new EditorWindowFixture(directory.resolve(directoryName), name,
             List.of("# Heading", "", "Markdown-looking **content** and $x^2$"),
-            new AppSettingsSession(AppSettings.defaults(), TuiCliOptions.parse(new String[0])));
+            new AppSettingsSession(ui.settingsSnapshot(defaults.theme()), TuiCliOptions.parse(new String[0])));
     }
 
     private static void saveAs(EditorWindowFixture window, Path target) throws Exception {

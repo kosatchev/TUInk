@@ -44,6 +44,7 @@ class ProjectSearchDocumentLifecycleTest {
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            window.await(() -> new Position(0, 11).equals(source.state().getSelectionAnchor()));
             var selected = assertInstanceOf(TerminalEditorApp.EditorTab.class, window.selected());
             assertSame(source.documentSession(), selected.documentSession());
             assertEquals(source.presentationId(), selected.presentationId());

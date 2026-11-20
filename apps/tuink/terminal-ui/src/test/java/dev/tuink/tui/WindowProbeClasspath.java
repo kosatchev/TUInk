@@ -4,14 +4,21 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 
-/** Optional runtime additions for child JVM probes that construct the real editor window. */
-final class MarkdownProbeClasspath {
-    private MarkdownProbeClasspath() {}
+/** Explicit runtime module anchors for child JVM probes that construct the real editor window. */
+final class WindowProbeClasspath {
+    private WindowProbeClasspath() {}
 
     static void addTo(Set<String> locations) throws Exception {
         for (String name : List.of(
             "dev.tuiframe.explorer.Explorer",
             "dev.tuiframe.explorer.file.ExplorerFileService",
+            "dev.tuink.core.SearchMatcher",
+            "dev.tuink.project.search.ProjectSearch",
+            "dev.tuink.project.search.jvm.JvmSearchSources",
+            "dev.tuink.notes.NoteDocument",
+            "dev.tuink.notes.jvm.VaultScanner",
+            "org.snakeyaml.engine.v2.api.LoadSettings",
+            "com.github.openjson.JSONObject",
             "dev.tuink.markdown.preview.PreviewCoordinator",
             "dev.tuink.markdown.commonmark.CommonmarkMarkdownParser",
             "dev.tuink.markdown.math.builtin.BuiltinMathProvider",
@@ -21,7 +28,7 @@ final class MarkdownProbeClasspath {
             "org.commonmark.ext.gfm.strikethrough.StrikethroughExtension",
             "org.commonmark.ext.task.list.items.TaskListItemsExtension"
         )) {
-            Class<?> type = Class.forName(name, false, MarkdownProbeClasspath.class.getClassLoader());
+            Class<?> type = Class.forName(name, false, WindowProbeClasspath.class.getClassLoader());
             locations.add(Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toString());
         }
     }

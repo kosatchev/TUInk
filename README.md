@@ -38,6 +38,9 @@ without learning an editor command language.
 - **Read Markdown in paired tabs.** `Ctrl+P` opens or selects Preview immediately
   to the right of Source. Read framed tables, Mermaid flowcharts and sequences,
   and two-dimensional TeX formulas as terminal text.
+- **Organize Markdown notes.** The Notes menu turns a folder into a vault with
+  hierarchical tags, favorites, Trash and title/body search. Properties use
+  ordinary Source edits, Undo and Save. See the [Notes guide](docs/notes.md).
 - **Protect unfinished work.** Recovery snapshots and file-aware saves retain
   detected encoding, BOM, line endings, and supported filesystem metadata.
 - **Choose how to run it.** Use Java 25, a native Linux archive, or a Debian
@@ -145,10 +148,14 @@ to keep editing responsive; unchanged lines inside that range may also be marked
 
 Use `Ctrl+P` or **View → MD Preview** to create or select the linked
 Preview tab immediately to the right of Source. Both participate in normal tab
-navigation; the selected tab fills the document area. `Ctrl+P` from Preview
-or **View → MD Source** selects Source at the current Preview position. If
-Source has been closed, it reopens the linked file from disk in a fresh Source
-tab. An unsaved frozen Preview or one with external Undo/Redo history stays in
+navigation; the selected tab fills the document area. Each `Ctrl+P` transfers the
+current caret through the accepted Markdown source map in either direction.
+**Replace Markdown tab on Ctrl+P**, available independently in Settings and Notes,
+switches the current slot between Source and Preview instead of adding a tab.
+It retains the document, edits, Undo and each view's position. When a linked
+Preview remains after its Source tab closes, the document remains live there.
+A snapshot-only Preview opened without a live editor reads the linked file when
+returning to Source. An unsaved frozen Preview or one with external Undo/Redo history stays in
 its own tab; Source opens independently so that retained text and history remain
 available. An ordinary unchanged snapshot rejoins the Source/Preview pair.
 Empty or unfinished previews open Source without moving its
@@ -192,24 +199,25 @@ Preview uses the same mouse scrollbars as Source, including both thumb drags
 and track clicks. Its mode, position, search summary and `Ctrl+P` hint
 appear in the bottom status row. Only an active Find input uses a separate row.
 
-`Ctrl+W` closes the selected tab. Closing Source uses the usual Save / Discard /
-Cancel decision; Preview may remain with its accepted immutable raw snapshot.
-The closed editor and its earlier Undo history are released. Closing an unchanged
-snapshot has no second dirty prompt. Undo of a later external Update can leave
+`Ctrl+W` closes the selected presentation. While another linked Source or Preview
+remains open, edits and Undo stay with the document and there is no save prompt.
+Closing the last presentation uses the usual Save / Discard / Cancel decision.
+An unchanged standalone snapshot has no dirty prompt. Undo of a later external Update can leave
 unsaved frozen text; that draft participates in close/quit confirmation and recovery.
 Preview layout and its session history are not restored at startup. During publication the snapshot
 stays open while TUInk waits for the result; an unconfirmed outcome keeps the app
 and snapshot open for verification.
 
 Save and Save As remain available in Preview. With Source open they save the
-latest shared buffer; after Source closes they save the captured raw Markdown
+latest shared buffer even if only its linked Preview remains. Snapshot-only
+previews save the captured raw Markdown
 and its encoding, BOM and line endings through the ordinary version and
 publication checks. Confirmed Save As updates the linked filename and reopen
 target without opening an editor. An unavailable resource reports a save error;
 explicit Save As can export the retained snapshot. Reopening reads disk contents,
 using the decoder of the last read or confirmed save. Unsaved output-format
-changes do not change that decoder. Reopening does not restore the closed source
-buffer or its history. Background results are applied only to their matching
+changes do not change that decoder. Snapshot reopening does not restore a retired
+editing buffer or its history. Background results are applied only to their matching
 presentation and generation.
 
 Two English demonstration documents are included in `apps/tuink/samples/`:
@@ -446,9 +454,10 @@ application.
 Tab titles and the Tab menu show `?` for a pending dialog, `/` for open search,
 `#` for search matches, and `*` for unsaved changes, including on inactive tabs.
 
-To reorder tabs, hold the left mouse button on a tab without moving for 500 ms,
-then drag it to the insertion line and release. Moving before the hold finishes
-cancels reordering for that press. The strip scrolls while the dragged pointer
+To reorder tabs, drag a tab to the insertion line and release. **Settings →
+Reorder tabs** enables or disables this behavior independently of palette
+movement; both preferences are saved and enabled by default.
+The strip scrolls while the dragged pointer
 stays at its left or right edge, and the ◀ / ▶ controls scroll tabs when clicked.
 Esc, other keyboard input and resizing cancel the drag; releasing outside the
 strip leaves the order unchanged. Source and Preview tabs move independently,
@@ -725,6 +734,13 @@ pickers collect filesystem notifications for their root and expanded folders,
 checking for changes at most once per second. External creations, deletions and
 renames reload affected branches in the background, preserving selection and
 expanded folders. Collapsed branches load fresh contents when expanded.
+**Explorer → Show hidden files and folders** controls hidden entries in the Files
+sidebar. It is off by default and saved across launches. The file picker's hidden
+entry control remains independent.
+
+**Explorer → Show compact sizes** adds compact file sizes to the sidebar and is
+saved across launches. Folder contents are not counted for this column.
+
 **Explorer → Refresh explorer** reloads contents manually, including when automatic
 refresh is disabled or filesystem notifications are unavailable. Re-enabling the
 setting also reloads changes missed while it was off. There is one root, and
@@ -994,9 +1010,10 @@ training, checksums and advanced settings.
 
 TUIframe is split into `tuiframe-core`, `tuiframe-jline`, `tuiframe-widgets` and
 `tuiframe-explorer`. The explorer module owns filesystem browsing, drag gestures,
-file operations, guarded session history and the Trash provider. Each instance
-has read-only or file-management access; TUInk enables management only in its
-sidebar. TUInk retains document bindings, editor commands and application policy.
+tree presentation and its scanning lifetime. Neutral guarded file operations,
+history and the Trash provider live in `file-operations-jvm`; a TUInk window
+shares that service between Files and Notes. Pickers retain read-only access.
+TUInk retains document bindings, editor commands and application policy.
 Reusable [controls](docs/controls.md) include inverse text fields, check buttons,
 typed dropdowns and tool palettes; their behavior and default styles live in TUIframe.
 
@@ -1025,6 +1042,11 @@ libs/
   project/
     search/                 # :project-search — portable search over text sources
     search-jvm/             # :project-search-jvm — filesystem and ignore adapter
+  notes/
+    model/                  # :notes — Java 17 metadata, grouping and search
+    jvm/                    # :notes-jvm — configuration, inventory and publication
+  files/
+    operations-jvm/         # :file-operations-jvm — guarded operations and history
   markdown/
     preview/                # :markdown-preview — portable models and contracts
     commonmark/             # :markdown-commonmark — Markdown parser adapter
@@ -1034,7 +1056,7 @@ libs/
     core/                   # :tuiframe-core
     jline/                  # :tuiframe-jline
     widgets/                # :tuiframe-widgets
-    explorer/               # :tuiframe-explorer — filesystem UI and operations
+    explorer/               # :tuiframe-explorer — filesystem scanning and tree UI
   unicode-text/             # :unicode-text
 verification/
   ui/                       # whole-application terminal scenarios

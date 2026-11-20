@@ -258,10 +258,13 @@ final class WindowChrome {
             ? ExplorerFileDialogView.place(focus.explorerDialog, prepared.dialogViewport()) : null;
         var searchSettings = input.modal().isProjectSearchSettings() && input.preferences().searchSettingsDialog != null
             ? ProjectSearchSettingsDialog.place(input.preferences().searchSettingsDialog, prepared.dialogViewport()) : null;
+        var notesDialog = input.modal().isNotesDialog() && input.preferences().notesDialog != null
+            ? NotesDialogs.place(input.preferences().notesDialog, prepared.dialogViewport()) : null;
         Rect blocking = FrameComposition.Layers.prepareBlockingBounds(input.rows(), input.cols(),
             prepared.contentTopRow(), prepared.prompt().height(), prepared.saveAs() != null || prepared.confirm() != null,
             picker, help, format, fileDialog, prepared.textLayout().prompt().clip());
         if (searchSettings != null) blocking = searchSettings.bounds();
+        if (notesDialog != null) blocking = notesDialog.bounds();
         if (focus.blockingContentFocused) {
             boolean available = DialogCommandPolicy.mode(TerminalEditorApp.modalInputKind(input.modal(), tab.openFileMode)).permitsContentFocus()
                 && content.bounds().width() > 0 && content.bounds().height() > 0 && !blocking.contains(content.bounds());
@@ -288,15 +291,16 @@ final class WindowChrome {
             if (tab.log.history) status = "Лог · история снимка · Ctrl+End — хвост · " + status;
         }
         var sidebar = input.preferences().sidebar;
+        ProjectSearchPanel search = sidebar.notesMode() ? sidebar.notesSearch : sidebar.search;
         if (explorer != null && explorer.focused() && !explorer.headerFocused() && sidebar.content == SidebarState.Content.SEARCH
-            && sidebar.search.focus.focused().orElse(null) == ProjectSearchPanel.Target.RESULTS
+            && search.focus.focused().orElse(null) == ProjectSearchPanel.Target.RESULTS
             && input.modal().isNone() && !tab.openFileMode && !input.menu().state().isOpen()) {
-            String detail = ProjectSearchPresentation.selectionStatus(sidebar.search);
+            String detail = ProjectSearchPresentation.selectionStatus(search);
             if (!detail.isEmpty()) status = detail;
         }
         return new Result(new FrameComposition.Surface(topBar, status, prepared.prompt(), prepared.notification(), prepared.textLayout(), prepared.deletedNotice(), prepared.externalNotice(), prepared.pathBar()),
             new FrameComposition.Layers(tabs, menuPlacement, prepared.saveAs() != null, prepared.saveAs(), prepared.confirm(),
-                picker, help, format, focus.modalAttention.highlighted(), focus.blockingContentFocused, blocking, explorer, fileDialog, searchSettings), prepared.search());
+                picker, help, format, focus.modalAttention.highlighted(), focus.blockingContentFocused, blocking, explorer, fileDialog, searchSettings, notesDialog), prepared.search());
     }
 
     private static ConfirmBarView confirmation(Input input, int rows, int cols) {

@@ -134,6 +134,11 @@ final class ExplorerFileController implements AutoCloseable {
 
     private Outcome perform(ExplorerOperations operations, Path source, Callable<ExplorerFileService.Result> mutation,
         List<Binding> captured, String historyAction) throws Exception {
+        return reconcile(operations, source, mutation, captured, historyAction);
+    }
+
+    static Outcome reconcile(ExplorerOperations operations, Path source, Callable<ExplorerFileService.Result> mutation,
+        List<Binding> captured, String historyAction) throws Exception {
         Path physicalSource = null;
         if (source != null && !Files.isSymbolicLink(source)) {
             try { physicalSource = source.toRealPath(); } catch (IOException ignored) { /* Receipt reports source loss. */ }

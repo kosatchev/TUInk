@@ -343,6 +343,18 @@ class Regressions:
         assert hidden.read_text(encoding="utf-8") == "needle"
         assert ignored.read_text(encoding="utf-8") == "needle"
 
+    def notes(self):
+        from notes import notes
+        notes(self, classpath_manifest(self.classpath))
+
+    def search_views(self):
+        from search_unification import search_views
+        search_views(self, classpath_manifest(self.classpath))
+
+    def reordering(self):
+        from reordering import reordering
+        reordering(self, classpath_manifest(self.classpath))
+
     def tool_palettes(self):
         directory = self.root / "palette-project"
         directory.mkdir()
@@ -414,16 +426,9 @@ class Regressions:
 
             target, source = header("Files"), header("Search")
             session.mouse(0, source, 5)
+            session.send(b"", 0.65)
             session.mouse(32, target, 5)
-            session.send(b"", 0.55)
-            assert not any(line.startswith("━") for line in session.screen.lines), "early motion must cancel this press permanently"
-            session.mouse(0, target, 5, release=True)
-            session.expect(lambda: header("Files") < header("Search"), "early motion and waiting leave palette order unchanged")
-            session.mouse(0, source, 5)
-            session.send(b"", 0.55)
-            assert not any(line.startswith("━") for line in session.screen.lines), "stationary holding prepares the drag without moving"
-            session.mouse(32, target, 5)
-            session.expect(lambda: any(line.startswith("━") for line in session.screen.lines), "palette drop marker after stationary 500 ms hold and motion")
+            session.expect(lambda: any(line.startswith("━") for line in session.screen.lines), "palette drop marker after the stationary hold")
             session.mouse(0, target, 5, release=True)
             session.expect(lambda: header("Search") < header("Files"), "drag reordered palettes")
 
@@ -705,8 +710,8 @@ class Regressions:
             session.expect(lambda: preview_selected(session.screen.text) and "note.md" in session.screen.lines[2],
                            "Live Preview retaining the relative path")
             session.send(b"\x10\x17")
-            session.expect(lambda: preview_selected(session.screen.text, "snapshot")
-                           and "note.md" in session.screen.lines[2], "Frozen Preview retaining the path")
+            session.expect(lambda: preview_selected(session.screen.text, "live")
+                           and "note.md" in session.screen.lines[2], "Live Preview retaining the path after Source closes")
 
             session.send(b"\x05\x1b[F")
             explorer_menu("Copy...")
@@ -2432,7 +2437,7 @@ class Regressions:
         assert document.read_text(encoding="utf-8") == original
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies")
+SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies")
 
 
 def classpath_manifest(classpath):

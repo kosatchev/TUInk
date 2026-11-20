@@ -68,10 +68,7 @@ class DeletedDocumentBannerIntegrationTest {
             window.await(() -> window.preview().ready());
             assertEquals(document, TerminalEditorApp.documentId(window.selected()));
             if (frozen) {
-                window.command(TuinkCommand.TAB_PREVIOUS);
-                window.command(TuinkCommand.TAB_CLOSE);
-                window.await(() -> window.selected() instanceof PreviewTab preview
-                    && preview.source() instanceof PreviewTab.ClosedSnapshot && window.preview().ready());
+                window.captureStandalonePreview();
             }
             assertTrue(window.screenRow(row(window, "File deleted")).contains("Dismiss"));
             window.host.deletedNotices.dismiss(document);

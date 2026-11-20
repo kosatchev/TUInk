@@ -5,6 +5,7 @@ import dev.tuink.core.SearchMatcher;
 import dev.tuink.core.SearchOperationContext;
 import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.editor.document.DocumentId;
+import dev.tuink.editor.document.TextPosition;
 import dev.tuink.editor.storage.FrozenDocumentSource;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.ResourceBinding;
@@ -75,12 +76,30 @@ final class MarkdownPreviewState implements AutoCloseable {
     private long pendingLinkGeneration;
     private long lifecycleGeneration;
     private long pendingLifecycleGeneration;
+    private boolean notesBodyOnly;
+    private boolean requestedBodyOnly;
+    private record SourceCaret(DocumentId document, long revision, TextPosition position) {}
+    private SourceCaret pendingSourceCaret;
+    private SearchResultTarget resultTarget;
+    private MarkdownPreviewActions.ResultProjection resultMatch;
+    private boolean resultNoticePending;
     private final TextSurfacePointer<Integer> pointer = new TextSurfacePointer<>((first, second) -> first.equals(second));
 
     MarkdownPreviewState() { this(SearchPresentation.INTERACTIVE_SEARCH_WORK_LIMIT); }
     MarkdownPreviewState(long searchWorkLimit) {
         if (searchWorkLimit < 0) throw new IllegalArgumentException("Search work limit must not be negative");
         this.searchWorkLimit = searchWorkLimit;
+    }
+
+    /** Content policy belongs to this presentation; a mode change cannot reuse an old projection or pending render. */
+    void notesBodyOnly(boolean value) {
+        if (closed || notesBodyOnly == value) return;
+        captureAnchor(); cancel(); releaseResult();
+        notesBodyOnly = value;
+        selection.clear(); selectionDocument = null; selectionRevision = -1;
+        viewportAnchor = -1; caretAnchor = -1;
+        searchMatches = List.of(); activeMatch = -1; searchFailure = SearchFailure.NONE; error = "";
+        clearResult();
     }
 
     /** Admission happens before a new preview is inserted into workspace membership. */
@@ -113,9 +132,11 @@ final class MarkdownPreviewState implements AutoCloseable {
         if (!this.bounds.equals(bounds)) cancelPointerInteraction();
         this.bounds = bounds;
         if (!active || closed || !initialize(input, generation, service)) return;
+        if (resultTarget != null && !resultTarget.matches(input.text().documentId(), input.text().revision())) clearResult();
         collect(input.text().documentId(), input.text().revision());
         int width = Math.max(1, Math.min(1024, bounds.width() - 1));
-        boolean sameText = input.text().documentId().equals(requestedId) && input.text().revision() == requestedRevision;
+        boolean sameText = input.text().documentId().equals(requestedId) && input.text().revision() == requestedRevision
+            && requestedBodyOnly == notesBodyOnly;
         if (sameText && width == requestedWidth && pending == null && result == null && !error.isEmpty()) return;
         if (sameText && width == requestedWidth && pending == null && result != null) {
             if (!sameEnvelope(acceptedEnvelope, input)) {
@@ -124,7 +145,7 @@ final class MarkdownPreviewState implements AutoCloseable {
                 catch (MarkdownPreviewBudget.Refused refused) { error = refused.getMessage(); return; }
                 acceptedRetention = retained; acceptedEnvelope = input;
             }
-            error = ""; clamp(); keepCaretInViewport(); return;
+            error = ""; clamp(); if (resultMatch == null) keepCaretInViewport(); return;
         }
         if (sameText && width == requestedWidth && pending != null && sameEnvelope(pendingEnvelope, input)) {
             clamp(); return;
@@ -135,13 +156,15 @@ final class MarkdownPreviewState implements AutoCloseable {
         captureAnchor(); cancel(); releaseResult();
         pendingRetention = retained; pendingEnvelope = input;
         requestedId = input.text().documentId(); requestedRevision = input.text().revision(); requestedWidth = width;
+        requestedBodyOnly = notesBodyOnly;
         pendingLinkGeneration = generation; pendingLifecycleGeneration = lifecycleGeneration;
         request = coordinator.prepare(input.text()); error = "";
-        pending = service.submit(input.text(), width, immediate || acceptedEnvelope == null ? 0 : 50);
+        pending = service.submit(input.text(), width, immediate || acceptedEnvelope == null ? 0 : 50, notesBodyOnly);
     }
 
     void suspend() {
         if (closed) return;
+        cancelSourceCaret();
         captureAnchor(); active = false; cancel(); releaseResult();
         searchField.cancelMouseSelection(); searchMatches = List.of(); selection.releaseIndex();
     }
@@ -168,6 +191,7 @@ final class MarkdownPreviewState implements AutoCloseable {
         if (service == null) throw new IllegalStateException("External adoption requires an initialized preview");
         if (!sourceForFreeze().text().documentId().equals(source.text().documentId()))
             throw new IllegalArgumentException("External source belongs to another document");
+        if (resultTarget != null && !resultTarget.matches(source.text().documentId(), source.text().revision())) clearResult();
         captureAnchor(); cancel(); releaseResult();
         MarkdownPreviewBudget.Lease previous = acceptedRetention != null ? acceptedRetention : creationRetention;
         MarkdownPreviewBudget.Lease retained;
@@ -210,7 +234,7 @@ final class MarkdownPreviewState implements AutoCloseable {
         try {
             var finished = pending.get();
             boolean typed = pendingEnvelope != null;
-            if (coordinator.accepts(request, id, revision) && (!typed || active
+            if (coordinator.accepts(request, id, revision) && requestedBodyOnly == notesBodyOnly && (!typed || active
                 && pendingLinkGeneration == linkGeneration && pendingLifecycleGeneration == lifecycleGeneration)) {
                 cancelPointerInteraction();
                 boolean preserve = id.equals(selectionDocument) && revision == selectionRevision;
@@ -240,6 +264,9 @@ final class MarkdownPreviewState implements AutoCloseable {
                 }
                 rebuildSearch();
                 clamp();
+                applySourceCaret();
+                if (resultTarget != null && !resultTarget.matches(id, revision)) clearResult();
+                applyResult();
             }
         } catch (java.util.concurrent.CancellationException cancelled) {
             requestedRevision = -1;
@@ -256,6 +283,7 @@ final class MarkdownPreviewState implements AutoCloseable {
     }
     /** Viewport-only panning carries the visual caret, keeping the next key in the visible area. */
     void scroll(int rows, int columns) {
+        manualNavigation(true);
         if (!ready()) return;
         var next = TextSurfaceInteraction.scrollBy(viewport(), result.lines().size(), result.extent(), rows, columns);
         scrollTo(next.top(), next.left());
@@ -287,6 +315,7 @@ final class MarkdownPreviewState implements AutoCloseable {
 
     /** Scrollbar hit testing and painting consume the same immutable placement. */
     boolean pointer(PointerEvent event) {
+        if (event.kind() != PointerEvent.Kind.MOVE) manualNavigation(true);
         if (!ready()) {
             boolean captured = pointer.capturing();
             if (event.kind() == PointerEvent.Kind.RELEASE) pointer.finishSelection();
@@ -312,9 +341,63 @@ final class MarkdownPreviewState implements AutoCloseable {
 
     boolean ready() {
         return active && !closed && result != null && result.document().documentId().equals(requestedId)
-            && result.document().revision() == requestedRevision && result.columns() == requestedWidth;
+            && result.document().revision() == requestedRevision && result.columns() == requestedWidth
+            && requestedBodyOnly == notesBodyOnly;
     }
-    int cursorOffset() { return ready() ? selection.targetOffset(result) : selection.caret(); }
+    int cursorOffset() { return ready() && resultMatch != null ? resultMatch.revealOffset()
+        : ready() ? selection.targetOffset(result) : selection.caret(); }
+    /** The opener validates source version and query authority before publishing this immutable intent. */
+    void revealResult(SearchResultTarget target) {
+        if (closed) return;
+        cancelSourceCaret(); resultTarget = Objects.requireNonNull(target); resultMatch = null; resultNoticePending = true;
+        applyResult();
+    }
+    SearchResultTarget resultTarget() { return resultTarget; }
+    MarkdownPreviewActions.ResultProjection resultProjection() { return resultMatch; }
+    String resultNotice() { return resultMatch == null ? "" : resultMatch.notice(); }
+    String takeResultNotice() {
+        if (!resultNoticePending || resultMatch == null) return "";
+        resultNoticePending = false; return resultMatch.notice();
+    }
+    void clearResult() { resultTarget = null; resultMatch = null; resultNoticePending = false; }
+    private void applyResult() {
+        if (resultTarget == null || !ready()) return;
+        if (!resultTarget.matches(result.document().documentId(), result.document().revision())) return;
+        resultMatch = MarkdownPreviewActions.projectRange(result.document(), resultTarget.range());
+        var position = textSurface().visualPosition(resultMatch.revealOffset());
+        applyViewport(TextSurfaceInteraction.reveal(viewport(), position,
+            result.lines().size(), result.extent(), 0, true, true));
+    }
+    private PreviewSelection.VisualPosition resultCaret() {
+        if (!ready() || resultMatch == null) return ready() ? selection.visualPosition(result) : null;
+        var position = textSurface().visualPosition(resultMatch.revealOffset());
+        return new PreviewSelection.VisualPosition(position.row(), position.column());
+    }
+    private void manualNavigation(boolean adoptCaret) {
+        cancelSourceCaret();
+        if (adoptCaret && ready() && resultMatch != null)
+            selection.selectRange(result.document().projection().text(), resultMatch.revealOffset(), resultMatch.revealOffset());
+        clearResult();
+    }
+    /** A Ctrl+P navigation intent is applied only to this exact accepted source revision. */
+    void sourceCaret(DocumentId document, long revision, TextPosition position) {
+        clearResult();
+        pendingSourceCaret = new SourceCaret(Objects.requireNonNull(document), revision, Objects.requireNonNull(position));
+        if (ready()) applySourceCaret();
+    }
+    private void applySourceCaret() {
+        var target = pendingSourceCaret;
+        if (target == null || !ready()) return;
+        if (!target.document().equals(result.document().documentId()) || target.revision() != result.document().revision()) {
+            cancelSourceCaret(); return;
+        }
+        int offset = MarkdownPreviewActions.projectionOffset(result.document(), target.position());
+        selection.selectRange(result.document().projection().text(), offset, offset);
+        pendingSourceCaret = null; activeMatch = -1; revealCaret();
+    }
+    private void cancelSourceCaret() {
+        pendingSourceCaret = null;
+    }
     int selectionStart() { return selection.start(); }
     int selectionEnd() { return selection.end(); }
     String selectedText() { return ready() ? selection.selectedText(result.document().projection().text()) : ""; }
@@ -331,14 +414,17 @@ final class MarkdownPreviewState implements AutoCloseable {
             : MarkdownVisualCopy.copy(result, start, end, budget);
     }
     void selectAll() {
+        manualNavigation(false);
         if (!ready()) return;
         selection.selectAll(result.document().projection().text()); activeMatch = -1;
     }
     void selectAt(int row, int utf16Offset, boolean extend) {
+        manualNavigation(true);
         if (!ready() || result.lines().isEmpty()) return;
         selection.selectAt(result, row, utf16Offset, extend); activeMatch = -1; revealCaret();
     }
     void pointerAt(int windowRow, int windowColumn, boolean extend) {
+        manualNavigation(true);
         if (!ready() || result.lines().isEmpty()) return;
         var content = contentBounds();
         if (content.isEmpty()) return;
@@ -348,6 +434,7 @@ final class MarkdownPreviewState implements AutoCloseable {
         selection.selectAtColumn(result, hit.row(), hit.column(), extend); activeMatch = -1; revealCaret();
     }
     void moveSelection(PreviewSelection.Move move, boolean extend) {
+        manualNavigation(true);
         if (!ready() || result.lines().isEmpty()) return;
         int page = Math.max(1, contentBounds().height() - 1);
         selection.move(result, move, extend, page);
@@ -359,6 +446,7 @@ final class MarkdownPreviewState implements AutoCloseable {
         activeMatch = -1;
     }
     void beginSearch() {
+        manualNavigation(false);
         cancelPointerInteraction(); searchVisible = true; searchField.selectAll();
         if (ready()) { clamp(); keepCaretInViewport(); }
     }
@@ -370,6 +458,7 @@ final class MarkdownPreviewState implements AutoCloseable {
             next = next.substring(0, end);
         }
         if (searchQuery.equals(next)) return;
+        manualNavigation(false);
         searchQuery = next;
         if (!searchField.text().equals(next)) searchField.set(next);
         activeMatch = -1; rebuildSearch();
@@ -377,9 +466,17 @@ final class MarkdownPreviewState implements AutoCloseable {
     void setSearchOptions(SearchOptions options) {
         SearchOptions next = Objects.requireNonNull(options);
         if (searchOptions.equals(next)) return;
+        manualNavigation(false);
+        syncSearchOptions(next);
+    }
+    /** Frame preference synchronization does not represent a user's Find/navigation intent. */
+    void syncSearchOptions(SearchOptions options) {
+        SearchOptions next = Objects.requireNonNull(options);
+        if (searchOptions.equals(next)) return;
         searchOptions = next; activeMatch = -1; rebuildSearch();
     }
     void nextMatch(boolean backward) {
+        manualNavigation(false);
         if (!ready() || searchMatches.isEmpty()) return;
         if (activeMatch >= 0) activeMatch = Math.floorMod(activeMatch + (backward ? -1 : 1), searchMatches.size());
         else {
@@ -467,14 +564,14 @@ final class MarkdownPreviewState implements AutoCloseable {
     Placement placement(Placement.Focus focus) {
         return new Placement(bounds, ready() ? result : null, top, left, pending != null, error,
             selection.snapshot(), searchMatches, activeMatch, searchQuery, searchVisible,
-            ready() ? selection.visualPosition(result) : null, searchVisible ? searchPlacement() : null,
-            ready() ? geometry : null, focus, searchFailure);
+            resultCaret(), searchVisible ? searchPlacement() : null,
+            ready() ? geometry : null, focus, searchFailure, ready() ? resultMatch : null);
     }
     record Placement(Rect bounds, MarkdownLayout.Result result, int top, int left, boolean loading, String error,
                      PreviewSelection.Snapshot selection, List<PreviewSelection.Range> searchMatches,
                      int activeMatch, String searchQuery, boolean searchVisible,
                      PreviewSelection.VisualPosition caret, TextField.Placement searchInput, MarkdownGeometry geometry,
-                     Focus focus, SearchFailure searchFailure) {
+                     Focus focus, SearchFailure searchFailure, MarkdownPreviewActions.ResultProjection resultMatch) {
         enum Focus { QUERY, CONTENT, NONE }
         Placement {
             searchMatches = List.copyOf(searchMatches);
@@ -484,9 +581,21 @@ final class MarkdownPreviewState implements AutoCloseable {
             if (focus == Focus.QUERY && !searchVisible)
                 throw new IllegalArgumentException("A hidden Find field cannot own the cursor");
         }
+        Placement(Rect bounds, MarkdownLayout.Result result, int top, int left, boolean loading, String error,
+                  PreviewSelection.Snapshot selection, List<PreviewSelection.Range> searchMatches,
+                  int activeMatch, String searchQuery, boolean searchVisible,
+                  PreviewSelection.VisualPosition caret, TextField.Placement searchInput, MarkdownGeometry geometry,
+                  Focus focus, SearchFailure searchFailure) {
+            this(bounds, result, top, left, loading, error, selection, searchMatches, activeMatch, searchQuery,
+                searchVisible, caret, searchInput, geometry, focus, searchFailure, null);
+        }
         Placement withFocus(Focus next) {
             return new Placement(bounds, result, top, left, loading, error, selection, searchMatches, activeMatch,
-                searchQuery, searchVisible, caret, searchInput, geometry, next, searchFailure);
+                searchQuery, searchVisible, caret, searchInput, geometry, next, searchFailure, resultMatch);
+        }
+        PreviewSelection.VisualPosition resultMarker() {
+            return resultMatch != null && resultMatch.zeroWidth()
+                && resultMatch.kind() == MarkdownPreviewActions.ProjectionKind.EXACT ? caret : null;
         }
         boolean queryFocused() { return focus == Focus.QUERY; }
         boolean contentFocused() { return focus == Focus.CONTENT; }
@@ -510,6 +619,7 @@ final class MarkdownPreviewState implements AutoCloseable {
         selection.releaseIndex();
         if (geometry != null) { geometry.close(); geometry = null; }
         result = null;
+        resultMatch = null;
         if (resultRetention != null) { resultRetention.close(); resultRetention = null; }
     }
     @Override public void close() {
@@ -518,6 +628,6 @@ final class MarkdownPreviewState implements AutoCloseable {
         if (acceptedRetention != null) acceptedRetention.close();
         if (creationRetention != null) creationRetention.close();
         acceptedRetention = null; creationRetention = null; acceptedEnvelope = null; creationEnvelope = null;
-        active = false; closed = true;
+        clearResult(); active = false; closed = true;
     }
 }

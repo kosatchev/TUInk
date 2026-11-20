@@ -75,13 +75,62 @@ def expect_preview(session, description, mode='live'):
     session.expect(lambda: preview_selected(session.screen.text, mode), description, timeout=10)
 
 
-def close_source_discard(session):
-    session.send(b'\x10')
-    session.expect(lambda: source_selected(session.screen.text), 'the paired source before closing')
-    session.send(b'\x17')
-    session.expect(lambda: '[Discard]' in session.screen.text, 'source close confirmation')
-    session.send(b'\x1b[H\x1b[C\r')
-    expect_preview(session, 'the retained snapshot after source Discard', mode='snapshot')
+def settings_item(session, label):
+    """Reveal the actual lower Settings rows, independent of popup viewport height."""
+    session.send(b'\x1b[15~')  # F5: the established Settings binding.
+    session.expect(lambda: 'Confirm on close' in session.screen.text, 'Settings popup before scrolling')
+    session.send(b'\x1b[A')  # Up wraps from the first item and reveals the bottom Markdown group.
+    session.expect(lambda: label in session.screen.text, label + ' Settings item')
+    row, line = next((row, line) for row, line in enumerate(session.screen.lines) if label in line)
+    return row, line.index(label) + 1, '[x]' in line
+
+
+def set_checked_setting(session, label, enabled):
+    row, column, checked = settings_item(session, label)
+    if checked != enabled:
+        session.mouse(0, row, column)
+        session.mouse(0, row, column, True)
+        session.expect(lambda: not any(marker + label in session.screen.text for marker in ('[x] ', '[ ] ')),
+                       'Settings command completed and closed its popup')
+        _, _, checked = settings_item(session, label)
+        if checked != enabled:
+            raise AssertionError('Settings did not retain the explicit choice: ' + label)
+    session.send(b'\x1b[27u')
+    session.expect(lambda: not any(marker + label in session.screen.text for marker in ('[x] ', '[ ] ')),
+                   'Settings popup dismissed after checking ' + label)
+
+
+def preview_only_home(args, case):
+    """Create a real profile through public Settings/quit, then reuse it at startup."""
+    home = case / 'preview-only-home'
+    with Session(case / 'profile-setup', args.java, args.classpath, home=home,
+                 native_executable=args.binary, options=(), timeout=40) as session:
+        session.resize(36, 120)
+        set_checked_setting(session, 'Open both Markdown tabs', False)
+        set_checked_setting(session, 'Open Markdown in Preview', True)
+        set_checked_setting(session, 'Replace Markdown tab on Ctrl+P', False)
+        session.snapshot('public-preview-only-preferences')
+        session.finish()
+    profile = home / '.config/tuink/tuink.properties'
+    values = dict(line.split('=', 1) for line in profile.read_text(encoding='ascii').splitlines()
+                  if line and not line.startswith(('#', '!')))
+    for key, expected in (('ui.markdownOpenBothTabs', 'false'), ('ui.markdownOpenInPreview', 'true'),
+                          ('ui.markdownReplaceTabOnToggle', 'false')):
+        if values.get(key) != expected:
+            raise AssertionError('Public profile did not save ' + key + '=' + expected)
+    return home
+
+
+def single_presentation(text):
+    lines = text.splitlines()
+    return bool(lines) and re.search(r'\bTab 1/1\b', lines[-1]) is not None and not paired_captions_present(text)
+
+
+def source_position(session):
+    match = re.search(r'Ln (\d+)/\d+, Col (\d+)', session.screen.lines[-1])
+    if match is None:
+        raise AssertionError('Source position is missing from the footer: ' + session.screen.lines[-1])
+    return tuple(map(int, match.groups()))
 
 
 def fill_snapshot_filename(session, filename):
@@ -355,13 +404,12 @@ def flowchart_scroll(args, output):
 
 
 def paired_lifecycle(args, output):
-    """Close a dirty source, retain its preview, then reread a changed disk file."""
+    """Source close retains the live draft/Undo until the last Markdown view closes."""
     document = output / 'pair.md'
     original = '# Original\n\nRaw $x_i^2$.\n'
-    external = '# Changed on disk\n\nReloaded $y^2$.\n'
     document.write_text(original, encoding='utf-8')
     with Session(output / 'pair-session', args.java, args.classpath, document,
-                 native_executable=args.binary, timeout=45) as session:
+                 native_executable=args.binary, timeout=60) as session:
         session.send(b'draft ')
         session.expect(lambda: '*' in session.screen.lines[0], 'dirty paired source')
         session.send(b'\x10')
@@ -370,37 +418,74 @@ def paired_lifecycle(args, output):
             raise AssertionError('Source must immediately precede its Preview tab')
         session.snapshot('paired-live')
         expect_editing_instances(session, args.jcmd, 'paired-live', 1)
-        close_source_discard(session)
-        expect_editing_instances(session, args.jcmd, 'paired-snapshot', 0)
-        if document.read_text(encoding='utf-8') != original:
-            raise AssertionError('Discard wrote the source document')
-        session.snapshot('paired-snapshot')
-        document.write_text(external, encoding='utf-8')
         session.send(b'\x10')
-        session.expect(lambda: source_selected(session.screen.text)
-                       and 'Changed on disk' in session.screen.text
-                       and paired_captions_present(session.screen.text),
-                       'a new source session reread from disk beside the existing preview', timeout=10)
-        session.send(b'\x1a')
-        session.expect(lambda: source_selected(session.screen.text)
-                       and 'Changed on disk' in session.screen.text and '*' not in session.screen.lines[0],
-                       'the reopened source has no old Undo history')
-        session.send(b'\x10')
-        expect_preview(session, 'the refreshed live preview')
-        session.expect(lambda: 'Changed on disk' in session.screen.text, 'the fresh rendered disk text')
-        session.snapshot('paired-reread')
-        expect_editing_instances(session, args.jcmd, 'paired-reread', 1)
+        session.expect(lambda: source_selected(session.screen.text), 'the paired Source before closing only its presentation')
         session.send(b'\x17')
-        session.expect(lambda: source_selected(session.screen.text)
-                       and 'Changed on disk' in session.screen.text,
-                       'Ctrl+W closes only Preview and keeps its source')
-        if any('· Preview' in line for line in session.screen.lines[:2]):
-            raise AssertionError('The closed preview still has a tab caption')
-        session.snapshot('paired-preview-closed')
+        session.expect(lambda: preview_selected(session.screen.text) and single_presentation(session.screen.text)
+                       and '*' in session.screen.lines[0], 'Source close retains one dirty live Preview without a Save question')
+        if '[Discard]' in session.screen.text:
+            raise AssertionError('Closing Source asked before the last Markdown representation closed')
+        expect_editing_instances(session, args.jcmd, 'source-closed-live-owner', 1)
+        if document.read_text(encoding='utf-8') != original:
+            raise AssertionError('Closing Source saved the retained live draft')
+        session.snapshot('source-closed-live-owner')
+
+        set_checked_setting(session, 'Replace Markdown tab on Ctrl+P', True)
+        session.send(b'\x1b[1;5H' + b'\x1b[C' * 5)
+        session.expect(lambda: preview_selected(session.screen.text) and preview_position(session) == (1, 6),
+                       'an exact literal-text position before continuous Ctrl+P')
+        preview_caret = preview_position(session)
+        source_caret = None
+        for round_trip in range(2):
+            session.send(b'\x10')
+            session.expect(lambda: source_selected(session.screen.text) and single_presentation(session.screen.text)
+                           and 'draft # Original' in session.screen.text and '*' in session.screen.lines[0],
+                           'Ctrl+P restores the same dirty Source without another tab')
+            current = source_position(session)
+            if source_caret is not None and current != source_caret:
+                raise AssertionError('Continuous Ctrl+P moved the Source insertion caret')
+            source_caret = (current[0], current[1] + 1)
+            session.send(b'\x1b[C')
+            session.expect(lambda: source_position(session) == source_caret,
+                           'a new Source caret position before returning to the existing Preview')
+            preview_caret = (preview_caret[0], preview_caret[1] + 1)
+            session.send(b'\x10')
+            session.expect(lambda: preview_selected(session.screen.text) and single_presentation(session.screen.text)
+                           and preview_position(session) == preview_caret,
+                           'Ctrl+P returns to the same single-slot live Preview')
+            if preview_position(session) != preview_caret:
+                raise AssertionError('Continuous Ctrl+P moved the Preview caret')
+            session.snapshot(f'continuous-caret-roundtrip-{round_trip + 1}')
+        expect_editing_instances(session, args.jcmd, 'same-owner-after-roundtrips', 1)
+        session.send(b'\x10\x1a')
+        session.expect(lambda: source_selected(session.screen.text) and '# Original' in session.screen.text
+                       and 'draft # Original' not in session.screen.text and '*' not in session.screen.lines[0],
+                       'Undo after Source close still restores the original draft history')
+        session.send(b'\x19')
+        session.expect(lambda: 'draft # Original' in session.screen.text and '*' in session.screen.lines[0],
+                       'Redo after Source close restores the retained unsaved edit')
+        if document.read_text(encoding='utf-8') != original:
+            raise AssertionError('Retained-owner Undo/Redo wrote the source')
+        session.send(b'\x10')
+        expect_preview(session, 'the last remaining live Markdown representation')
+        session.send(b'\x17')
+        session.expect(lambda: '[Discard]' in session.screen.text, 'only last-close asks about the dirty document')
+        session.send(b'\x1b[27u')
+        session.expect(lambda: preview_selected(session.screen.text) and single_presentation(session.screen.text)
+                       and '*' in session.screen.lines[0] and '[Discard]' not in session.screen.text,
+                       'last-close Cancel keeps the live draft and presentation')
+        session.send(b'\x17')
+        session.expect(lambda: '[Discard]' in session.screen.text, 'the cancelled last-close can be requested again')
+        session.send(b'\x1b[H\x1b[C\r')
+        session.expect(lambda: source_selected(session.screen.text) and '--no name--' in session.screen.lines[0]
+                       and session.screen.lines[1].startswith('Untitled')
+                       and not paired_captions_present(session.screen.text) and '*' not in session.screen.lines[0],
+                       'last-close Discard retires the old owner and leaves a new clean document')
+        session.snapshot('last-view-discarded')
         session.finish()
-    if document.read_text(encoding='utf-8') != external:
-        raise AssertionError('Paired navigation or preview close changed the source')
-    print(f'PASS: paired source/preview lifecycle and disk reread: {output}', flush=True)
+    if document.read_text(encoding='utf-8') != original:
+        raise AssertionError('Closing representations or declining Save changed the source document')
+    print(f'PASS: retained live Markdown owner, continuous caret, Undo and last-view close: {output}', flush=True)
 
 
 def snapshot_save_as(args, output):
@@ -409,12 +494,12 @@ def snapshot_save_as(args, output):
     original = '# Snapshot source\n\n```math\n\\frac{a}{b}\n```\n'
     frozen = 'draft ' + original
     external = '# Saved target reloaded\n\nfrom disk\n'
-    document.write_text(original, encoding='utf-8')
-    with Session(output / 'snapshot-session', args.java, args.classpath, document,
+    document.write_text(frozen, encoding='utf-8')
+    home = preview_only_home(args, output / 'snapshot-profile')
+    with Session(output / 'snapshot-session', args.java, args.classpath, document, home=home,
                  native_executable=args.binary, timeout=45) as session:
-        session.send(b'draft \x10')
-        expect_preview(session, 'live snapshot-save setup')
-        close_source_discard(session)
+        expect_preview(session, 'actual startup Preview-only frozen snapshot', mode='snapshot')
+        expect_editing_instances(session, args.jcmd, 'preview-only-save-no-editing-owner', 0)
         session.send(b'\x0b')
         session.expect(lambda: 'Save As: ' in session.screen.text, 'snapshot Save As before cancel')
         session.send(b'\x01abandoned.md\x1b')
@@ -457,10 +542,7 @@ def code_highlighting(args, output):
             raise AssertionError(f'{stage} did not emit syntax color {color} for {token!r}')
 
     def toggle_source_code(session):
-        session.send(b'\x1b[15~')  # F5: Settings; activate the actual painted command.
-        session.expect(lambda: 'MD code syntax' in session.screen.text, 'MD code syntax setting')
-        row, line = next((row, line) for row, line in enumerate(session.screen.lines) if 'MD code syntax' in line)
-        column = line.index('MD code syntax') + 1
+        row, column, _ = settings_item(session, 'MD code syntax')
         session.mouse(0, row, column)
         session.mouse(0, row, column, True)
 
@@ -515,6 +597,8 @@ def code_highlighting(args, output):
 def preview_menu_pointer(args, output):
     """Mouse menu commands must not become clicks in the Preview underneath."""
     def open_item(session, key, label):
+        if key == b'\x1b[15~':
+            return settings_item(session, label)
         session.send(key)
         session.expect(lambda: label in session.screen.text, label + ' menu item')
         for row, line in enumerate(session.screen.lines):
@@ -526,13 +610,11 @@ def preview_menu_pointer(args, output):
         document = output / f'menu-pointer-{mode}.md'
         text = '# Menu pointer\n\n```text\n' + '\n'.join(f'row-{row:03d} menu pointer probe' for row in range(50)) + '\n```\n'
         document.write_text(text, encoding='utf-8')
-        with Session(output / f'menu-pointer-{mode}', args.java, args.classpath, document,
+        home = preview_only_home(args, output / f'menu-pointer-{mode}-profile') if mode == 'snapshot' else None
+        with Session(output / f'menu-pointer-{mode}', args.java, args.classpath, document, home=home,
                      native_executable=args.binary, timeout=60) as session:
-            session.send(b'\x10')
-            expect_preview(session, 'menu pointer live Preview')
-            if mode == 'snapshot':
-                session.send(b'\x10\x17')  # Close the clean Source, retaining its Preview.
-                expect_preview(session, 'menu pointer snapshot Preview', mode='snapshot')
+            if mode == 'live': session.send(b'\x10')
+            expect_preview(session, 'menu pointer admitted ' + mode + ' Preview', mode=mode)
             for key, label in ((b'\x1bOR', 'Syntax highlighting'),
                                (b'\x1bOR', 'Reading mode'),
                                (b'\x1b[15~', 'MD code syntax')):
@@ -591,14 +673,11 @@ def window_dialog_pointer(args, output):
             f'row-{row:03d} document body' for row in range(50)) + '\n```\n', encoding='utf-8')
         target = case / 'zz-mouse-target.txt'
         target.write_text('OPENED_BY_MOUSE\n', encoding='utf-8')
-        with Session(case / 'session', args.java, args.classpath, document,
+        home = preview_only_home(args, case / 'preview-only-profile') if mode == 'snapshot' else None
+        with Session(case / 'session', args.java, args.classpath, document, home=home,
                      native_executable=args.binary, timeout=60) as session:
-            if mode != 'source':
-                session.send(b'\x10')
-                expect_preview(session, 'dialog live Preview')
-                if mode == 'snapshot':
-                    session.send(b'\x10\x17')
-                    expect_preview(session, 'dialog frozen Preview', mode='snapshot')
+            if mode == 'live': session.send(b'\x10')
+            if mode != 'source': expect_preview(session, 'dialog admitted ' + mode + ' Preview', mode=mode)
 
             def owner_visible():
                 return source_selected(session.screen.text) if mode == 'source' else preview_selected(session.screen.text, mode)
@@ -666,15 +745,13 @@ def preview_find_workflow(args, output):
         original = '# Find workflow\n\n```text\n' + '\n'.join(
             f'row-{row:03d} Alpha searchable text' for row in range(50)) + '\n```\n'
         document.write_text(original, encoding='utf-8')
-        with Session(case / 'session', args.java, args.classpath, document,
+        home = preview_only_home(args, case / 'preview-only-profile') if mode == 'snapshot' else None
+        with Session(case / 'session', args.java, args.classpath, document, home=home,
                      native_executable=args.binary, timeout=60) as session:
             # The match-count field is optional at narrow terminal widths.
             session.resize(24, 120)
-            session.send(b'\x10')
-            expect_preview(session, 'Find live Preview')
-            if mode == 'snapshot':
-                session.send(b'\x10\x17')
-                expect_preview(session, 'Find frozen Preview', mode='snapshot')
+            if mode == 'live': session.send(b'\x10')
+            expect_preview(session, 'Find admitted ' + mode + ' Preview', mode=mode)
             session.send(b'\x06')
             query = 'PREFIX_' + 'x' * 160 + '_SUFFIX'
             session.send(query.encode('ascii'))
@@ -741,7 +818,7 @@ def main():
     parser.add_argument('--classpath', default=str(root / 'apps/tuink/launcher/build/install/tuink/lib/*'))
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--jcmd', type=Path,
-                        help='Use this JVM jcmd to verify editing-session retirement')
+                        help='Use this JVM jcmd to verify retained live owners and engine-free Preview-only admissions')
     parser.add_argument('--sample', type=Path,
                         default=root / 'apps/tuink/samples/demo_markdown_preview.md')
     parser.add_argument('--output-root', type=Path, default=root / 'build/markdown-preview-pty')

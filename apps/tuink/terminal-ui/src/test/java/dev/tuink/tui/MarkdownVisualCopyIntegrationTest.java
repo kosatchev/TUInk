@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.tui.command.TuinkCommand;
+import dev.tuink.tui.flow.AppSettings;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -150,16 +151,17 @@ class MarkdownVisualCopyIntegrationTest {
     }
 
     private EditorWindowFixture window(String name, ActiveSurface.Kind kind, List<String> lines) throws Exception {
-        var window = new EditorWindowFixture(directory.resolve(name), "document.md", false, lines);
+        var defaults = AppSettings.defaults(); var ui = UiSessionState.from(defaults);
+        ui.markdownOpenBothTabsSetting = false;
+        ui.markdownOpenInPreviewSetting = kind == ActiveSurface.Kind.FROZEN_PREVIEW;
+        var window = new EditorWindowFixture(directory.resolve(name), "document.md", lines,
+            new AppSettingsSession(ui.settingsSnapshot(defaults.theme()), TuiCliOptions.parse(new String[0])));
         if (kind == ActiveSurface.Kind.SOURCE) return window;
-        window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
-        window.await(() -> window.preview().ready());
         if (kind == ActiveSurface.Kind.FROZEN_PREVIEW) {
-            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
-            window.command(TuinkCommand.TAB_CLOSE);
-            window.await(() -> window.selected() instanceof PreviewTab preview
-                && preview.source() instanceof PreviewTab.ClosedSnapshot && window.preview().ready());
-        }
+            assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
+            assertTrue(window.tabs.isEmpty());
+        } else window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+        window.await(() -> window.preview().ready());
         assertEquals(kind, window.controller.activeSurface().kind());
         return window;
     }

@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
+import dev.tuiframe.style.CellStyle;
 import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.tui.flow.SearchFocus;
+import dev.tuink.tui.flow.AppSettings;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,16 +21,7 @@ class PreviewSearchToolbarIntegrationTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void enterOnThePreviousButtonMovesBackwardInsteadOfBecomingFindNext(boolean frozen) throws Exception {
-        try (var window = new EditorWindowFixture(directory, "document.md", false,
-                List.of("# Header", "", "needle one needle two needle three"))) {
-            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
-            window.await(() -> window.preview().ready());
-            if (frozen) {
-                window.command(TuinkCommand.TAB_PREVIOUS);
-                window.command(TuinkCommand.TAB_CLOSE);
-                window.await(() -> window.selected() instanceof PreviewTab preview
-                    && preview.source() instanceof PreviewTab.ClosedSnapshot && window.preview().ready());
-            }
+        try (var window = preview(frozen, List.of("# Header", "", "needle one needle two needle three"))) {
             window.command(TuinkCommand.SEARCH_OPEN);
             window.event(new TextInput("needle"));
             window.command(TuinkCommand.SEARCH_NEXT);
@@ -49,22 +42,10 @@ class PreviewSearchToolbarIntegrationTest {
     @ValueSource(booleans = {false, true})
     void sharedFindFooterHasTheSourceSurfaceAndSafeControlsForLiveAndFrozenPreview(boolean frozen) throws Exception {
         var lines = List.of("# Header", "", "needle Needle needleX");
-        try (var window = new EditorWindowFixture(directory, "document.md", false, lines)) {
-            var source = window.active().tabSession();
-            long revision = source.model().revision();
-            window.command(TuinkCommand.SEARCH_OPEN);
-            int sourceRow = findRow(window);
-            int sourceColumn = window.screenRow(sourceRow).indexOf("Find:") + 6;
-            var sourceStyle = window.screenStyle(sourceRow, sourceColumn);
-            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
-            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
-            window.await(() -> window.preview().ready());
-            if (frozen) {
-                window.command(TuinkCommand.TAB_PREVIOUS);
-                window.command(TuinkCommand.TAB_CLOSE);
-                window.await(() -> window.selected() instanceof PreviewTab preview
-                    && preview.source() instanceof PreviewTab.ClosedSnapshot && window.preview().ready());
-            }
+        CellStyle sourceStyle = sourceFindStyle(lines);
+        try (var window = preview(frozen, lines)) {
+            var source = window.active() == null ? null : window.active().tabSession();
+            long revision = source == null ? -1 : source.model().revision();
             window.controller.openFolder(directory);
             // The controller API only invalidates chrome; publish its new pane
             // before asking whether the old-width Markdown layout is ready.
@@ -110,6 +91,26 @@ class PreviewSearchToolbarIntegrationTest {
                 assertFalse(source.state().isDirty());
             }
         }
+    }
+
+    private CellStyle sourceFindStyle(List<String> lines) throws Exception {
+        try (var window = new EditorWindowFixture(directory.resolve("source-style"), "document.md", false, lines)) {
+            window.command(TuinkCommand.SEARCH_OPEN);
+            int row = findRow(window);
+            return window.screenStyle(row, window.screenRow(row).indexOf("Find:") + 6);
+        }
+    }
+    private EditorWindowFixture preview(boolean frozen, List<String> lines) throws Exception {
+        var defaults = AppSettings.defaults(); var ui = UiSessionState.from(defaults);
+        ui.markdownOpenBothTabsSetting = false; ui.markdownOpenInPreviewSetting = frozen;
+        var window = new EditorWindowFixture(directory, "document.md", lines,
+            new AppSettingsSession(ui.settingsSnapshot(defaults.theme()), TuiCliOptions.parse(new String[0])));
+        if (frozen) {
+            assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
+            assertTrue(window.tabs.isEmpty());
+        } else window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+        window.await(() -> window.preview().ready());
+        return window;
     }
 
     private static int findRow(EditorWindowFixture window) {

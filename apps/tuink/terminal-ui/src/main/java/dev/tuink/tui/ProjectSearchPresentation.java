@@ -18,27 +18,28 @@ final class ProjectSearchPresentation {
 
     static String count(ProjectSearchPanel panel) {
         int matches = panel.matches(), files = panel.groups.size();
-        return matches + (matches == 1 ? " match in " : " matches in ") + files + (files == 1 ? " file" : " files");
+        return matches + (matches == 1 ? " match in " : " matches in ") + files + " " + panel.subject(files);
     }
     static Status status(ProjectSearchPanel p) {
-        if (p.error != null) {
-            boolean regex = p.error.startsWith("Invalid regular expression");
-            return new Status(State.ERROR, regex ? "Invalid regular expression" : "Search failed", p.error, WidgetThemeKeys.NOTICE_ERROR);
+        String error = p.inputError != null ? p.inputError : p.error;
+        if (error != null) {
+            boolean regex = error.startsWith("Invalid regular expression");
+            return new Status(State.ERROR, regex ? "Invalid regular expression" : "Search failed", error, WidgetThemeKeys.NOTICE_ERROR);
         }
-        if (p.running) return new Status(State.RUNNING, "Searching… " + p.scanned + " files", count(p), WidgetThemeKeys.NOTICE_INFO);
+        if (p.running) return new Status(State.RUNNING, "Searching… " + p.scanned + " " + p.subject(p.scanned), count(p), WidgetThemeKeys.NOTICE_INFO);
         if (p.pending) return new Status(State.PENDING, "Search pending…", p.stale ? "Results need refreshing" : "", WidgetThemeKeys.NOTICE_INFO);
         if (p.finished != null && p.finished.outcome() == ProjectSearch.Outcome.CANCELLED)
             return new Status(State.STOPPED, "Search stopped", (p.stale ? "Outdated · " : "") + count(p), WidgetThemeKeys.NOTICE_WARNING);
         if (p.stale) return new Status(State.STALE, "Outdated results · refresh", count(p), WidgetThemeKeys.NOTICE_WARNING);
-        if (p.query.isEmpty()) return new Status(State.EMPTY, "Search this folder", "", WidgetThemeKeys.NOTICE_INFO);
+        if (p.query.isEmpty()) return new Status(State.EMPTY, p.notes() ? "Search titles and note bodies" : "Search this folder", "", WidgetThemeKeys.NOTICE_INFO);
         if (p.dirty || p.finished == null) return new Status(State.READY, "Press Enter or Search", "", WidgetThemeKeys.NOTICE_INFO);
         return switch (p.finished.outcome()) {
             case CANCELLED -> new Status(State.STOPPED, "Search stopped", count(p), WidgetThemeKeys.NOTICE_WARNING);
             case LIMIT -> new Status(State.LIMITED, "Result limit reached", count(p), WidgetThemeKeys.NOTICE_WARNING);
-            case PARTIAL -> new Status(State.PARTIAL, "Some files were skipped", count(p), WidgetThemeKeys.NOTICE_WARNING);
+            case PARTIAL -> new Status(State.PARTIAL, "Some " + p.subject(2) + " were skipped", count(p), WidgetThemeKeys.NOTICE_WARNING);
             case FAILED -> new Status(State.ERROR, "Search failed", p.finished.reason(), WidgetThemeKeys.NOTICE_ERROR);
             case COMPLETE -> p.matches() == 0
-                ? new Status(State.NO_MATCHES, "No matches", "Try another query or filters", WidgetThemeKeys.NOTICE_INFO)
+                ? new Status(State.NO_MATCHES, "No matches", p.notes() ? "Try another query or scope" : "Try another query or filters", WidgetThemeKeys.NOTICE_INFO)
                 : new Status(State.COMPLETE, count(p), "", WidgetThemeKeys.NOTICE_SUCCESS);
         };
     }
@@ -68,11 +69,12 @@ final class ProjectSearchPresentation {
             case IGNORE -> "Add files excluded by .gitignore";
             case HIDDEN -> "Add hidden files and folders";
             case ENCODING -> "Encoding used to read files";
-            case FIND -> p.running || p.pending ? "Stop the current search" : p.stale ? "Refresh outdated results" : "Search the working folder";
+            case FIND -> p.running || p.pending ? "Stop the current search" : p.stale ? "Refresh outdated results" : p.notes() ? "Search selected note areas" : "Search the working folder";
             case RESULTS -> "Enter: open · ←/→: fold";
             case ISSUES -> "Inspect skipped files";
             case ALL_FOLDER -> root == null ? "Choose a working folder" : "Search the entire folder";
             case QUERY -> modeHelp(p.mode);
+            case SCOPE -> "Select note areas · Enter/Space: toggle · Esc: close";
         };
     }
     static String selectionStatus(ProjectSearchPanel p) {
@@ -84,11 +86,13 @@ final class ProjectSearchPresentation {
         Path path = JvmDocumentStorage.pathOf(group.target.resource());
         String label = path == null ? group.target.label() : PathLabels.full(path);
         var match = row.match();
-        return (match == null ? "File · " : "Ln " + (match.line() + 1) + ", Col " + (match.start() + 1) + " · ")
+        return (match == null ? (p.notes() ? "Note · " : "File · ")
+            : match.range() instanceof ProjectSearch.LineRange line ? "Ln " + (line.line() + 1) + ", Col " + (match.start() + 1) + " · "
+            : ((ProjectSearch.ProjectionRange) match.range()).kind() == ProjectSearch.ProjectionKind.TITLE ? "Title · " : "Body · ")
             + TerminalPlainText.singleLine(label);
     }
     static String collapsedTitle(ProjectSearchPanel p) {
-        if (p.error != null) return "Search · error";
+        if (p.error != null || p.inputError != null) return "Search · error";
         if (p.running || p.pending) return "Search · searching";
         if (p.finished != null && p.finished.outcome() == ProjectSearch.Outcome.CANCELLED) return "Search · stopped";
         if (p.stale) return "Search · outdated";

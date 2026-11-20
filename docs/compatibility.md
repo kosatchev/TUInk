@@ -54,6 +54,24 @@ Before any Java or plugin API becomes public, it must have its own version
 policy and automated contract checks. Storage schema versions and plugin/API
 versions remain independent.
 
+`notes` also publishes Java 17 API/bytecode and depends on the portable
+`project-search` API for title/body projection searching. Both remain free of
+TUI, JVM filesystem traversal and Java 25 APIs; there is no reverse dependency
+from `project-search` to `notes`. SnakeYAML Engine 2.10 is an
+implementation dependency; its node types do not appear in the Notes API.
+The external `verifyNotesJvm` consumer exercises parsing, preserved metadata
+edits, grouping and Unicode search on Java 17. The JVM vault adapter remains
+Java 25 and is outside that portable graph.
+
+Notes configuration uses `.tuink/vault.json` with the current `format: 1`
+marker and the exact `notesDirectory`, `attachmentsDirectory` and `automatic`
+fields. Invalid JSON, unknown fields, duplicate keys, unsupported markers,
+unsafe paths and symlink components are rejected. Creating configuration is
+exclusive; replacing it requires the captured current version. A rejected
+configuration is preserved for manual correction. This format adds no reader
+or migration for older Notes layouts. YAML frontmatter belongs to ordinary
+document text: unknown YAML fields are retained by supported metadata edits.
+
 ## Default rule
 
 Outside the documented recovery-reading exception, do not add compatibility
@@ -375,7 +393,45 @@ refresh and refresh after file operations remain available. Re-enabling it reloa
 missed changes. Its absence keeps the current format 2 profile valid, and malformed
 values reject the profile without rewriting it.
 
-Project search adds optional current-format `search.*` preferences. Omitted
+Palette/tab reorderability is a TUIframe component/container capability, not
+an application setting. The accidental format-2 keys `ui.reorderPalettes` and
+`ui.reorderTabs` are recognized only as optional strict `true`/`false` values
+and ignored. Loading them leaves the profile unchanged; the writer omits both
+keys on the next explicit settings write. Malformed values still use the
+ordinary incompatible-profile flow. Header/tab dragging retains the existing
+stationary 500 ms press-and-hold gesture; there is no new immediate-drag policy.
+
+The optional Boolean `ui.showHiddenExplorer` defaults to `false` and controls
+hidden files and folders in the Files sidebar. The file picker and project
+search keep their own hidden-file controls. This preference is written
+explicitly in format 2; malformed values use the incompatible-profile rules
+without replacing the original file.
+
+The optional Boolean `ui.showExplorerSizes` defaults to `false`. It enables
+compact file sizes in the Files sidebar, omitting directory child counts and
+keeping the file picker's legacy metadata columns independent.
+
+The optional Booleans `notes.markdownOpenBothTabs` and
+`notes.markdownOpenInPreview` store the Notes opening policy separately. If a
+key is absent, it inherits that profile's corresponding ordinary Markdown value
+when loading, preserving earlier behavior. The writer records both keys
+explicitly so later choices stay independent. While Notes is active, its menu
+owns these controls and the ordinary Settings items are disabled. Metadata
+editing and new-note creation still admit Source directly. Files/Notes search
+navigation shares one guarded opener and uses the relevant mode's independent
+Source/Preview and Open both preferences; already open views are preserved.
+
+The optional Booleans `ui.markdownReplaceTabOnToggle` and
+`notes.markdownReplaceTabOnToggle` control same-slot Source/Preview switching
+on Ctrl+P. The ordinary default is `false`; a missing Notes value inherits the
+ordinary value on load. Both are saved explicitly and independently. These flags
+do not replace the fresh-file opening preferences. Closing one linked view keeps
+the document and Undo alive until its last presentation closes.
+
+The common Files/Notes search uses the existing optional current-format
+`search.*` preferences, with no new schema or duplicate Notes search keys.
+Automatic execution and maximum results apply to both providers; file masks,
+ignore, hidden, encoding and file-size preferences remain file-specific. Omitted
 fields use the [documented defaults](project-search.md#defaults-and-limits).
 The writer records all seven values. Boolean and enum spellings remain strict;
 resource limits use canonical bounded integers. Unknown keys, malformed values

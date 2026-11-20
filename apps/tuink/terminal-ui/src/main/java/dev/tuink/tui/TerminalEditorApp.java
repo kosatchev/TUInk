@@ -759,7 +759,7 @@ public class TerminalEditorApp {
         if (modal.isSaveAs()) {
             return ModalInputPolicy.Kind.SAVE_AS;
         }
-        if (modal.isDocumentFormat() || modal.isExplorerFiles() || modal.isProjectSearchSettings()) return ModalInputPolicy.Kind.FORMAT;
+        if (modal.isDocumentFormat() || modal.isExplorerFiles() || modal.isProjectSearchSettings() || modal.isNotesDialog()) return ModalInputPolicy.Kind.FORMAT;
         if (modal.isHelpHints() || modal.isHelpLicenses() || modal.isHelpAuthor()) {
             return ModalInputPolicy.Kind.HELP;
         }
@@ -794,7 +794,7 @@ public class TerminalEditorApp {
             buffer,
             layers.blockingBounds(),
             layers.helpPage() != null || layers.openFile().visible() || layers.format() != null
-                || layers.explorerDialog() != null,
+                || layers.explorerDialog() != null || layers.searchSettings() != null || layers.notesDialog() != null,
             accent
         );
     }
@@ -1362,6 +1362,7 @@ public class TerminalEditorApp {
         if (layers.explorerDialog() != null) layers.explorerDialog().paint(canvas,
             popupWidgetTheme(colorEnabled), popupWidgetTheme(colorEnabled).resolveStyle(WidgetThemeKeys.MODAL_ERROR));
         if (layers.searchSettings() != null) layers.searchSettings().paint(canvas, popupWidgetTheme(colorEnabled));
+        if (layers.notesDialog() != null) layers.notesDialog().paint(canvas, popupWidgetTheme(colorEnabled));
         paintBlockingAttention(current, layers, colorEnabled);
     }
 
@@ -1369,6 +1370,9 @@ public class TerminalEditorApp {
     private ResolvedCursor frameCursor(int rows, int cols,
         FrameComposition.Layers layers, SearchBarView.Placement search, boolean searchEditorFocused,
         ScreenCursor contentCursor) {
+        if (layers.notesDialog() != null) return layers.notesDialog().cursor()
+            .map(position -> new ResolvedCursor(new ScreenCursor(position, true), false))
+            .orElseGet(() -> new ResolvedCursor(ScreenCursor.hidden(), false));
         if (layers.searchSettings() != null) return layers.searchSettings().cursor()
             .map(point -> new ResolvedCursor(new ScreenCursor(point, true), false))
             .orElseGet(() -> new ResolvedCursor(ScreenCursor.hidden(), false));
@@ -1385,6 +1389,9 @@ public class TerminalEditorApp {
         if (layers.explorer() != null && layers.explorer().focused() && !menuOpen && !openFile
             && !help && layers.format() == null && !layers.saveAsMode() && layers.confirm() == null) {
             if (layers.explorer().headerFocused()) return new ResolvedCursor(ScreenCursor.hidden(), false);
+            if (layers.explorer().content() == SidebarState.Content.SEARCH && layers.explorer().notesSearch() != null) return layers.explorer().notesSearch().cursor()
+                .map(position -> new ResolvedCursor(new ScreenCursor(position, true), false))
+                .orElseGet(() -> new ResolvedCursor(ScreenCursor.hidden(), false));
             if (layers.explorer().content() == SidebarState.Content.SEARCH && layers.explorer().search() != null) return layers.explorer().search().cursor()
                 .map(position -> new ResolvedCursor(new ScreenCursor(position, true), false))
                 .orElseGet(() -> new ResolvedCursor(ScreenCursor.hidden(), false));
@@ -1942,8 +1949,14 @@ public class TerminalEditorApp {
 
     void closeTab(SessionContext context, ViewId viewId,
                   SaveAsSuggestionStore saveAsSuggestions) {
+        closeTab(context, viewId, saveAsSuggestions, true);
+    }
+
+    void closeTab(SessionContext context, ViewId viewId,
+                  SaveAsSuggestionStore saveAsSuggestions, boolean keepLivePreview) {
         var entry = context.workspace.find(viewId);
         if (entry == null) return;
+        if (keepLivePreview && context.retainSourceInPreview(viewId)) return;
         if (!context.canClose(viewId)) throw new IllegalStateException("Document is busy saving");
         // Allocate the replacement before retiring the last visible editor.
         EditorTab replacement = context.presentations().size() == 1 ? newEditorTab() : null;
@@ -2097,6 +2110,10 @@ public class TerminalEditorApp {
         EditorTab withRenderPlanBuilder(RenderPlanBuilder nextBuilder) {
             return new EditorTab(documentSession, nextBuilder, viewportController, navigation, uiState, presentationId, groupId);
         }
+
+        EditorTab withPresentationUi(PresentationId id, PresentationGroupId group, TabUiState ui) {
+            return new EditorTab(documentSession, renderPlanBuilder, viewportController, navigation, ui, id, group);
+        }
     }
 
     static final class SessionContext {
@@ -2107,7 +2124,9 @@ public class TerminalEditorApp {
         }
 
         void activate(int nextActiveTabIndex) {
-            workspace.selectIndex(Math.max(0, Math.min(nextActiveTabIndex, tabs().size() - 1)));
+            int index = Math.max(0, Math.min(nextActiveTabIndex, tabs().size() - 1));
+            showSource(tabs().get(index).documentSession().viewId());
+            workspace.selectIndex(index);
         }
 
         void addNewTabAndActivate(EditorTab tab) {
@@ -2134,8 +2153,17 @@ public class TerminalEditorApp {
                 @Override public int size() { return workspace.entries().size(); }
             });
         }
-        List<WindowTab> presentations() { return workspace.presentationAttachments(); }
-        WindowTab activePresentation() { return workspace.activePresentation().attachment(); }
+        private WindowTab visible(WindowTab attachment) {
+            return attachment instanceof EditorTab source && source.uiState().replacingPreview != null
+                ? source.uiState().replacingPreview : attachment;
+        }
+        List<WindowTab> presentations() {
+            return java.util.Collections.unmodifiableList(new java.util.AbstractList<>() {
+                @Override public WindowTab get(int index) { return visible(workspace.presentationAttachments().get(index)); }
+                @Override public int size() { return workspace.presentationAttachments().size(); }
+            });
+        }
+        WindowTab activePresentation() { return visible(workspace.activePresentation().attachment()); }
         int activePresentationIndex() { return workspace.activePresentationIndex(); }
         void activatePresentation(int index) { workspace.selectPresentationIndex(index); }
         boolean activatePresentation(PresentationId id) {
@@ -2187,19 +2215,80 @@ public class TerminalEditorApp {
                 new EditorWorkspace.Presentation<>(preview.presentationId(), preview.groupId(),
                     EditorWorkspace.Projection.INSTANCE, preview), false);
         }
-        void updatePreview(PreviewTab preview) {
-            workspace.updatePresentationAttachment(preview.presentationId(), preview);
+        void addStandalonePreview(PreviewTab preview) {
+            if (!(preview.source() instanceof PreviewTab.ClosedSnapshot)) throw new IllegalArgumentException("Standalone Preview requires an admitted snapshot");
+            workspace.insert(workspace.presentations().size(),
+                new EditorWorkspace.Presentation<>(preview.presentationId(), preview.groupId(), EditorWorkspace.Projection.INSTANCE, preview), false);
         }
-        void removePreview(PresentationId id) { workspace.removePresentation(id); }
+        void updatePreview(PreviewTab preview) {
+            if (preview.replacesSource()) {
+                EditorTab owner = Objects.requireNonNull(source(((PreviewTab.LiveSource) preview.source()).viewId()));
+                if (owner.uiState().replacingPreview == null || !owner.presentationId().equals(preview.presentationId()))
+                    throw new IllegalStateException("Replacement Preview is no longer visible");
+                owner.uiState().replacingPreview = preview;
+                owner.uiState().presentationGeneration = preview.generation();
+            } else workspace.updatePresentationAttachment(preview.presentationId(), preview);
+        }
+        void showPreview(PreviewTab preview, ViewId viewId) {
+            EditorTab owner = Objects.requireNonNull(source(viewId));
+            if (!preview.replacesSource() || !preview.presentationId().equals(owner.presentationId())
+                || preview.uiState() != owner.uiState() || !(preview.source() instanceof PreviewTab.LiveSource live)
+                || !live.viewId().equals(viewId)) throw new IllegalArgumentException("Preview must belong to this editing slot");
+            owner.uiState().presentationGeneration = preview.generation();
+            owner.uiState().replacingPreview = preview;
+        }
+        boolean showSource(ViewId viewId) {
+            EditorTab owner = source(viewId);
+            if (owner == null || owner.uiState().replacingPreview == null) return false;
+            var preview = owner.uiState().replacingPreview;
+            owner.uiState().preview.suspend();
+            owner.uiState().presentationGeneration = Math.incrementExact(Math.max(owner.uiState().presentationGeneration, preview.generation()));
+            owner.uiState().replacingPreview = null;
+            return true;
+        }
+        int presentationIndex(ViewId viewId) {
+            EditorTab owner = source(viewId);
+            return owner == null ? -1 : workspace.indexOf(owner.presentationId());
+        }
+        void removePreview(PresentationId id) {
+            WindowTab visible = presentation(id);
+            if (visible instanceof PreviewTab preview && preview.replacesSource()) remove(((PreviewTab.LiveSource) preview.source()).viewId());
+            else workspace.removePresentation(id);
+        }
         WindowTab presentation(PresentationId id) {
-            var entry = workspace.find(id); return entry == null ? null : entry.attachment();
+            var entry = workspace.find(id); return entry == null ? null : visible(entry.attachment());
         }
 
         int indexOf(ViewId viewId) { return workspace.indexOf(viewId); }
 
+        /** Closing Source leaves its live document owned by the remaining Preview's one visible slot. */
+        boolean retainSourceInPreview(ViewId viewId) {
+            EditorTab editor = source(viewId);
+            if (editor == null || editor.uiState().replacingPreview != null) return false;
+            PreviewTab preview = linkedPreview(viewId);
+            if (preview == null) return false;
+            EditorTab owner = editor.withPresentationUi(preview.presentationId(), preview.groupId(), preview.uiState());
+            var replacement = PreviewTab.replacing(owner, preview.generation());
+            owner.uiState().presentationGeneration = preview.generation();
+            owner.uiState().replacingPreview = replacement;
+            var next = new ArrayList<EditorWorkspace.Presentation<WindowTab>>();
+            for (var item : workspace.presentations()) {
+                if (item.id().equals(editor.presentationId())) continue;
+                next.add(item.id().equals(preview.presentationId()) ? sourcePresentation(owner) : item);
+            }
+            PresentationId active = workspace.activePresentation().id();
+            workspace.replacePresentations(next, active.equals(editor.presentationId()) ? owner.presentationId() : active);
+            editor.uiState().close();
+            return true;
+        }
+
         void remove(ViewId viewId) {
             EditorTab editor = source(viewId);
             if (editor == null) return;
+            if (editor.uiState().replacingPreview != null) {
+                editor.uiState().replacingPreview = null;
+                workspace.remove(viewId); return;
+            }
             PreviewTab preview = linkedPreview(viewId);
             if (preview == null) { workspace.remove(viewId); return; }
             var captured = preview.uiState().preview.sourceForFreeze();
@@ -2219,13 +2308,28 @@ public class TerminalEditorApp {
 
         EditorTab linkPreview(PreviewTab preview, EditorTab editor) { return linkPreview(preview, editor, true); }
 
+        EditorTab replacePreviewWithSource(PreviewTab preview, EditorTab editor, boolean activate) {
+            if (!(preview.source() instanceof PreviewTab.ClosedSnapshot)) throw new IllegalArgumentException("Expected a closed snapshot");
+            showSource(editor.documentSession().viewId());
+            PresentationId selected = workspace.activePresentation().id();
+            EditorTab owner = editor.withPresentationUi(preview.presentationId(), preview.groupId(), editor.uiState());
+            owner.uiState().presentationGeneration = Math.incrementExact(Math.max(owner.uiState().presentationGeneration, preview.generation()));
+            var next = new ArrayList<EditorWorkspace.Presentation<WindowTab>>();
+            for (var item : workspace.presentations()) {
+                if (item.id().equals(editor.presentationId())) continue;
+                next.add(item.id().equals(preview.presentationId()) ? sourcePresentation(owner) : item);
+            }
+            workspace.replacePresentations(next, activate || selected.equals(editor.presentationId()) ? owner.presentationId() : selected);
+            return owner;
+        }
+
         EditorTab linkPreview(PreviewTab preview, EditorTab editor, boolean activate) {
             PresentationId selected = workspace.activePresentation().id();
             PreviewTab existing = previewFor(editor.documentSession().viewId());
             if (existing != null && !existing.presentationId().equals(preview.presentationId())) {
                 EditorTab paired = Objects.requireNonNull(source(((PreviewTab.LiveSource) existing.source()).viewId()));
                 workspace.removePresentation(preview.presentationId());
-                if (activate) workspace.select(paired.presentationId());
+                if (activate) activate(paired.documentSession().viewId());
                 preview.close();
                 return paired;
             }
@@ -2257,6 +2361,7 @@ public class TerminalEditorApp {
 
         boolean activate(ViewId viewId) {
             if (workspace.find(viewId) == null) return false;
+            showSource(viewId);
             workspace.select(viewId);
             return true;
         }
@@ -2265,6 +2370,7 @@ public class TerminalEditorApp {
 
         void replace(int index, EditorTab replacement) {
             EditorTab old = tabs().get(index);
+            if (old.uiState().replacingPreview != null) showSource(old.documentSession().viewId());
             PreviewTab preview = linkedPreview(old.documentSession().viewId());
             EditorTab grouped = preview == null ? replacement : replacement.withGroup(old.groupId());
             var next = new ArrayList<EditorWorkspace.Presentation<WindowTab>>();

@@ -33,19 +33,19 @@ final class ProjectSearchResults {
         for (int index = first; index < end; index++) {
             var row = panel.rows.get(index);
             var group = panel.groups.get(row.group());
-            List<Part> parts = row.match() != null && group != null ? match(row.match(), group.lines.get(row.match().line()), width)
-                : group != null ? file(group, panel.collapsed.contains(row.group()), width)
+            List<Part> parts = row.match() != null && group != null ? match(row.match(), group.lines.get(row.match().lineKey()), width)
+                : group != null ? file(panel, group, panel.collapsed.contains(row.group()), width)
                 : List.of(new Part(TerminalPlainText.singleLine(row.text()), Role.TEXT));
             result.add(new Line(index, parts));
         }
         return List.copyOf(result);
     }
-    private static List<Part> file(ProjectSearchPanel.Group group, boolean collapsed, int width) {
+    private static List<Part> file(ProjectSearchPanel panel, ProjectSearchPanel.Group group, boolean collapsed, int width) {
         String label = TerminalPlainText.singleLine(group.target.label());
         int slash = label.lastIndexOf('/');
         var path = JvmDocumentStorage.pathOf(group.target.resource());
-        String name = path == null ? label.substring(slash + 1) : PathLabels.name(path);
-        String parent = label.endsWith(name) ? label.substring(0, label.length() - name.length()) : slash < 0 ? "" : label.substring(0, slash + 1);
+        String name = panel.notes() ? TerminalPlainText.singleLine(panel.groupTitle(group)) : path == null ? label.substring(slash + 1) : PathLabels.name(path);
+        String parent = panel.notes() ? label : label.endsWith(name) ? label.substring(0, label.length() - name.length()) : slash < 0 ? "" : label.substring(0, slash + 1);
         String suffix = " (" + group.matches.size() + ")" + (group.stale ? " !" : group.target.documentId() != null ? " *" : "");
         int available = Math.max(1, width - 2 - CellText.width(suffix));
         String fitted = PathPresentation.fit(name, available, available);
@@ -58,7 +58,7 @@ final class ProjectSearchResults {
     }
     private static List<Part> match(ProjectSearch.Match current, List<ProjectSearch.Match> ranges, int width) {
         ArrayList<Part> parts = new ArrayList<>();
-        String prefix = "  " + (current.line() + 1) + "  ";
+        String prefix = ProjectSearchPanel.matchPrefix(current);
         parts.add(new Part(prefix, Role.MUTED));
         int available = Math.max(0, width - CellText.width(prefix));
         if (available == 0) return parts;
@@ -73,7 +73,7 @@ final class ProjectSearchResults {
             if (!started) {
                 started = true;
                 range = firstRange(ranges, current.snippetOffset() + cursor.start());
-                if (current.snippetOffset() + cursor.start() > 0) { parts.add(new Part("…", Role.MUTED)); column++; }
+                if (current.snippetOffset() + cursor.start() > ProjectSearchPanel.lineStart(current)) { parts.add(new Part("…", Role.MUTED)); column++; }
             }
             int from = current.snippetOffset() + cursor.start(), to = current.snippetOffset() + cursor.end();
             while (range < ranges.size() && (ranges.get(range).end() < from

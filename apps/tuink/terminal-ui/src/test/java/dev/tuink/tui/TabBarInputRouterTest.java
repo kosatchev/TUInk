@@ -18,6 +18,19 @@ import org.junit.jupiter.api.Test;
 
 class TabBarInputRouterTest {
     @Test
+    void disablingReorderingKeepsOrdinaryTabCloseAndViewportDecisions() {
+        var placed = TabBarView.build(items(), 0, TabBar.State.initial(), false)
+            .place(new Rect(0, 1, 14, 1), new Rect(0, 0, 14, 3));
+        var fixture = new Fixture(placed);
+        assertFalse(placed.reorderable());
+        assertDecision(fixture.route(TabBarInputRouter.Policy.NORMAL, press(1, 2)), 0, null, TabBar.State.initial());
+        assertDecision(fixture.route(TabBarInputRouter.Policy.NORMAL, press(1, 4)), null, 0, TabBar.State.initial());
+        assertDecision(fixture.route(TabBarInputRouter.Policy.NORMAL, wheel(1, 2, PointerEvent.Kind.SCROLL_DOWN)),
+            null, null, new TabBar.State(1));
+        assertBlockedCurrent(fixture.route(TabBarInputRouter.Policy.SEARCH, press(1, 2)));
+    }
+
+    @Test
     void normalPolicyMapsExactFramePressesAndViewportActions() {
         Fixture fixture = fixture(TabBar.State.initial());
 

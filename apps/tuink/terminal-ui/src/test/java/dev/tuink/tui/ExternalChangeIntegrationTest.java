@@ -391,14 +391,9 @@ class ExternalChangeIntegrationTest {
     }
 
     private static PreviewTab freeze(EditorWindowFixture window) throws Exception {
-        window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
-        window.await(() -> window.preview().ready());
-        window.command(TuinkCommand.TAB_PREVIOUS);
-        window.command(TuinkCommand.TAB_CLOSE);
-        window.await(() -> window.selected() instanceof PreviewTab preview
-            && preview.source() instanceof PreviewTab.ClosedSnapshot && window.preview().ready());
+        var preview = window.captureStandalonePreview();
         assertTrue(window.tabs.isEmpty());
-        return (PreviewTab) window.selected();
+        return preview;
     }
 
     private static boolean screenContains(EditorWindowFixture window, String text) {

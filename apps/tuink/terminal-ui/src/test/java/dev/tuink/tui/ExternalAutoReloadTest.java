@@ -83,10 +83,7 @@ class ExternalAutoReloadTest {
         for (boolean dirty : List.of(false, true)) {
             try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# Original"))) {
                 if (dirty) window.event(new TextInput("draft "));
-                window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW); window.await(() -> window.preview().ready());
-                window.command(TuinkCommand.TAB_PREVIOUS); window.ui.confirmOnCloseSetting = false;
-                window.command(TuinkCommand.TAB_CLOSE);
-                window.await(() -> window.selected() instanceof PreviewTab p && p.source() instanceof PreviewTab.ClosedSnapshot && window.preview().ready());
+                window.captureStandalonePreview();
                 var subject = ((PreviewTab.ClosedSnapshot) ((PreviewTab) window.selected()).source()).subject();
                 assertEquals(dirty, subject.hasLocalEdits()); Files.writeString(window.document, "# External");
                 if (dirty) {

@@ -7,6 +7,7 @@ import dev.tuiframe.input.TextInput;
 import dev.tuink.editor.document.PresentationId;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
 import dev.tuink.tui.command.TuinkCommand;
+import dev.tuink.tui.flow.AppSettings;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -101,40 +102,44 @@ class PairedMarkdownTabsIntegrationTest {
         }
     }
 
-    @Test void cancellingSourceCloseLeavesTheDirtyPairAndItsIdentitiesUnchanged() throws Exception {
+    @Test void cancellingTheLastCloseKeepsTheDirtyLiveOwnerAfterItsSourcePresentationWasClosed() throws Exception {
         try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("original"))) {
             window.event(new TextInput("draft "));
             var editor = window.active(); var preview = openPreview(window);
-            var documentId = editor.documentSession().document().documentId();
+            var session = editor.documentSession(); var view = session.viewId();
             window.event(ctrl(KeyStroke.Key.P));
+            window.command(TuinkCommand.TAB_CLOSE);
+            window.await(() -> window.selected() instanceof PreviewTab && window.context.presentations().size() == 1);
+            assertTrue(window.selected().uiState().modalState.isNone(), "A remaining Markdown representation retains the draft without a Save question");
+            assertInstanceOf(PreviewTab.LiveSource.class, ((PreviewTab) window.selected()).source());
+            assertSame(session, window.context.source(view).documentSession());
+            assertTrue(session.document().ownsView(view));
+
             window.command(TuinkCommand.TAB_CLOSE);
             assertTrue(window.selected().uiState().modalState.isCloseTabConfirm());
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
             assertTrue(window.selected().uiState().modalState.isNone());
-            assertPair(window, editor, preview.presentationId());
-            assertEquals(documentId, window.active().documentSession().document().documentId());
+            assertEquals(preview.presentationId(), window.selected().presentationId());
+            assertEquals(1, window.context.presentations().size());
+            assertSame(session, window.active().documentSession());
             assertTrue(window.active().state().isDirty());
-            assertInstanceOf(PreviewTab.LiveSource.class, ((PreviewTab) window.context.presentation(preview.presentationId())).source());
+            assertEquals(List.of("draft original"), window.active().tabSession().model().snapshotLines());
             assertEquals("original", Files.readString(window.document));
         }
     }
 
-    @Test void reopeningAFrozenPreviewReadsDiskIntoANewSessionBesideTheSamePreview() throws Exception {
-        try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("original"))) {
-            var original = window.active();
-            var oldDocument = original.documentSession().document().documentId();
-            var oldView = original.documentSession().viewId();
-            var preview = openPreview(window);
-            window.event(ctrl(KeyStroke.Key.P));
-            window.command(TuinkCommand.TAB_CLOSE);
-            window.await(() -> window.context.source(oldView) == null);
-            assertNull(window.active());
+    @Test void reopeningATruePreviewOnlyAdmissionReadsDiskIntoANewSessionBesideTheSamePreview() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "document.md", List.of("original"), previewOnlySettings())) {
+            var preview = assertInstanceOf(PreviewTab.class, window.selected());
+            var frozen = assertInstanceOf(PreviewTab.ClosedSnapshot.class, preview.source());
+            var frozenDocument = frozen.subject().documentId();
+            assertTrue(window.tabs.isEmpty()); assertNull(window.active());
+            window.await(() -> window.preview().ready());
             Files.writeString(window.document, "changed on disk\n");
             window.event(ctrl(KeyStroke.Key.P));
             window.await(() -> window.selected() instanceof TerminalEditorApp.EditorTab);
             var reopened = window.active();
-            assertNotEquals(oldDocument, reopened.documentSession().document().documentId());
-            assertNotEquals(oldView, reopened.documentSession().viewId());
+            assertNotEquals(frozenDocument, reopened.documentSession().document().documentId());
             assertEquals(List.of("changed on disk", ""), reopened.tabSession().model().snapshotLines());
             assertFalse(reopened.state().isDirty());
             assertPair(window, reopened, preview.presentationId());
@@ -144,20 +149,31 @@ class PairedMarkdownTabsIntegrationTest {
             assertEquals(reopened.documentSession().viewId(), live.viewId());
             window.event(ctrl(KeyStroke.Key.Z));
             assertEquals(List.of("changed on disk", ""), reopened.tabSession().model().snapshotLines(),
-                "Closing the old editor must not transfer its Undo history into the reopened session");
+                "An engine-free admission must not transfer an editing Undo history into the reopened session");
         }
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void closingSourceSavesOrDiscardsNormallyAndLeavesOnlyAnEngineFreeSnapshot(boolean save) throws Exception {
+    void onlyTheLastMarkdownRepresentationSavesOrDiscardsAndRetiresTheOwner(boolean save) throws Exception {
         try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("original"))) {
             window.event(new TextInput("draft "));
-            var editor = window.active(); var session = editor.documentSession().document();
-            var view = editor.documentSession().viewId();
+            var editor = window.active(); var session = editor.documentSession(); var document = session.document();
+            var view = session.viewId(); long revision = editor.tabSession().model().revision();
             var preview = openPreview(window);
-            var accepted = preview.uiState().preview.sourceForFreeze();
             window.event(ctrl(KeyStroke.Key.P));
+            window.command(TuinkCommand.TAB_CLOSE);
+            window.await(() -> window.selected() instanceof PreviewTab && window.context.presentations().size() == 1);
+            assertEquals(preview.presentationId(), window.selected().presentationId());
+            assertInstanceOf(PreviewTab.LiveSource.class, ((PreviewTab) window.selected()).source());
+            assertTrue(window.selected().uiState().modalState.isNone());
+            assertSame(session, window.context.source(view).documentSession());
+            assertTrue(document.ownsView(view)); assertNotNull(document.workspace());
+            assertTrue(window.active().state().isDirty());
+            assertEquals(revision, window.active().tabSession().model().revision());
+            assertEquals(List.of("draft original"), window.active().tabSession().model().snapshotLines());
+            assertEquals("original", Files.readString(window.document), "Closing Source alone must neither Save nor Discard the shared draft");
+
             window.command(TuinkCommand.TAB_CLOSE);
             assertTrue(window.selected().uiState().modalState.isCloseTabConfirm());
             if (save) window.event(new TextInput("Y"));
@@ -166,30 +182,23 @@ class PairedMarkdownTabsIntegrationTest {
                 window.event(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT));
                 window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             }
-            window.await(() -> window.context.source(view) == null);
-            assertTrue(window.tabs.isEmpty()); assertNull(window.active());
-            assertFalse(session.ownsView(view)); assertNull(session.workspace());
-            assertEquals(1, window.context.presentations().size());
-            var frozen = assertInstanceOf(PreviewTab.class, window.selected());
-            assertEquals(preview.presentationId(), frozen.presentationId());
-            var snapshot = assertInstanceOf(PreviewTab.ClosedSnapshot.class, frozen.source());
-            assertSame(accepted.text(), snapshot.source().text());
-            assertSame(accepted.metadata(), snapshot.source().metadata());
-            assertEquals(List.of("draft original"), snapshot.source().text().lines());
+            window.await(() -> window.context.source(view) == null && !window.documentIo.busy());
+            assertFalse(document.ownsView(view)); assertNull(document.workspace());
             assertEquals(save ? "draft original" : "original", Files.readString(window.document));
-            window.await(() -> window.preview().ready());
-            assertTrue(window.screenRow(window.height - 1).contains("Preview (snapshot)"));
-            assertTrue(window.screenRow(window.preview().contentBounds().y()).contains("draft original"));
-
-            window.command(TuinkCommand.TAB_CLOSE);
             assertTrue(window.controller.running());
             assertEquals(1, window.context.presentations().size());
             assertInstanceOf(TerminalEditorApp.EditorTab.class, window.selected());
-            assertTrue(window.selected().uiState().modalState.isNone(), "Discarded snapshot closure must not ask again");
+            assertTrue(window.selected().uiState().modalState.isNone());
             assertNotEquals(editor.presentationId(), window.selected().presentationId());
-            assertNull(window.context.presentation(frozen.presentationId()));
-            assertTrue(frozen.uiState().preview.closed);
+            assertNull(window.context.presentation(preview.presentationId()));
+            assertTrue(preview.uiState().preview.closed);
         }
+    }
+
+    private static AppSettingsSession previewOnlySettings() {
+        var defaults = AppSettings.defaults(); var ui = UiSessionState.from(defaults);
+        ui.markdownOpenBothTabsSetting = false; ui.markdownOpenInPreviewSetting = true;
+        return new AppSettingsSession(ui.settingsSnapshot(defaults.theme()), TuiCliOptions.parse(new String[0]));
     }
 
     private static PreviewTab openPreview(EditorWindowFixture window) throws InterruptedException {

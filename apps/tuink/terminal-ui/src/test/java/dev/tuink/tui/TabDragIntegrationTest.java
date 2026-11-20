@@ -56,6 +56,7 @@ class TabDragIntegrationTest {
             int origin = column(window, "a.txt");
             window.pointer(PointerEvent.Kind.PRESS, 1, origin);
             window.pointer(PointerEvent.Kind.DRAG, 1, origin + 1);
+            window.pointer(PointerEvent.Kind.DRAG, 1, origin);
             Thread.sleep(525L);
             window.pointer(PointerEvent.Kind.DRAG, 1, window.width - 2);
             window.pointer(PointerEvent.Kind.RELEASE, 1, window.width - 2);

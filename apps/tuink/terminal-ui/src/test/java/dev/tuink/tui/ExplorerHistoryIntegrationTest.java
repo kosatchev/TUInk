@@ -109,10 +109,7 @@ class ExplorerHistoryIntegrationTest {
             String diskBefore;
             String draft;
             if (frozen) {
-                window.command(TuinkCommand.TAB_PREVIOUS);
-                window.command(TuinkCommand.TAB_CLOSE);
-                window.await(() -> window.selected() instanceof PreviewTab preview
-                    && preview.source() instanceof PreviewTab.ClosedSnapshot && window.preview().ready());
+                window.captureStandalonePreview();
                 subject = ((PreviewTab.ClosedSnapshot) ((PreviewTab) window.selected()).source()).subject();
                 diskBefore = "# External";
                 draft = "# Original";

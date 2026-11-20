@@ -141,16 +141,25 @@ class PairedMarkdownSaveIntegrationTest {
         }
     }
 
-    @Test void closingAnEditedHiddenSourceFreezesTheLastShownVersionRatherThanTheNewerBuffer() throws Exception {
+    @Test void closingAnEditedSourceKeepsItsNewerBufferAndUndoInTheRemainingLivePreview() throws Exception {
         try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("shown version"))) {
-            var preview = open(window); var shown = preview.uiState().preview.sourceForFreeze();
+            var source = window.active(); var session = source.documentSession();
+            open(window);
             window.event(ctrl(KeyStroke.Key.P));
             window.event(new TextInput("unshown "));
             assertEquals(List.of("unshown shown version"), window.active().tabSession().model().snapshotLines());
-            window.command(TuinkCommand.TAB_CLOSE); discard(window);
-            window.await(() -> window.tabs.isEmpty());
-            assertSame(shown.text(), closed((PreviewTab) window.selected()).source().text());
-            assertEquals(List.of("shown version"), closed((PreviewTab) window.selected()).source().text().lines());
+            window.command(TuinkCommand.TAB_CLOSE);
+            window.await(() -> window.selected() instanceof PreviewTab && window.preview().ready());
+            assertInstanceOf(PreviewTab.LiveSource.class, ((PreviewTab) window.selected()).source());
+            assertTrue(window.selected().uiState().modalState.isNone());
+            assertSame(session, window.context.source(session.viewId()).documentSession());
+            assertEquals(List.of("unshown shown version"), window.context.source(session.viewId()).tabSession().model().snapshotLines());
+            window.event(ctrl(KeyStroke.Key.P));
+            assertInstanceOf(TerminalEditorApp.EditorTab.class, window.selected());
+            assertSame(session, window.active().documentSession());
+            window.command(TuinkCommand.EDIT_UNDO);
+            assertEquals(List.of("shown version"), window.context.source(session.viewId()).tabSession().model().snapshotLines());
+            assertEquals("shown version", Files.readString(window.document));
         }
     }
 
@@ -160,12 +169,7 @@ class PairedMarkdownSaveIntegrationTest {
         window.await(() -> window.preview().ready()); return preview;
     }
     static PreviewTab freezeDirtySource(EditorWindowFixture window) throws InterruptedException {
-        var preview = open(window);
-        window.event(ctrl(KeyStroke.Key.P)); window.command(TuinkCommand.TAB_CLOSE); discard(window);
-        window.await(() -> window.selected() instanceof PreviewTab selected && selected.source() instanceof PreviewTab.ClosedSnapshot);
-        window.await(() -> window.preview().ready());
-        assertEquals(preview.presentationId(), window.selected().presentationId());
-        return (PreviewTab) window.selected();
+        return window.captureStandalonePreview();
     }
     static void saveAs(EditorWindowFixture window, Path target) throws InterruptedException {
         window.event(ctrl(KeyStroke.Key.K));
@@ -174,11 +178,6 @@ class PairedMarkdownSaveIntegrationTest {
         window.event(KeyStroke.of(KeyStroke.Key.ENTER));
         window.await(() -> !window.documentIo.busy() && Files.exists(target));
         assertTrue(window.selected().uiState().modalState.isNone());
-    }
-    private static void discard(EditorWindowFixture window) {
-        assertTrue(window.selected().uiState().modalState.isCloseTabConfirm());
-        window.event(KeyStroke.of(KeyStroke.Key.HOME)); window.event(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT));
-        window.event(KeyStroke.of(KeyStroke.Key.ENTER));
     }
     static PreviewTab.ClosedSnapshot closed(PreviewTab preview) { return assertInstanceOf(PreviewTab.ClosedSnapshot.class, preview.source()); }
     static KeyStroke ctrl(KeyStroke.Key key) { return KeyStroke.of(key, KeyStroke.Modifier.CTRL); }

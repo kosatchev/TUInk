@@ -146,7 +146,8 @@ final class TopMenuView {
                 openMenuIndex == TopMenuController.SETTINGS_INDEX
                     ? settingsEntries(ui, surface, settingsPage) : List.of()
             ),
-            menu(" Help ", 1, openMenuIndex == TopMenuController.HELP_INDEX ? helpEntries() : List.of())
+            menu(" Help ", 1, openMenuIndex == TopMenuController.HELP_INDEX ? helpEntries() : List.of()),
+            menu(" Notes ", 1, openMenuIndex == TopMenuController.NOTES_INDEX ? notesEntries(ui, surface) : List.of())
         );
         this.widget = new MenuBar<>(menus, requiredState);
     }
@@ -377,6 +378,48 @@ final class TopMenuView {
         );
     }
 
+    private static List<EntrySpec> notesEntries(UiSessionState ui, ActiveSurface surface) {
+        var sidebar = ui.sidebar;
+        boolean mode = sidebar.notesMode();
+        boolean available = mode && ui.notesAvailable;
+        boolean idle = !sidebar.mutating && !surface.windowIoBusy();
+        var selected = sidebar.focused ? sidebar.notes.selectedNote() : null;
+        // A document-origin command is resolved by the owner, independently of the palette's last selected row.
+        boolean target = available && idle && (selected != null || !sidebar.focused);
+        var preferences = sidebar.notes.preferences();
+        return List.of(
+            item(TuinkCommand.NOTES_OPEN_FOLDER, "Open notes folder...", idle),
+            item(TuinkCommand.NOTES_USE_CURRENT_FOLDER, "Use current folder...", idle && ui.project.root() != null),
+            item(TuinkCommand.NOTES_TOGGLE_AUTOMATIC, checked(ui.notesAutomatic) + " Open this folder in Notes automatically",
+                ui.notesAvailable && ui.project.root() != null && idle),
+            separator(),
+            item(TuinkCommand.NOTES_TOGGLE_MARKDOWN_OPEN_BOTH_TABS, checked(ui.notesMarkdownOpenBothTabsSetting) + " Open both Markdown tabs"),
+            item(TuinkCommand.NOTES_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW, checked(ui.notesMarkdownOpenInPreviewSetting) + " Open Markdown in Preview"),
+            item(TuinkCommand.NOTES_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE, checked(ui.notesMarkdownReplaceTabOnToggleSetting) + " Replace Markdown tab on Ctrl+P"),
+            separator(),
+            item(TuinkCommand.NOTES_CREATE, "New note...", available && idle && sidebar.notes.scope().group() != NotesPanel.Group.TRASH),
+            item(TuinkCommand.NOTES_PROPERTIES, "Note properties...", target),
+            item(TuinkCommand.NOTES_TOGGLE_FAVORITE, selected == null ? "Favorite" : checked(selected.favorite()) + " Favorite", target),
+            item(TuinkCommand.NOTES_ATTACHMENTS, "Attachments...", target),
+            item(TuinkCommand.NOTES_TRASH, "Move to Trash", target && (selected == null || !selected.deleted())),
+            item(TuinkCommand.NOTES_RESTORE, "Restore", target && (selected == null || selected.deleted())),
+            item(TuinkCommand.NOTES_DELETE_PERMANENTLY, "Delete permanently...", target && (selected == null || selected.deleted())),
+            separator(),
+            item(TuinkCommand.NOTES_SEARCH, "Find in notes...", available),
+            item(TuinkCommand.NOTES_OVERVIEW, "Focus notes overview", available),
+            item(TuinkCommand.NOTES_REFRESH, "Refresh notes", available),
+            separator(),
+            item(TuinkCommand.NOTES_SORT_TITLE, checked(preferences.sort() == NotesPanel.Sort.TITLE) + " Sort by title", available),
+            item(TuinkCommand.NOTES_SORT_CREATED, checked(preferences.sort() == NotesPanel.Sort.CREATED) + " Sort by created", available),
+            item(TuinkCommand.NOTES_SORT_MODIFIED, checked(preferences.sort() == NotesPanel.Sort.MODIFIED) + " Sort by modified", available),
+            item(TuinkCommand.NOTES_SORT_REVERSE, checked(preferences.descending()) + " Descending order", available),
+            item(TuinkCommand.NOTES_TOGGLE_DATES, checked(preferences.dates()) + " Show note dates", available),
+            separator(),
+            item(TuinkCommand.NOTES_FOLDER_SETTINGS, "Folder settings...", available && idle),
+            item(TuinkCommand.NOTES_EXIT_MODE, "Exit notes mode", mode)
+        );
+    }
+
     private static List<EntrySpec> viewEntries(UiSessionState ui, ActiveSurface surface, String themeLabel) {
         boolean wrapLines = ui.wrapLinesSetting;
         GutterDiffMode gutterDiff = ui.gutterDiffModeSetting == null
@@ -440,6 +483,9 @@ final class TopMenuView {
             item(TuinkCommand.EXPLORER_REDO, explorer.redoLabel(), idle && explorer.canRedo()),
             separator(),
             item(TuinkCommand.EXPLORER_REFRESH, "Refresh explorer", open && idle),
+            item(TuinkCommand.EXPLORER_TOGGLE_HIDDEN, checked(explorer.tree == null ? ui.showHiddenExplorerSetting
+                : explorer.tree.showHiddenFiles()) + " Show hidden files and folders", idle && !explorer.notesMode()),
+            item(TuinkCommand.EXPLORER_TOGGLE_COMPACT_SIZES, checked(ui.showExplorerSizesSetting) + " Show compact sizes", idle && !explorer.notesMode()),
             item(TuinkCommand.EXPLORER_TOGGLE, checked(explorer.visible) + " Show sidebar"),
             item(TuinkCommand.EXPLORER_FOCUS, "Focus explorer"),
             item(TuinkCommand.EXPLORER_CYCLE_WIDTH, "[>] Width: " + width)
@@ -491,7 +537,7 @@ final class TopMenuView {
             item(SETTINGS_TOGGLE_CONFIRM_ON_CLOSE, checked(ui.confirmOnCloseSetting) + " Confirm on close"),
             item(TuinkCommand.SETTINGS_RESOURCE_MODE, "[>] Resource mode: " + resourceModeLabel(ui.resourceModeSetting)),
             item(TuinkCommand.SETTINGS_LOG_MODE, "[>] Log mode"),
-            item(TuinkCommand.PROJECT_SEARCH_SETTINGS, "Project search...", 'j'),
+            item(TuinkCommand.PROJECT_SEARCH_SETTINGS, "Search...", 'j'),
             separator(),
             item(TuinkCommand.SETTINGS_TOGGLE_AUTO_RELOAD_UNMODIFIED, checked(ui.autoReloadUnmodifiedFilesSetting) + " Auto reload unmodified files"),
             item(TuinkCommand.SETTINGS_TOGGLE_AUTO_REFRESH_EXPLORER, checked(ui.autoRefreshExplorerSetting) + " Auto refresh explorer"),
@@ -508,8 +554,9 @@ final class TopMenuView {
             item(VIEW_CYCLE_TAB_WIDTH, "[>] Tab width: " + ui.tabWidthSetting),
             item(SETTINGS_CYCLE_TAB_INSERT_MODE, "[>] Tab insert mode: " + insertMode.label()),
             separator(),
-            item(SETTINGS_TOGGLE_MARKDOWN_OPEN_BOTH_TABS, checked(ui.markdownOpenBothTabsSetting) + " Open both Markdown tabs"),
-            item(SETTINGS_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW, checked(ui.markdownOpenInPreviewSetting) + " Open Markdown in Preview"),
+            item(SETTINGS_TOGGLE_MARKDOWN_OPEN_BOTH_TABS, checked(ui.markdownOpenBothTabsSetting) + " Open both Markdown tabs", !ui.sidebar.notesMode()),
+            item(SETTINGS_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW, checked(ui.markdownOpenInPreviewSetting) + " Open Markdown in Preview", !ui.sidebar.notesMode()),
+            item(TuinkCommand.SETTINGS_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE, checked(ui.markdownReplaceTabOnToggleSetting) + " Replace Markdown tab on Ctrl+P", !ui.sidebar.notesMode()),
             item(SETTINGS_TOGGLE_MARKDOWN_CODE_SYNTAX, checked(ui.markdownCodeHighlightingSetting) + " MD code syntax"),
             item(SETTINGS_TOGGLE_MARKDOWN_VISUAL_COPY, checked(ui.markdownVisualCopySetting) + " MD copy as displayed")
         );

@@ -23,13 +23,26 @@ import java.util.List;
 final class SaveWorkflow {
     private SaveWorkflow() {}
 
+    @FunctionalInterface interface PrepareSave {
+        PrepareSave NONE = document -> {};
+        void prepare(TuiDocumentSession document) throws IOException;
+    }
+
     record Context(List<TuiDocumentSession> documents, int activeTabIndex, SaveAsSuggestionStore suggestions,
-                   OverwriteApproval overwriteApproval, java.util.Map<ViewId, Integer> displayNumbers) {
+                   OverwriteApproval overwriteApproval, java.util.Map<ViewId, Integer> displayNumbers,
+                   PrepareSave prepareSave) {
+        Context(List<TuiDocumentSession> documents, int activeTabIndex, SaveAsSuggestionStore suggestions,
+                OverwriteApproval overwriteApproval, java.util.Map<ViewId, Integer> displayNumbers) {
+            this(documents, activeTabIndex, suggestions, overwriteApproval, displayNumbers, PrepareSave.NONE);
+        }
         Context(List<TuiDocumentSession> documents, int activeTabIndex, SaveAsSuggestionStore suggestions,
                 OverwriteApproval overwriteApproval) {
             this(documents, activeTabIndex, suggestions, overwriteApproval, java.util.Map.of());
         }
-        Context { displayNumbers = java.util.Map.copyOf(displayNumbers); }
+        Context {
+            displayNumbers = java.util.Map.copyOf(displayNumbers);
+            java.util.Objects.requireNonNull(prepareSave, "prepareSave");
+        }
         Context(List<TuiDocumentSession> documents, int activeTabIndex, SaveAsSuggestionStore suggestions) {
             this(documents, activeTabIndex, suggestions, null);
         }
@@ -42,7 +55,10 @@ final class SaveWorkflow {
             }
             return -1;
         }
-        Context at(int index) { return new Context(documents, index, suggestions, overwriteApproval, displayNumbers); }
+        Context at(int index) { return new Context(documents, index, suggestions, overwriteApproval, displayNumbers, prepareSave); }
+        Context withPrepareSave(PrepareSave prepare) {
+            return new Context(documents, activeTabIndex, suggestions, overwriteApproval, displayNumbers, prepare);
+        }
         int displayNumber(int index) { return displayNumbers.getOrDefault(documents.get(index).viewId(), index + 1); }
         TuiDocumentSession document(TabSession tab) {
             return documents.stream().filter(document -> document.view() == tab).findFirst().orElseThrow();
@@ -141,6 +157,7 @@ final class SaveWorkflow {
     static Result saveCurrent(Context context) {
         TabSession tab = context.active();
         try {
+            context.prepareSave().prepare(context.document(tab));
             return pending(new SaveRequest(context.document(tab), context.document(tab).document().io().beginSave(), UiModalState.none(), SavePurpose.CURRENT));
         } catch (IOException error) {
             if (error instanceof DocumentEncodingException) {
@@ -233,6 +250,7 @@ final class SaveWorkflow {
                 Notice.error(conflict), false, true);
         }
         try {
+            context.prepareSave().prepare(context.document(tab));
             return pending(new SaveRequest(context.document(tab),
                 context.document(tab).document().io().beginSaveAs(JvmDocumentStorage.resource(target), disposition,
                     modal.saveFormat() == DocumentSaveFormat.UTF8),
@@ -543,6 +561,7 @@ final class SaveWorkflow {
             if (SaveTargetPolicy.isReadOnlyFile(file)) {
                 throw new IOException("File is read-only. Use Save As. " + file);
             }
+            context.prepareSave().prepare(context.document(tab));
             return pending(new SaveRequest(context.document(tab), context.document(tab).document().io().beginSave(), retry, purpose));
         } catch (IOException error) {
             if (error instanceof DocumentEncodingException) {

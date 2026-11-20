@@ -24,7 +24,7 @@ class ProjectSearchWorkerFailureTest {
             if (thread.getName().equals("tuink-project-search")) uncaught.set(failure);
             else if (previous != null) previous.uncaughtException(thread, failure);
         });
-        try (var controller = new ProjectSearchController(project, panel, () -> {
+        try (var controller = new ProjectSearchController(project, new ProjectSearchStateAdapter(panel), () -> {
             if (firstSignal.getAndSet(false)) throw new AssertionError("synthetic worker signal failure");
         })) {
             controller.request();

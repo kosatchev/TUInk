@@ -248,6 +248,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         uiSessionState.sidebar.git.onOpen(this::openGitDiff);
         uiSessionState.sidebar.git.branches.onCompare(this::compareGitBranches);
         uiSessionState.sidebar.git.branches.onOpen(this::openGitBranchFile);
+        uiSessionState.sidebar.git.branches.onCommit(this::openGitTreeCommit);
         this.notes = new NotesWorkbench(uiSessionState, documentIo, pagedText, new NotesWorkbench.Host() {
             public List<TuiDocumentSession> sources() { return tabs.stream().filter(tab -> tab.uiState().log == null
                 && tab.uiState().partialView == null).map(TerminalEditorApp.EditorTab::documentSession).toList(); }
@@ -3806,6 +3807,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             else if (observation.result() instanceof dev.tuink.project.git.RepositoryService.Failure failed)
                 sidebar.git.branches.failure(failed.message());
         }
+        if (sidebar.git.browsing() && !sidebar.git.branches.catalogRequested() && !sidebar.git.branches.loading()
+            && sidebar.git.branches.historyRequested() && pendingGitQuery == null) readGitPaletteHistory();
     }
 
     private void cancelGitQuery() {
@@ -3841,6 +3844,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     tab.onDiff(request -> openGitCommitDiff(tab, request));
                     tab.onVersion(request -> openGitRevision(tab, request));
                     tab.onRefresh(() -> openGitHistory(tab.target(), tab));
+                    tab.onScope(targetScope -> openGitHistory(targetScope, tab));
                     sessionContext.addProjection(tab); activatePresentation(sessionContext.presentations().indexOf(tab)); focusDocument();
                 }
                 notice().info("History · " + ready.page().request().target().label());
@@ -3906,6 +3910,43 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     else browser.failure("Branch read cancelled; refresh branches");
                 }
             }, browser::cancelled);
+    }
+    private void readGitPaletteHistory() {
+        var browser = uiSessionState.sidebar.git.branches;
+        var request = browser.takeHistoryRequest(); if (request == null) return;
+        long generation = repository.observation().generation(), epoch = browser.historyEpoch();
+        pendingGitQuery = new PendingGitQuery(repository.history(request),
+            () -> !disposed && uiSessionState.sidebar.git.browsing() && repository.observation().generation() == generation
+                && browser.historyEpoch() == epoch,
+            reply -> {
+                if (reply instanceof dev.tuink.workbench.git.RepositoryCoordinator.HistoryReply history) {
+                    if (history.result() instanceof dev.tuink.project.git.RepositoryHistory.PageReady ready) browser.accept(ready.page());
+                    else if (history.result() instanceof dev.tuink.project.git.RepositoryHistory.Failure failed) browser.historyFailure(failed.message());
+                    else browser.historyCancelled(epoch);
+                }
+            }, () -> browser.historyCancelled(epoch));
+    }
+    private void openGitTreeCommit(dev.tuink.project.git.RepositoryHistory.CommitRequest request) {
+        cancelGitQuery(); var browser = uiSessionState.sidebar.git.branches; browser.busy();
+        long generation = repository.observation().generation(); var current = gitBrowserIntent();
+        pendingGitQuery = new PendingGitQuery(repository.commitFiles(request), current, reply -> {
+            browser.cancelled();
+            if (reply instanceof dev.tuink.workbench.git.RepositoryCoordinator.CommitFilesReply files) {
+                if (files.result() instanceof dev.tuink.project.git.RepositoryHistory.FilesReady ready) {
+                    var tab = new GitHistoryTab(request.page(), generation, this::copyGitText);
+                    tab.onMore(page -> loadGitHistoryPage(tab, page));
+                    tab.onCommit(value -> openGitCommit(tab, value));
+                    tab.onDiff(value -> openGitCommitDiff(tab, value));
+                    tab.onVersion(value -> openGitRevision(tab, value));
+                    tab.onRefresh(() -> openGitHistory(tab.target(), tab));
+                    tab.onScope(scope -> openGitHistory(scope, tab));
+                    tab.accept(ready.files());
+                    sessionContext.addProjection(tab); activatePresentation(sessionContext.presentations().indexOf(tab)); focusDocument();
+                    notice().info(ready.files().label());
+                } else if (files.result() instanceof dev.tuink.project.git.RepositoryHistory.Failure failed) browser.failure(failed.message());
+            }
+        }, browser::cancelled);
+        eventLoop.invalidate();
     }
     private java.util.function.BooleanSupplier gitBrowserIntent() {
         var origin = currentRecipient(); long intent = inputIntentRevision, project = uiSessionState.project.generation();
@@ -4054,9 +4095,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (command == TuinkCommand.GIT_HISTORY) {
             updateRepository();
             if (uiSessionState.project.root() == null) { notice().info("Open a folder to view Git history"); return true; }
-            var existing = !gitFocused() && sessionContext.activePresentation() instanceof GitHistoryTab history && history.contextCurrent ? history : null;
-            var target = gitFocused() && sidebar.git.browsing() ? sidebar.git.branches.historyTarget() : existing == null ? null : existing.target();
-            openGitHistory(target, existing); return true;
+            cancelGitQuery(); selectSidebarPanel(SidebarState.Content.GIT);
+            sidebar.git.showBranches(); sidebar.git.branches.showHistory();
+            sidebar.maximized = SidebarState.Content.GIT; sidebar.headerFocused = false;
+            updateRepository(); eventLoop.invalidate(); return true;
         }
         if (command == TuinkCommand.GIT_OPEN || command == TuinkCommand.GIT_BRANCHES || !enabled) selectSidebarPanel(SidebarState.Content.GIT);
         if (command == TuinkCommand.GIT_OPEN) { cancelGitQuery(); sidebar.git.showStatus(); repository.refresh(); }

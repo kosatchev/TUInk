@@ -26,8 +26,21 @@ public final class RepositoryBranches {
                 || !objectId.matches("[0-9a-f]{40}|[0-9a-f]{64}") || ahead < 0 || behind < 0) throw new IllegalArgumentException("Invalid branch identity");
         }
     }
-    public record Catalog(Request request, List<Ref> refs, boolean truncated, int omittedNonCommitRefs) {
-        public Catalog { Objects.requireNonNull(request); refs = List.copyOf(refs); }
+    /** A tag identity is the ref's object; commitObjectId is its recursively peeled commit. */
+    public record Tag(String fullName, String name, String objectId, String commitObjectId) {
+        public Tag {
+            Objects.requireNonNull(fullName); Objects.requireNonNull(name);
+            if (!fullName.startsWith("refs/tags/") || fullName.indexOf('\0') >= 0
+                || objectId == null || !objectId.matches("[0-9a-f]{40}|[0-9a-f]{64}")
+                || commitObjectId == null || !commitObjectId.matches("[0-9a-f]{40}|[0-9a-f]{64}"))
+                throw new IllegalArgumentException("Invalid commit tag");
+        }
+    }
+    public record Catalog(Request request, List<Ref> refs, List<Tag> tags, boolean truncated, int omittedNonCommitRefs) {
+        public Catalog(Request request, List<Ref> refs, boolean truncated, int omittedNonCommitRefs) {
+            this(request, refs, List.of(), truncated, omittedNonCommitRefs);
+        }
+        public Catalog { Objects.requireNonNull(request); refs = List.copyOf(refs); tags = List.copyOf(tags); }
     }
     public record ComparisonRequest(Request context, Ref selected, Mode mode) {
         public ComparisonRequest { Objects.requireNonNull(context); Objects.requireNonNull(selected); Objects.requireNonNull(mode); }

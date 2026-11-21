@@ -6,12 +6,59 @@ import java.util.Objects;
 /** Paged commit history and immutable historical content, independent of live documents. */
 public final class RepositoryHistory {
     private RepositoryHistory() {}
-    public static final int MAX_PAGE_SIZE = 200, MAX_COMMITS = 5000;
-    /** A null branch selects the captured HEAD, including detached and unborn states. */
-    public record Target(RepositoryBranches.Request context, RepositoryBranches.Ref branch) {
-        public Target { Objects.requireNonNull(context); }
-        public String objectId() { return branch == null ? context.head().objectId() : branch.objectId(); }
-        public String label() { return branch == null ? context.head().label() : GitPath.display(branch.name()); }
+    public static final int MAX_PAGE_SIZE = 200, MAX_COMMITS = 5000, MAX_REFS = 512;
+    public enum Scope { SELECTED, ALL_BRANCHES, LOCAL_BRANCHES, REMOTE_BRANCHES }
+    public enum Order { TOPOLOGICAL, CHRONOLOGICAL }
+    /** Captured branch/tag refs decorate the graph and pin the roots of each category traversal. */
+    public record Target(RepositoryBranches.Request context, RepositoryBranches.Ref branch,
+        Scope scope, List<RepositoryBranches.Ref> refs, boolean refsTruncated,
+        RepositoryBranches.Tag tag, List<RepositoryBranches.Tag> tags, Order order) {
+        public Target(RepositoryBranches.Request context, RepositoryBranches.Ref branch) {
+            this(context, branch, Scope.SELECTED, List.of(), false);
+        }
+        public Target(RepositoryBranches.Request context, RepositoryBranches.Ref branch,
+            Scope scope, List<RepositoryBranches.Ref> refs, boolean refsTruncated) {
+            this(context, branch, scope, refs, refsTruncated, null, List.of(), Order.TOPOLOGICAL);
+        }
+        public Target {
+            Objects.requireNonNull(context); Objects.requireNonNull(scope); Objects.requireNonNull(order);
+            refs = List.copyOf(refs); tags = List.copyOf(tags);
+            if (branch != null && tag != null) throw new IllegalArgumentException("Choose one history reference");
+            if (refs.size() + tags.size() > MAX_REFS) throw new IllegalArgumentException("Too many history references");
+            if (refs.stream().map(RepositoryBranches.Ref::fullName).distinct().count() != refs.size())
+                throw new IllegalArgumentException("Duplicate history reference");
+            if (tags.stream().map(RepositoryBranches.Tag::fullName).distinct().count() != tags.size())
+                throw new IllegalArgumentException("Duplicate history tag");
+        }
+        public static Target captured(RepositoryBranches.Catalog catalog, RepositoryBranches.Ref branch,
+            RepositoryBranches.Tag tag, Scope scope, Order order) {
+            int branches = Math.min(MAX_REFS, catalog.refs().size());
+            int tags = Math.min(MAX_REFS - branches, catalog.tags().size());
+            return new Target(catalog.request(), branch, scope, catalog.refs().subList(0, branches),
+                catalog.truncated() || branches < catalog.refs().size() || tags < catalog.tags().size(),
+                tag, catalog.tags().subList(0, tags), order);
+        }
+        public String objectId() { return tag != null ? tag.commitObjectId() : branch == null ? context.head().objectId() : branch.objectId(); }
+        public String label() {
+            return switch (scope) {
+                case ALL_BRANCHES -> "All branches"; case LOCAL_BRANCHES -> "All local branches"; case REMOTE_BRANCHES -> "All remote branches";
+                case SELECTED -> tag != null ? GitPath.display(tag.name()) : branch == null ? context.head().label() : GitPath.display(branch.name());
+            };
+        }
+        public Target withScope(Scope value) { return new Target(context, branch, value, refs, refsTruncated, tag, tags, order); }
+        public Target withOrder(Order value) { return new Target(context, branch, scope, refs, refsTruncated, tag, tags, value); }
+        public List<String> roots() {
+            if (scope == Scope.SELECTED) return objectId().isEmpty() ? List.of() : List.of(objectId());
+            var roots = new java.util.LinkedHashSet<String>();
+            if (scope == Scope.ALL_BRANCHES) {
+                if (!context.head().objectId().isEmpty()) roots.add(context.head().objectId());
+                if (!objectId().isEmpty()) roots.add(objectId());
+            }
+            for (var ref : refs) if (scope == Scope.ALL_BRANCHES
+                || scope == Scope.LOCAL_BRANCHES && ref.scope() == RepositoryBranches.Scope.LOCAL
+                || scope == Scope.REMOTE_BRANCHES && ref.scope() == RepositoryBranches.Scope.REMOTE) roots.add(ref.objectId());
+            return List.copyOf(roots);
+        }
     }
     public record PageRequest(Target target, int offset, int size, String traversalVersion) {
         public PageRequest {
@@ -21,7 +68,10 @@ public final class RepositoryHistory {
         }
         public static PageRequest first(Target target) { return new PageRequest(target, 0, 100, ""); }
     }
-    public record Commit(String objectId, List<String> parents, String author, String authoredAt, String subject) {
+    public record Commit(String objectId, List<String> parents, String author, String authoredAt, String subject, boolean shallowBoundary) {
+        public Commit(String objectId, List<String> parents, String author, String authoredAt, String subject) {
+            this(objectId, parents, author, authoredAt, subject, false);
+        }
         public Commit {
             oid(objectId); parents = List.copyOf(parents); parents.forEach(RepositoryHistory::oid);
             Objects.requireNonNull(author); Objects.requireNonNull(authoredAt); Objects.requireNonNull(subject);

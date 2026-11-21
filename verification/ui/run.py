@@ -27,6 +27,32 @@ def activate_menu_item(session, menu_key, label, mnemonic):
     session.send(mnemonic)
 
 
+def git_tree_source(session, group, name):
+    """Open one source using the visible narrow palette's disclosure arrows."""
+    def group_row():
+        return next((i for i, row in enumerate(session.screen.lines)
+                     if row[:30].strip() in ("▸ " + group, "▾ " + group)), None)
+    session.expect(lambda: group_row() is not None, group + " category")
+    row = group_row()
+    if session.screen.lines[row].startswith("▸"):
+        session.mouse(0, row, 0); session.mouse(0, row, 0, release=True)
+        session.expect(lambda: any(text[:30].strip() == "▾ " + group for text in session.screen.lines),
+                       "expanded " + group)
+    def source_row():
+        current = None
+        for i, text in enumerate(session.screen.lines):
+            text = text[:30].rstrip()
+            if text.startswith(("▸ ", "▾ ")) and text[2:] in ("Local", "Remote", "Tags"):
+                current = text[2:]
+            if current == group and text.startswith(("  ▸ ", "  ▾ ")) and text[4:].removesuffix(" ★") == name:
+                return i
+        return None
+    session.expect(lambda: source_row() is not None, group + "/" + name)
+    row = source_row()
+    column = 2 if session.screen.lines[row].startswith("  ▸ ") else 4
+    session.mouse(0, row, column); session.mouse(0, row, column, release=True)
+
+
 def status(session):
     match = re.search(r"Ln \d+/\d+, Col \d+/\d+", session.screen.text)
     if not match:
@@ -2486,21 +2512,21 @@ class Regressions:
                            and "Refresh" in session.screen.text, "dedicated Git menu while status owns focus")
             session.snapshot("git-menu-status-overlay")
             session.send(b"b")
-            session.expect(lambda: "Current: main" in session.screen.text, "Git menu opens branches")
+            session.expect(lambda: "Order: Topological" in session.screen.text and "main ★" in session.screen.text, "Git menu opens the repository tree")
             session.send(b"\x06main")
-            session.expect(lambda: "Filter:main" in session.screen.text.replace(" ", ""), "focused branch filter")
+            session.expect(lambda: "Find:main" in session.screen.text.replace(" ", ""), "focused repository search")
             session.send(b"\x1b[19~")
             session.expect(lambda: "Branches" in session.screen.text and "Refresh" in session.screen.text,
                            "Git menu safely borrows the branch filter's focus")
             session.send(b"\x1b[27u")
-            session.expect(lambda: "Filter:main" in session.screen.text.replace(" ", "") and "Refresh" not in session.screen.text,
+            session.expect(lambda: "Find:main" in session.screen.text.replace(" ", "") and "Refresh" not in session.screen.text,
                            "closing Git menu preserves the branch query")
             session.send(b"\x0f")
             session.expect(lambda: "Open File" in session.screen.text, "file picker over focused Git branches")
             session.snapshot("git-menu-file-dialog")
             session.send(b"\x1b[27u\x1bk")
-            session.expect(lambda: "Current: main" in session.screen.text
-                           and "Filter:main" in session.screen.text.replace(" ", ""), "branch filter survives the file picker")
+            session.expect(lambda: "Order: Topological" in session.screen.text
+                           and "Find:main" in session.screen.text.replace(" ", ""), "repository search survives the file picker")
             session.send(b"\x1b[18~")
             session.expect(lambda: "Close folder" in session.screen.text, "Explorer menu before closing the root")
             row = next(row for row, text in enumerate(session.screen.lines) if "Close folder" in text)
@@ -2636,6 +2662,12 @@ class Regressions:
             session.expect(lambda: "committed" in session.screen.text and session.screen.cursor_visible, "Source before history")
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
             session.send(b"\x1bl")
+            session.expect(lambda: "Order: Topological" in session.screen.text
+                           and any("●" in row[:30] and "page commit" in row[:30] for row in session.screen.lines),
+                           "current history in the narrow palette")
+            session.send(b"\x1b[C\r")
+            session.expect(lambda: "Commit: " + parent in session.screen.text, "commit files outside the palette")
+            session.send(b"\x1b[27u")
             session.expect(lambda: "History: main" in session.screen.text and "Loaded commits: 100" in session.screen.text,
                            "first bounded history page")
             session.snapshot("history-first-page")
@@ -2645,7 +2677,7 @@ class Regressions:
             session.expect(lambda: "changed subject" in session.screen.text and "[More]" not in session.screen.text, "second history page")
             session.send(b"\x1b[1;5H")
             session.expect(lambda: "Loaded commits: 104" in session.screen.text, "all locally available commits loaded once")
-            session.send(b"\x06changed subject\r\x1b", 0.7)
+            session.send(b"\x06changed subject\r\x1b[27u", 0.7)
             session.send(b"\r")
             session.expect(lambda: "Commit: " + changed in session.screen.text and "M file.txt" in session.screen.text,
                            "selected commit's files in the document area")
@@ -2682,10 +2714,112 @@ class Regressions:
             session.expect(lambda: "unsaved prefix" in session.screen.text and "*" in session.screen.lines[0], "Source and its unsaved text survive history")
             session.save(document, buffer, "the exact dirty Source survives all history views")
             session.send(b"\x1bk")
-            session.expect(lambda: "Current: main" in session.screen.text and "topic ·" in session.screen.text, "branches before selected history")
+            session.expect(lambda: "Order: Topological" in session.screen.text and "topic" in session.screen.text, "branches before selected history")
             session.send(b"topic\x1bl")
-            session.expect(lambda: "History: topic" in session.screen.text, "history of the selected branch")
+            session.expect(lambda: any("changed subject" in row[:30] for row in session.screen.lines)
+                           and "▾ topic" in session.screen.text, "history of the selected branch in the palette")
             session.finish()
+
+    def git_graph(self):
+        repository = self.root / "git-graph-project"
+        repository.mkdir()
+        home = self.root / "git-graph-fixture-home"
+        home.mkdir()
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        environment.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
+                           GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(home / "no-config"))
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                   "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + str(home / "no-hooks"), *args],
+                                  cwd=repository, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  check=True, timeout=15).stdout.decode().strip()
+
+        document = repository / "00-source.txt"
+        saved = "GRAPH_SOURCE\n"
+        document.write_text(saved, encoding="utf-8")
+        git("init", "-b", "main"); git("add", "."); git("commit", "-m", "GRAPH_BASE")
+        base = git("rev-parse", "HEAD")
+        git("checkout", "-b", "feature")
+        (repository / "feature-only").write_text("feature\n", encoding="utf-8")
+        git("add", "."); git("commit", "-m", "GRAPH_FEATURE")
+        git("checkout", "main")
+        (repository / "main-only").write_text("main\n", encoding="utf-8")
+        git("add", "."); git("commit", "-m", "GRAPH_MAIN")
+        git("merge", "--no-ff", "feature", "-m", "GRAPH_MERGE")
+        git("checkout", "-b", "work/unmerged")
+        (repository / "unmerged-only").write_text("unmerged\n", encoding="utf-8")
+        git("add", "."); git("commit", "-m", "GRAPH_UNMERGED")
+        unmerged = git("rev-parse", "HEAD")
+        git("checkout", "main"); git("update-ref", "refs/remotes/origin/main", base)
+        head = git("rev-parse", "HEAD")
+        remote = git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-p", base, "-m", "GRAPH_REMOTE")
+        git("update-ref", "refs/remotes/origin/main", remote); git("tag", "-a", "v0.20", "-m", "graph version", head)
+        index = (repository / ".git/index").read_bytes()
+        buffer = "unsaved " + saved
+        def palette(session):
+            return "\n".join(row[:30] for row in session.screen.lines[1:-1])
+        with self.session("git-graph", repository, timeout=110) as session:
+            session.resize(40, 120)
+            session.send(b"\x05\x1b[C\r")
+            session.expect(lambda: "GRAPH_SOURCE" in session.screen.text and session.screen.cursor_visible,
+                           "Source before the graph")
+            session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
+            session.expect(lambda: "unsaved GRAPH_SOURCE" in session.screen.text, "dirty Source before History")
+            session.send(b"\x1bl")
+            session.expect(lambda: "Order: Topological" in palette(session) and "GRAPH_MERGE" in palette(session)
+                           and "●" in palette(session) and "─" in palette(session) and "main ★" in palette(session),
+                           "current branch graph in the narrow palette")
+            assert "GRAPH_UNMERGED" not in palette(session)
+            session.snapshot("graph-selected-branch")
+            git_tree_source(session, "Local", "All")
+            session.expect(lambda: "GRAPH_UNMERGED" in palette(session) and "GRAPH_MERGE" in palette(session)
+                           and "GRAPH_REMOTE" not in palette(session), "local All uses only local branch roots")
+            session.snapshot("graph-all-local")
+            git_tree_source(session, "Remote", "All")
+            session.expect(lambda: "GRAPH_REMOTE" in palette(session) and "GRAPH_MERGE" not in palette(session)
+                           and "GRAPH_UNMERGED" not in palette(session), "remote All uses only remote-tracking roots")
+            session.snapshot("graph-all-remote")
+            git_tree_source(session, "Tags", "v0.20")
+            session.expect(lambda: "GRAPH_MERGE" in palette(session) and "[v0.20]" in palette(session)
+                           and "GRAPH_REMOTE" not in palette(session), "annotated tag opens its marked commit")
+            session.send(b"s")
+            session.expect(lambda: "Order: By date" in palette(session) and "GRAPH_MERGE" in palette(session), "global chronological order")
+            session.snapshot("graph-tag-date")
+            git_tree_source(session, "Local", "work/unmerged")
+            session.expect(lambda: "GRAPH_UNMERGED" in palette(session), "one graph after changing the source")
+            session.send(b"\x1b[C\r")
+            session.expect(lambda: "Commit: " + unmerged in session.screen.text
+                           and "A unmerged-only" in session.screen.text, "Enter opens an unmerged graph commit")
+            session.send(b"\x17\x1bk")
+            session.expect(lambda: "GRAPH_UNMERGED" in palette(session) and unmerged in session.screen.lines[-1],
+                           "returning to the palette restores the selected commit")
+            git("update-ref", "refs/heads/work/unmerged", base)
+            session.send(b"\r")
+            session.expect(lambda: "Selected branch changed" in session.screen.text,
+                           "an externally moved ref refuses stale graph actions")
+            session.send(b"\x1br")
+            session.expect(lambda: "GRAPH_UNMERGED" not in palette(session) and "GRAPH_BASE" in palette(session)
+                           and "Selected branch changed" not in session.screen.text, "Refresh rebuilds the captured graph")
+            session.resize(12, 46); session.resize(40, 120)
+            session.expect(lambda: "GRAPH_BASE" in palette(session), "graph remains available after narrow resize")
+            git_tree_source(session, "Local", "main")
+            session.expect(lambda: "GRAPH_MERGE" in palette(session), "return to the current branch")
+            assert document.read_text(encoding="utf-8") == saved
+            assert (repository / ".git/index").read_bytes() == index and git("rev-parse", "HEAD") == head
+            session.send(b"\x1b[27u\x1b[27u")
+            session.expect(lambda: "unsaved GRAPH_SOURCE" in session.screen.text and session.screen.cursor_visible,
+                           "Source survives graph navigation and ref refresh")
+            session.save(document, buffer, "the exact Source buffer survives the graph")
+            session.finish()
+        with self.session("git-graph-mono", repository, mono=True, timeout=40) as session:
+            session.resize(30, 100); session.send(b"\x1bl")
+            session.expect(lambda: "GRAPH_MERGE" in palette(session) and "●" in palette(session)
+                           and "─" in palette(session), "graph without color")
+            session.snapshot("graph-monochrome")
+            session.finish()
+        assert document.read_text(encoding="utf-8") == buffer
+        assert (repository / ".git/index").read_bytes() == index and git("rev-parse", "HEAD") == head
 
     def git_branches(self):
         repository = self.root / "git-branches-project"
@@ -2720,16 +2854,16 @@ class Regressions:
             session.expect(lambda: "base value" in session.screen.text and session.screen.cursor_visible, "Source before branch comparison")
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
             session.send(b"\x1bk")
-            session.expect(lambda: "Current: main" in session.screen.text and "main commit" in session.screen.text
-                           and "topic ·" in session.screen.text,
+            session.expect(lambda: "Order: Topological" in session.screen.text and "main commit" in session.screen.text
+                           and "topic" in session.screen.text,
                            "local branches with commit metadata")
-            session.send(b"topic\r")
+            session.send(b"topic\rc")
             session.expect(lambda: "Between tips" in session.screen.text and "main-only" in session.screen.text
                            and "topic-only" in session.screen.text, "tip comparison includes both branches' changes")
             session.snapshot("branch-tips-files")
             session.send(b"\x1b", 0.7)
-            session.expect(lambda: "Filter:topic" in session.screen.text.replace(" ", ""), "branch filter survives Back")
-            session.send(b"\x1b[C\r")
+            session.expect(lambda: "Find:topic" in session.screen.text.replace(" ", ""), "branch search survives Back")
+            session.send(b"b")
             session.expect(lambda: "From merge base" in session.screen.text and "topic-only" in session.screen.text
                            and "main-only" not in session.screen.text, "merge-base comparison excludes current-only changes")
             session.snapshot("branch-merge-base-files")
@@ -2747,15 +2881,15 @@ class Regressions:
             session.expect(lambda: "unsaved prefix" in session.screen.text and "*" in session.screen.lines[0], "dirty Source survives branch Diff")
             session.save(document, buffer, "the exact unsaved Source survives branch comparisons")
             session.send(b"\x1bk")
-            session.expect(lambda: "Current: main" in session.screen.text and "topic commit" in session.screen.text, "reopened branch catalog")
-            session.send(b"\r")
+            session.expect(lambda: "Order: Topological" in session.screen.text and "topic commit" in session.screen.text, "reopened branch catalog")
+            session.send(b"c")
             session.expect(lambda: "Base:" in session.screen.text and "common.txt" in session.screen.text, "selected topic retains its filter")
             git("update-ref", "refs/heads/topic", head)
             session.send(b"\r")
             session.expect(lambda: "Selected branch changed" in session.screen.text, "moved branch refuses stale file Diff")
             session.send(b"\x1br")
-            session.expect(lambda: "Current: main" in session.screen.text and "topic commit" not in session.screen.text, "Refresh rereads moved refs")
-            session.send(b"\r")
+            session.expect(lambda: "Order: Topological" in session.screen.text and "topic commit" not in session.screen.text, "Refresh rereads moved refs")
+            session.send(b"c")
             session.expect(lambda: "No changed files" in session.screen.text, "equal pinned trees are explicitly empty")
             session.send(b"\x1bg")
             session.expect(lambda: "Unstaged (1)" in session.screen.text, "Alt+G restores status independently")
@@ -2893,7 +3027,7 @@ class Regressions:
             session.finish()
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu")
+SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-graph")
 
 
 def classpath_manifest(classpath):

@@ -44,6 +44,11 @@ final class GitReadContext {
         var value = run(true, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}");
         if (value.exitCode() != 0 || !utf8(value.stdout()).strip().equals(expected)) throw changed("Selected branch changed; refresh branches");
     }
+    void verifyTag(String ref, String expected) throws IOException, InterruptedException {
+        if (!ref.startsWith("refs/tags/") || run(true, "check-ref-format", ref).exitCode() != 0) throw invalid("Invalid tag reference");
+        var value = run(true, "rev-parse", "--verify", "--end-of-options", ref);
+        if (value.exitCode() != 0 || !utf8(value.stdout()).strip().equals(expected)) throw changed("Selected tag changed; refresh tags");
+    }
     byte[] blob(String oid) throws IOException, InterruptedException {
         if (oid.isEmpty()) return new byte[0];
         return object("blob", oid, GitComparison.MAX_BYTES);
@@ -63,17 +68,32 @@ final class GitReadContext {
         try { digest = java.security.MessageDigest.getInstance("SHA-256"); }
         catch (java.security.NoSuchAlgorithmException unavailable) { throw new AssertionError(unavailable); }
         for (String name : List.of("shallow", "info/grafts")) {
-            check(); byte[] raw = query(true, "rev-parse", "--path-format=absolute", "--git-path", name);
-            if (raw.length < 2 || raw[raw.length - 1] != '\n') throw invalid("Invalid history metadata path");
-            Path file = Path.of(utf8(java.util.Arrays.copyOf(raw, raw.length - 1)));
             digest.update(name.getBytes(StandardCharsets.US_ASCII));
-            try (var input = java.nio.file.Files.newInputStream(file, java.nio.file.StandardOpenOption.READ, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                byte[] bytes = input.readNBytes(1024 * 1024 + 1);
-                if (bytes.length > 1024 * 1024) throw new GitProcess.Failure(Problem.OUTPUT_LIMIT, "History boundary metadata exceeds 1 MiB");
-                digest.update((byte) 1); digest.update(bytes);
-            } catch (java.nio.file.NoSuchFileException absent) { digest.update((byte) 0); }
+            byte[] bytes = historyMetadata(name);
+            digest.update(bytes == null ? (byte) 0 : (byte) 1);
+            if (bytes != null) digest.update(bytes);
         }
         return java.util.HexFormat.of().formatHex(digest.digest());
+    }
+    java.util.Set<String> shallowRoots() throws IOException, InterruptedException {
+        byte[] bytes = historyMetadata("shallow");
+        if (bytes == null) return java.util.Set.of();
+        var roots = new java.util.HashSet<String>();
+        for (String line : utf8(bytes).split("\n")) {
+            if (!line.matches("[0-9a-f]{40}|[0-9a-f]{64}")) throw invalid("Invalid shallow boundary");
+            roots.add(line);
+        }
+        return java.util.Set.copyOf(roots);
+    }
+    private byte[] historyMetadata(String name) throws IOException, InterruptedException {
+        check(); byte[] raw = query(true, "rev-parse", "--path-format=absolute", "--git-path", name);
+        if (raw.length < 2 || raw[raw.length - 1] != '\n') throw invalid("Invalid history metadata path");
+        Path file = Path.of(utf8(java.util.Arrays.copyOf(raw, raw.length - 1)));
+        try (var input = java.nio.file.Files.newInputStream(file, java.nio.file.StandardOpenOption.READ, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = input.readNBytes(1024 * 1024 + 1);
+            if (bytes.length > 1024 * 1024) throw new GitProcess.Failure(Problem.OUTPUT_LIMIT, "History boundary metadata exceeds 1 MiB");
+            return bytes;
+        } catch (java.nio.file.NoSuchFileException absent) { return null; }
     }
     byte[] query(boolean pinned, String... arguments) throws IOException, InterruptedException {
         var value = run(pinned, arguments);

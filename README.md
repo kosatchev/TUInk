@@ -304,15 +304,28 @@ characters per line. Binary/non-UTF-8 files show an explicit summary; oversized
 inputs, unresolved conflicts and submodules have explicit refusal states.
 Work-limited comparisons can coalesce changes and say so.
 
-**Git → Branches** or `Alt+K` opens local and remote-tracking branches.
-Type to filter by name; `Ctrl+F` focuses the filter. The selected branch's last
-commit, date, upstream and ahead/behind counts appear in the status row.
-Remote-tracking data is local; the last fetch time is unknown.
-Left/Right or the **Tips / Merge base** buttons select **Between tips**
-(current HEAD → selected tip) or **From merge base** (common ancestor → selected
-tip). Enter lists changed files; Enter or a double-click opens the same Diff tab.
-Escape returns to branches, retaining the filter and selection. `Alt+G` returns
-to status; `Alt+R` refreshes branches and status.
+**Git → Branches** or `Alt+K` opens a narrow tree with **Local**, **Remote** and
+**Tags** categories. Local and Remote each have an **All** entry, a separator,
+and their branch names at the same level. Local/All traverses local branch tips;
+Remote/All traverses known remote-tracking tips. Their histories can overlap.
+Remote-tracking data is already stored locally; this view does not contact remotes.
+Tags include lightweight and annotated commit tags, including nested annotations.
+Non-commit tags are omitted with an explicit count.
+
+Enter, Right or a disclosure arrow expands a category or history. Only one graph
+is expanded at a time; switching sources remembers its selection and viewport.
+Left or Escape collapses the graph. A star identifies the current branch;
+detached/unborn HEAD is shown as a separate local entry.
+Type to find a branch, tag or loaded commit; `Ctrl+F` focuses the field.
+**Order** or `S` switches topological/date order for all histories. Date order uses
+commit time while keeping parents after their children. Changing order retains
+the selected commit. Each commit uses two rows: subject and available tag labels,
+then author and a short hash. The full identity appears in the status row.
+
+`C` compares current HEAD with the selected branch tip; `B` compares its merge
+base with that tip. Enter on a changed file opens the shared Diff. Escape returns
+to the tree, retaining its selection and search. `Alt+G` opens working-tree status;
+`Alt+R` refreshes branches, tags, history and status.
 
 Branch comparisons read pinned commit trees, independent of index, disk and
 unsaved buffers. A moved/deleted ref or changed HEAD requires Refresh. Unrelated
@@ -321,12 +334,25 @@ mode; Between tips remains available. These Diff tabs show saved revisions and
 do not offer a Source-line transition. Binary/non-UTF-8 and non-blob entries have
 summaries, and branch/file list limits are shown explicitly.
 
-**Git → History** or `Alt+L` opens the current HEAD's history in the document
-area. From the branch browser it opens the selected branch's history. Rows show
-commit, author, date and subject; Enter opens the commit's changed files.
-History loads 100 commits at a time through **More** or **Load more commits**,
-up to 5,000 commits. `Ctrl+Home/End` jump to the first/last row; `Ctrl+F` searches
-loaded rows. The full selected commit ID appears in the status row.
+**Git → History** or `Alt+L` expands the selected history in the same palette,
+using current HEAD on first opening. Enter on a commit opens its changed files
+in the document area, independently of Source and its unsaved text.
+History loads 100 commits at a time through **More commits**, up to 5,000 commits.
+`Ctrl+Home/End` jump to the first/last tree row.
+
+The graph grows left into the commit indentation first. One, two and three lanes
+share the normal text column; the fourth moves the entire commit text column two
+cells right. Settings, category names and branch names retain their indentation.
+The same text column is used for every commit and metadata row of the expanded
+graph. Refresh captures new tips and labels; changed branches or tags refuse stale
+pagination and commit actions until refreshed.
+
+Graph connectors scroll with the commits. Arrow navigation skips connector and
+metadata rows; both rows of the selected commit are highlighted. The graph remains
+readable without color. `◇` marks a shallow boundary. History is bounded to 5,000
+commits, 512 captured branch/tag refs and 12 simultaneous graph lanes; limits are
+labelled explicitly. Recent history pages share a bounded cache; an evicted view
+reloads pages to restore its remembered selection and viewport.
 
 Enter on a changed file opens the shared Diff. **Version** or `V` opens its
 historical contents in a separate read-only tab; **Before** or `B` opens the
@@ -358,8 +384,8 @@ labelled in the Files header; `…` marks a partial folder summary. Folder chang
 and closing the working root revoke old marks. Notes and file pickers retain
 their own presentation. Text badges remain readable without color.
 
-[G1 repository browsing](docs/03-git-support-plan.md) is complete; the history
-graph and Git write operations belong to later stages.
+[G1 repository browsing](docs/03-git-support-plan.md) includes the bounded history
+graph; Git write operations belong to later stages.
 Git palette layout is retained for the current window.
 Existing Files/Search preferences keep their current format.
 

@@ -1194,6 +1194,8 @@ public class TerminalEditorApp {
         var body = windows.sidebarBody();
         var border = body;
         Theme roles = key -> {
+            var graph = GitGraphStyles.resolve(key, body, colorEnabled && theme != UiStyles.Theme.MONOCHROME);
+            if (graph != null) return graph;
             if (GitTreeDecorations.ADDED.equals(key) || GitTreeDecorations.MODIFIED.equals(key) || GitTreeDecorations.DELETED.equals(key)
                 || GitTreeDecorations.CONFLICT.equals(key) || GitTreeDecorations.UNTRACKED.equals(key)) {
                 CellStyle accent = GitTreeDecorations.ADDED.equals(key) ? windows.renderGutterAdded()
@@ -1552,7 +1554,7 @@ public class TerminalEditorApp {
         CellBuffer cells = new CellBuffer(rows, cols); Canvas canvas = frameCanvas(cells, rows, cols);
         var body = services.colorEnabled ? styles.windows().renderBody() : CellStyle.DEFAULT;
         canvas.fill(new Rect(0, 0, cols, rows), body);
-        composition.content().paint(canvas, explorerWidgetTheme(true).withSurface(body, body), new WidgetState(true, true));
+        composition.content().paint(canvas, explorerWidgetTheme(services.colorEnabled).withSurface(body, body), new WidgetState(true, true));
         WindowTextPainter.paint(canvas, rows, cols,
             new WindowTextPainter.Text(surface.topBar().text(), surface.bottomBar(), surface.inlinePrompt().text(),
                 surface.inlinePrompt().style(), surface.notification().text(), surface.notification().style()), styles, surface.textLayout());

@@ -59,6 +59,8 @@ public enum TuinkCommand {
     PROJECT_SEARCH_OPEN("tuink.project-search.open", "Search in working folder"),
     PROJECT_SEARCH_IN_FOLDER("tuink.project-search.folder", "Search in selected folder"),
     PROJECT_SEARCH_SETTINGS("tuink.project-search.settings", "Project search settings"),
+    GIT_OPEN("tuink.git.open", "Show Git status"),
+    GIT_REFRESH("tuink.git.refresh", "Refresh Git status"),
     NOTES_OPEN_FOLDER("tuink.notes.open-folder", "Open notes folder"),
     NOTES_USE_CURRENT_FOLDER("tuink.notes.use-current-folder", "Use current folder for notes"),
     NOTES_EXIT_MODE("tuink.notes.exit-mode", "Exit notes mode"),

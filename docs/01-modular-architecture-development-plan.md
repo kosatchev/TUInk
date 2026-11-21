@@ -413,6 +413,17 @@ title-only переходы, открытие/закрытие/восстано�
 
 ### G1 Просмотр репозитория
 
+**Первый шаг выполнен (2026-11-16):** переносимый `project-git`, один CLI-backend
+`project-git-jvm`, отдельный `RepositoryCoordinator` и палитра Git в Files/Notes.
+Поддержаны обнаружение repository/worktree, branch/unborn/detached HEAD,
+раздельные staged/unstaged/untracked/conflict и submodule state, dirty-buffer
+overlay, явный Refresh и редкий фоновый опрос. Запросы ограничены, отменяются
+при смене контекста и не публикуют поздние ответы. Формат настроек сохранён.
+
+**Остаётся в G1:** настоящий Diff и его render/input adapter, выделение resource/range
+admission B4 для переходов, списки/сравнение веток, история/историческое содержимое
+и decorations дерева. Этот первый шаг не закрывает G1 целиком.
+
 **Зависимости:** A1–A2; B1 перед палитрой, B2 перед DiffTab, B4 перед переходами.
 Notes, Desktop, B3 и полная синхронизация B6 не являются условиями просмотра Git.
 

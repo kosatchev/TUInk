@@ -2443,7 +2443,80 @@ class Regressions:
         assert document.read_text(encoding="utf-8") == original
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies")
+    def git_status(self):
+        repository = self.root / "git-project"
+        repository.mkdir()
+        git_home = self.root / "git-fixture-home"
+        git_home.mkdir()
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        environment.update(HOME=str(git_home), XDG_CONFIG_HOME=str(git_home / ".config"),
+                           GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(git_home / "no-config"))
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + str(git_home / "no-hooks"), *args],
+                           cwd=repository, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           check=True, timeout=15)
+
+        document = repository / "tracked.txt"
+        document.write_text("BASE_VALUE", encoding="utf-8")
+        git("init", "-b", "main")
+        git("add", "tracked.txt")
+        git("commit", "-m", "initial")
+        document.write_text("STAGED_VALUE", encoding="utf-8")
+        git("add", "tracked.txt")
+        document.write_text("DISK_VALUE", encoding="utf-8")
+        with self.session("git-status", repository, timeout=90) as session:
+            session.resize(40, 120)
+            session.send(b"\x05\x1b[C\r")
+            session.expect(lambda: "DISK_VALUE" in session.screen.text and session.screen.cursor_visible,
+                           "the tracked file opened from Files")
+            session.send(b"\x01\x1b[200~STAGED_VALUE\x1b[201~")
+            session.expect(lambda: "STAGED_VALUE" in session.screen.text and "*" in session.screen.lines[0],
+                           "an unsaved buffer distinct from the saved working tree")
+            untracked = repository / "new\tline\n.txt"
+            untracked.write_text("new", encoding="utf-8")
+            session.send(b"\x1bg")
+            session.expect(lambda: "Branch: main" in session.screen.text and "Staged (1)" in session.screen.text
+                           and "Unstaged (1)" in session.screen.text and "Untracked (1)" in session.screen.text,
+                           "the independent Git palette with staged, unstaged and untracked groups")
+            session.expect(lambda: "Unsaved buffers: 1" in session.screen.text and "new\\tline\\n.txt" in session.screen.text,
+                           "separate dirty-buffer state and escaped Git filename")
+            session.snapshot("git-status-groups")
+            assert document.read_text(encoding="utf-8") == "DISK_VALUE"
+            session.send(b"\x1aIGNORED\x1b", 0.7)
+            session.save(document, "STAGED_VALUE", "Git input isolation and saving the unchanged buffer")
+            session.expect(lambda: "Unstaged (1)" not in session.screen.text and "Staged (1)" in session.screen.text
+                           and "Unsaved buffers: 1" not in session.screen.text,
+                           "automatic Git refresh after the owned save receipt")
+            git("add", "--", str(untracked))
+            session.send(b"\x1br")
+            session.expect(lambda: "Staged (2)" in session.screen.text and "Untracked (1)" not in session.screen.text,
+                           "manual Git refresh after external index changes")
+            session.send(b"\x1b[18~")
+            session.expect(lambda: "Close folder" in session.screen.text, "Explorer menu")
+            row = next(row for row, text in enumerate(session.screen.lines) if "Close folder" in text)
+            column = session.screen.lines[row].index("Close folder") + 1
+            session.mouse(0, row, column)
+            session.mouse(0, row, column, release=True)
+            session.send(b"\x1bg")
+            session.expect(lambda: "Open a folder to view Git" in session.screen.text and "Branch: main" not in session.screen.text,
+                           "closed working folder revokes the repository result")
+            session.finish()
+        assert document.read_text(encoding="utf-8") == "STAGED_VALUE"
+        empty_path = self.root / "no-git-tools"
+        empty_path.mkdir()
+        for command in ("sh", "tty", "stty", "infocmp"):
+            source = shutil.which(command)
+            if source is not None:
+                (empty_path / command).symlink_to(source)
+        with self.session("git-missing", repository, env_overrides={"PATH": str(empty_path)}) as session:
+            session.send(b"\x1bg")
+            session.expect(lambda: "Cannot start Git" in session.screen.text, "missing Git is an explicit palette state")
+            session.finish()
+
+
+SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-status")
 
 
 def classpath_manifest(classpath):

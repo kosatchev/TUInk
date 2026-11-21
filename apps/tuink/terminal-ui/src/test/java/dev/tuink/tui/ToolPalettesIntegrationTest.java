@@ -183,11 +183,11 @@ class ToolPalettesIntegrationTest {
             var divider = dock.placement.heights().getFirst().view().bounds();
             int height = dock.placement.dock().slot(SidebarState.Content.FOLDERS).body().height();
             window.pointer(PointerEvent.Kind.PRESS, divider.y(), divider.x() + 2);
-            assertTrue(dock.heightState.dragging());
+            assertTrue(dock.heightStates.values().stream().anyMatch(dev.tuiframe.widget.Splitter.State::dragging));
             window.pointer(PointerEvent.Kind.DRAG, divider.y() + 3, divider.x() + 2);
             assertEquals(height + 3, dock.placement.dock().slot(SidebarState.Content.FOLDERS).body().height());
             window.pointer(PointerEvent.Kind.RELEASE, 0, 90);
-            assertFalse(dock.heightState.dragging());
+            assertFalse(dock.heightStates.values().stream().anyMatch(dev.tuiframe.widget.Splitter.State::dragging));
             var search = dock.placement.header(SidebarState.Content.SEARCH).view().bounds();
             var files = dock.placement.header(SidebarState.Content.FOLDERS).view().bounds();
             window.pointer(PointerEvent.Kind.PRESS, search.y(), search.x() + 5);

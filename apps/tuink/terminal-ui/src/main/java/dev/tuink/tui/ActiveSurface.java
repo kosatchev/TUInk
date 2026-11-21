@@ -106,6 +106,7 @@ record ActiveSurface(PresentationId presentationId, Kind kind, Focus focus, Moda
         }) return new Availability(false, "Syntax styles are unavailable");
         boolean enabled = switch (command) {
             case VIEW_TOGGLE_LOG -> kind == Kind.SOURCE && modalScope == ModalScope.NONE;
+            case GIT_OPEN, GIT_REFRESH -> modalScope == ModalScope.NONE;
             case DOCUMENT_SAVE -> !logMode && capabilities.save();
             case DOCUMENT_SAVE_AS -> !logMode && (capabilities.save() || capabilities.export());
             case DOCUMENT_FORMAT, DOCUMENT_REOPEN_ENCODING -> !logMode && kind == Kind.SOURCE;

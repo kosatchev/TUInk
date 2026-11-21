@@ -15,6 +15,8 @@ final class WindowProbeClasspath {
             "dev.tuink.core.SearchMatcher",
             "dev.tuink.project.search.ProjectSearch",
             "dev.tuink.project.search.jvm.JvmSearchSources",
+            "dev.tuink.project.git.RepositoryService",
+            "dev.tuink.project.git.jvm.GitCliRepositoryService",
             "dev.tuink.notes.NoteDocument",
             "dev.tuink.notes.jvm.VaultScanner",
             "org.snakeyaml.engine.v2.api.LoadSettings",

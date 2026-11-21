@@ -186,6 +186,7 @@ graph:
   :tuiframe-jline:dependencies :tuiframe-widgets:dependencies \
   :tuiframe-explorer:dependencies :core:dependencies \
   :editor-diff-jgit:dependencies :editor-storage-jvm:dependencies \
+  :project-git:dependencies :project-git-jvm:dependencies \
   :render:dependencies :highlight-regex:dependencies \
   :tui:dependencies :app:dependencies
 ```

@@ -133,6 +133,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private final SearchWorker searchWorker = new SearchWorker();
     private final ProjectSearchController projectSearch;
     private final dev.tuink.workbench.git.RepositoryCoordinator repository;
+    private final dev.tuink.project.git.RepositoryService repositoryService = new dev.tuink.project.git.jvm.GitCliRepositoryService();
+    private record PendingGitDiff(long id, java.util.function.BooleanSupplier current) {}
+    private PendingGitDiff pendingGitDiff;
     private final NotesWorkbench notes;
     private final NotesSavePolicy notesSave;
     private final ResourcePresenceObserver resourcePresence;
@@ -240,7 +243,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         this.projectSearch = new ProjectSearchController(uiSessionState.project,
             new ProjectSearchStateAdapter(uiSessionState.sidebar.search), eventLoop::invalidate, searchWorker);
         this.repository = new dev.tuink.workbench.git.RepositoryCoordinator(
-            new dev.tuink.project.git.jvm.GitCliRepositoryService(), eventLoop::invalidate);
+            repositoryService, eventLoop::invalidate);
+        uiSessionState.sidebar.git.onOpen(this::openGitDiff);
         this.notes = new NotesWorkbench(uiSessionState, documentIo, pagedText, new NotesWorkbench.Host() {
             public List<TuiDocumentSession> sources() { return tabs.stream().filter(tab -> tab.uiState().log == null
                 && tab.uiState().partialView == null).map(TerminalEditorApp.EditorTab::documentSession).toList(); }
@@ -586,7 +590,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (current instanceof TerminalEditorApp.EditorTab editor)
             return JvmDocumentStorage.pathOf(editor.uiState().log != null ? editor.uiState().log.resource : editor.state().getCurrentResource());
         var subject = documentSubject(current);
-        return subject == null ? null : JvmDocumentStorage.pathOf(subject.binding().resource());
+        return subject == null ? current.captionPath() : JvmDocumentStorage.pathOf(subject.binding().resource());
     }
 
     private void checkCurrentResourcePresence() {
@@ -1413,7 +1417,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (target.matches(document.documentId(), editor.documentSession().view().model().revision())) return target;
         if (!(preview.source() instanceof PreviewTab.ClosedSnapshot frozen) || frozen.subject().hasLocalEdits()
             || editor.state().isDirty() || !target.matches(frozen.source().text().documentId(), frozen.source().text().revision())
-            || !SearchResultOpenRequest.Version.disk(frozen.source().binding().version()).diskMatches(document.binding().version())
+            || !ResourceRangeOpenRequest.Version.disk(frozen.source().binding().version()).diskMatches(document.binding().version())
             || frozen.source().reopenMode() != document.reopenMode()) return null;
         return new SearchResultTarget(document.documentId(), editor.documentSession().view().model().revision(),
             target.range(), target.query(), target.options());
@@ -1881,6 +1885,19 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (host.profileEnabled) {
             host.frameProfiler.beginFrame(sessionContext.activePresentation() instanceof PreviewTab ? "preview" : "source");
         }
+        if (sessionContext.activePresentation() instanceof DiffTab diff) {
+            var prepared = WindowChrome.prepare(chromeInput(), null);
+            Rect bounds = prepared.contentBounds(true);
+            var content = diff.prepare(bounds, modalState().isNone() && !ui().openFileMode && !topMenu.isOpen() && !uiSessionState.sidebar.focused);
+            var chrome = prepared.finish(new WindowChrome.Content(activeSurface(), bounds, diff.status(), new boolean[sessionContext.presentations().size()]));
+            adoptChrome(chrome.layers()); searchBarPlacement = null; statusBarPlacement = null;
+            deletedNoticePlacement = chrome.surface().deletedNotice(); externalNoticePlacement = chrome.surface().externalNotice();
+            contentTopRow = bounds.y(); contentLeft = bounds.x(); contentRows = bounds.height(); contentCols = bounds.width();
+            plan = null; lastPreviewPrompt = null;
+            if (host.profileEnabled) host.frameProfiler.compositionFinished(true);
+            lastPreviewFrame = renderFrameController.renderDiffFrameIfNeeded(new DiffFrameComposition(chrome.surface(), chrome.layers(), content, rows, cols, frameTicket.fullRedraw()));
+            return true;
+        }
         var readOnly = readOnlyView();
         if (readOnly != null) {
             var composition = prepareReadOnlyComposition(readOnly, frameTicket.fullRedraw());
@@ -2037,6 +2054,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 ? ActiveSurface.Focus.EDITABLE_TEXT : ActiveSurface.Focus.CONTROL;
         else if (modal.isNone() && presentation instanceof PreviewTab && ui().preview.searchVisible && !ui().searchEditorFocused)
             focus = previewQueryFocused() ? ActiveSurface.Focus.EDITABLE_TEXT : ActiveSurface.Focus.CONTROL;
+        else if (modal.isNone() && presentation instanceof DiffTab diff && diff.searchOpen() && diff.queryFocused)
+            focus = ActiveSurface.Focus.EDITABLE_TEXT;
         else if (modal.isNone() && kind == ActiveSurface.Kind.SOURCE && ui().searchMode && !ui().searchEditorFocused)
             focus = SearchController.isSearchFieldFocus(host.currentSearchFocus())
                 ? ActiveSurface.Focus.EDITABLE_TEXT : ActiveSurface.Focus.CONTROL;
@@ -2280,7 +2299,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private long contentWakeup(long nowNanos) {
         if (logActive()) return TerminalEditorApp.earlierDeadline(notice().nanosUntilExpire(nowNanos),
             host.modalAttention().nanosUntilChange(nowNanos));
-        if (sessionContext.activePresentation() instanceof PreviewTab) {
+        if (!(sessionContext.activePresentation() instanceof TerminalEditorApp.EditorTab)) {
             long next = TerminalEditorApp.earlierDeadline(notice().nanosUntilExpire(nowNanos),
                 host.modalAttention().nanosUntilChange(nowNanos));
             boolean pending = ui().preview.pending != null || documentIo.busy()
@@ -2436,6 +2455,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (sessionContext.activePresentation() instanceof PreviewTab) {
             frame.addScope(previewPointerScope(), ignored -> {});
+        } else if (sessionContext.activePresentation() instanceof DiffTab diff && diff.placement != null) {
+            frame.addScope(diffPointerScope(diff), ignored -> eventLoop.invalidate(), modalState().isNone() && !topMenu.isOpen() && !ui().openFileMode);
         } else if (plan != null) {
             frame.addScope(documentPointerScope(), ignored -> {});
         }
@@ -3516,6 +3537,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             : routedSaveAsCommand == null ? binding : null;
 
         if (routedMenuCommand != null && routedMenuResult == null) return WindowInput.Consumed.INSTANCE;
+        if (pendingCommand == null && routeDiffInput(inputEvent)) return WindowInput.Consumed.INSTANCE;
         return routedSaveAsCommand != null
             ? WindowInput.command(commandRouter, routedSaveAsCommand, currentRecipient())
             : TerminalEditorApp.resolveEditorInput(commandRouter, inputEvent, pendingCommand, routedMenuResult, currentRecipient());
@@ -3748,6 +3770,123 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (path != null) dirty.add(path.toUri().toString());
         }
         sidebar.git.adopt(repository.observation(), dirty);
+        for (var presentation : sessionContext.presentations()) if (presentation instanceof DiffTab diff)
+            diff.contextCurrent = diff.repositoryGeneration == repository.observation().generation();
+        if (pendingGitDiff != null) {
+            var pending = pendingGitDiff;
+            if (!pending.current().getAsBoolean()) { repository.cancelComparison(); pendingGitDiff = null; }
+            else {
+                var comparison = repository.comparison();
+                if (comparison.id() == pending.id() && !comparison.loading() && comparison.result() != null) {
+                    pendingGitDiff = null;
+                    if (comparison.result() instanceof dev.tuink.project.git.RepositoryComparison.Ready ready) {
+                        var tab = new DiffTab(ready.snapshot(), comparison.generation(), text -> { host.clipboard.setText(text); systemClipboard.synchronize(); }, this::revealDiffSource);
+                        sessionContext.addProjection(tab); activatePresentation(sessionContext.presentations().indexOf(tab));
+                        focusDocument(); notice().info("Diff · " + ready.snapshot().request().kind().label());
+                    } else if (comparison.result() instanceof dev.tuink.project.git.RepositoryComparison.Failure failed) notice().warning(failed.message());
+                    eventLoop.invalidate();
+                }
+            }
+        }
+    }
+
+    private void openGitDiff(GitPanel.Selection selected) {
+        if (disposed || !modalState().isNone() || ui().openFileMode || selected.generation() != repository.observation().generation()) return;
+        var origin = currentRecipient(); long intent = inputIntentRevision, project = uiSessionState.project.generation();
+        java.util.function.BooleanSupplier current = () -> !disposed && current(origin)
+            && sessionContext.activePresentation().presentationId().equals(origin.presentationId())
+            && inputIntentRevision == intent && uiSessionState.project.generation() == project
+            && repository.observation().generation() == selected.generation() && modalState().isNone() && !ui().openFileMode;
+        pendingGitDiff = new PendingGitDiff(repository.compare(selected.request()), current);
+        notice().info("Reading Diff…"); eventLoop.invalidate();
+    }
+
+    private FocusScope<String, ListView.Action> diffPointerScope(DiffTab tab) {
+        return FocusScope.single("diff-content", FocusResetPolicy.CLEARED,
+            new RoutedTarget<>("content", tab.placement, FocusSpace.root(new Rect(0, 0, cols, rows)), false, true));
+    }
+
+    private boolean routeDiffInput(TuiInputEvent event) {
+        if (!(sessionContext.activePresentation() instanceof DiffTab tab) || !modalState().isNone() || ui().openFileMode
+            || topMenu.isOpen() || tab.placement == null) return false;
+        if (event instanceof PointerEvent pointer) {
+            if (!tab.placement.bounds().contains(pointer.column(), pointer.row())) return false;
+            focusDocument();
+        } else if (uiSessionState.sidebar.focused) return false;
+        var result = tab.placement.handle(event, new FocusContext(true, true, FocusSpace.root(new Rect(0, 0, cols, rows))));
+        pointerCapture.observe(this, diffPointerScope(tab), "content", result);
+        eventLoop.invalidate(); return true;
+    }
+
+    private boolean handleDiffCommand(DiffTab tab, TuinkCommand command) {
+        if (command == TuinkCommand.UI_ESCAPE) {
+            if (tab.searchOpen()) tab.commands().search().execute(PresentationCommands.SearchAction.CLOSE);
+            return true;
+        }
+        if (tab.searchOpen() && tab.queryFocused) {
+            if (command == TuinkCommand.EDIT_INSERT_NEWLINE) { tab.find(false); tab.queryFocused = false; return true; }
+            var editing = FieldInputDispatcher.command(command, tab.query, host.clipboard, 4096);
+            if (editing instanceof FieldInputDispatcher.Applied) return true;
+        }
+        if (command == TuinkCommand.EDIT_INSERT_TAB || command == TuinkCommand.SEARCH_FOCUS_NEXT) {
+            if (tab.searchOpen()) tab.queryFocused = !tab.queryFocused; return true;
+        }
+        if (command == TuinkCommand.EDIT_INSERT_NEWLINE) { presentationCommandTarget().revealSource(sessionContext, globalUi); return true; }
+        if (tab.commands().dispatch(command)) return true;
+        if (command.name().startsWith("CURSOR_") || ControlCommandRouter.unsupportedLocally(command)) {
+            ControlCommandRouter.eventFor(command).ifPresent(tab::scroll); return true;
+        }
+        return false;
+    }
+
+    private void revealDiffSource(DiffTab tab) {
+        if (disposed || sessionContext.activePresentation() != tab || !modalState().isNone()) return;
+        if (tab.repositoryGeneration != repository.observation().generation()) {
+            notice().warning("Repository context changed; open Diff from the current Git palette"); return;
+        }
+        var comparison = tab.snapshot; var source = comparison.source(); int line = tab.selected().sourceLine();
+        if (source == null || line < 0 || line >= source.lines().size()) {
+            notice().warning("This row has no unchanged working-file location; select a mapped line or view the unstaged Diff"); return;
+        }
+        Path path = Path.of(java.net.URI.create(source.uri()));
+        var baseline = new dev.tuink.storage.jvm.FileBaseline(path, source.digest(), source.byteSize());
+        ResourceRangeOpenRequest.Version version = ResourceRangeOpenRequest.Version.disk(baseline);
+        for (var editor : tabs) if (path.equals(JvmDocumentStorage.boundPhysicalPath(editor.documentSession().document().binding()))) {
+            var document = editor.documentSession().document();
+            version = new ResourceRangeOpenRequest.Version(document.documentId(), document.snapshot().revision(), document.status().recoveryRevision(),
+                baseline, document.binding().resource().id()); break;
+        }
+        var recipient = UiRecipient.presentation(tab, UiRecipient.Flow.LOCAL);
+        long project = uiSessionState.project.generation(), generation = repository.observation().generation();
+        var request = new ResourceRangeOpenRequest(path, dev.tuink.editor.storage.DocumentOpenMode.DETECT, version,
+            (snapshot, operation) -> {
+                if (!repositoryService.comparisonCurrent(comparison, operation::cancelled)) throw new IOException("Diff inputs changed; refresh Git status and reopen Diff");
+                var text = snapshot.forRead(operation);
+                if (text.lineCount() > 12001) throw new IOException("The buffer exceeds the bounded Diff navigation limit");
+                boolean same = text.lineCount() == source.lines().size()
+                    || text.lineCount() == source.lines().size() + 1 && text.lineText(text.lineCount() - 1).isEmpty();
+                int found = -1, count = 0; long work = 0;
+                for (int index = 0; index < text.lineCount(); index++) {
+                    operation.checkCancelled(); String actual = text.lineText(index).toString();
+                    work += actual.length(); if (work > 2L * 1024 * 1024) throw new IOException("The buffer exceeds the bounded Diff navigation limit");
+                    if (index < source.lines().size() && !actual.equals(source.lines().get(index))) same = false;
+                    if (actual.equals(source.lines().get(line))) { found = index; count++; }
+                }
+                int target = same ? line : count == 1 ? found : -1;
+                if (target < 0) throw new IOException("The buffer changed this location; the unsaved text has been kept");
+                var from = new TextPosition(target, 0);
+                return new dev.tuink.editor.document.TextRange(from, new TextPosition(target, text.lineText(target).length()));
+            }, () -> !disposed && current(recipient) && sessionContext.activePresentation() == tab
+                && uiSessionState.project.generation() == project && repository.observation().generation() == generation,
+            () -> notice().warning("Diff location is stale; refresh Git status or select an unchanged source line"));
+        openResourceRange(request, new RangePresentation() {
+            public void source(TerminalEditorApp.EditorTab editor, ResourceRangeOpenRequest.Target target) {
+                activateTab(sessionContext.indexOf(editor.documentSession().viewId()));
+                editor.documentSession().execute(new DocumentCommand.Select(DocumentCommand.SelectionAction.RESTORE, target.range().end(), target.range().start()));
+                editor.uiState().searchResultTarget = null; editor.viewportController().onEditorTextInteraction();
+                focusDocument(); eventLoop.invalidate();
+            }
+        });
     }
 
     private boolean handleGitCommand(TuinkCommand command) {
@@ -4118,7 +4257,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         Path path = JvmDocumentStorage.pathOf(match.target().resource());
         if (path == null && match.target().documentId() == null
             || !(match.range() instanceof dev.tuink.project.search.ProjectSearch.LineRange range)) return;
-        var expected = new SearchResultOpenRequest.Version(match.target().documentId(), match.target().revision(), -1,
+        var expected = new ResourceRangeOpenRequest.Version(match.target().documentId(), match.target().revision(), -1,
             match.target().readVersion().version(), match.target().resource() == null ? null : match.target().resource().id());
         var request = new SearchResultOpenRequest(path, match.target().readVersion().mode(), expected, query, options, false, "",
             (snapshot, operation) -> {
@@ -4160,7 +4299,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             && baseline.byteSize() == current.byteSize() && baseline.sha256().equals(current.sha256());
     }
 
-    private record SearchRead(dev.tuink.editor.storage.DocumentLoad loaded, FrozenDocumentSource source, SearchResultTarget target) {}
+    private record ResourceRead(dev.tuink.editor.storage.DocumentLoad loaded, FrozenDocumentSource source, ResourceRangeOpenRequest.Target target) {}
 
     private void clearSearchResultIntents() {
         searchNavigation.cancel();
@@ -4170,16 +4309,50 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
     }
 
-    /** Files and Notes share admission, presentation choice and immutable range delivery. */
+    private interface RangePresentation {
+        void source(TerminalEditorApp.EditorTab editor, ResourceRangeOpenRequest.Target target);
+        default boolean snapshotOnly() { return false; }
+        default void retained(PreviewTab tab, ResourceRangeOpenRequest.Target target) { throw new IllegalStateException("Source admission expected"); }
+        default void snapshot(FrozenDocumentSource source, ResourceRangeOpenRequest.Target target) { throw new IllegalStateException("Source admission expected"); }
+    }
+
+    /** Search supplies decoration and Source/Preview policy to the common resource admission. */
     private void openSearchResult(SearchResultOpenRequest request) {
-        if (disposed || !request.current().getAsBoolean()) return;
-        if (documentIo.busy() || !windowModal.isNone() || !modalState().isNone()) {
-            notice().info("Finish the current document operation before opening a result"); return;
-        }
         boolean preview = MarkdownOpenPolicy.isMarkdown(request.path())
             && (request.notes() ? uiSessionState.notesMarkdownOpenInPreviewSetting : uiSessionState.markdownOpenInPreviewSetting);
         boolean both = MarkdownOpenPolicy.isMarkdown(request.path())
             && (request.notes() ? uiSessionState.notesMarkdownOpenBothTabsSetting : uiSessionState.markdownOpenBothTabsSetting);
+        openResourceRange(request.resource(), new RangePresentation() {
+            private SearchResultTarget decorated(ResourceRangeOpenRequest.Target target) {
+                return new SearchResultTarget(target.documentId(), target.revision(), target.range(), request.query(), request.options());
+            }
+            public boolean snapshotOnly() { return preview && !both; }
+            public void source(TerminalEditorApp.EditorTab editor, ResourceRangeOpenRequest.Target target) {
+                presentSearchResult(editor, decorated(target), request, preview, both);
+            }
+            public void retained(PreviewTab tab, ResourceRangeOpenRequest.Target target) {
+                activatePresentation(sessionContext.presentations().indexOf(tab));
+                tab.uiState().preview.revealResult(decorated(target)); resultNotice(request, tab.uiState().preview);
+                focusDocument(); eventLoop.invalidate();
+            }
+            public void snapshot(FrozenDocumentSource source, ResourceRangeOpenRequest.Target target) {
+                var tab = PreviewTab.standalone(source);
+                tab.uiState().preview.notesBodyOnly(request.notes());
+                if (!tab.uiState().preview.initialize(source, tab.generation(), markdownPreview)) {
+                    tab.close(); notice().warning("Not enough memory to open Markdown preview"); return;
+                }
+                host.documentPaths.opened(source.text().documentId(), true);
+                sessionContext.addStandalonePreview(tab);
+                retained(tab, target);
+            }
+        });
+    }
+
+    private void openResourceRange(ResourceRangeOpenRequest request, RangePresentation presentation) {
+        if (disposed || !request.current().getAsBoolean()) return;
+        if (documentIo.busy() || !windowModal.isNone() || !modalState().isNone()) {
+            notice().info("Finish the current document operation before opening a result"); return;
+        }
         long intent = inputIntentRevision;
         var origin = currentRecipient();
         java.util.function.BooleanSupplier currentIntent = () -> !disposed && current(origin) && inputIntentRevision == intent
@@ -4214,12 +4387,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 target -> pagedText.executeInput(() -> {
                     if (!currentIntent.getAsBoolean() || sessionContext.source(source.viewId()) == null
                         || snapshot.revision() != source.view().model().revision() || !binding.equals(document.binding())) return;
-                    presentSearchResult(editor, target, request, preview, both);
-                }, 128), failure -> searchResultFailed(request, failure));
+                    presentation.source(editor, target);
+                }, 128), failure -> resourceRangeFailed(request, failure));
             return;
         }
         if (expected.documentId() != null) { request.stale().run(); return; }
-        if (preview && !both) {
+        if (presentation.snapshotOnly()) {
             for (var tab : sessionContext.presentations()) {
                 if (!(tab instanceof PreviewTab retained) || !(retained.source() instanceof PreviewTab.ClosedSnapshot frozen)) continue;
                 var source = frozen.source();
@@ -4232,10 +4405,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     () -> currentIntent.getAsBoolean() && current(recipient)
                         && ((PreviewTab.ClosedSnapshot) ((PreviewTab) sessionContext.presentation(retained.presentationId())).source()).source() == source,
                     target -> {
-                        activatePresentation(sessionContext.presentations().indexOf(retained));
-                        retained.uiState().preview.revealResult(target); resultNotice(request, retained.uiState().preview);
-                        focusDocument(); eventLoop.invalidate();
-                    }, failure -> searchResultFailed(request, failure));
+                        presentation.retained(retained, target);
+                    }, failure -> resourceRangeFailed(request, failure));
                 return;
             }
         }
@@ -4244,13 +4415,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         searchNavigation.perform(operation -> {
             operation.checkCancelled();
             var loaded = prepared.read(); operation.checkCancelled();
-            if (!expected.diskMatches(loaded.baseline())) throw new IOException("File changed since search");
+            if (!expected.diskMatches(loaded.baseline())) throw new IOException("Resource version changed before admission");
             var snapshot = dev.tuink.editor.document.DocumentSnapshot.fromSource(
                 new dev.tuink.editor.document.DocumentId(java.util.UUID.randomUUID().toString()), 0, loaded.source());
             var captured = new FrozenDocumentSource(snapshot, loaded.metadata(),
                 new dev.tuink.editor.storage.ResourceBinding(loaded.resource(), loaded.disposition(), loaded.baseline()),
                 dev.tuink.editor.storage.DocumentOpenMode.forMetadata(loaded.metadata()));
-            return new SearchRead(loaded, captured, request.resolve(snapshot, operation));
+            return new ResourceRead(loaded, captured, request.resolve(snapshot, operation));
         }, () -> {
             boolean current = currentIntent.getAsBoolean();
             if (!current) prepared.cancel();
@@ -4258,21 +4429,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }, read -> {
             // A live owner admitted by another operation always takes precedence over this disk read.
             for (var tab : tabs) if (request.path().equals(JvmDocumentStorage.boundPhysicalPath(tab.documentSession().document().binding()))) {
-                prepared.cancel(); openSearchResult(request); return;
+                prepared.cancel(); openResourceRange(request, presentation); return;
             }
             var loaded = prepared.accept(read.loaded());
             if (loaded == null) return;
-            if (preview && !both) {
-                var tab = PreviewTab.standalone(read.source());
-                tab.uiState().preview.notesBodyOnly(request.notes());
-                if (!tab.uiState().preview.initialize(read.source(), tab.generation(), markdownPreview)) {
-                    tab.close(); notice().warning("Not enough memory to open Markdown preview"); return;
-                }
-                host.documentPaths.opened(read.source().text().documentId(), true);
-                sessionContext.addStandalonePreview(tab);
-                activatePresentation(sessionContext.presentations().indexOf(tab));
-                tab.uiState().preview.revealResult(read.target()); resultNotice(request, tab.uiState().preview);
-                focusDocument(); eventLoop.invalidate();
+            if (presentation.snapshotOnly()) {
+                presentation.snapshot(read.source(), read.target());
             } else {
                 var document = TuiDocumentSession.create(host.clipboard).openPrepared(loaded);
                 var editor = new TerminalEditorApp.EditorTab(document, document.newRenderPlanBuilder(
@@ -4280,15 +4442,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 host.documentPaths.opened(document.document().documentId(), true);
                 sessionContext.addAll(List.of(editor));
                 // The editing owner gives the same admitted bytes its own stable document identity.
-                var target = new SearchResultTarget(document.document().documentId(), document.view().model().revision(),
-                    read.target().range(), read.target().query(), read.target().options());
-                presentSearchResult(editor, target, request, preview, both);
+                var target = new ResourceRangeOpenRequest.Target(document.document().documentId(), document.view().model().revision(), read.target().range());
+                presentation.source(editor, target);
             }
-        }, failure -> { prepared.cancel(); searchResultFailed(request, failure); }, prepared::cancel);
-        notice().info("Opening search result…"); eventLoop.invalidate();
+        }, failure -> { prepared.cancel(); resourceRangeFailed(request, failure); }, prepared::cancel);
+        notice().info("Opening resource…"); eventLoop.invalidate();
     }
 
-    private void searchResultFailed(SearchResultOpenRequest request, IOException failure) {
+    private void resourceRangeFailed(ResourceRangeOpenRequest request, IOException failure) {
         if (!request.current().getAsBoolean()) return;
         request.stale().run(); notice().warning("Cannot open this result: " + failure.getMessage()); eventLoop.invalidate();
     }
@@ -4818,6 +4979,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (surface.focus() != ActiveSurface.Focus.CONTENT && ControlCommandRouter.unsupportedLocally(availability)) return;
         var access = surface.availability(availability);
         if (!access.enabled()) { notice().warning(access.reason()); return; }
+        if (availability == TuinkCommand.VIEW_REVEAL_SOURCE) { executeCommonContentCommand(availability); return; }
+        if (sessionContext.activePresentation() instanceof DiffTab diff && modalState().isNone() && !ui().openFileMode
+            && !uiSessionState.sidebar.focused) {
+            if (readSystemClipboard && availability == TuinkCommand.EDIT_PASTE && diff.searchOpen() && diff.queryFocused) {
+                systemClipboard.paste(clipboardTarget(key, surface), () -> executeResolvedCommand(key, false)); return;
+            }
+            if (handleDiffCommand(diff, availability)) return;
+        }
         if (availability == TuinkCommand.DOCUMENT_UPDATE_EXTERNAL) {
             requestExternalReload();
             return;

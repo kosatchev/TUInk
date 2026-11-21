@@ -279,6 +279,7 @@ class TopMenuViewTest {
                 "tuink.explorer.focus",
                 "tuink.project-search.open",
                 "tuink.git.open",
+                "tuink.view.reveal-source",
                 "tuink.explorer.toggle",
                 "tuink.settings.toggle-reading-mode",
                 "tuink.view.toggle-log",

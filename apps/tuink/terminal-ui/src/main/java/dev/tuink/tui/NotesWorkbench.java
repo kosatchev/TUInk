@@ -360,8 +360,8 @@ final class NotesWorkbench implements AutoCloseable {
             && query.equals(search.state().query()) && options.equals(search.state().options())
             && scopes.equals(ui.sidebar.notesSearch.selectedScopes());
         var version = note.version() instanceof NotesCatalogController.Version live
-            ? new SearchResultOpenRequest.Version(live.documentId(), live.revision(), live.stateRevision(), null)
-            : SearchResultOpenRequest.Version.disk(note.disk().version());
+            ? new ResourceRangeOpenRequest.Version(live.documentId(), live.revision(), live.stateRevision(), null)
+            : ResourceRangeOpenRequest.Version.disk(note.disk().version());
         var mode = note.disk() == null ? dev.tuink.editor.storage.DocumentOpenMode.DETECT : note.disk().openMode();
         var request = new SearchResultOpenRequest(note.path(), mode, version, query, options, true,
             hit.kind() == NotesSearch.Kind.TITLE ? "Title result: showing the note body; open Properties to edit the title" : "",

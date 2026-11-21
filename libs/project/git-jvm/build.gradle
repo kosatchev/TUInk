@@ -2,4 +2,5 @@ plugins { id 'java-library' }
 
 dependencies {
     api project(':project-git')
+    implementation project(':editor-diff-jgit')
 }

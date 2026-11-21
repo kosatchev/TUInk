@@ -8,11 +8,12 @@
 Операции записи являются поздним этапом и могут выполняться после Desktop,
 как описано в общем плане архитектуры. Они не блокируют разработку GUI.
 
-**Состояние на 2026-11-16:** выполнен первый шаг G1 — модель, CLI-backend,
-координатор и палитра статуса (`Alt+G`, Refresh `Alt+R`). Доступны branch,
-unborn/detached HEAD, отдельные группы index/worktree/untracked/conflicts,
-сведения о submodules и отдельные отметки unsaved buffers. Diff, ветки,
-история, переходы и decorations дерева ещё входят в оставшуюся работу G1.
+**Состояние на 2026-11-16:** выполнены статус и сценарий «палитра → Diff → Source»
+в G1. Палитра (`Alt+G`, Refresh `Alt+R`) разделяет index/worktree/untracked/conflicts
+и unsaved buffers. Enter открывает unified Diff HEAD → Index или Index → Working
+tree. `DiffTab` имеет независимые copy/search/viewport и навигацию по изменениям;
+переход через общий B4 admission проверяет версии и сохраняет dirty Source/Undo.
+Ветки, история и decorations дерева ещё входят в оставшуюся работу G1.
 
 Просмотр репозитория оценивается как расширение средней сложности.
 Операции записи требуют согласования состояния Git, файлов на диске,
@@ -101,7 +102,9 @@ Stage, commit, переключение веток, сеть, stash, staging с�
   HEAD, status entries, byte paths и результат запроса.
 - `libs/project/git-jvm` (`project-git-jvm`) — адаптер к системному Git.
 
-Commit/history/diff contracts добавляются с их реальными потребителями.
+`RepositoryComparison` описывает стороны, сохранённые версии, строки/hunks и
+проверенные рабочие координаты. Commit/history contracts добавляются с их
+реальными потребителями.
 
 Общий `RepositoryCoordinator` управляет запросами и связывает действия Git
 с workbench и открытыми документами. Его логика независима от TUI/GUI.
@@ -219,6 +222,23 @@ Git-diff сохранённых данных и сравнение со сним
 режимы. Несохранённый буфер передаётся механизму сравнения явно.
 См. [семантику git-diff](https://git-scm.com/docs/git-diff).
 
+Текущий backend читает HEAD/index blobs через `ls-tree`, `ls-files --stage -z`
+и `cat-file`, а regular disk file — отдельно. Для отображения используется
+существующий ограниченный `JgitLineDiff`, без внешних diff/textconv/clean-фильтров.
+Повторная проверка repository identity и HEAD/index/disk исключает смешанные
+входы. Лимиты: 1 MiB на вход, 12000 строк, 65536 символов на строку; binary и
+non-UTF-8 дают явную сводку. Symlinks/submodules и нерешённые конфликты не
+выдаются за обычный двухсторонний текстовый diff. Coalesced ranges обозначаются;
+они пригодны для просмотра, но не служат точным патчем для staging.
+
+Координаты staged Index переводятся на неизменившиеся текстовые строки захваченного
+Working tree; LF/CRLF не меняют текстовую координату, а disk digest проверяет
+исходные байты. Если строка уже изменена на диске, переход требует выбора другой
+строки или unstaged Diff. При dirty Source общий admission использует immutable
+snapshot и его document/recovery revision: совпадающее содержимое сохраняет
+координату, единственная совпадающая строка допускает сдвиг, неоднозначность
+отклоняется. Смена selection, root или input intent отзывает позднее продолжение.
+
 Файл может одновременно присутствовать в staged и unstaged: пользователь
 добавил одну версию в индекс, затем изменил файл ещё раз. Последующее
 редактирование без сохранения создаёт дополнительное отличие буфера от диска.
@@ -296,9 +316,10 @@ marker и строгий отказ с сохранением исходного
 
 ### 7.2 Обобщение представлений вкладок
 
-Общий контракт B2 уже допускает независимые projections и типизированные
-операции. Нынешние документные виды — Source и Markdown Preview; настоящий
-DiffTab со своим render/input adapter остаётся работой этого этапа.
+Общий контракт B2 допускает независимые projections и типизированные операции.
+`DiffTab` подключён как самостоятельная projection со своим render/input adapter,
+без editing view и document/save/history owner. Подпись вкладки не создаёт
+фиктивный документ.
 
 Для `DiffTab` обобщаются доступность команд и маршрутизация копирования,
 поиска, сохранения и переходов к исходному файлу. Используется существующая
@@ -313,11 +334,12 @@ DiffTab со своим render/input adapter остаётся работой э�
 Общий контракт B2 подготовлен: новая projection поставляет нужные
 `PresentationCommands`, а документ, save и Undo не возникают автоматически.
 Copy/search/export/reveal используют отдельные порты; поздняя UI-команда
-проверяет presentation identity и generation. Реальный Diff adapter и его
-render/input приёмка входят в этот этап. Для B4 переиспользовать admission
-Files/Notes, выделив resource/range часть из `SearchResultOpenRequest` при
-появлении цели Diff. Указать сторону сравнения, ожидаемую версию и активацию;
-поисковый query для такого перехода не требуется.
+проверяет presentation identity и generation. Diff предоставляет copy/search/reveal;
+save/export/history для него не возникают автоматически. `ResourceRangeOpenRequest`
+выделен из `SearchResultOpenRequest`, admission Files/Notes/Diff общий, а
+оформление поиска и Source/Preview policy остаются в поисковом адаптере.
+Сторона и ожидаемые Git-версии захвачены comparison snapshot, активация Source
+передана явно; поисковый query для такого перехода не требуется.
 
 ## 8 Ветки и история
 

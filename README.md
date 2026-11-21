@@ -268,7 +268,8 @@ the window status. Match highlighting and zero-width markers also work without c
 Open a working folder, then use **View → Git status** or `Alt+G` to add the Git
 palette. `Alt+R` or **Explorer → Refresh Git status** refreshes it. The palette
 is available alongside Files/Search and Notes/Search; arrows and Page Up/Down
-scroll it, and Escape returns to the document.
+select and scroll its rows, and Escape returns to the document. Enter or a
+double-click on a file opens its saved-data comparison.
 
 Git 2.31 or newer must be installed for repository features. The palette shows
 the repository root, branch or detached/unborn HEAD, locally known upstream
@@ -278,9 +279,29 @@ Unsaved editor buffers are reported separately from saved working-tree data.
 Saving refreshes status; visible Git palettes also refresh every 30 seconds.
 Missing Git, query failures and incomplete results have explicit states.
 
-This first Git step provides status viewing. Diff, branch/history browsing and
-source navigation remain in [G1](docs/03-git-support-plan.md); Git write operations
-belong to later stages. Git palette layout is retained for the current window.
+Diff is an independent, read-only tab: staged rows compare **HEAD → Index**,
+unstaged rows compare **Index → Working tree**, and untracked files compare
+an empty index side with their saved contents. A renamed staged file retains
+its old path. Diff shows unified hunks and both line numbers. Arrows and Page
+Up/Down navigate rows, Left/Right scroll horizontally, `Alt+Up/Down` move between
+changes, and `Ctrl+F` opens Find. Enter in Find selects the next matching row;
+Escape closes Find. `Ctrl+C` copies the selected row and `Ctrl+A` selects all
+comparison rows for copying.
+
+Enter on a mapped row or **View → Open source** opens the corresponding Source
+line. The transition rechecks HEAD, index and disk versions and preserves an
+open buffer and its Undo history. An unchanged line can be found after an
+unsaved insertion; an ambiguous or changed location keeps Diff open with an
+explanation. Reopen Diff after refreshing Git status when its saved inputs change.
+
+Text comparisons accept UTF-8, at most 1 MiB per input, 12,000 lines and 65,536
+characters per line. Binary/non-UTF-8 files show an explicit summary; oversized
+inputs, unresolved conflicts and submodules have explicit refusal states.
+Work-limited comparisons can coalesce changes and say so.
+
+Branch/history browsing and tree decorations remain in
+[G1](docs/03-git-support-plan.md); Git write operations belong to later stages.
+Git palette layout is retained for the current window.
 Existing Files/Search preferences keep their current format.
 
 ### File safety

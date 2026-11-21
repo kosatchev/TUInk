@@ -110,6 +110,15 @@ Git 2.31+ must be available to create the fixture; each editor still uses its
 isolated home. Backend tests cover worktrees, unborn/detached HEAD, conflicts,
 submodules, cancellation and output/time limits.
 
+`git-diff` exercises the complete palette → staged Diff → dirty Source →
+Save → unstaged Diff workflow in a real terminal. It checks independent
+projection input/Find, the exact saved buffer after navigation, mapped line
+coordinates, stale-input refusal and closing Diff without closing Source:
+
+```sh
+python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-diff
+```
+
 Unsupported settings also have a focused JVM/native gate:
 
 ```sh

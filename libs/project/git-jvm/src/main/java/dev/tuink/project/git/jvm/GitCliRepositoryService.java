@@ -1,6 +1,7 @@
 package dev.tuink.project.git.jvm;
 
 import dev.tuink.project.git.GitPath;
+import dev.tuink.project.git.RepositoryComparison;
 import dev.tuink.project.git.RepositoryService;
 import dev.tuink.project.git.RepositorySnapshot.Location;
 import java.io.IOException;
@@ -67,6 +68,19 @@ public final class GitCliRepositoryService implements RepositoryService {
         var output = process.run(folder, arguments, deadline, cancelled);
         if (output.exitCode() != 0) throw new GitProcess.Failure(Problem.COMMAND_FAILED, "Git: " + safe(text(output.stderr())));
         return output.stdout();
+    }
+    @Override public RepositoryComparison.Result compare(RepositoryComparison.Request request, BooleanSupplier cancelled) {
+        try { return new RepositoryComparison.Ready(new GitComparison(process, timeoutNanos, request, cancelled).read()); }
+        catch (GitProcess.Failure failed) { return new RepositoryComparison.Failure(failed.problem, failed.getMessage()); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return new RepositoryComparison.Cancelled(); }
+        catch (IOException | IllegalArgumentException | SecurityException failed) {
+            return new RepositoryComparison.Failure(Problem.ACCESS, "Cannot read Git comparison: " + safe(failed.getMessage()));
+        }
+    }
+    @Override public boolean comparisonCurrent(RepositoryComparison.Snapshot snapshot, BooleanSupplier cancelled) {
+        try { return new GitComparison(process, timeoutNanos, snapshot.request(), cancelled).current(snapshot.version()); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return false; }
+        catch (IOException | IllegalArgumentException | SecurityException failed) { return false; }
     }
     private static Path path(byte[] bytes) throws IOException {
         if (bytes.length < 2 || bytes[bytes.length - 1] != '\n') throw new IllegalArgumentException("Missing Git path terminator");

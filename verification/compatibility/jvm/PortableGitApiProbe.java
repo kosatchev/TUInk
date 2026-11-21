@@ -3,6 +3,7 @@ package dev.tuink.compat;
 import dev.tuink.project.git.GitPath;
 import dev.tuink.project.git.RepositoryService;
 import dev.tuink.project.git.RepositorySnapshot;
+import dev.tuink.project.git.RepositoryComparison;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -16,5 +17,14 @@ public final class PortableGitApiProbe {
         RepositoryService service = (folder, cancelled) -> new RepositoryService.Ready(snapshot);
         if (!(service.status("file:///repo/", () -> false) instanceof RepositoryService.Ready ready)
             || !ready.snapshot().head().label().equals("main (no commits)")) throw new AssertionError("Portable Git API unavailable");
+        var entry = new RepositorySnapshot.Entry(path, null, RepositorySnapshot.Change.ADDED,
+            RepositorySnapshot.Change.NONE, false, RepositorySnapshot.Submodule.NONE);
+        var request = new RepositoryComparison.Request(snapshot.location(), snapshot.head(), entry, RepositoryComparison.Kind.STAGED);
+        var comparison = new RepositoryComparison.Snapshot(request, new RepositoryComparison.Version("", "", "a".repeat(64), 1),
+            List.of(new RepositoryComparison.Row('+', -1, 0, 0, "new")), List.of(0),
+            new RepositoryComparison.Source("file:///repo/note.md", "a".repeat(64), 1, List.of("new")), false, "");
+        if (!comparison.rows().get(0).label().contains("new") || service.comparisonCurrent(comparison, () -> false)
+            || !(service.compare(request, () -> false) instanceof RepositoryComparison.Failure))
+            throw new AssertionError("Portable comparison API unavailable");
     }
 }

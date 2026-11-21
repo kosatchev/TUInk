@@ -179,8 +179,9 @@ export, reveal source и history. `ActiveSurface` различает обычн�
 и Markdown; UI address проверяет ID/generation/view/state. Source и live/frozen
 Preview подключены через адаптеры окна. Контракт проекции без документа
 проверяется отдельно, включая export и отказ поздних команд после смены
-selection, rebind или удаления вкладки. Приёмка настоящего Diff и его
-render/input adapter остаётся в G1.
+selection, rebind или удаления вкладки. Настоящий `DiffTab` подключён в G1
+(2026-11-16): отдельные render/input, copy/search/reveal, собственные выбор
+строки и viewport, без document/save/Undo owner.
 
 **Когда:** перед первым новым представлением кроме Source/Markdown Preview;
 в рекомендуемом порядке это Git Diff.
@@ -235,14 +236,16 @@ render/input adapter остаётся в G1.
 `ProjectSearchController` отделён от controls через immutable Input/Observation;
 Notes Search получает захваченный выбранный набор и отдельный controller.
 
-**Проверка перед Git:** общий поиск Files/Notes уже использует
-`SearchResultOpenRequest.Version`, immutable range resolution и проверку
-исходного `UiRecipient` вместе с пользовательским intent. Повторно выделять
-search coordinator или создавать второй opener не требуется. Сам запрос пока
-содержит query/options и поисковую политику Source/Preview. При переходах из
-настоящего Diff в G1 нужно выделить из него общий resource/range admission,
-передав сторону сравнения, ожидаемую версию и явную политику активации; Git
-не должен подставлять фиктивный поисковый запрос. Полный B4 этим не закрыт.
+**Навигационная часть подключена к Git (2026-11-16):**
+`ResourceRangeOpenRequest` содержит общие version/range/authority, а единый
+admission обслуживает Files/Notes Search и Diff. Поисковый запрос оставляет
+query/options и политику Source/Preview в своём адаптере. Diff передаёт
+версионированную сторону сравнения через immutable snapshot/resolver и явный
+Source presenter. Переход проверяет исходный `UiRecipient`, пользовательский
+intent, generation контекста, документ и его recovery revision. Git повторно
+проверяет HEAD/index/disk; dirty buffer не заменяется, а неоднозначная позиция
+отклоняется. Поисковые query/options для Diff не создаются. Переиспользуются
+существующие worker и prepared-open lifetime.
 
 **Когда:** навигация — при первом новом потребителе переходов, обычно Notes
 или Git Diff; управление поиском — при Notes Search или Desktop Search.
@@ -420,9 +423,15 @@ title-only переходы, открытие/закрытие/восстано�
 overlay, явный Refresh и редкий фоновый опрос. Запросы ограничены, отменяются
 при смене контекста и не публикуют поздние ответы. Формат настроек сохранён.
 
-**Остаётся в G1:** настоящий Diff и его render/input adapter, выделение resource/range
-admission B4 для переходов, списки/сравнение веток, история/историческое содержимое
-и decorations дерева. Этот первый шаг не закрывает G1 целиком.
+**Второй шаг выполнен (2026-11-16):** выбор staged/unstaged в палитре открывает
+отдельный `DiffTab` с unified hunks, номерами строк, поиском, копированием,
+прокруткой и переходами между изменениями. B4 admission выделен из поиска;
+переход к Source проверяет сохранённые входы и сохраняет dirty buffer/Undo.
+Сравнение ограничено по размеру, строкам и работе; binary/non-UTF-8, конфликты,
+submodules и устаревшие версии имеют явные состояния.
+
+**Остаётся в G1:** списки/сравнение веток, история/историческое содержимое
+и decorations дерева. G1 целиком пока не закрыт.
 
 **Зависимости:** A1–A2; B1 перед палитрой, B2 перед DiffTab, B4 перед переходами.
 Notes, Desktop, B3 и полная синхронизация B6 не являются условиями просмотра Git.

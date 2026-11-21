@@ -7,6 +7,12 @@ import java.util.function.BooleanSupplier;
 public interface RepositoryService {
     Result status(String workingFolderUri, BooleanSupplier cancelled);
 
+    default RepositoryComparison.Result compare(RepositoryComparison.Request request, BooleanSupplier cancelled) {
+        return new RepositoryComparison.Failure(Problem.COMMAND_FAILED, "Repository comparisons are unavailable");
+    }
+    /** Revalidate saved inputs before navigation; never consult an editor buffer here. */
+    default boolean comparisonCurrent(RepositoryComparison.Snapshot snapshot, BooleanSupplier cancelled) { return false; }
+
     sealed interface Result permits Ready, NotRepository, Failure, Cancelled {}
     record Ready(RepositorySnapshot snapshot) implements Result { public Ready { Objects.requireNonNull(snapshot); } }
     record NotRepository() implements Result {}

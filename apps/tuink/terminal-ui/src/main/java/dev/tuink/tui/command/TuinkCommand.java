@@ -84,6 +84,7 @@ public enum TuinkCommand {
     NOTES_SORT_MODIFIED("tuink.notes.sort-modified", "Sort notes by modification date"),
     NOTES_SORT_REVERSE("tuink.notes.sort-reverse", "Reverse notes order"),
     NOTES_TOGGLE_DATES("tuink.notes.toggle-dates", "Toggle note dates"),
+    VIEW_REVEAL_SOURCE("tuink.view.reveal-source", "Open source"),
     SEARCH_NEXT("tuink.search.next", "Find next"),
     SEARCH_PREVIOUS("tuink.search.previous", "Previous match"),
     SEARCH_REPLACE("tuink.search.replace", "Replace"),

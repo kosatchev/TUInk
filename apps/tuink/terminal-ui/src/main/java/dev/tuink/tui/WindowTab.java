@@ -12,6 +12,8 @@ interface WindowTab {
     default long generation() { return uiState().presentationGeneration; }
     default ViewId editingViewId() { return null; }
     default ActiveSurface.Kind kind() { return ActiveSurface.Kind.PROJECTION; }
+    default java.nio.file.Path captionPath() { return null; }
+    default String qualifier() { return "View"; }
     /** Additional projections supply ports here; the window adapts Source and Markdown subjects. */
     default PresentationCommands commands() { return PresentationCommands.NONE; }
 }

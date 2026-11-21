@@ -302,6 +302,10 @@ final class WindowChrome {
             && input.modal().isNone() && !tab.openFileMode && !input.menu().state().isOpen()) {
             String detail = sidebar.git.selectionStatus(); if (!detail.isEmpty()) status = detail;
         }
+        if (explorer != null && explorer.focused() && !explorer.headerFocused() && !sidebar.notesMode() && sidebar.content == SidebarState.Content.FOLDERS
+            && input.modal().isNone() && !tab.openFileMode && !input.menu().state().isOpen()) {
+            String detail = sidebar.gitTree.selectionStatus(sidebar.selectedEntry()); if (!detail.isEmpty()) status = detail;
+        }
         return new Result(new FrameComposition.Surface(topBar, status, prepared.prompt(), prepared.notification(), prepared.textLayout(), prepared.deletedNotice(), prepared.externalNotice(), prepared.pathBar()),
             new FrameComposition.Layers(tabs, menuPlacement, prepared.saveAs() != null, prepared.saveAs(), prepared.confirm(),
                 picker, help, format, focus.modalAttention.highlighted(), focus.blockingContentFocused, blocking, explorer, fileDialog, searchSettings, notesDialog), prepared.search());

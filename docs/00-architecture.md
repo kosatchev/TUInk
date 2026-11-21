@@ -116,7 +116,24 @@ Raw tree parser и bounded blob/unified renderer общие для branches и c
 Смена root/закрытие owner отзывают операции; сохранённые исторические вкладки
 остаются доступны для чтения, Find и Copy.
 
-Decorations дерева остаются следующей частью G1; операции записи — G2.
+`TreeView.Decoration` — общие immutable badge/style данные без зависимости от Git.
+`FileTreeView` и `Explorer` принимают готовую карту оформления, сохраняют opaque
+entry identity, selection и viewport. Badge участвует в leading width/scroll,
+trailing metadata остаётся закреплённой; selected/disabled styles имеют приоритет.
+Изменение оформления сбрасывает только presentation cache и pointer capture.
+Виджет получает decorations как данные и не вызывает Git/filesystem во время paint.
+
+`GitTreeDecorations` адаптирует saved status к этой карте: XY index/disk у файлов,
+сводные статусы потомков у папок, включая исчезнувшие пути и оба конца rename.
+Несохранённые buffers не участвуют. Карта ограничена 50000 путями; неполный статус,
+лимит и ошибки видимы в Files header, частичная сводка содержит `…`.
+`physicalWorkingFolder` приходит из JVM status worker и связывает вложенный или
+symlink root с lexical путями дерева. Raw Git bytes percent-encode в file URI;
+display labels не становятся identity. Смена/закрытие root очищает оформление,
+late status отзывается coordinator generation; видимый Files поддерживает опрос,
+даже когда палитра Git свёрнута. Notes/pickers остаются независимыми.
+
+Просмотр Git G1 завершён; операции записи — G2.
 
 `NotesWorkbench` координирует vault, формы и обычные документные действия.
 Каталог получает захваченные владельцем immutable Source snapshots и

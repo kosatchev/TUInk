@@ -58,9 +58,11 @@ public final class GitCliRepositoryService implements RepositoryService {
             // External changes to a .git indirection must not mix identities from different discoveries.
             if (!workTree.equals(path(query(folder, List.of("rev-parse", "--path-format=absolute", "--show-toplevel"), deadline, cancelled)))
                 || !gitDirectory.equals(path(query(folder, List.of("rev-parse", "--absolute-git-dir"), deadline, cancelled)))
-                || !common.equals(path(query(folder, List.of("rev-parse", "--path-format=absolute", "--git-common-dir"), deadline, cancelled))))
+                || !common.equals(path(query(folder, List.of("rev-parse", "--path-format=absolute", "--git-common-dir"), deadline, cancelled)))
+                || !folder.equals(Path.of(URI.create(workingFolderUri)).toRealPath()))
                 return new Failure(Problem.CONTEXT_CHANGED, "Repository changed during refresh; refresh again");
-            return new Ready(PorcelainStatus.parse(location, status, maximumEntries));
+            var parsed = PorcelainStatus.parse(location, status, maximumEntries);
+            return new Ready(new dev.tuink.project.git.RepositorySnapshot(location, parsed.head(), parsed.entries(), parsed.truncated(), folder.toUri().toString()));
         } catch (GitProcess.Failure failure) { return new Failure(failure.problem, failure.getMessage()); }
         catch (InterruptedException cancelledQuery) { Thread.currentThread().interrupt(); return new Cancelled(); }
         catch (IllegalArgumentException invalid) { return new Failure(Problem.INVALID_RESPONSE, "Git returned an unsupported repository response"); }

@@ -28,6 +28,7 @@ import dev.tuiframe.widget.WidgetState;
 import dev.tuiframe.widget.WidgetThemeKeys;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.Map;
 
 /** Reusable filesystem explorer with instance permissions and retained gesture ownership. */
 public final class Explorer implements ExplorerNavigation, AutoCloseable {
@@ -57,6 +58,7 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
     private long nextScrollAt;
     private Notice notice;
     private long currentNanos;
+    private Map<Path, TreeView.Decoration> decorations = Map.of();
 
     public Explorer(Path root, boolean showSizeColumn, boolean showDateColumn) {
         this(root, showSizeColumn, showDateColumn, Access.READ_ONLY);
@@ -106,6 +108,14 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
     public boolean showCompactSizes() { return model.showCompactSizes(); }
     public boolean autoRefresh() { return model.autoRefresh(); }
     public void setAutoRefresh(boolean enabled) { model.setAutoRefresh(enabled); }
+    /** External cached row badges/styles, independent of filesystem operations and opaque entry identities. */
+    public void setDecorations(Map<Path, TreeView.Decoration> decorations) {
+        if (this.decorations == decorations) return;
+        var copy = Map.copyOf(Objects.requireNonNull(decorations));
+        if (this.decorations.equals(copy)) { this.decorations = copy; return; }
+        cancelPointerInteraction(PointerCaptureCancellation.SURFACE_CHANGED);
+        this.decorations = copy; invalidatePresentation();
+    }
 
     public void toggleHiddenFiles() {
         setShowHiddenFiles(!model.showHiddenFiles());
@@ -127,6 +137,7 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
     public void setRoot(Path root) {
         cancelPointerInteraction(PointerCaptureCancellation.SURFACE_CHANGED);
         model.setRoot(Objects.requireNonNull(root));
+        decorations = Map.of();
         operations.setProtectedRoot(model.root());
         state = FileTreeView.State.initial();
         pendingSelection = null;
@@ -207,7 +218,7 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
         if (presentation == null || presentedSnapshot != snapshot) {
             presentation = FileTreeView.fromSnapshot(snapshot, model.showSizeColumn(), model.showDateColumn(),
                 navigation == Navigation.ROOTED ? FileTreeView.DirectoryActivation.TOGGLE_EXPANSION
-                    : FileTreeView.DirectoryActivation.NAVIGATE);
+                    : FileTreeView.DirectoryActivation.NAVIGATE, decorations);
             presentedSnapshot = snapshot;
         }
         int footer = visible && notice != null && bounds.height() > 0 ? 1 : 0;

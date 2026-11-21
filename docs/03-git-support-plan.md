@@ -8,8 +8,8 @@
 Операции записи являются поздним этапом и могут выполняться после Desktop,
 как описано в общем плане архитектуры. Они не блокируют разработку GUI.
 
-**Состояние на 2026-11-16:** выполнены статус, сценарий «палитра → Diff → Source»,
-список веток, сравнения, история и исторические версии файлов
+**Состояние на 2026-11-16:** G1 просмотра завершён: статус, сценарий «палитра → Diff → Source»,
+список веток, сравнения, история, исторические версии и метки дерева
 в G1. Палитра (`Alt+G`, Refresh `Alt+R`) разделяет index/worktree/untracked/conflicts
 и unsaved buffers. Enter открывает unified Diff HEAD → Index или Index → Working
 tree. `DiffTab` имеет независимые copy/search/viewport и навигацию по изменениям;
@@ -26,7 +26,13 @@ tree. `DiffTab` имеет независимые copy/search/viewport и нав
 Root сравнивается с empty tree, merge явно с первым родителем, shallow history
 и отсутствующий parent имеют явные состояния. HEAD/ref/context и shallow/graft
 границы перепроверяются; поздние ответы отзываются, Source buffers/Undo сохраняются.
-Decorations дерева остаются в G1; граф истории выделен в поздний этап.
+Files показывает XY index/disk у файлов и сводку потомков у папок, включая
+deleted/rename paths, явные conflict/untracked и partial/error состояния.
+Общий `TreeView.Decoration` не зависит от Git; оформление не меняет entry identity,
+selection, файловые действия или dirty buffers. Root/context отзывает старые
+метки; видимые Files обновляются после Save/Refresh и редкого опроса.
+Nested/symlink roots и native filename bytes сохраняют идентичность.
+Граф истории и операции записи выделены в поздние этапы.
 
 Просмотр репозитория оценивается как расширение средней сложности.
 Операции записи требуют согласования состояния Git, файлов на диске,
@@ -326,6 +332,12 @@ marker и строгий отказ с сохранением исходного
 Для меток `M`, `A`, `D` в Files добавляется общий механизм оформления строк
 дерева внешними данными. TUIframe получает значок или стиль и сохраняет
 независимость от Git.
+
+**Выполнено:** immutable `TreeView.Decoration` с текстовой меткой и semantic
+style role, карта у `FileTreeView`/`Explorer`, cached `GitTreeDecorations` у TUI.
+Удалённые файлы отражены в сводке родительских папок и остаются в Git palette;
+filesystem tree не создаёт новых operation targets. Selection/disabled styles
+имеют приоритет, size/date колонки закреплены, badge прокручивается с именем.
 
 ### 7.2 Обобщение представлений вкладок
 

@@ -52,6 +52,7 @@ public final class FileTreeView {
     private final boolean showSizeColumn;
     private final boolean showDateColumn;
     private final DirectoryActivation directoryActivation;
+    private final Map<Path, dev.tuiframe.widget.TreeView.Decoration> decorations;
     private final int leadingExtent;
     private final boolean hasMetadataRows;
 
@@ -70,11 +71,13 @@ public final class FileTreeView {
         FileTreeModel.Snapshot snapshot,
         boolean showSizeColumn,
         boolean showDateColumn,
-        DirectoryActivation directoryActivation
+        DirectoryActivation directoryActivation,
+        Map<Path, dev.tuiframe.widget.TreeView.Decoration> decorations
     ) {
         this.snapshot = Objects.requireNonNull(snapshot, "snapshot");
         this.directoryActivation = Objects.requireNonNull(directoryActivation, "directoryActivation");
         this.entries = snapshot.entries();
+        this.decorations = Map.copyOf(decorations);
         HashMap<FileTreeModel.EntryId, Integer> indexes = new HashMap<>(entries.size());
         int widestLeading = 0;
         boolean metadataRows = false;
@@ -85,7 +88,7 @@ public final class FileTreeView {
                 + (widgetKind(entry) == dev.tuiframe.widget.TreeView.Kind.PLAIN
                     ? 0L
                     : TREE_DISCLOSURE_WIDTH);
-            long width = prefix + CellText.width(displayLabel(entry));
+            long width = prefix + decoration(entry).leadingWidth() + CellText.width(displayLabel(entry));
             widestLeading = (int) Math.max(
                 widestLeading,
                 Math.min((long) Integer.MAX_VALUE, width)
@@ -115,7 +118,13 @@ public final class FileTreeView {
         boolean showDateColumn,
         DirectoryActivation directoryActivation
     ) {
-        return new FileTreeView(snapshot, showSizeColumn, showDateColumn, directoryActivation);
+        return fromSnapshot(snapshot, showSizeColumn, showDateColumn, directoryActivation, Map.of());
+    }
+
+    /** Cached presentation data only; building or painting a view never invokes a decoration provider. */
+    public static FileTreeView fromSnapshot(FileTreeModel.Snapshot snapshot, boolean showSizeColumn, boolean showDateColumn,
+        DirectoryActivation directoryActivation, Map<Path, dev.tuiframe.widget.TreeView.Decoration> decorations) {
+        return new FileTreeView(snapshot, showSizeColumn, showDateColumn, directoryActivation, decorations);
     }
 
     public FileTreeModel.Snapshot snapshot() {
@@ -275,7 +284,7 @@ public final class FileTreeView {
                 displayLabel(entry),
                 widgetDepth(entry),
                 widgetKind(entry),
-                formatMetadata(entry, columns), PathPresentation.LABEL_POLICY
+                formatMetadata(entry, columns), PathPresentation.LABEL_POLICY, decoration(entry)
             ));
         }
         dev.tuiframe.widget.TreeView<FileTreeModel.EntryId> tree =
@@ -305,6 +314,10 @@ public final class FileTreeView {
             case DIRECTORY -> PathPresentation.name(entry.path()) + (entry.path().getFileName() == null ? "" : "/");
             case PARENT, ERROR -> entry.name();
         };
+    }
+    private dev.tuiframe.widget.TreeView.Decoration decoration(FileTreeModel.Entry entry) {
+        return entry.kind() == FileTreeModel.Kind.FILE || entry.kind() == FileTreeModel.Kind.DIRECTORY
+            ? decorations.getOrDefault(entry.path(), dev.tuiframe.widget.TreeView.Decoration.NONE) : dev.tuiframe.widget.TreeView.Decoration.NONE;
     }
 
     private static dev.tuiframe.widget.TreeView.Kind widgetKind(

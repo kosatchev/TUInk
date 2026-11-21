@@ -2443,6 +2443,76 @@ class Regressions:
         assert document.read_text(encoding="utf-8") == original
 
 
+    def git_menu(self):
+        # A directory under the diagnostic output root could belong to TUInk's
+        # enclosing repository even before it has its own .git directory.
+        with tempfile.TemporaryDirectory(prefix="tuink-git-menu-project-") as directory:
+            repository = Path(directory) / "project"
+            repository.mkdir()
+            self._git_menu(repository)
+
+    def _git_menu(self, repository):
+        home = self.root / "git-menu-home"
+        home.mkdir()
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        environment.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
+                           GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(home / "no-config"))
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                   "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + str(home / "no-hooks"), *args],
+                                  cwd=repository, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  check=True, timeout=15).stdout
+
+        document = repository / "document.txt"
+        saved = "GIT_MENU_SOURCE\n"
+        document.write_text(saved, encoding="utf-8")
+        with self.session("git-menu", repository, timeout=100) as session:
+            session.resize(40, 120)
+            session.send(b"\x05\x1b[C\r")
+            session.expect(lambda: "GIT_MENU_SOURCE" in session.screen.text and session.screen.cursor_visible,
+                           "Source in an ordinary folder")
+            session.send(b"\x1b[19~")
+            session.expect(lambda: session.screen.cursor_visible and "Refresh" not in session.screen.text,
+                           "F8 cannot open Git outside a repository")
+            git("init", "-b", "main"); git("add", "."); git("commit", "-m", "initial")
+            index = (repository / ".git/index").read_bytes()
+            head = git("rev-parse", "HEAD")
+            session.send(b"\x1br")
+            session.expect(lambda: "Branch: main" in session.screen.text and "Working tree clean" in session.screen.text,
+                           "explicit refresh discovers the new repository")
+            session.send(b"\x1b[19~")
+            session.expect(lambda: "Branches" in session.screen.text and "History" in session.screen.text
+                           and "Refresh" in session.screen.text, "dedicated Git menu while status owns focus")
+            session.snapshot("git-menu-status-overlay")
+            session.send(b"b")
+            session.expect(lambda: "Current: main" in session.screen.text, "Git menu opens branches")
+            session.send(b"\x06main")
+            session.expect(lambda: "Filter:main" in session.screen.text.replace(" ", ""), "focused branch filter")
+            session.send(b"\x1b[19~")
+            session.expect(lambda: "Branches" in session.screen.text and "Refresh" in session.screen.text,
+                           "Git menu safely borrows the branch filter's focus")
+            session.send(b"\x1b[27u")
+            session.expect(lambda: "Filter:main" in session.screen.text.replace(" ", "") and "Refresh" not in session.screen.text,
+                           "closing Git menu preserves the branch query")
+            session.send(b"\x0f")
+            session.expect(lambda: "Open File" in session.screen.text, "file picker over focused Git branches")
+            session.snapshot("git-menu-file-dialog")
+            session.send(b"\x1b[27u\x1bk")
+            session.expect(lambda: "Current: main" in session.screen.text
+                           and "Filter:main" in session.screen.text.replace(" ", ""), "branch filter survives the file picker")
+            session.send(b"\x1b[18~")
+            session.expect(lambda: "Close folder" in session.screen.text, "Explorer menu before closing the root")
+            row = next(row for row, text in enumerate(session.screen.lines) if "Close folder" in text)
+            column = session.screen.lines[row].index("Close folder") + 1
+            session.mouse(0, row, column); session.mouse(0, row, column, release=True)
+            session.send(b"\x1b[19~")
+            session.expect(lambda: "Refresh" not in session.screen.text and "Branches" not in session.screen.text,
+                           "closing the folder disables the Git menu")
+            assert document.read_text(encoding="utf-8") == saved
+            assert (repository / ".git/index").read_bytes() == index and git("rev-parse", "HEAD") == head
+            session.finish()
+
     def git_tree(self):
         repository = self.root / "git-tree-project"
         repository.mkdir()
@@ -2823,7 +2893,7 @@ class Regressions:
             session.finish()
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-status", "git-diff", "git-branches", "git-history", "git-tree")
+SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu")
 
 
 def classpath_manifest(classpath):

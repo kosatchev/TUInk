@@ -1163,8 +1163,12 @@ public class TerminalEditorApp {
         if (WidgetThemeKeys.MENU_BAR_ACTIVE.equals(key)) {
             return colorEnabled ? styles.windows().menuTopSelected() : styles.windows().menuSelectedMono();
         }
-        if (WidgetThemeKeys.MENU_BAR.equals(key)
-            || WidgetThemeKeys.MENU_BAR_DISABLED.equals(key)) {
+        if (WidgetThemeKeys.MENU_BAR_DISABLED.equals(key)) {
+            var bar = styles.windows().renderTopbar();
+            return colorEnabled ? new CellStyle(styles.windows().contextMenuDisabledItem().fg(), bar.bg(), false, false, bar.inverse())
+                : bar.emphasis(false, false);
+        }
+        if (WidgetThemeKeys.MENU_BAR.equals(key)) {
             return styles.windows().renderTopbar();
         }
         if (WidgetThemeKeys.MENU_ITEM_SELECTED.equals(key)) {

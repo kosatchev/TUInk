@@ -147,7 +147,9 @@ final class TopMenuView {
                     ? settingsEntries(ui, surface, settingsPage) : List.of()
             ),
             menu(" Help ", 1, openMenuIndex == TopMenuController.HELP_INDEX ? helpEntries() : List.of()),
-            menu(" Notes ", 1, openMenuIndex == TopMenuController.NOTES_INDEX ? notesEntries(ui, surface) : List.of())
+            menu(" Notes ", 1, openMenuIndex == TopMenuController.NOTES_INDEX ? notesEntries(ui, surface) : List.of()),
+            new MenuBar.Menu<>(" Git ", 1, openMenuIndex == TopMenuController.GIT_INDEX
+                ? prepareEntries(gitEntries()) : List.of(), ui.gitAvailable)
         );
         this.widget = new MenuBar<>(menus, requiredState);
     }
@@ -188,7 +190,7 @@ final class TopMenuView {
             enabled,
             FocusSpace.root(bounds)
         );
-        return new Placement(placed, context);
+        return new Placement(placed, context, menus.stream().map(MenuBar.Menu::enabled).toList());
     }
 
     List<MenuBar.Menu<CommandInvocation>> menus() {
@@ -245,13 +247,21 @@ final class TopMenuView {
     static final class Placement implements PlacedPointerCapture<MenuBar.Action<CommandInvocation>> {
         private final MenuBar.Placement<CommandInvocation> widgetPlacement;
         private final FocusContext context;
+        private final List<Boolean> enabledMenus;
 
         private Placement(
             MenuBar.Placement<CommandInvocation> widgetPlacement,
-            FocusContext context
+            FocusContext context,
+            List<Boolean> enabledMenus
         ) {
             this.widgetPlacement = Objects.requireNonNull(widgetPlacement, "widgetPlacement");
             this.context = Objects.requireNonNull(context, "context");
+            this.enabledMenus = List.copyOf(enabledMenus);
+        }
+
+        boolean canOpen(CommandInvocation invocation) {
+            int index = TopMenuController.menuIndex(invocation.id());
+            return index >= 0 && index < enabledMenus.size() && enabledMenus.get(index);
         }
 
         @Override
@@ -357,6 +367,16 @@ final class TopMenuView {
         );
     }
 
+    private static List<EntrySpec> gitEntries() {
+        return List.of(
+            item(TuinkCommand.GIT_OPEN, "Status", 's'),
+            item(TuinkCommand.GIT_BRANCHES, "Branches", 'b'),
+            item(TuinkCommand.GIT_HISTORY, "History", 'h'),
+            separator(),
+            item(TuinkCommand.GIT_REFRESH, "Refresh", 'r')
+        );
+    }
+
     private static List<EntrySpec> editEntries(ActiveSurface surface) {
         boolean writable = surface.editableField() || surface.documentWritable();
         boolean documentWritable = surface.documentWritable();
@@ -428,9 +448,6 @@ final class TopMenuView {
             item(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW, surface.preview() ? "MD Source" : "MD Preview"),
             item(TuinkCommand.EXPLORER_FOCUS, "Files", 'l'),
             item(TuinkCommand.PROJECT_SEARCH_OPEN, "Project search", 'j'),
-            item(TuinkCommand.GIT_OPEN, "Git status", 'i'),
-            item(TuinkCommand.GIT_BRANCHES, "Git branches", 'k'),
-            item(TuinkCommand.GIT_HISTORY, "Git history", 'y'),
             item(TuinkCommand.VIEW_REVEAL_SOURCE, "Open source", 'u'),
             item(TuinkCommand.EXPLORER_TOGGLE, checked(ui.sidebar.visible) + " Show sidebar", 'o'),
             item(SETTINGS_TOGGLE_READING_MODE, checked(ui.readingModeSetting) + " Reading mode"),
@@ -474,10 +491,6 @@ final class TopMenuView {
             item(TuinkCommand.FOLDER_OPEN, "Open folder...", !explorer.mutating),
             item(TuinkCommand.FOLDER_CLOSE, "Close folder", open && !explorer.mutating),
             item(TuinkCommand.PROJECT_SEARCH_IN_FOLDER, "Find in this folder", open && selection != null && selection.directory(), 'n'),
-            item(TuinkCommand.GIT_OPEN, "Git status", 'g'),
-            item(TuinkCommand.GIT_BRANCHES, "Git branches", 'k'),
-            item(TuinkCommand.GIT_HISTORY, "Git history", 'y'),
-            item(TuinkCommand.GIT_REFRESH, "Refresh Git status", 'i'),
             separator(),
             item(TuinkCommand.EXPLORER_NEW_FILE, "Create file...", create),
             item(TuinkCommand.EXPLORER_NEW_DIRECTORY, "Create folder...", create),

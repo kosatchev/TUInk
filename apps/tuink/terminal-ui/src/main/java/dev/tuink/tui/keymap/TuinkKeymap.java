@@ -133,6 +133,7 @@ public final class TuinkKeymap {
         bind(result, key(KeyStroke.Key.F5), MENU_SETTINGS);
         bind(result, key(KeyStroke.Key.F6), MENU_HELP);
         bind(result, key(KeyStroke.Key.F7), MENU_EXPLORER);
+        bind(result, key(KeyStroke.Key.F8), TuinkCommand.MENU_GIT);
         bind(result, key(KeyStroke.Key.I, KeyStroke.Modifier.ALT), MENU_FILE);
         bind(result, key(KeyStroke.Key.E, KeyStroke.Modifier.ALT), MENU_EDIT);
         bind(result, key(KeyStroke.Key.V, KeyStroke.Modifier.ALT), MENU_VIEW);

@@ -64,7 +64,7 @@ class TopMenuControllerTest {
     }
 
     @Test
-    void semanticMenuCommandsOpenAllEightVisualMenuIndices() {
+    void semanticMenuCommandsOpenAllNineVisualMenuIndices() {
         TopMenuController controller = new TopMenuController();
         List<TuinkCommand> commands = List.of(
             MENU_FILE,
@@ -74,7 +74,8 @@ class TopMenuControllerTest {
             MENU_TABS,
             MENU_SETTINGS,
             MENU_HELP,
-            MENU_NOTES
+            MENU_NOTES,
+            TuinkCommand.MENU_GIT
         );
 
         for (int index = 0; index < commands.size(); index++) {

@@ -49,6 +49,11 @@ final class InputActionDispatcher {
         Objects.requireNonNull(onWrapEnabled, "onWrapEnabled");
         String statusMessage;
         switch (command) {
+            case MENU_GIT -> {
+                if (ui.gitAvailable) Objects.requireNonNull(topMenu, "topMenu")
+                    .openFor(CommandInvocation.of(TuinkCommand.MENU_GIT.id()));
+                return DispatchResult.handled(null);
+            }
             case MENU_NOTES -> {
                 Objects.requireNonNull(topMenu, "topMenu").openFor(CommandInvocation.of(TuinkCommand.MENU_NOTES.id()));
                 return DispatchResult.handled(null);

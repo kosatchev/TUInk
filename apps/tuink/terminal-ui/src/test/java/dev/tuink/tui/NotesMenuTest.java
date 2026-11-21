@@ -21,7 +21,7 @@ class NotesMenuTest {
     @Test void notesIsAlwaysTheEighthMenuAndExistingFunctionKeyCommandsKeepTheirIdentity() {
         var ui = UiSessionState.from(AppSettings.defaults()); var router = new CommandRouter();
         var view = menu(ui, TestSurfaces.source(ui));
-        assertEquals(List.of(" File ", " Explorer ", " Edit ", " View ", " Tab ", " Settings ", " Help ", " Notes "),
+        assertEquals(List.of(" File ", " Explorer ", " Edit ", " View ", " Tab ", " Settings ", " Help ", " Notes ", " Git "),
             view.menus().stream().map(MenuBar.Menu::label).toList());
         assertEquals(7, TopMenuController.NOTES_INDEX);
         List<TuinkCommand> oldCommands = List.of(MENU_FILE, MENU_EDIT, MENU_VIEW, MENU_TABS, MENU_SETTINGS, MENU_HELP, MENU_EXPLORER);

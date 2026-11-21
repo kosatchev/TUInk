@@ -338,8 +338,23 @@ objects have an explicit refusal state. Changed HEAD/ref or history boundaries
 require Refresh. Historical files use the same text limits as Diff; binary,
 non-UTF-8 and non-blob entries have summaries. Symlinks show their stored target.
 
-Tree decorations remain in [G1](docs/03-git-support-plan.md); the history graph
-and Git write operations belong to later stages.
+After Git is enabled, Files shows saved status badges: **`[XY]`**, where X is
+the index and Y is disk; a dot means unchanged on that side. `A/M/D/R/C/T` mean
+added, modified, deleted, renamed, copied and type changed. `[??]` marks an
+untracked file and `[!!]` a conflict. A star means multiple statuses on one side.
+Folder badges summarize descendant changes, including deleted paths and both
+ends of a rename. Missing files remain accessible through the Git palette.
+With Files focused, the status row explains the selected badge.
+
+Unsaved buffer edits keep their own tab marker and do not become saved Git
+changes. Badges refresh after Save, `Alt+R`, and every 30 seconds while Files or
+Git is visible. Loading, refresh, unavailable Git and incomplete results are
+labelled in the Files header; `…` marks a partial folder summary. Folder changes
+and closing the working root revoke old marks. Notes and file pickers retain
+their own presentation. Text badges remain readable without color.
+
+[G1 repository browsing](docs/03-git-support-plan.md) is complete; the history
+graph and Git write operations belong to later stages.
 Git palette layout is retained for the current window.
 Existing Files/Search preferences keep their current format.
 

@@ -139,6 +139,17 @@ selected branch:
 python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-history
 ```
 
+`git-tree` exercises saved index/disk pairs, real conflicts, deleted/renamed
+ancestor summaries and untracked paths in Files. It opens a file by its badge,
+checks selection after external staging/Refresh, separates a dirty buffer from
+disk, verifies Save/Undo/Redo and unchanged Git inputs, and clears marks on root
+close. Unit/integration tests also cover native byte names, nested/symlink roots,
+monochrome, incomplete/error results, bounds and fixed size/date columns:
+
+```sh
+python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-tree
+```
+
 Unsupported settings also have a focused JVM/native gate:
 
 ```sh

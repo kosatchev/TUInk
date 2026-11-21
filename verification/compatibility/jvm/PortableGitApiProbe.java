@@ -18,6 +18,9 @@ public final class PortableGitApiProbe {
         var snapshot = new RepositorySnapshot(new RepositorySnapshot.Location("file:///repo/", "file:///repo/.git/", "file:///repo/.git/"),
             new RepositorySnapshot.Head(RepositorySnapshot.HeadKind.UNBORN, "main", "", "", 0, 0), List.of(), false);
         RepositoryService service = (folder, cancelled) -> new RepositoryService.Ready(snapshot);
+        var nestedSnapshot = new RepositorySnapshot(snapshot.location(), snapshot.head(), snapshot.entries(), false, "file:///repo/nested/");
+        if (!snapshot.physicalWorkingFolder().equals(snapshot.location().workTree())
+            || !nestedSnapshot.physicalWorkingFolder().equals("file:///repo/nested/")) throw new AssertionError("Portable working-folder identity unavailable");
         if (!(service.status("file:///repo/", () -> false) instanceof RepositoryService.Ready ready)
             || !ready.snapshot().head().label().equals("main (no commits)")) throw new AssertionError("Portable Git API unavailable");
         var entry = new RepositorySnapshot.Entry(path, null, RepositorySnapshot.Change.ADDED,

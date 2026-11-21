@@ -3764,7 +3764,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var sidebar = uiSessionState.sidebar;
         Path folder = sidebar.gitEnabled() ? uiSessionState.project.root() : null;
         repository.context(folder == null ? null : folder.toUri().toString(), uiSessionState.project.generation());
-        if (repository.tick(System.nanoTime(), sidebar.visible && sidebar.gitEnabled() && sidebar.expanded(SidebarState.Content.GIT)))
+        if (repository.tick(System.nanoTime(), sidebar.gitStatusVisible()))
             eventLoop.invalidate();
         var dirty = new java.util.HashSet<String>();
         if (sidebar.gitEnabled()) for (var tab : tabs) {
@@ -3773,6 +3773,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (path != null) dirty.add(path.toUri().toString());
         }
         sidebar.git.adopt(repository.observation(), dirty);
+        sidebar.gitTree.adopt(repository.observation());
+        if (sidebar.tree != null) sidebar.tree.setDecorations(sidebar.gitTree.rows());
         for (var presentation : sessionContext.presentations()) if (presentation instanceof GitTextTab diff)
             diff.contextCurrent = diff.repositoryGeneration == repository.observation().generation();
         if (pendingGitQuery != null) {

@@ -13,6 +13,7 @@ import dev.tuiframe.scroll.ScrollInteraction;
 import dev.tuiframe.scroll.ScrollLayout;
 import dev.tuiframe.scroll.Scrollbar;
 import dev.tuiframe.style.CellStyle;
+import dev.tuiframe.text.TerminalPlainText;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -119,12 +120,15 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
 
     private static int leadingWidth(Item<?> item) {
         long prefix = (long) item.depth() * INDENT_WIDTH + disclosureWidth(item.kind());
-        long total = prefix + CellText.width(item.label());
+        long total = prefix + item.decoration().leadingWidth() + CellText.width(item.label());
         return (int) Math.min(Integer.MAX_VALUE, total);
     }
 
     /** Flat presentation descriptor. The opaque value remains consumer-owned. */
-    public record Item<V>(V value, String label, int depth, Kind kind, String trailingText, LabelPolicy labelPolicy) {
+    public record Item<V>(V value, String label, int depth, Kind kind, String trailingText, LabelPolicy labelPolicy, Decoration decoration) {
+        public Item(V value, String label, int depth, Kind kind, String trailingText, LabelPolicy labelPolicy) {
+            this(value, label, depth, kind, trailingText, labelPolicy, Decoration.NONE);
+        }
         public Item(V value, String label, int depth, Kind kind, String trailingText) {
             this(value, label, depth, kind, trailingText, LabelPolicy.DEFAULT);
         }
@@ -138,11 +142,19 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
             Objects.requireNonNull(kind, "kind");
             Objects.requireNonNull(trailingText, "trailingText");
             Objects.requireNonNull(labelPolicy, "labelPolicy");
+            Objects.requireNonNull(decoration, "decoration");
         }
 
         public Item(V value, String label, int depth, Kind kind) {
             this(value, label, depth, kind, "");
         }
+    }
+
+    /** Immutable external row presentation; the opaque item value and activation identity stay intact. */
+    public record Decoration(String badge, WidgetStyleRole style) {
+        public static final Decoration NONE = new Decoration("", null);
+        public Decoration { badge = TerminalPlainText.singleLine(Objects.requireNonNull(badge, "badge")); }
+        public int leadingWidth() { return badge.isEmpty() ? 0 : (int) Math.min(Integer.MAX_VALUE, (long) CellText.width(badge) + 1); }
     }
 
     /** Presentation state of a flat tree row. Expansion ownership stays outside the widget. */
@@ -334,7 +346,7 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
             Item<V> selected = prepared.item();
             long markerColumn = (long) selected.depth() * INDENT_WIDTH;
             long markerX = (long) leadingBounds.x() + markerColumn - state.horizontalOffset();
-            long labelX = markerX + disclosureWidth(selected.kind());
+            long labelX = markerX + disclosureWidth(selected.kind()) + selected.decoration().leadingWidth();
             long contentEndX = (long) leadingBounds.x()
                 + prepared.leadingWidth()
                 - state.horizontalOffset();
@@ -376,21 +388,22 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
                     return;
                 }
                 canvas.fill(bounds, normalStyle);
-                paintRows(canvas, normalStyle, selectedStyle, theme.resolveStyle(WidgetThemeKeys.TREE_BRANCH));
+                paintRows(canvas, normalStyle, selectedStyle, theme.resolveStyle(WidgetThemeKeys.TREE_BRANCH), theme, widgetState.enabled());
                 paintScrollbars(canvas, theme, normalStyle);
             } finally {
                 canvas.restore(mark);
             }
         }
 
-        private void paintRows(Canvas canvas, CellStyle normalStyle, CellStyle selectedStyle, CellStyle branchStyle) {
+        private void paintRows(Canvas canvas, CellStyle normalStyle, CellStyle selectedStyle, CellStyle branchStyle, Theme theme, boolean enabled) {
             if (contentBounds.isEmpty()) {
                 return;
             }
             for (int rowOffset = 0; rowOffset < visibleItems.size(); rowOffset++) {
                 VisibleItem<V> visible = visibleItems.get(rowOffset);
                 boolean selected = visible.itemIndex() == state.selectedIndex();
-                CellStyle rowStyle = selected ? selectedStyle : normalStyle;
+                var role = visible.item().item().decoration().style();
+                CellStyle rowStyle = selected ? selectedStyle : enabled && role != null ? theme.resolveStyle(role, normalStyle) : normalStyle;
                 int row = Math.addExact(contentBounds.y(), rowOffset);
                 if (!rowStyle.equals(normalStyle)) {
                     canvas.fill(contentBounds.x(), row, contentBounds.width(), 1, rowStyle);
@@ -422,6 +435,15 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
             }
 
             long labelColumn = markerColumn + disclosureWidth(item.kind());
+            int decorationWidth = item.decoration().leadingWidth();
+            if (decorationWidth > 0) {
+                long badgeX = (long) leadingBounds.x() + labelColumn - state.horizontalOffset();
+                long badgeLeft = Math.max((long) leadingBounds.x(), badgeX);
+                long badgeRight = Math.min((long) leadingBounds.rightExclusive(), badgeX + decorationWidth);
+                if (badgeLeft < badgeRight) CellText.drawClipped(canvas, (int) badgeLeft, row,
+                    CellText.clip(item.decoration().badge() + " ", saturatedInt(badgeLeft - badgeX), (int) (badgeRight - badgeLeft)), style, (int) (badgeRight - badgeLeft));
+                labelColumn += decorationWidth;
+            }
             long labelX = (long) leadingBounds.x() + labelColumn - state.horizontalOffset();
             long visibleLeft = Math.max((long) leadingBounds.x(), labelX);
             long visibleRight = leadingBounds.rightExclusive();

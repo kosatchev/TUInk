@@ -1190,6 +1190,14 @@ public class TerminalEditorApp {
         var body = windows.sidebarBody();
         var border = body;
         Theme roles = key -> {
+            if (GitTreeDecorations.ADDED.equals(key) || GitTreeDecorations.MODIFIED.equals(key) || GitTreeDecorations.DELETED.equals(key)
+                || GitTreeDecorations.CONFLICT.equals(key) || GitTreeDecorations.UNTRACKED.equals(key)) {
+                CellStyle accent = GitTreeDecorations.ADDED.equals(key) ? windows.renderGutterAdded()
+                    : GitTreeDecorations.DELETED.equals(key) || GitTreeDecorations.CONFLICT.equals(key) ? windows.renderGutterDeleted() : windows.renderGutterModified();
+                boolean colored = colorEnabled && theme != UiStyles.Theme.MONOCHROME;
+                return new CellStyle(colored ? accent.fg() : body.fg(), body.bg(), true,
+                    GitTreeDecorations.CONFLICT.equals(key) || !colored && accent.underline());
+            }
             if (dev.tuiframe.explorer.ExplorerStyleKeys.WARNING.equals(key)) return body.emphasis(true, true);
             if (dev.tuiframe.explorer.ExplorerStyleKeys.ERROR.equals(key)) return body.emphasis(true, true);
             if (dev.tuiframe.explorer.ExplorerStyleKeys.DROP_TARGET.equals(key)) return windows.sidebarSelectedFocused();

@@ -2443,6 +2443,96 @@ class Regressions:
         assert document.read_text(encoding="utf-8") == original
 
 
+    def git_tree(self):
+        repository = self.root / "git-tree-project"
+        repository.mkdir()
+        git_home = self.root / "git-tree-home"
+        git_home.mkdir()
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        environment.update(HOME=str(git_home), XDG_CONFIG_HOME=str(git_home / ".config"),
+                           GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(git_home / "no-config"))
+
+        def git(*args, check=True):
+            return subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                   "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + str(git_home / "no-hooks"), *args],
+                                  cwd=repository, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  check=check, timeout=15)
+
+        document = repository / "a-clean.txt"
+        saved = "CLEAN_VALUE\n"
+        document.write_text(saved, encoding="utf-8")
+        (repository / "both.txt").write_text("BASE_VALUE\n", encoding="utf-8")
+        (repository / "conflict.txt").write_text("base\n", encoding="utf-8")
+        (repository / "deleted").mkdir(); (repository / "deleted/file.txt").write_text("gone\n", encoding="utf-8")
+        (repository / "from").mkdir(); (repository / "from/original.txt").write_text("rename\n", encoding="utf-8")
+        git("init", "-b", "main"); git("add", "."); git("commit", "-m", "base")
+        git("checkout", "-b", "topic"); (repository / "conflict.txt").write_text("topic\n", encoding="utf-8"); git("commit", "-am", "topic")
+        git("checkout", "main"); (repository / "conflict.txt").write_text("main\n", encoding="utf-8"); git("commit", "-am", "main")
+        assert git("merge", "topic", check=False).returncode == 1
+        (repository / "both.txt").write_text("INDEX_VALUE\n", encoding="utf-8"); git("add", "both.txt")
+        (repository / "both.txt").write_text("DISK_VALUE\n", encoding="utf-8")
+        (repository / "to").mkdir(); git("mv", "from/original.txt", "to/renamed.txt")
+        (repository / "deleted/file.txt").unlink(); (repository / "u-new.txt").write_text("new\n", encoding="utf-8")
+        index = (repository / ".git/index").read_bytes(); head = git("rev-parse", "HEAD").stdout
+        buffer = "draft " + saved
+        with self.session("git-tree", repository, timeout=90) as session:
+            session.resize(40, 120)
+            session.send(b"\x05")
+            session.expect(lambda: any("a-clean.txt" in row[:30] for row in session.screen.lines[2:]), "the clean file in Files")
+            row = next(i for i, text in enumerate(session.screen.lines[2:], 2) if "a-clean.txt" in text[:30])
+            col = session.screen.lines[row].index("a-clean.txt") + 1
+            session.mouse(0, row, col); session.mouse(0, row, col, release=True); session.send(b"\r")
+            session.expect(lambda: "CLEAN_VALUE" in session.screen.text and session.screen.cursor_visible, "clean Source before Git tree marks")
+            session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~\x1bg")
+            session.expect(lambda: "Conflicts (1)" in session.screen.text and "Staged (" in session.screen.text, "saved status with separate dirty Source")
+            session.send(b"\x05")
+            files_row = next(i for i, row in enumerate(session.screen.lines) if row.startswith("▾ Files"))
+            dots = session.screen.lines[files_row].index("⋮")
+            session.mouse(0, files_row, dots); session.mouse(0, files_row, dots, release=True)
+            session.expect(lambda: "Maximize" in session.screen.text, "Files palette controls")
+            row = next(i for i, text in enumerate(session.screen.lines) if "Maximize" in text)
+            col = session.screen.lines[row].index("Maximize")
+            session.mouse(0, row, col); session.mouse(0, row, col, release=True)
+            session.expect(lambda: "Files [full]" in session.screen.text and "[MM] both.txt" in session.screen.text
+                           and "[!!] conflict.txt" in session.screen.text and "[D] deleted/" in session.screen.text
+                           and "[R] from/" in session.screen.text and "[??] u-new.txt" in session.screen.text,
+                           "two saved columns, conflict and deleted/renamed ancestors")
+            assert "[.M] a-clean.txt" not in session.screen.text
+            session.snapshot("git-tree-badges")
+            row = next(i for i, text in enumerate(session.screen.lines) if "[MM] both.txt" in text)
+            col = session.screen.lines[row].index("[MM]") + 1
+            session.mouse(0, row, col); session.mouse(0, row, col, release=True)
+            session.expect(lambda: "index: modified" in session.screen.lines[-1] and "disk: modified" in session.screen.lines[-1], "selected row status explains both columns")
+            session.send(b"\r")
+            session.expect(lambda: "DISK_VALUE" in session.screen.text and session.screen.cursor_visible, "badge activation retains the original file path")
+            session.send(b"\x17\x05")
+            assert (repository / ".git/index").read_bytes() == index
+            assert document.read_text(encoding="utf-8") == saved
+            assert git("rev-parse", "HEAD").stdout == head
+            git("add", "both.txt"); index = (repository / ".git/index").read_bytes()
+            session.send(b"\x1br")
+            session.expect(lambda: "[M.] both.txt" in session.screen.text and "disk: unchanged" in session.screen.lines[-1], "Refresh preserves selection and updates the index/disk pair")
+            session.send(b"\x1b", 0.7)
+            session.save(document, buffer, "the exact dirty Source survives tree decoration input")
+            session.expect(lambda: "[.M] a-clean.txt" in session.screen.text, "Save refreshes the saved-disk mark")
+            session.send(b"\x1a")
+            session.expect(lambda: "*" in session.screen.lines[0], "Source Undo remains available")
+            assert document.read_text(encoding="utf-8") == buffer
+            assert "[.M] a-clean.txt" in session.screen.text
+            session.send(b"\x19")
+            session.expect(lambda: "*" not in session.screen.lines[0], "Redo returns to the saved buffer")
+            assert (repository / ".git/index").read_bytes() == index
+            assert git("rev-parse", "HEAD").stdout == head
+            session.snapshot("git-tree-after-save")
+            session.send(b"\x1b[18~")
+            session.expect(lambda: "Close folder" in session.screen.text, "Explorer close-folder command")
+            row = next(i for i, text in enumerate(session.screen.lines) if "Close folder" in text)
+            col = session.screen.lines[row].index("Close folder") + 1
+            session.mouse(0, row, col); session.mouse(0, row, col, release=True)
+            session.expect(lambda: "[M.] both.txt" not in session.screen.text and "[.M] a-clean.txt" not in session.screen.text,
+                           "closing the root revokes its decoration snapshot")
+            session.finish()
+
     def git_history(self):
         repository = self.root / "git-history-project"
         repository.mkdir()
@@ -2733,7 +2823,7 @@ class Regressions:
             session.finish()
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-status", "git-diff", "git-branches", "git-history")
+SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-status", "git-diff", "git-branches", "git-history", "git-tree")
 
 
 def classpath_manifest(classpath):

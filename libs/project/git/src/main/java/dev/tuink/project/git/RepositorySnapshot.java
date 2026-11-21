@@ -4,9 +4,12 @@ import java.util.List;
 import java.util.Objects;
 
 /** Saved repository data only. A document's buffer, dirty flag and savepoint have separate owners. */
-public record RepositorySnapshot(Location location, Head head, List<Entry> entries, boolean truncated) {
+public record RepositorySnapshot(Location location, Head head, List<Entry> entries, boolean truncated, String physicalWorkingFolder) {
+    public RepositorySnapshot(Location location, Head head, List<Entry> entries, boolean truncated) {
+        this(location, head, entries, truncated, location.workTree());
+    }
     public RepositorySnapshot {
-        Objects.requireNonNull(location); Objects.requireNonNull(head); entries = List.copyOf(entries);
+        Objects.requireNonNull(location); Objects.requireNonNull(head); entries = List.copyOf(entries); Objects.requireNonNull(physicalWorkingFolder);
     }
 
     /** URI identities distinguish a shared repository from each worktree's administration and files. */

@@ -26,6 +26,7 @@ final class SidebarState implements AutoCloseable {
     final NotesPanel notes = new NotesPanel();
     final NotesSearchPanel notesSearch = new NotesSearchPanel();
     final GitPanel git = new GitPanel();
+    final GitTreeDecorations gitTree = new GitTreeDecorations();
     private final PaletteModel palettes = new PaletteModel();
     private final EnumMap<PaletteModel.Mode, ModeLayout> layouts = new EnumMap<>(PaletteModel.Mode.class);
     private boolean notesMode;
@@ -53,6 +54,11 @@ final class SidebarState implements AutoCloseable {
     private PaletteModel.Palette palette(Content id) { return palettes.palette(mode(), id); }
     boolean notesMode() { return notesMode; }
     boolean gitEnabled() { return palettes.gitEnabled(); }
+    boolean gitStatusVisible() {
+        if (!visible || !gitEnabled()) return false;
+        if (maximized != null) return maximized == Content.GIT || maximized == Content.FOLDERS && !notesMode;
+        return expanded(Content.GIT) || !notesMode && expanded(Content.FOLDERS);
+    }
     void enableGit() { palettes.enableGit(); }
     Content adjacent(Content from, int direction) {
         var order = order(); return order.get(Math.floorMod(order.indexOf(from) + direction, order.size()));
@@ -165,6 +171,7 @@ final class SidebarState implements AutoCloseable {
     void open() {
         Path root = java.util.Objects.requireNonNull(project.root(), "Open a project before attaching its Files palette");
         if (tree != null) tree.close();
+        gitTree.clear();
         tree = Explorer.sidebar(root, fileOperations.get());
         tree.setShowHiddenFiles(showHiddenFiles);
         tree.setShowCompactSizes(showCompactSizes);
@@ -221,6 +228,7 @@ final class SidebarState implements AutoCloseable {
                 disabled.add(ToolPalette.Action.TALLER); disabled.add(ToolPalette.Action.SHORTER);
             }
             String title = palette(id).id.title;
+            if (id == Content.FOLDERS && !notesMode) title += gitTree.header();
             if (id == Content.SEARCH && slot.body().isEmpty()) title = ProjectSearchPresentation.collapsedTitle(notesMode ? notesSearch : search);
             if (expanded(id) && slot.body().isEmpty()) title += " · compact";
             var view = new ToolPalette(title, expanded(id) || maximized == id, maximized == id, hintsVisible(id), palette(id).header, disabled, reorderable).layout(slot.bounds(), menuViewport);
@@ -239,6 +247,7 @@ final class SidebarState implements AutoCloseable {
     }
     private String filesHint(int width) {
         if (notesMode) return width >= 34 ? "↑↓ Notes · ←→ Groups · Enter Open" : "↑↓ Move · Enter Open";
+        if (!gitTree.notice().isEmpty()) return gitTree.notice();
         String enter = selectedDirectory() ? "Toggle" : "Open";
         var hints = List.of("↑↓ Navigate · ←→ Folders · Enter " + enter + " · Esc Editor",
             "↑↓ Move · Enter " + enter + " · Esc Editor", "↑↓ Move · Enter " + enter);
@@ -297,6 +306,7 @@ final class SidebarState implements AutoCloseable {
     }
     @Override public void close() {
         if (tree != null) tree.close(); tree = null;
+        gitTree.clear();
         // Layout preferences survive disposal so normal-exit settings capture can persist them.
         focused = false; placement = null; capturePlacement = null;
         splitterState = Splitter.State.initial(); heightStates.clear(); insertionRow = -1;

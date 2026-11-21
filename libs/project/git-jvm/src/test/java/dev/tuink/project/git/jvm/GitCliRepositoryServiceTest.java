@@ -26,12 +26,21 @@ class GitCliRepositoryServiceTest {
         var modified = Files.getLastModifiedTime(repo.resolve(".git/index"));
         Files.createDirectories(repo.resolve("src/deep"));
         var result = status(repo.resolve("src/deep"));
+        assertEquals(repo.resolve("src/deep").toRealPath().toUri().toString(), result.physicalWorkingFolder());
         assertEquals(repo.toRealPath().toUri().toString(), result.location().workTree());
         var both = result.entries().stream().filter(entry -> entry.path().label().equals("both.txt")).findFirst().orElseThrow();
         assertTrue(both.staged()); assertTrue(both.unstaged());
         assertTrue(result.entries().stream().anyMatch(entry -> entry.untracked() && entry.path().utf8().orElseThrow().contains("\tline\n")));
         assertArrayEquals(index, Files.readAllBytes(repo.resolve(".git/index")));
         assertEquals(modified, Files.getLastModifiedTime(repo.resolve(".git/index")));
+    }
+    @Test void lexicalFolderAliasesKeepTheActualWorkingFolderForTreeDecorations() throws Exception {
+        Path repo = repository("alias-root"), folder = Files.createDirectories(repo.resolve("src/deep"));
+        Files.writeString(folder.resolve("file.txt"), "base"); git(repo, "add", "."); git(repo, "commit", "-m", "base");
+        Path alias = directory.resolve("folder alias"); Files.createSymbolicLink(alias, folder);
+        var result = status(alias);
+        assertEquals(repo.toRealPath().toUri().toString(), result.location().workTree());
+        assertEquals(folder.toRealPath().toUri().toString(), result.physicalWorkingFolder());
     }
     @Test void unbornDetachedAndLinkedWorktreesHaveExplicitHeadAndIndependentIdentity() throws Exception {
         Path repo = repository("main");

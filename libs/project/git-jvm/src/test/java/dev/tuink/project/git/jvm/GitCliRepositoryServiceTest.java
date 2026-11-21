@@ -3,6 +3,7 @@ package dev.tuink.project.git.jvm;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.project.git.RepositoryService.*;
 import dev.tuink.project.git.RepositorySnapshot;
+import dev.tuink.project.git.RepositoryComparison;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -98,6 +99,99 @@ class GitCliRepositoryServiceTest {
     }
     private RepositorySnapshot status(Path folder) {
         return assertInstanceOf(Ready.class, service().status(folder.toUri().toString(), () -> false)).snapshot();
+    }
+    @Test void comparisonsCaptureSeparateSavedSidesAndMapStagedLinesIntoTheWorkingFile() throws Exception {
+        Path repo = repository("diff"); Path file = repo.resolve("file");
+        Files.writeString(file, "one\nold\nend\n"); git(repo, "add", "."); git(repo, "commit", "-m", "base");
+        Files.writeString(file, "one\nstaged\nend\n"); git(repo, "add", ".");
+        Files.writeString(file, "prefix\none\nstaged\nend\nextra\n");
+        byte[] index = Files.readAllBytes(repo.resolve(".git/index"));
+        var time = Files.getLastModifiedTime(repo.resolve(".git/index"));
+        var current = status(repo); var entry = current.entries().getFirst();
+        var staged = comparison(current, entry, RepositoryComparison.Kind.STAGED);
+        assertTrue(staged.rows().stream().anyMatch(row -> row.marker() == '-' && row.text().equals("old")));
+        var mapped = staged.rows().stream().filter(row -> row.marker() == '+' && row.text().equals("staged")).findFirst().orElseThrow();
+        assertEquals(2, mapped.sourceLine());
+        var unstaged = comparison(current, entry, RepositoryComparison.Kind.UNSTAGED);
+        assertTrue(unstaged.rows().stream().anyMatch(row -> row.marker() == '+' && row.text().equals("prefix")));
+        assertTrue(service().comparisonCurrent(staged, () -> false));
+        assertArrayEquals(index, Files.readAllBytes(repo.resolve(".git/index")));
+        assertEquals(time, Files.getLastModifiedTime(repo.resolve(".git/index")));
+        Files.writeString(file, "prefix\r\none\r\nstaged\r\nend\r\nextra\r\n");
+        var crlfState = status(repo); var crlf = comparison(crlfState, crlfState.entries().getFirst(), RepositoryComparison.Kind.STAGED);
+        assertEquals(2, crlf.rows().stream().filter(row -> row.marker() == '+' && row.text().equals("staged")).findFirst().orElseThrow().sourceLine());
+        assertTrue(service().comparisonCurrent(crlf, () -> false));
+        assertFalse(service().comparisonCurrent(staged, () -> false));
+        Files.writeString(file, "outside edit\n"); assertFalse(service().comparisonCurrent(staged, () -> false));
+    }
+    @Test void unbornDeletionAndLiteralRenamesHaveTheirOwnDiffSides() throws Exception {
+        Path repo = repository("diff-unborn"); Path file = repo.resolve("old");
+        Files.writeString(file, "new without newline"); git(repo, "add", ".");
+        var unborn = status(repo); var added = comparison(unborn, unborn.entries().getFirst(), RepositoryComparison.Kind.STAGED);
+        assertTrue(added.rows().stream().anyMatch(row -> row.marker() == '+' && row.text().equals("new without newline")));
+        assertTrue(added.rows().stream().anyMatch(row -> row.text().contains("No newline")));
+        git(repo, "commit", "-m", "base");
+        Files.writeString(file, "keep 1\nkeep 2\nkeep 3\nkeep 4\noriginal\n"); git(repo, "commit", "-am", "rename base");
+        String renamed = "literal: [x]*\tline\n.txt"; git(repo, "mv", "old", renamed);
+        Files.writeString(repo.resolve(renamed), "keep 1\nkeep 2\nkeep 3\nkeep 4\nrenamed edit\n"); git(repo, "add", "--", renamed);
+        var rename = status(repo); assertNotNull(rename.entries().getFirst().originalPath());
+        var diff = comparison(rename, rename.entries().getFirst(), RepositoryComparison.Kind.STAGED);
+        assertTrue(diff.rows().stream().anyMatch(row -> row.marker() == '+' && row.text().equals("renamed edit")));
+        git(repo, "commit", "-m", "rename"); git(repo, "rm", "--", renamed);
+        var deleted = status(repo); var removed = comparison(deleted, deleted.entries().getFirst(), RepositoryComparison.Kind.STAGED);
+        assertNull(removed.source()); assertTrue(removed.rows().stream().anyMatch(row -> row.marker() == '-'));
+    }
+    @Test void binaryAndOversizedComparisonsAreExplicitAndIndexChangesRevokeNavigation() throws Exception {
+        Path repo = repository("diff-limits"); Path file = repo.resolve("file");
+        Files.writeString(file, "base\n"); git(repo, "add", "."); git(repo, "commit", "-m", "base");
+        Files.write(file, new byte[]{1,0,2});
+        var state = status(repo); var binary = comparison(state, state.entries().getFirst(), RepositoryComparison.Kind.UNSTAGED);
+        assertTrue(binary.notice().contains("Binary")); assertNull(binary.source());
+        Files.writeString(file, "small\n"); var smallState = status(repo);
+        var small = comparison(smallState, smallState.entries().getFirst(), RepositoryComparison.Kind.UNSTAGED);
+        git(repo, "add", "."); assertFalse(service().comparisonCurrent(small, () -> false));
+        Files.write(file, new byte[GitComparison.MAX_BYTES + 1]); var largeState = status(repo);
+        var result = service().compare(new RepositoryComparison.Request(largeState.location(), largeState.head(), largeState.entries().getFirst(), RepositoryComparison.Kind.UNSTAGED), () -> false);
+        assertEquals(Problem.OUTPUT_LIMIT, assertInstanceOf(RepositoryComparison.Failure.class, result).problem());
+    }
+    @Test void canceledAndStaleHeadComparisonsCannotBePublished() throws Exception {
+        Path repo = repository("diff-stale"); Files.writeString(repo.resolve("file"), "base"); git(repo, "add", "."); git(repo, "commit", "-m", "base");
+        Files.writeString(repo.resolve("file"), "edit"); var state = status(repo);
+        var request = new RepositoryComparison.Request(state.location(), state.head(), state.entries().getFirst(), RepositoryComparison.Kind.UNSTAGED);
+        assertInstanceOf(RepositoryComparison.Cancelled.class, service().compare(request, () -> true)); assertTrue(Thread.interrupted());
+        git(repo, "commit", "-am", "new HEAD");
+        assertEquals(Problem.CONTEXT_CHANGED, assertInstanceOf(RepositoryComparison.Failure.class, service().compare(request, () -> false)).problem());
+    }
+    private RepositoryComparison.Snapshot comparison(RepositorySnapshot state, RepositorySnapshot.Entry entry, RepositoryComparison.Kind kind) {
+        return assertInstanceOf(RepositoryComparison.Ready.class,
+            service().compare(new RepositoryComparison.Request(state.location(), state.head(), entry, kind), () -> false)).snapshot();
+    }
+    @Test void objectReadsDoNotInvokeConfiguredDiffTextconvOrCleanFilters() throws Exception {
+        Path repo = repository("diff-filters"); Files.writeString(repo.resolve("file"), "base\n");
+        git(repo, "add", "."); git(repo, "commit", "-m", "base"); Files.writeString(repo.resolve("file"), "changed\n");
+        var state = status(repo); var entry = state.entries().getFirst();
+        Path marker = repo.resolve("filter-ran");
+        String command = "touch " + marker;
+        git(repo, "config", "diff.unsafe.command", command); git(repo, "config", "diff.unsafe.textconv", command);
+        git(repo, "config", "filter.unsafe.clean", command);
+        Files.writeString(repo.resolve(".gitattributes"), "file diff=unsafe filter=unsafe\n");
+        var diff = comparison(state, entry, RepositoryComparison.Kind.UNSTAGED);
+        assertTrue(diff.rows().stream().anyMatch(row -> row.marker() == '+' && row.text().equals("changed")));
+        assertFalse(Files.exists(marker));
+    }
+    @Test void staleRenameAndUntrackedSelectionsCannotInventTheCurrentIndexSide() throws Exception {
+        Path repo = repository("diff-stale-entry"); Files.writeString(repo.resolve("old"), "base\n");
+        git(repo, "add", "."); git(repo, "commit", "-m", "base"); git(repo, "mv", "old", "new");
+        var renamed = status(repo); var rename = renamed.entries().getFirst(); assertNotNull(rename.originalPath());
+        var request = new RepositoryComparison.Request(renamed.location(), renamed.head(), rename, RepositoryComparison.Kind.STAGED);
+        var displayed = assertInstanceOf(RepositoryComparison.Ready.class, service().compare(request, () -> false)).snapshot();
+        git(repo, "reset", "--mixed", "HEAD");
+        assertFalse(service().comparisonCurrent(displayed, () -> false));
+        assertEquals(Problem.CONTEXT_CHANGED, assertInstanceOf(RepositoryComparison.Failure.class, service().compare(request, () -> false)).problem());
+        var changed = status(repo); var untracked = changed.entries().stream().filter(RepositorySnapshot.Entry::untracked).findFirst().orElseThrow();
+        var untrackedRequest = new RepositoryComparison.Request(changed.location(), changed.head(), untracked, RepositoryComparison.Kind.UNSTAGED);
+        git(repo, "add", "--", "new");
+        assertEquals(Problem.CONTEXT_CHANGED, assertInstanceOf(RepositoryComparison.Failure.class, service().compare(untrackedRequest, () -> false)).problem());
     }
     private GitCliRepositoryService service() {
         var environment = new java.util.HashMap<>(System.getenv());

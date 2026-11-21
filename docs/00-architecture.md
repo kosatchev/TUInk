@@ -58,7 +58,7 @@ Files/Search сохранён.
 разделитель дока имеет собственные state и pointer scope.
 
 `dev.tuink.workbench.git.RepositoryCoordinator` владеет поколениями контекста,
-одним worker и одним замещаемым запросом. Он не зависит от terminal controls,
+одним worker и ограниченными замещаемыми запросами статуса и сравнения. Он не зависит от terminal controls,
 focus, `Path` или mutable документов. `GitPanel` получает immutable observation;
 окно передаёт рабочую папку и её поколение, отдельно вычисляя dirty-buffer overlay
 из уже известных привязок. Shared repository directory, git directory worktree
@@ -71,7 +71,20 @@ CLI-backend требует Git 2.31+, использует `--no-optional-locks`
 Статус обновляется по `Alt+R`, после Save и каждые 30 секунд при видимой палитре.
 Смена/закрытие папки отзывает старые ответы; paint, ввод текста и смена Notes
 не запускают Git-команды. HEAD/index/disk не изменяют buffer dirty/savepoint.
-Diff, история и переходы остаются следующими частями G1; операции записи — G2.
+`RepositoryComparison` захватывает стороны, HEAD/index/disk version, unified rows
+и допустимые координаты Working tree. Backend читает Git blobs без diff/textconv
+и clean-фильтров, применяя существующий bounded `JgitLineDiff`. Входы повторно
+проверяются; ограничения текста и coalesced detail показываются явно.
+`DiffTab` — самостоятельная projection без editing view/document owner, со своим
+render/input adapter, selection, Find и viewport. Copy/search/reveal используют
+порты B2; Save и Undo принадлежат Source, а не сравнению.
+
+`ResourceRangeOpenRequest` отделяет общий B4 admission от query/options поиска.
+Files/Notes Search поставляют оформление и Source/Preview policy; Diff —
+immutable comparison version и явный Source presenter. Переходы проверяют
+инициатора, intent, binding, документ и его text/recovery revision. Неоднозначная
+позиция в dirty buffer отклоняется, его текст и история сохраняются.
+История, ветки и decorations остаются следующими частями G1; операции записи — G2.
 
 `NotesWorkbench` координирует vault, формы и обычные документные действия.
 Каталог получает захваченные владельцем immutable Source snapshots и
@@ -307,6 +320,6 @@ Recovery использует текущую схему текста/форма�
 [проверках переносимости](../verification/compatibility/android/README.md).
 
 D8/R8 conversion и JVM consumers проверяют переносимые границы. Android ART,
-UI, lifecycle и storage adapters требуют собственных проверок. Инструменты Git,
+UI, lifecycle и storage adapters требуют собственных проверок. Операции записи Git,
 многокорневые workspaces и внешний plugin host пока не реализованы.
 Полнота Mermaid/TeX ограничена [документированным поднабором](markdown-preview.md).

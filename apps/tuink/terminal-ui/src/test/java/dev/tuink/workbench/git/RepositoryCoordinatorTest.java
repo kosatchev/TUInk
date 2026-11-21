@@ -65,6 +65,39 @@ class RepositoryCoordinatorTest {
         return new RepositoryService.Ready(new RepositorySnapshot(new RepositorySnapshot.Location(folder, folder + ".git/", folder + ".git/"),
             new RepositorySnapshot.Head(RepositorySnapshot.HeadKind.UNBORN, "main", "", "", 0, 0), List.of(), false));
     }
+    @Test void comparisonsShareTheWorkerAndLateRepliesLoseTheirAuthority() throws Exception {
+        var entered = new CountDownLatch(1); var release = new CountDownLatch(1);
+        var active = new AtomicInteger(); var maximum = new AtomicInteger(); var calls = new AtomicInteger();
+        RepositoryService service = new RepositoryService() {
+            public Result status(String folder, java.util.function.BooleanSupplier cancelled) { return ready(folder); }
+            public dev.tuink.project.git.RepositoryComparison.Result compare(dev.tuink.project.git.RepositoryComparison.Request request,
+                java.util.function.BooleanSupplier cancelled) {
+                maximum.accumulateAndGet(active.incrementAndGet(), Math::max);
+                int call = calls.incrementAndGet();
+                try {
+                    if (call == 1) { entered.countDown(); await(release); }
+                    return new dev.tuink.project.git.RepositoryComparison.Failure(Problem.COMMAND_FAILED, "reply " + call);
+                } finally { active.decrementAndGet(); }
+            }
+        };
+        var snapshot = ready("file:///repo/").snapshot();
+        var entry = new RepositorySnapshot.Entry(new dev.tuink.project.git.GitPath(new byte[]{'f'}), null,
+            RepositorySnapshot.Change.MODIFIED, RepositorySnapshot.Change.NONE, false, RepositorySnapshot.Submodule.NONE);
+        var request = new dev.tuink.project.git.RepositoryComparison.Request(snapshot.location(), snapshot.head(), entry,
+            dev.tuink.project.git.RepositoryComparison.Kind.STAGED);
+        try (var coordinator = new RepositoryCoordinator(service, () -> {})) {
+            coordinator.context("file:///repo/", 1);
+            coordinator.compare(request); assertTrue(entered.await(2, TimeUnit.SECONDS));
+            coordinator.context("file:///repo/", 2);
+            long latest = coordinator.compare(request); assertTrue(coordinator.comparison().loading());
+            release.countDown();
+            assertTimeoutPreemptively(Duration.ofSeconds(3), () -> { while (calls.get() < 2 || !coordinator.ready()) Thread.sleep(5); });
+            coordinator.tick(1, false);
+            assertEquals(latest, coordinator.comparison().id()); assertEquals(1, maximum.get());
+            assertEquals("reply 2", assertInstanceOf(dev.tuink.project.git.RepositoryComparison.Failure.class, coordinator.comparison().result()).message());
+            coordinator.context(null, 3); assertNull(coordinator.comparison().result());
+        } finally { release.countDown(); }
+    }
     private static void collect(RepositoryCoordinator coordinator) {
         assertTimeoutPreemptively(Duration.ofSeconds(3), () -> { while (!coordinator.ready()) Thread.sleep(5); });
         coordinator.tick(10, false);

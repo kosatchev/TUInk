@@ -171,7 +171,7 @@ class MarkdownSearchResultOpeningIntegrationTest {
             var source = window.active(); long revision = source.tabSession().model().revision();
             window.controller.openFolder(directory); search(window, "needle");
             var old = window.ui.sidebar.search.groups.values().iterator().next().matches.get(0);
-            var expected = new SearchResultOpenRequest.Version(old.target().documentId(), old.target().revision(), -1,
+            var expected = new ResourceRangeOpenRequest.Version(old.target().documentId(), old.target().revision(), -1,
                 old.target().readVersion().version(), old.target().resource().id());
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
             Path renamed = directory.resolve("renamed.md");

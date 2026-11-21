@@ -429,6 +429,7 @@ final class TopMenuView {
             item(TuinkCommand.EXPLORER_FOCUS, "Files", 'l'),
             item(TuinkCommand.PROJECT_SEARCH_OPEN, "Project search", 'j'),
             item(TuinkCommand.GIT_OPEN, "Git status", 'i'),
+            item(TuinkCommand.VIEW_REVEAL_SOURCE, "Open source", 'u'),
             item(TuinkCommand.EXPLORER_TOGGLE, checked(ui.sidebar.visible) + " Show sidebar", 'o'),
             item(SETTINGS_TOGGLE_READING_MODE, checked(ui.readingModeSetting) + " Reading mode"),
             item(TuinkCommand.VIEW_TOGGLE_LOG, checked(surface.logMode()) + " Log"),

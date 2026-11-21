@@ -1534,6 +1534,26 @@ public class TerminalEditorApp {
             null, layers, composition.fullRedraw());
     }
 
+    private Frame renderDiffFrame(DiffFrameComposition composition, RenderFrameController services) {
+        int rows = composition.rows(), cols = composition.cols();
+        var surface = composition.surface(); var layers = composition.layers();
+        CellBuffer cells = new CellBuffer(rows, cols); Canvas canvas = frameCanvas(cells, rows, cols);
+        var body = services.colorEnabled ? styles.windows().renderBody() : CellStyle.DEFAULT;
+        canvas.fill(new Rect(0, 0, cols, rows), body);
+        composition.content().paint(canvas, explorerWidgetTheme(true).withSurface(body, body), new WidgetState(true, true));
+        WindowTextPainter.paint(canvas, rows, cols,
+            new WindowTextPainter.Text(surface.topBar().text(), surface.bottomBar(), surface.inlinePrompt().text(),
+                surface.inlinePrompt().style(), surface.notification().text(), surface.notification().style()), styles, surface.textLayout());
+        paintFrameOverlays(cells, canvas, rows, cols, surface, layers, null, services.colorEnabled);
+        ScreenCursor caret = ScreenCursor.hidden();
+        var search = composition.content().search;
+        if (search != null) caret = search.field().cursorPosition(new FocusContext(search.focused(), true,
+            FocusSpace.root(new Rect(0, 0, cols, rows)))).map(point -> new ScreenCursor(point, true)).orElseGet(ScreenCursor::hidden);
+        if (profileEnabled) { frameProfiler.buildNanos = 0; frameProfiler.rasterNanos = 0; }
+        return services.present(cells, selectionCursor(cells, frameCursor(rows, cols, layers, null, false, caret), false, services.colorEnabled),
+            null, layers, composition.fullRedraw());
+    }
+
     private Frame renderLogFrame(LogFrameComposition composition, RenderFrameController services) {
         int rows = composition.rows(), cols = composition.cols();
         var surface = composition.surface();
@@ -1715,6 +1735,7 @@ public class TerminalEditorApp {
         Frame renderOpeningFrameIfNeeded(OpeningFrameComposition composition) {
             return renderOpeningFrame(composition, this);
         }
+        Frame renderDiffFrameIfNeeded(DiffFrameComposition composition) { return renderDiffFrame(composition, this); }
 
         Frame renderLogFrameIfNeeded(LogFrameComposition composition) {
             return renderLogFrame(composition, this);
@@ -2003,9 +2024,10 @@ public class TerminalEditorApp {
             boolean match = tab instanceof EditorTab && sourceMatchFlags != null && index >= 0
                 && index < sourceMatchFlags.length && sourceMatchFlags[index];
             String qualifier = tab instanceof PreviewTab ? "Preview"
-                : source == null ? "View" : context.previewFor(source.documentSession().viewId()) == null ? "" : "Source";
+                : source == null ? tab.qualifier() : context.previewFor(source.documentSession().viewId()) == null ? "" : "Source";
             if (tab.uiState().log != null) qualifier = "Log";
             Path file = JvmDocumentStorage.pathOf(resource);
+            if (file == null && subject == null) file = tab.captionPath();
             boolean deletedDraft = file == null && deletedDraftCaption(tab) != null;
             if (deletedDraft) {
                 file = deletedDraftCaption(tab);

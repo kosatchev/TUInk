@@ -47,6 +47,10 @@ record PresentationCommands(Copy copy, Search search, Save save, Export export,
     boolean dispatch(TuinkCommand command) {
         if (command == null) return false;
         switch (command) {
+            case VIEW_REVEAL_SOURCE -> {
+                if (revealSource == null) return false;
+                revealSource.execute();
+            }
             case EDIT_COPY, EDIT_SELECT_ALL -> {
                 if (copy == null) return false;
                 copy.execute(command == TuinkCommand.EDIT_COPY ? CopyAction.COPY : CopyAction.SELECT_ALL);

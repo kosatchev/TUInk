@@ -107,6 +107,7 @@ record ActiveSurface(PresentationId presentationId, Kind kind, Focus focus, Moda
         boolean enabled = switch (command) {
             case VIEW_TOGGLE_LOG -> kind == Kind.SOURCE && modalScope == ModalScope.NONE;
             case GIT_OPEN, GIT_REFRESH -> modalScope == ModalScope.NONE;
+            case VIEW_REVEAL_SOURCE -> modalScope == ModalScope.NONE && focus == Focus.CONTENT && capabilities.revealSource();
             case DOCUMENT_SAVE -> !logMode && capabilities.save();
             case DOCUMENT_SAVE_AS -> !logMode && (capabilities.save() || capabilities.export());
             case DOCUMENT_FORMAT, DOCUMENT_REOPEN_ENCODING -> !logMode && kind == Kind.SOURCE;
@@ -119,7 +120,11 @@ record ActiveSurface(PresentationId presentationId, Kind kind, Focus focus, Moda
             case SEARCH_REPLACE, SEARCH_REPLACE_ALL -> documentEditable();
             case EDIT_COPY, EDIT_SELECT_ALL -> editableField() || focus == Focus.CONTENT && capabilities.copy();
             case SEARCH_OPEN, SEARCH_NEXT, SEARCH_PREVIOUS, SEARCH_CLOSE -> capabilities.search();
-            case EDIT_INSERT_NEWLINE, EDIT_INSERT_TAB, EDIT_BACKSPACE, EDIT_DELETE_FORWARD ->
+            case EDIT_INSERT_NEWLINE -> focus == Focus.CONTROL || editableField() || documentWritable()
+                || kind == Kind.PROJECTION && focus == Focus.CONTENT && capabilities.revealSource();
+            case EDIT_INSERT_TAB -> focus == Focus.CONTROL || editableField() || documentWritable()
+                || kind == Kind.PROJECTION && focus == Focus.CONTENT && capabilities.search();
+            case EDIT_BACKSPACE, EDIT_DELETE_FORWARD ->
                 focus == Focus.CONTROL || editableField() || documentWritable();
             case TAB_NEW, TAB_CLOSE, TAB_NEXT, TAB_PREVIOUS, TAB_ACTIVATE -> modalScope != ModalScope.WINDOW;
             case VIEW_TOGGLE_MARKDOWN_PREVIEW -> modalScope != ModalScope.WINDOW

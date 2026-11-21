@@ -2443,6 +2443,65 @@ class Regressions:
         assert document.read_text(encoding="utf-8") == original
 
 
+    def git_diff(self):
+        repository = self.root / "git-diff-project"
+        repository.mkdir()
+        git_home = self.root / "git-diff-home"
+        git_home.mkdir()
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        environment.update(HOME=str(git_home), XDG_CONFIG_HOME=str(git_home / ".config"),
+                           GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(git_home / "no-config"))
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + str(git_home / "no-hooks"), *args],
+                           cwd=repository, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           check=True, timeout=15)
+
+        document = repository / "tracked.txt"
+        document.write_text("one\nold\nend\n", encoding="utf-8")
+        git("init", "-b", "main"); git("add", "tracked.txt"); git("commit", "-m", "base")
+        document.write_text("one\nstaged\nend\n", encoding="utf-8"); git("add", "tracked.txt")
+        saved = "prefix\none\nstaged\nend\n"
+        document.write_text(saved, encoding="utf-8")
+        buffer = "unsaved prefix\n" + saved
+        with self.session("git-diff", repository, timeout=90) as session:
+            session.resize(40, 120)
+            session.send(b"\x05\x1b[C\r")
+            session.expect(lambda: "staged" in session.screen.text and session.screen.cursor_visible,
+                           "the working file opened before Diff")
+            session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
+            session.expect(lambda: "unsaved prefix" in session.screen.text and "*" in session.screen.lines[0], "dirty Source before Diff")
+            session.send(b"\x1bg")
+            session.expect(lambda: "Staged (1)" in session.screen.text and "Unstaged (1)" in session.screen.text, "both saved comparisons")
+            session.send(b"\r")
+            session.expect(lambda: "HEAD → Index" in session.screen.lines[-1] and "--- HEAD:" in session.screen.text
+                           and "old" in session.screen.text and "staged" in session.screen.text, "staged unified Diff")
+            session.snapshot("staged-diff")
+            session.send(b"\x1aIGNORED\x1b[200~IGNORED\x1b[201~")
+            assert "IGNORED" not in session.screen.text, session.screen.text
+            session.send(b"\x06staged\r\x1b", 0.7)
+            session.expect(lambda: not any("Find: " in row[31:] for row in session.screen.lines), "closing Diff Find with its selected match")
+            session.send(b"\r")
+            session.expect(lambda: "Ln 4/" in session.screen.lines[-1] and "unsaved prefix" in session.screen.text,
+                           "versioned Diff reveal into the shifted unsaved Source")
+            assert document.read_text(encoding="utf-8") == saved
+            session.save(document, buffer, "the exact Source buffer survives Diff input and navigation")
+            session.send(b"\x1bg")
+            session.expect(lambda: "Staged (1)" in session.screen.text and "Unstaged (1)" in session.screen.text, "refreshed Git groups")
+            session.send(b"\x1b[B\x1b[B\r")
+            session.expect(lambda: "Index → Working tree" in session.screen.lines[-1] and "+++ Working tree:" in session.screen.text,
+                           "the independent unstaged comparison")
+            session.snapshot("unstaged-diff")
+            document.write_text("external changed\n", encoding="utf-8")
+            session.send(b"\r")
+            session.expect(lambda: "Diff inputs changed" in session.screen.text and "Index → Working tree" in session.screen.lines[-1],
+                           "stale saved inputs refuse navigation and retain Diff")
+            assert document.read_text(encoding="utf-8") == "external changed\n"
+            session.send(b"\x17")
+            session.expect(lambda: "Index → Working tree" not in session.screen.lines[-1], "closing the independent Diff tab")
+            session.finish()
+
     def git_status(self):
         repository = self.root / "git-project"
         repository.mkdir()
@@ -2516,7 +2575,7 @@ class Regressions:
             session.finish()
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-status")
+SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-status", "git-diff")
 
 
 def classpath_manifest(classpath):

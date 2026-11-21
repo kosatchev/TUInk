@@ -31,6 +31,7 @@ final class TabUiState implements AutoCloseable {
     final dev.tuiframe.widget.DropDown<dev.tuink.editor.search.SearchOptions.MatchMode> searchModes =
         dev.tuink.tui.ui.SearchControls.modes(dev.tuink.editor.search.SearchOptions.MatchMode.SUBSTRING);
     boolean searchMode;
+    boolean projectionSearch;
     boolean searchEditorFocused;
     SearchFocus pendingSearchFocus;
     UiModalState modalState = UiModalState.none();
@@ -86,7 +87,7 @@ final class TabUiState implements AutoCloseable {
         this.saveAsInput = Objects.requireNonNull(saveAsInput, "saveAsInput");
     }
 
-    boolean hasSearch() { return searchMode || preview.searchVisible || !preview.searchQuery.isEmpty(); }
+    boolean hasSearch() { return searchMode || projectionSearch || preview.searchVisible || !preview.searchQuery.isEmpty(); }
 
     boolean awaitingAnswer() { return openFileMode || !modalState.isNone(); }
 

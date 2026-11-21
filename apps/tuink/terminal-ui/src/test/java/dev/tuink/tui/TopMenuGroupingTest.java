@@ -29,7 +29,7 @@ class TopMenuGroupingTest {
     @Test void viewContainsDocumentModesAppearanceAndMarkdownNavigationWhileSettingsContainsPreferences() {
         var ui = UiSessionState.from(AppSettings.defaults());
         assertEquals(List.of(
-            List.of(VIEW_TOGGLE_MARKDOWN_PREVIEW, EXPLORER_FOCUS, PROJECT_SEARCH_OPEN, GIT_OPEN, EXPLORER_TOGGLE,
+            List.of(VIEW_TOGGLE_MARKDOWN_PREVIEW, EXPLORER_FOCUS, PROJECT_SEARCH_OPEN, GIT_OPEN, VIEW_REVEAL_SOURCE, EXPLORER_TOGGLE,
                 SETTINGS_TOGGLE_READING_MODE, VIEW_TOGGLE_LOG),
             List.of(VIEW_TOGGLE_LINE_WRAP, VIEW_TOGGLE_WORD_WRAP),
             List.of(VIEW_TOGGLE_TAB_BAR, VIEW_TOGGLE_DOCUMENT_PATH, VIEW_TOGGLE_ACTIVE_GUTTER, VIEW_TOGGLE_WHITESPACE,

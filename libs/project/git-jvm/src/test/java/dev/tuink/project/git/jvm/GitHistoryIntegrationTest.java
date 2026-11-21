@@ -11,6 +11,116 @@ import org.junit.jupiter.api.io.TempDir;
 class GitHistoryIntegrationTest {
     @TempDir Path directory;
     private Path root;
+    @Test void localAndRemoteAllHaveIndependentRootsAndDoNotBorrowDetachedHeadOrTagTips() throws Exception {
+        init(); commit("base", "base"); String base = git("rev-parse", "HEAD").strip(), tree = git("rev-parse", "HEAD^{tree}").strip();
+        String local = git("commit-tree", tree, "-p", base, "-m", "local only").strip();
+        String remote = git("commit-tree", tree, "-p", base, "-m", "remote only").strip();
+        String tagged = git("commit-tree", tree, "-m", "tag only").strip();
+        String detached = git("commit-tree", tree, "-m", "detached only").strip();
+        git("update-ref", "refs/heads/topic", local); git("update-ref", "refs/remotes/origin/topic", remote);
+        git("tag", "orphan-tag", tagged); git("checkout", "--detach", detached);
+        var context = target().context();
+        var catalog = assertInstanceOf(RepositoryBranches.CatalogReady.class, service().branches(context, () -> false)).catalog();
+        var locals = Target.captured(catalog, null, null, Scope.LOCAL_BRANCHES, Order.TOPOLOGICAL);
+        var remotes = Target.captured(catalog, null, null, Scope.REMOTE_BRANCHES, Order.TOPOLOGICAL);
+        assertEquals(Set.of(base, local), page(PageRequest.first(locals)).commits().stream().map(Commit::objectId).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(Set.of(base, remote), page(PageRequest.first(remotes)).commits().stream().map(Commit::objectId).collect(java.util.stream.Collectors.toSet()));
+        assertFalse(locals.roots().contains(detached)); assertFalse(remotes.roots().contains(tagged));
+        var forged = new Page(new PageRequest(locals, 0, 1, ""), List.of(new Commit(remote, List.of(base), "A", "D", "outside local")), false, false,
+            page(PageRequest.first(locals)).traversalVersion());
+        assertEquals(RepositoryService.Problem.CONTEXT_CHANGED, assertInstanceOf(Failure.class,
+            service().commitFiles(new CommitRequest(forged, forged.commits().getFirst()), () -> false)).problem());
+    }
+    @Test void lightweightAnnotatedAndNestedTagsPinCommitsAndRetaggingRevokesOldLabels() throws Exception {
+        init(); commit("base", "base"); String base = git("rev-parse", "HEAD").strip();
+        git("tag", "light"); git("tag", "-a", "annotated", "-m", "first annotation");
+        git("tag", "-a", "nested", "-m", "nested annotation", "annotated"); git("tag", "tree-tag", "HEAD^{tree}");
+        var context = target().context();
+        var catalog = assertInstanceOf(RepositoryBranches.CatalogReady.class, service().branches(context, () -> false)).catalog();
+        assertEquals(Set.of("light", "annotated", "nested"), catalog.tags().stream().map(RepositoryBranches.Tag::name).collect(java.util.stream.Collectors.toSet()));
+        assertTrue(catalog.omittedNonCommitRefs() > 0);
+        for (var tag : catalog.tags()) {
+            assertEquals(base, tag.commitObjectId());
+            var target = Target.captured(catalog, null, tag, Scope.SELECTED, Order.TOPOLOGICAL);
+            var page = page(PageRequest.first(target)); assertEquals(base, page.commits().getFirst().objectId());
+            assertFalse(files(page, page.commits().getFirst()).changes().isEmpty());
+        }
+        var pinned = page(PageRequest.first(Target.captured(catalog, null, null, Scope.LOCAL_BRANCHES, Order.TOPOLOGICAL)));
+        git("tag", "-f", "-a", "annotated", "-m", "changed annotation");
+        assertEquals(RepositoryService.Problem.CONTEXT_CHANGED, assertInstanceOf(Failure.class,
+            service().commitFiles(new CommitRequest(pinned, pinned.commits().getFirst()), () -> false)).problem());
+    }
+    @Test void chronologicalOrderInterleavesDatesWhileKeepingEveryParentAfterItsChildren() throws Exception {
+        init(); commit("base", "base"); String tree = git("rev-parse", "HEAD^{tree}").strip();
+        String base = datedCommit(tree, 1000, "dated base");
+        String a1 = datedCommit(tree, 1500, "a1", base), a2 = datedCommit(tree, 2500, "a2", a1);
+        String b1 = datedCommit(tree, 2000, "b1", base), b2 = datedCommit(tree, 3500, "b2", b1);
+        String merge = datedCommit(tree, 4000, "merge", a2, b2); git("update-ref", "refs/heads/main", merge);
+        var target = decoratedTarget(Scope.SELECTED);
+        var topo = page(PageRequest.first(target)); var date = page(PageRequest.first(target.withOrder(Order.CHRONOLOGICAL)));
+        assertEquals(List.of(merge, b2, a2, b1, a1, base), date.commits().stream().map(Commit::objectId).toList());
+        assertNotEquals(topo.commits().stream().map(Commit::objectId).toList(), date.commits().stream().map(Commit::objectId).toList());
+        for (var commit : date.commits()) for (String parent : commit.parents())
+            assertTrue(date.commits().stream().map(Commit::objectId).toList().indexOf(parent) > date.commits().indexOf(commit));
+    }
+    private String datedCommit(String tree, int seconds, String subject, String... parents) throws Exception {
+        var raw = new StringBuilder("tree " + tree + "\n");
+        for (String parent : parents) raw.append("parent ").append(parent).append('\n');
+        raw.append("author Fixture <fixture@example.invalid> ").append(seconds).append(" +0000\n");
+        raw.append("committer Fixture <fixture@example.invalid> ").append(seconds).append(" +0000\n\n").append(subject).append('\n');
+        Path file = directory.resolve("commit-" + seconds + "-" + subject);
+        Files.writeString(file, raw); return git("hash-object", "-t", "commit", "-w", file.toString()).strip();
+    }
+    @Test void allBranchesIncludesUnmergedRemoteAndUnrelatedTipsWithoutChangingTheWorktree() throws Exception {
+        init(); commit("base", "base"); String base = git("rev-parse", "HEAD").strip();
+        git("checkout", "-b", "topic"); commit("topic", "topic"); String topic = git("rev-parse", "HEAD").strip();
+        git("checkout", "main"); commit("main", "main"); String main = git("rev-parse", "HEAD").strip();
+        git("update-ref", "refs/remotes/origin/topic", topic);
+        String unrelated = git("commit-tree", git("rev-parse", "HEAD^{tree}").strip(), "-m", "unrelated").strip();
+        git("update-ref", "refs/heads/unrelated", unrelated);
+        byte[] index = Files.readAllBytes(root.resolve(".git/index"));
+        var target = decoratedTarget(Scope.ALL_BRANCHES); assertEquals(3, target.roots().size());
+        var first = page(new PageRequest(target, 0, 2, "")); assertTrue(first.hasMore());
+        var second = page(new PageRequest(target, 2, 2, first.traversalVersion())); assertFalse(second.hasMore());
+        var ids = new LinkedHashSet<String>();
+        for (var p : List.of(first, second)) for (var c : p.commits()) {
+            assertTrue(ids.add(c.objectId()));
+            if (c.objectId().equals(topic)) {
+                var changes = files(p, c); var file = new FileRequest(changes, changes.changes().getFirst());
+                var text = assertInstanceOf(VersionReady.class, service().historicalFile(new VersionRequest(file, Side.AFTER), () -> false)).version();
+                assertEquals("topic\n", String.join("", text.lines()));
+            }
+        }
+        assertEquals(Set.of(base, main, topic, unrelated), ids);
+        assertEquals("main\n", Files.readString(root.resolve("file.txt")));
+        assertEquals(main, git("rev-parse", "HEAD").strip()); assertArrayEquals(index, Files.readAllBytes(root.resolve(".git/index")));
+        var selected = page(PageRequest.first(decoratedTarget(Scope.SELECTED)));
+        assertEquals(Set.of(base, main), selected.commits().stream().map(Commit::objectId).collect(java.util.stream.Collectors.toSet()));
+    }
+    @Test void changedAddedAndRemovedReferencesRevokeTheCapturedGraphEvenWhenHeadStaysPut() throws Exception {
+        init(); commit("base", "base"); String base = git("rev-parse", "HEAD").strip(); commit("main", "main");
+        var first = page(new PageRequest(decoratedTarget(Scope.ALL_BRANCHES), 0, 1, ""));
+        git("branch", "new-branch");
+        assertEquals(RepositoryService.Problem.CONTEXT_CHANGED, assertInstanceOf(Failure.class,
+            service().history(new PageRequest(first.request().target(), 1, 1, first.traversalVersion()), () -> false)).problem());
+        var refreshed = page(PageRequest.first(decoratedTarget(Scope.ALL_BRANCHES)));
+        git("update-ref", "refs/heads/new-branch", base);
+        assertEquals(RepositoryService.Problem.CONTEXT_CHANGED, assertInstanceOf(Failure.class,
+            service().commitFiles(new CommitRequest(refreshed, refreshed.commits().getFirst()), () -> false)).problem());
+        refreshed = page(PageRequest.first(decoratedTarget(Scope.ALL_BRANCHES))); git("branch", "-D", "new-branch");
+        assertEquals(RepositoryService.Problem.CONTEXT_CHANGED, assertInstanceOf(Failure.class,
+            service().commitFiles(new CommitRequest(refreshed, refreshed.commits().getFirst()), () -> false)).problem());
+    }
+    @Test void anAllBranchesRequestCannotOpenAnObjectOutsideItsCapturedRoots() throws Exception {
+        init(); commit("base", "base");
+        String orphan = git("commit-tree", git("rev-parse", "HEAD^{tree}").strip(), "-m", "not reachable").strip();
+        var target = decoratedTarget(Scope.ALL_BRANCHES);
+        var read = page(PageRequest.first(target));
+        var outside = new Commit(orphan, List.of(), "Fixture", "date", "not reachable");
+        var forged = new Page(read.request(), List.of(outside), false, false, read.traversalVersion());
+        assertEquals(RepositoryService.Problem.CONTEXT_CHANGED, assertInstanceOf(Failure.class,
+            service().commitFiles(new CommitRequest(forged, outside), () -> false)).problem());
+    }
     @Test void pinnedPagesVisitEveryCommitOnceAndRootFilesUseAnEmptyTree() throws Exception {
         init(); for (int i = 0; i < 5; i++) commit("version " + i, "subject " + i);
         var target = target(); var first = page(new PageRequest(target, 0, 2, ""));
@@ -47,6 +157,7 @@ class GitHistoryIntegrationTest {
         commit("base", "base"); commit("second", "second");
         Path original = root; Path clone = directory.resolve("shallow"); git("clone", "--depth=1", root.toUri().toString(), clone.toString());
         root = clone; var first = page(new PageRequest(target(), 0, 1, "")); assertTrue(first.shallow());
+        assertTrue(first.commits().getFirst().shallowBoundary());
         var failure = assertInstanceOf(Failure.class, service().commitFiles(new CommitRequest(first, first.commits().getFirst()), () -> false));
         assertTrue(failure.message().contains("Parent commit is unavailable"), failure.toString());
         git("fetch", "--unshallow", original.toUri().toString());
@@ -99,6 +210,11 @@ class GitHistoryIntegrationTest {
     private Target target() {
         var snapshot = assertInstanceOf(RepositoryService.Ready.class, service().status(root.toUri().toString(), () -> false)).snapshot();
         return new Target(new RepositoryBranches.Request(snapshot.location(), snapshot.head()), null);
+    }
+    private Target decoratedTarget(Scope scope) {
+        var context = target().context();
+        var catalog = assertInstanceOf(RepositoryBranches.CatalogReady.class, service().branches(context, () -> false)).catalog();
+        return new Target(context, null, scope, catalog.refs(), catalog.truncated());
     }
     private Page page(PageRequest request) { return assertInstanceOf(PageReady.class, service().history(request, () -> false)).page(); }
     private RepositoryHistory.CommitFiles files(Page page, Commit commit) { return assertInstanceOf(FilesReady.class, service().commitFiles(new CommitRequest(page, commit), () -> false)).files(); }

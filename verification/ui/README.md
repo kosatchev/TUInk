@@ -16,6 +16,7 @@ The scenarios protect the following user behavior:
 
 | Scenario | Invariant |
 |---|---|
+| `git-graph` | The narrow Git tree has independent local/remote All histories and annotated tags; one graph, global sorting, Enter/return preserve selection, moved refs require Refresh, monochrome/resizing remain readable, and dirty Source/index/HEAD stay intact |
 | `search-interface` | The compact picker and wide direct mode buttons preserve semantics; regex errors, empty matches and no results are visible; full result locations and explained file filters work after resizing |
 | `tool-palettes` | Files and Search stay open together; collapse preserves results; a held header drag reorders, divider drags resize immediately; the keyboard menu maximizes/restores; a fresh process restores saved layout |
 | `reordering` | Default Files/Search, Notes/Search and tab titles require the same stationary 500 ms hold before movement; early movement stays cancelled after returning and waiting; held drag/drop preserves expansion, the active document and exact file bytes |

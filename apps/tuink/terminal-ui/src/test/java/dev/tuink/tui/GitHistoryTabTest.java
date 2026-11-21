@@ -19,6 +19,26 @@ class GitHistoryTabTest {
         for (int i = 0; i < size; i++) commits.add(new Commit(String.format("%040x", offset + i + 1), List.of(), "author", "date", "subject " + (offset + i)));
         return new Page(new PageRequest(TARGET, offset, size, offset == 0 ? "" : VERSION), commits, more, false, VERSION);
     }
+    @Test void graphNavigationSkipsConnectorsAndCopyAndFindRetainCommitText() {
+        var merge = new Commit("a".repeat(40), List.of("b".repeat(40), "c".repeat(40)), "A", "D", "merge subject");
+        var left = new Commit("b".repeat(40), List.of("d".repeat(40)), "A", "D", "left subject");
+        var right = new Commit("c".repeat(40), List.of("d".repeat(40)), "A", "D", "right subject");
+        var root = new Commit("d".repeat(40), List.of(), "A", "D", "base");
+        var tab = new GitHistoryTab(new Page(PageRequest.first(TARGET), List.of(merge, left, right, root), false, false, VERSION), 1, ignored -> {});
+        assertTrue(tab.rowLabel(3).contains("●")); assertTrue(tab.rowLabel(3).contains("[HEAD → main]"));
+        var chosen = new AtomicReference<CommitRequest>(); tab.onCommit(chosen::set);
+        Rect bounds = new Rect(0, 0, 100, 20); var focus = new FocusContext(true, true, FocusSpace.root(bounds));
+        tab.prepare(bounds, true).handle(KeyStroke.of(KeyStroke.Key.ARROW_DOWN), focus);
+        tab.activate(tab.selectedIndex()); assertEquals(left, chosen.get().commit());
+        tab.prepare(bounds, true).handle(KeyStroke.of(KeyStroke.Key.ARROW_DOWN), focus);
+        tab.activate(tab.selectedIndex()); assertEquals(right, chosen.get().commit());
+        tab.query.set("merge subject"); tab.find(false); tab.activate(tab.selectedIndex()); assertEquals(merge, chosen.get().commit());
+        assertFalse(tab.copyAll().contains("●")); assertFalse(tab.copyAll().contains("│"));
+        assertTrue(tab.copyAll().contains("right subject"));
+        tab.prepare(new Rect(0, 0, 12, 6), true); assertTrue(tab.rowLabel(3).contains("merge subject"));
+        var scope = new AtomicReference<Target>(); tab.onScope(scope::set); tab.extraInput(new dev.tuiframe.input.TextInput("a"));
+        assertEquals(Scope.ALL_BRANCHES, scope.get().scope());
+    }
     @Test void totalHistoryLimitRemainsExplicitAndNeverRequestsAnotherPage() {
         var tab = new GitHistoryTab(page(0, 200, true), 1, ignored -> {});
         var requested = new AtomicReference<PageRequest>(); tab.onMore(requested::set);

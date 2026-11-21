@@ -70,11 +70,11 @@ final class GitBranchRecords {
         }
         return new Changes(java.util.List.copyOf(changes), truncated);
     }
-    private static String ascii(byte[] bytes) throws IOException {
+    static String ascii(byte[] bytes) throws IOException {
         for (byte b : bytes) if (b < 0 || b == 0) throw GitReadContext.invalid("Invalid ASCII Git metadata");
         return new String(bytes, StandardCharsets.US_ASCII);
     }
-    private static final class Cursor {
+    static final class Cursor {
         private final byte[] bytes; private int at;
         Cursor(byte[] bytes) { this.bytes = bytes; }
         boolean more() { return at < bytes.length; }

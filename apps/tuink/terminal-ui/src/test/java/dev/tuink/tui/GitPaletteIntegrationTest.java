@@ -45,9 +45,15 @@ class GitPaletteIntegrationTest {
             assertTrue(sidebar.focused, "The palette retains ownership for when the overlay closes");
             assertFalse(sidebar.placement.focused());
             assertNotNull(sidebar.placement.git());
-            if (branches) {
+            if (branches && sidebar.git.branches.placement.field != null) {
                 var field = sidebar.git.branches.placement.field.bounds();
                 assertEquals(window.host.styles.windows().inputField(), window.screenStyle(field.y(), field.x() + 1));
+            } else if (branches) {
+                var bounds = sidebar.placement.git().bounds();
+                int row = java.util.stream.IntStream.range(bounds.y(), bounds.bottomExclusive())
+                    .filter(index -> window.screenRow(index).contains("main ★")).findFirst().orElseThrow();
+                int column = window.screenRow(row).indexOf("main ★");
+                assertEquals(window.host.styles.windows().sidebarSelected(), window.screenStyle(row, column));
             } else {
                 var bounds = sidebar.placement.git().bounds();
                 int row = java.util.stream.IntStream.range(bounds.y(), bounds.bottomExclusive())

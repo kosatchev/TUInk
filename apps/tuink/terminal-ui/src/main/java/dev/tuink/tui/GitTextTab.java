@@ -6,6 +6,8 @@ import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.input.*;
+import dev.tuiframe.style.CellColor;
+import dev.tuiframe.style.CellStyle;
 import dev.tuiframe.widget.*;
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -31,7 +33,12 @@ abstract class GitTextTab implements WindowTab {
     abstract int rowCount();
     abstract String rowLabel(int index);
     abstract String status();
+    boolean selectableRow(int index) { return true; }
+    void prepareWidth(int width) {}
+    record DecorationCell(int column, String glyph, WidgetStyleRole role) {}
+    java.util.List<DecorationCell> rowDecorations(int index) { return java.util.List.of(); }
     String copyRow(int index) { return rowLabel(index); }
+    String searchRow(int index) { return rowLabel(index); }
     String copyAll() { return String.join("\n", java.util.stream.IntStream.range(0, rowCount()).mapToObj(this::copyRow).toList()); }
     boolean canActivate() { return false; }
     boolean doubleClickActivates() { return false; }
@@ -72,7 +79,7 @@ abstract class GitTextTab implements WindowTab {
         String needle = query.text().toLowerCase(Locale.ROOT); int count = rowCount();
         for (int offset = 1; offset <= count; offset++) {
             int row = Math.floorMod(state.selectedIndex() + (reverse ? -offset : offset), count);
-            if (rowLabel(row).toLowerCase(Locale.ROOT).contains(needle)) { select(row); return; }
+            if (selectableRow(row) && searchRow(row).toLowerCase(Locale.ROOT).contains(needle)) { select(row); return; }
         }
     }
     void select(int row) { allSelected = false; state = new ListView.State(row, Math.max(0, row - 2)); }
@@ -88,13 +95,24 @@ abstract class GitTextTab implements WindowTab {
         Rect textBounds = new Rect(bounds.x(), bounds.y() + toolbar, bounds.width(), Math.max(0, bounds.height() - toolbar));
         Rect searchBounds = searchOpen() && textBounds.height() > 1 ? new Rect(textBounds.x(), textBounds.y(), textBounds.width(), 1) : new Rect(0, 0, 0, 0);
         Rect body = new Rect(textBounds.x(), textBounds.y() + searchBounds.height(), textBounds.width(), Math.max(0, textBounds.height() - searchBounds.height()));
+        prepareWidth(Math.max(0, body.width() - 1));
         var list = new ListView(rowCount(), row -> CellText.clip(rowLabel(row), left, Math.max(0, body.width() - 1)), state).layout(body);
         state = list.state();
+        var decorations = new java.util.ArrayList<DecoratedRow>();
+        Rect content = list.contentBounds();
+        for (int y = 0; y < content.height() && state.firstVisibleIndex() + y < rowCount(); y++) {
+            int index = state.firstVisibleIndex() + y;
+            var cells = rowDecorations(index);
+            if (!cells.isEmpty()) decorations.add(new DecoratedRow(index,
+                new Rect(content.x(), content.y() + y, content.width(), 1), java.util.List.copyOf(cells)));
+        }
         placement = new Placement(bounds, list, OpeningFrameComposition.prepareSearch(searchBounds, query,
-            "Enter next · Esc close", focused && queryFocused), focused, java.util.List.copyOf(toolButtons), contentEpoch);
+            "Enter next · Esc close", focused && queryFocused), focused, java.util.List.copyOf(toolButtons), contentEpoch, left,
+            java.util.List.copyOf(decorations));
         return placement;
     }
     private record ToolButton(PlacedInteractiveWidget<Button.Action> view, Runnable action) {}
+    private record DecoratedRow(int index, Rect bounds, java.util.List<DecorationCell> cells) {}
     final class Placement implements PlacedPointerCapture<ListView.Action> {
         private final Rect bounds;
         final ListView.Placement list;
@@ -102,11 +120,17 @@ abstract class GitTextTab implements WindowTab {
         private final boolean focused;
         private final java.util.List<ToolButton> tools;
         private final long epoch;
-        Placement(Rect bounds, ListView.Placement list, OpeningFrameComposition.SearchLine search, boolean focused, java.util.List<ToolButton> tools, long epoch) {
+        private final int horizontalOffset;
+        private final java.util.List<DecoratedRow> decorations;
+        Placement(Rect bounds, ListView.Placement list, OpeningFrameComposition.SearchLine search, boolean focused, java.util.List<ToolButton> tools, long epoch, int horizontalOffset,
+            java.util.List<DecoratedRow> decorations) {
             this.bounds = bounds; this.list = list; this.search = search; this.focused = focused; this.tools = tools; this.epoch = epoch;
+            this.horizontalOffset = horizontalOffset;
+            this.decorations = decorations;
         }
         @Override public Rect bounds() { return bounds; }
         @Override public void paint(Canvas canvas, Theme theme, WidgetState widget) {
+            if (epoch != contentEpoch) return;
             for (var tool : tools) tool.view().paint(canvas, theme, new WidgetState(false, widget.enabled()));
             list.paint(canvas, theme, new WidgetState(focused && !queryFocused, widget.enabled()));
             if (allSelected) {
@@ -115,6 +139,17 @@ abstract class GitTextTab implements WindowTab {
                 for (int y = 0; y < body.height() && state.firstVisibleIndex() + y < rowCount(); y++) {
                     canvas.fill(new Rect(body.x(), body.y() + y, body.width(), 1), style);
                     CellText.drawClipped(canvas, body.x(), body.y() + y, CellText.clip(rowLabel(state.firstVisibleIndex() + y), left, body.width()), style, body.width());
+                }
+            }
+            if (!allSelected) {
+                var body = theme.resolveStyle(WidgetThemeKeys.MODAL_BODY);
+                for (var row : decorations) if (row.index() != state.selectedIndex()) for (var cell : row.cells()) {
+                    int x = cell.column() - horizontalOffset;
+                    if (x < 0 || x >= row.bounds().width()) continue;
+                    var accent = theme.resolveStyle(cell.role());
+                    var ink = accent.fg() == CellColor.DEFAULT ? body.fg() : accent.fg();
+                    canvas.put(row.bounds().x() + x, row.bounds().y(), cell.glyph(),
+                        new CellStyle(ink, body.bg(), accent.bold(), accent.underline(), body.inverse()));
                 }
             }
             if (search != null) {
@@ -152,14 +187,30 @@ abstract class GitTextTab implements WindowTab {
                 && (key.key() == KeyStroke.Key.HOME || key.key() == KeyStroke.Key.END)) listEvent = KeyStroke.of(key.key());
             var result = list.handle(listEvent, context);
             result.output().ifPresent(action -> {
-                if (action instanceof ListView.StateChanged changed) { state = changed.state(); allSelected = false; }
+                if (action instanceof ListView.StateChanged changed) {
+                    state = selectableState(changed.state(), Integer.compare(changed.state().selectedIndex(), state.selectedIndex())); allSelected = false;
+                }
                 else if (action instanceof ListView.ItemPressed item) {
-                    state = item.state(); allSelected = false; long now = System.nanoTime();
-                    if (pressed == item.itemIndex() && now - pressedAt < 400_000_000L) { pressed = -1; if (canActivate() && doubleClickActivates()) activate(item.itemIndex()); }
-                    else { pressed = item.itemIndex(); pressedAt = now; }
+                    state = selectableState(item.state(), -1); allSelected = false; long now = System.nanoTime();
+                    if (pressed == state.selectedIndex() && now - pressedAt < 400_000_000L) { pressed = -1; if (canActivate() && doubleClickActivates()) activate(state.selectedIndex()); }
+                    else { pressed = state.selectedIndex(); pressedAt = now; }
                 } else if (action instanceof ListView.Activated && canActivate()) activate(selectedIndex());
             });
             return result;
+        }
+        private ListView.State selectableState(ListView.State requested, int direction) {
+            int selected = requested.selectedIndex();
+            if (selected < 0 || selectableRow(selected)) return requested;
+            int step = direction > 0 ? 1 : -1, at = selected;
+            while (at >= 0 && at < rowCount() && !selectableRow(at)) at += step;
+            if (at < 0 || at >= rowCount()) {
+                at = selected;
+                while (at >= 0 && at < rowCount() && !selectableRow(at)) at -= step;
+            }
+            if (at < 0 || at >= rowCount()) return requested;
+            int first = requested.firstVisibleIndex(), height = list.contentBounds().height();
+            if (height > 0) first = Math.max(0, at < first ? at : at >= first + height ? at - height + 1 : first);
+            return new ListView.State(at, first, requested.drag());
         }
         @Override public boolean pointerCaptureActive() { return list.pointerCaptureActive() || search != null && search.field().pointerCaptureActive(); }
         @Override public InteractionResult<ListView.Action> cancelPointerCapture(PointerCaptureCancellation reason) {

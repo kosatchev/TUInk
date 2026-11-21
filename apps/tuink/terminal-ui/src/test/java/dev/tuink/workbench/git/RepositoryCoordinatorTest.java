@@ -24,6 +24,9 @@ class RepositoryCoordinatorTest {
                 histories.add(request.target().context().location().workTree());
                 return new RepositoryHistory.PageReady(new RepositoryHistory.Page(request, List.of(), false, false, "a".repeat(64)));
             }
+            public RepositoryBranches.CatalogResult branches(RepositoryBranches.Request request, java.util.function.BooleanSupplier token) {
+                return new RepositoryBranches.CatalogReady(new RepositoryBranches.Catalog(request, List.of(), false, 0));
+            }
         };
         try (var coordinator = new RepositoryCoordinator(service, () -> {})) {
             coordinator.context("file:///old/", 1); coordinator.openHistory(null); assertTrue(entered.await(2, TimeUnit.SECONDS));

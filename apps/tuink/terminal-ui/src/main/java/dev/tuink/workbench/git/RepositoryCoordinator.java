@@ -94,17 +94,25 @@ public final class RepositoryCoordinator implements AutoCloseable {
             if (status instanceof RepositoryService.Failure failure) return new HistoryReply(new RepositoryHistory.Failure(failure.problem(), failure.message()));
             if (!(status instanceof RepositoryService.Ready ready)) return new HistoryReply(new RepositoryHistory.Failure(RepositoryService.Problem.ACCESS, "No Git repository in this folder"));
             var context = new RepositoryBranches.Request(ready.snapshot().location(), ready.snapshot().head());
+            var result = service.branches(context, token);
+            if (result instanceof RepositoryBranches.Cancelled || token.getAsBoolean()) return new HistoryReply(new RepositoryHistory.Cancelled());
+            if (result instanceof RepositoryBranches.Failure failure) return new HistoryReply(new RepositoryHistory.Failure(failure.problem(), failure.message()));
+            var catalog = ((RepositoryBranches.CatalogReady) result).catalog();
+            var scope = previous == null ? RepositoryHistory.Scope.SELECTED : previous.scope();
             RepositoryBranches.Ref selected = null;
             if (previous != null && previous.branch() != null) {
-                var result = service.branches(context, token);
-                if (result instanceof RepositoryBranches.Cancelled || token.getAsBoolean()) return new HistoryReply(new RepositoryHistory.Cancelled());
-                if (result instanceof RepositoryBranches.Failure failure) return new HistoryReply(new RepositoryHistory.Failure(failure.problem(), failure.message()));
-                var catalog = ((RepositoryBranches.CatalogReady) result).catalog();
                 selected = catalog.refs().stream().filter(ref -> ref.fullName().equals(previous.branch().fullName())).findFirst().orElse(null);
-                if (selected == null) return new HistoryReply(new RepositoryHistory.Failure(RepositoryService.Problem.CONTEXT_CHANGED,
+                if (selected == null && scope == RepositoryHistory.Scope.SELECTED) return new HistoryReply(new RepositoryHistory.Failure(RepositoryService.Problem.CONTEXT_CHANGED,
                     catalog.truncated() ? "Selected branch is outside the limited catalog" : "Selected branch no longer exists"));
             }
-            return new HistoryReply(service.history(RepositoryHistory.PageRequest.first(new RepositoryHistory.Target(context, selected)), token));
+            RepositoryBranches.Tag tag = null;
+            if (previous != null && previous.tag() != null) {
+                tag = catalog.tags().stream().filter(value -> value.fullName().equals(previous.tag().fullName())).findFirst().orElse(null);
+                if (tag == null) return new HistoryReply(new RepositoryHistory.Failure(RepositoryService.Problem.CONTEXT_CHANGED, "Selected tag no longer exists"));
+            }
+            var target = RepositoryHistory.Target.captured(catalog, selected, tag, scope,
+                previous == null ? RepositoryHistory.Order.TOPOLOGICAL : previous.order());
+            return new HistoryReply(service.history(RepositoryHistory.PageRequest.first(target), token));
         }, (problem, text) -> new HistoryReply(new RepositoryHistory.Failure(problem, text)));
     }
     public long commitFiles(RepositoryHistory.CommitRequest request) {

@@ -12,6 +12,59 @@ import org.junit.jupiter.api.io.TempDir;
 class GitHistoryIntegrationTest {
     @TempDir Path directory;
     @TempDir Path outside;
+    @Test void graphLanesKeepTheirColorsAndSelectionRemainsReadableInMonochrome() throws Exception {
+        try (var window = fixture()) {
+            Files.writeString(directory.resolve("main-only"), "main"); git("add", "."); git("commit", "-m", "main graph");
+            git("merge", "--no-ff", "topic", "-m", "merge graph");
+            window.resize(36, 120); var history = openHistory(window);
+            int connector = -1, column = -1, selected = -1;
+            int contentLeft = window.ui.sidebar.preferredWidth;
+            String hash = history.target().objectId().substring(0, 12);
+            for (int row = 0; row < window.height; row++) {
+                int found = window.screenRow(row).indexOf("│ ●", contentLeft);
+                if (found < 0) found = window.screenRow(row).indexOf("● │", contentLeft);
+                if (found >= 0) { connector = row; column = found; }
+                if (window.screenRow(row).indexOf(hash, contentLeft) >= 0 && window.screenRow(row).contains("merge graph")) selected = row;
+            }
+            assertTrue(connector >= 0, screen(window)); assertTrue(selected >= 0);
+            assertNotEquals(window.screenStyle(connector, column).fg(), window.screenStyle(connector, column + 2).fg());
+            int node = window.screenRow(selected).lastIndexOf("●", window.screenRow(selected).indexOf(hash, contentLeft));
+            assertEquals(window.host.styles.windows().sidebarSelectedFocused(), window.screenStyle(selected, node), screen(window));
+            while (window.host.theme != dev.tuink.tui.style.UiStyles.Theme.MONOCHROME) window.command(TuinkCommand.VIEW_CYCLE_THEME);
+            assertEquals(window.screenStyle(connector, column).fg(), window.screenStyle(connector, column + 2).fg());
+            assertEquals(window.host.styles.windows().renderBody().fg(), window.screenStyle(connector, column).fg());
+            String chosen = history.copyRow(history.selectedIndex());
+            window.event(KeyStroke.of(KeyStroke.Key.F8)); window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertEquals(chosen, history.copyRow(history.selectedIndex()));
+            window.resize(9, 42); assertNotNull(window.controller.previewFrame()); window.resize(36, 120);
+            assertTrue(screen(window).contains("merge graph"));
+        }
+    }
+    @Test void graphScopeReusesTheHistoryTabAndOpensAnUnmergedCommitWithoutEditingSource() throws Exception {
+        try (var window = fixture()) {
+            window.resize(36, 120); var source = window.active(); window.event(new TextInput("draft "));
+            long revision = source.tabSession().model().revision(); byte[] index = Files.readAllBytes(directory.resolve(".git/index"));
+            String head = git("rev-parse", "HEAD");
+            var history = openHistory(window); int presentations = window.context.presentations().size();
+            assertTrue(screen(window).contains("●")); assertTrue(screen(window).contains("[HEAD → main]"));
+            assertFalse(history.copyAll().contains("topic subject"));
+            window.event(new TextInput("a"));
+            window.await(() -> history.target().scope() == RepositoryHistory.Scope.ALL_BRANCHES && history.copyAll().contains("topic subject"));
+            assertSame(history, window.selected()); assertEquals(presentations, window.context.presentations().size());
+            assertTrue(history.copyAll().contains("[topic]"));
+            window.command(TuinkCommand.SEARCH_OPEN); window.event(new TextInput("topic subject"));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER)); window.command(TuinkCommand.SEARCH_CLOSE);
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER)); window.await(() -> history.rowLabel(0).startsWith("Commit:"));
+            assertTrue(history.copyAll().contains("topic-only"));
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertTrue(history.rowLabel(history.selectedIndex()).contains("topic subject"));
+            click(window, "[Selected]");
+            window.await(() -> history.target().scope() == RepositoryHistory.Scope.SELECTED && !history.copyAll().contains("topic subject"));
+            assertSame(history, window.selected()); assertEquals(presentations, window.context.presentations().size());
+            assertEquals(revision, source.tabSession().model().revision()); assertTrue(source.state().isDirty());
+            assertEquals(head, git("rev-parse", "HEAD")); assertArrayEquals(index, Files.readAllBytes(directory.resolve(".git/index")));
+        }
+    }
     @Test void commitDiffAndHistoricalTextShareReadOnlyCommandsAndPreserveDirtySourceAndUndo() throws Exception {
         try (var window = fixture()) {
             var source = window.active(); window.event(new TextInput("draft "));
@@ -51,8 +104,7 @@ class GitHistoryIntegrationTest {
             window.controller.openFolder(directory); window.command(TuinkCommand.GIT_BRANCHES);
             window.await(() -> window.ui.sidebar.git.selectionStatus().contains("committed"));
             window.event(new TextInput("topic")); window.event(KeyStroke.of(KeyStroke.Key.L, KeyStroke.Modifier.ALT));
-            window.await(() -> window.selected() instanceof GitHistoryTab);
-            var history = (GitHistoryTab) window.selected(); assertEquals("topic", history.target().branch().name());
+            var history = paletteHistoryTab(window); assertEquals("topic", history.target().branch().name());
             assertTrue(history.status().contains(history.target().objectId()));
             String main = git("rev-parse", "main").strip(); git("update-ref", "refs/heads/topic", main);
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
@@ -97,7 +149,16 @@ class GitHistoryIntegrationTest {
     }
     private GitHistoryTab openHistory(EditorWindowFixture window) throws Exception {
         window.controller.openFolder(directory); window.event(KeyStroke.of(KeyStroke.Key.L, KeyStroke.Modifier.ALT));
-        window.await(() -> window.selected() instanceof GitHistoryTab); return (GitHistoryTab) window.selected();
+        return paletteHistoryTab(window);
+    }
+    private GitHistoryTab paletteHistoryTab(EditorWindowFixture window) throws Exception {
+        var browser = window.ui.sidebar.git.branches;
+        window.await(() -> browser.tree.active() != null && browser.tree.loaded() > 0 && !browser.tree.reading());
+        window.event(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT));
+        window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+        window.await(() -> window.selected() instanceof GitHistoryTab);
+        var history = (GitHistoryTab) window.selected(); window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+        return history;
     }
     private static void click(EditorWindowFixture window, String label) {
         for (int row = 0; row < window.height; row++) {

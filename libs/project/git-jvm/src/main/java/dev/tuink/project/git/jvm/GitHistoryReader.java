@@ -1,8 +1,11 @@
 package dev.tuink.project.git.jvm;
 
+import static dev.tuink.project.git.RepositoryHistory.MAX_REFS;
+
 import dev.tuink.project.git.*;
 import dev.tuink.project.git.RepositoryHistory.*;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Read-only history over pinned commits; root and shallow-boundary commits are distinguished. */
@@ -14,10 +17,19 @@ final class GitHistoryReader {
         verify(request.target()); String version = read.historyVersion();
         if (!request.traversalVersion().isEmpty() && !request.traversalVersion().equals(version)) throw changed();
         boolean shallow = GitReadContext.utf8(read.query(true, "rev-parse", "--is-shallow-repository")).strip().equals("true");
-        byte[] bytes = request.target().objectId().isEmpty() ? new byte[0] : read.query(true, "log", "-z", "--no-patch", "--no-show-signature",
-            "--no-notes", "--no-decorate", "--no-color", "--encoding=UTF-8", "--topo-order", "--format=%H%x00%P%x00%an%x00%aI%x00%s",
-            "--skip=" + request.offset(), "--max-count=" + (request.size() + 1), request.target().objectId(), "--");
+        var arguments = new ArrayList<>(List.of("log", "-z", "--no-patch", "--no-show-signature",
+            "--no-notes", "--no-decorate", "--no-color", "--encoding=UTF-8",
+            request.target().order() == Order.TOPOLOGICAL ? "--topo-order" : "--date-order", "--format=%H%x00%P%x00%an%x00%aI%x00%s",
+            "--skip=" + request.offset(), "--max-count=" + (request.size() + 1)));
+        arguments.addAll(request.target().roots()); arguments.add("--");
+        byte[] bytes = request.target().roots().isEmpty() ? new byte[0] : read.query(true, arguments.toArray(String[]::new));
         var result = GitHistoryRecords.page(request, bytes, shallow, version);
+        if (shallow) {
+            var boundaries = read.shallowRoots();
+            result = new Page(request, result.commits().stream().map(commit -> new Commit(commit.objectId(), commit.parents(),
+                commit.author(), commit.authoredAt(), commit.subject(), boundaries.contains(commit.objectId()))).toList(),
+                result.hasMore(), true, version);
+        }
         verify(request.target()); if (!version.equals(read.historyVersion())) throw changed(); return result;
     }
     RepositoryHistory.CommitFiles files(CommitRequest request) throws IOException, InterruptedException {
@@ -55,11 +67,33 @@ final class GitHistoryReader {
     private void verify(Target target) throws IOException, InterruptedException {
         read.verify(target.context().head());
         if (target.branch() != null) read.verifyRef(target.branch().fullName(), target.branch().objectId());
+        if (target.tag() != null) read.verifyTag(target.tag().fullName(), target.tag().objectId());
+        if (!target.refs().isEmpty() || !target.tags().isEmpty() || target.scope() != Scope.SELECTED) {
+            var actual = new GitBranchesReader(read, limit).catalog(target.context());
+            var captured = actual.refs().subList(0, Math.min(actual.refs().size(), MAX_REFS));
+            var tags = actual.tags().subList(0, Math.min(actual.tags().size(), MAX_REFS - captured.size()));
+            boolean truncated = actual.truncated() || actual.refs().size() + actual.tags().size() > MAX_REFS;
+            if (truncated != target.refsTruncated() || captured.size() != target.refs().size()
+                || !tags.equals(target.tags()))
+                throw GitReadContext.changed("Branch references changed; refresh history");
+            for (int i = 0; i < captured.size(); i++) {
+                var expected = target.refs().get(i); var value = captured.get(i);
+                if (!expected.fullName().equals(value.fullName()) || !expected.objectId().equals(value.objectId()))
+                    throw GitReadContext.changed("Branch references changed; refresh history");
+            }
+        }
     }
     private void verify(CommitRequest request) throws IOException, InterruptedException {
         verify(request.target());
         if (!request.page().traversalVersion().equals(read.historyVersion())) throw changed();
-        if (read.run(true, "merge-base", "--is-ancestor", request.commit().objectId(), request.target().objectId()).exitCode() != 0)
+        boolean reachable;
+        if (request.target().scope() != Scope.SELECTED) {
+            var arguments = new ArrayList<>(List.of("rev-list", "--max-count=1", request.commit().objectId(), "--not"));
+            arguments.addAll(request.target().roots()); arguments.add("--");
+            var result = read.run(true, arguments.toArray(String[]::new));
+            reachable = !request.target().roots().isEmpty() && result.exitCode() == 0 && result.stdout().length == 0;
+        } else reachable = read.run(true, "merge-base", "--is-ancestor", request.commit().objectId(), request.target().objectId()).exitCode() == 0;
+        if (!reachable)
             throw GitReadContext.changed("Commit is no longer available in this history; refresh history");
     }
     private static GitProcess.Failure changed() { return GitReadContext.changed("History boundaries changed; refresh history"); }

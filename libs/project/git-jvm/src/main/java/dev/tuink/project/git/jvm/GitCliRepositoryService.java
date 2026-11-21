@@ -1,0 +1,89 @@
+package dev.tuink.project.git.jvm;
+
+import dev.tuink.project.git.GitPath;
+import dev.tuink.project.git.RepositoryService;
+import dev.tuink.project.git.RepositorySnapshot.Location;
+import java.io.IOException;
+import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.function.BooleanSupplier;
+import java.util.regex.Pattern;
+
+/** Read-only system Git backend; linked worktree administration is discovered by Git itself. */
+public final class GitCliRepositoryService implements RepositoryService {
+    private static final Pattern VERSION = Pattern.compile("git version ([0-9]+)\\.([0-9]+).*", Pattern.DOTALL);
+    private final GitProcess process;
+    private final long timeoutNanos;
+    private final int maximumEntries;
+    public GitCliRepositoryService() { this("git", System.getenv(), Duration.ofSeconds(20), 4 * 1024 * 1024, 64 * 1024, 5000); }
+    GitCliRepositoryService(String executable, Map<String, String> environment, Duration timeout,
+        int stdoutLimit, int stderrLimit, int maximumEntries) {
+        if (timeout.isZero() || timeout.isNegative() || timeout.compareTo(Duration.ofMinutes(5)) > 0 || maximumEntries < 1)
+            throw new IllegalArgumentException("Invalid repository query limits");
+        process = new GitProcess(executable, environment, stdoutLimit, stderrLimit);
+        timeoutNanos = timeout.toNanos(); this.maximumEntries = maximumEntries;
+    }
+    @Override public Result status(String workingFolderUri, BooleanSupplier cancelled) {
+        long deadline = System.nanoTime() + timeoutNanos;
+        try {
+            Path folder = Path.of(URI.create(workingFolderUri)).toRealPath();
+            if (!Files.isDirectory(folder)) return new Failure(Problem.ACCESS, "Working folder is unavailable");
+            var version = process.run(folder, List.of("--version"), deadline, cancelled);
+            var match = VERSION.matcher(text(version.stdout()).strip());
+            if (version.exitCode() != 0 || !match.matches() || Integer.parseInt(match.group(1)) < 2
+                || Integer.parseInt(match.group(1)) == 2 && Integer.parseInt(match.group(2)) < 31)
+                return new Failure(Problem.UNSUPPORTED_GIT, "Repository browsing requires Git 2.31 or newer");
+            var top = process.run(folder, List.of("rev-parse", "--path-format=absolute", "--show-toplevel"), deadline, cancelled);
+            if (top.exitCode() != 0) {
+                String error = text(top.stderr());
+                if (error.contains("not a git repository")) return new NotRepository();
+                return failed(error);
+            }
+            Path workTree = path(top.stdout());
+            Path gitDirectory = path(query(folder, List.of("rev-parse", "--absolute-git-dir"), deadline, cancelled));
+            Path common = path(query(folder, List.of("rev-parse", "--path-format=absolute", "--git-common-dir"), deadline, cancelled));
+            var location = new Location(workTree.toUri().toString(), gitDirectory.toUri().toString(), common.toUri().toString());
+            byte[] status = query(workTree, List.of("--git-dir=" + gitDirectory, "--work-tree=" + workTree,
+                "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--ignore-submodules=none"), deadline, cancelled);
+            // External changes to a .git indirection must not mix identities from different discoveries.
+            if (!workTree.equals(path(query(folder, List.of("rev-parse", "--path-format=absolute", "--show-toplevel"), deadline, cancelled)))
+                || !gitDirectory.equals(path(query(folder, List.of("rev-parse", "--absolute-git-dir"), deadline, cancelled)))
+                || !common.equals(path(query(folder, List.of("rev-parse", "--path-format=absolute", "--git-common-dir"), deadline, cancelled))))
+                return new Failure(Problem.CONTEXT_CHANGED, "Repository changed during refresh; refresh again");
+            return new Ready(PorcelainStatus.parse(location, status, maximumEntries));
+        } catch (GitProcess.Failure failure) { return new Failure(failure.problem, failure.getMessage()); }
+        catch (InterruptedException cancelledQuery) { Thread.currentThread().interrupt(); return new Cancelled(); }
+        catch (IllegalArgumentException invalid) { return new Failure(Problem.INVALID_RESPONSE, "Git returned an unsupported repository response"); }
+        catch (IOException | SecurityException inaccessible) { return new Failure(Problem.ACCESS, "Cannot read the repository: " + safe(inaccessible.getMessage())); }
+    }
+    private byte[] query(Path folder, List<String> arguments, long deadline, BooleanSupplier cancelled) throws IOException, InterruptedException {
+        var output = process.run(folder, arguments, deadline, cancelled);
+        if (output.exitCode() != 0) throw new GitProcess.Failure(Problem.COMMAND_FAILED, "Git: " + safe(text(output.stderr())));
+        return output.stdout();
+    }
+    private static Path path(byte[] bytes) throws IOException {
+        if (bytes.length < 2 || bytes[bytes.length - 1] != '\n') throw new IllegalArgumentException("Missing Git path terminator");
+        // Remove exactly Git's terminator: newline and whitespace can be part of the actual directory name.
+        String decoded = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes, 0, bytes.length - 1)).toString();
+        Path path = Path.of(decoded);
+        if (!path.isAbsolute()) throw new IllegalArgumentException("Git did not return an absolute path");
+        return path.toRealPath();
+    }
+    private static String text(byte[] bytes) { return new String(bytes, StandardCharsets.UTF_8); }
+    private static String safe(String message) {
+        if (message == null) return "unavailable";
+        int end = Math.min(message.length(), 1024);
+        if (end < message.length() && Character.isHighSurrogate(message.charAt(end - 1)) && Character.isLowSurrogate(message.charAt(end))) end--;
+        String bounded = message.substring(0, end);
+        return GitPath.display(bounded).strip();
+    }
+    private static Failure failed(String message) { return new Failure(Problem.COMMAND_FAILED, "Git: " + safe(message)); }
+}

@@ -278,6 +278,7 @@ class TopMenuViewTest {
                 "tuink.view.toggle-markdown-preview",
                 "tuink.explorer.focus",
                 "tuink.project-search.open",
+                "tuink.git.open",
                 "tuink.explorer.toggle",
                 "tuink.settings.toggle-reading-mode",
                 "tuink.view.toggle-log",

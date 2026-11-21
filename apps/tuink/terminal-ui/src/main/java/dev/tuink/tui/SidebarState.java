@@ -16,13 +16,16 @@ import java.util.List;
 
 /** Window-owned palette dock. Files, search and their controllers keep independent lifetimes. */
 final class SidebarState implements AutoCloseable {
-    enum Content { FOLDERS, SEARCH }
-    private static final Object TREE_SCOPE = new Object(), NOTES_SCOPE = new Object(), DIVIDER_SCOPE = new Object(), HEIGHT_SCOPE = new Object();
+    enum Content { FOLDERS, SEARCH, GIT }
+    private static final Object TREE_SCOPE = new Object(), NOTES_SCOPE = new Object(), GIT_SCOPE = new Object(), DIVIDER_SCOPE = new Object();
+    private static final java.util.Map<Content, Object> HEIGHT_SCOPES = java.util.Map.of(
+        Content.FOLDERS, new Object(), Content.SEARCH, new Object(), Content.GIT, new Object());
     private final ProjectContext project;
     private final java.util.function.Supplier<dev.tuiframe.explorer.file.ExplorerOperations> fileOperations;
     final ProjectSearchPanel search = new ProjectSearchPanel();
     final NotesPanel notes = new NotesPanel();
     final NotesSearchPanel notesSearch = new NotesSearchPanel();
+    final GitPanel git = new GitPanel();
     private final PaletteModel palettes = new PaletteModel();
     private final EnumMap<PaletteModel.Mode, ModeLayout> layouts = new EnumMap<>(PaletteModel.Mode.class);
     private boolean notesMode;
@@ -35,7 +38,8 @@ final class SidebarState implements AutoCloseable {
     boolean visible, focused, mutating;
     int preferredWidth = 30;
     int insertionRow = -1;
-    Splitter.State splitterState = Splitter.State.initial(), heightState = Splitter.State.initial();
+    Splitter.State splitterState = Splitter.State.initial();
+    final EnumMap<Content, Splitter.State> heightStates = new EnumMap<>(Content.class);
     Placement placement, capturePlacement;
 
     SidebarState(ProjectContext project,
@@ -48,6 +52,11 @@ final class SidebarState implements AutoCloseable {
     private PaletteModel.Mode mode() { return notesMode ? PaletteModel.Mode.NOTES : PaletteModel.Mode.FILES; }
     private PaletteModel.Palette palette(Content id) { return palettes.palette(mode(), id); }
     boolean notesMode() { return notesMode; }
+    boolean gitEnabled() { return palettes.gitEnabled(); }
+    void enableGit() { palettes.enableGit(); }
+    Content adjacent(Content from, int direction) {
+        var order = order(); return order.get(Math.floorMod(order.indexOf(from) + direction, order.size()));
+    }
     void reorderable(boolean enabled) {
         if (reorderable == enabled) return;
         reorderable = enabled;
@@ -69,7 +78,7 @@ final class SidebarState implements AutoCloseable {
         closeMenus(); layouts.put(mode(), captureLayout()); notesMode = enabled;
         applyLayout(layouts.get(mode())); focused = hadFocus && visible;
         placement = null; capturePlacement = null; insertionRow = -1;
-        splitterState = Splitter.State.initial(); heightState = Splitter.State.initial();
+        splitterState = Splitter.State.initial(); heightStates.clear();
     }
     private ModeLayout captureLayout() { return new ModeLayout(preferredWidth, content, maximized, visible, headerFocused); }
     private void applyLayout(ModeLayout layout) {
@@ -105,9 +114,10 @@ final class SidebarState implements AutoCloseable {
         ModeLayout layout = notesMode ? layouts.get(PaletteModel.Mode.FILES) : captureLayout();
         var files = palettes.palette(PaletteModel.Id.FILES); var find = palettes.palette(PaletteModel.Id.FILE_SEARCH);
         return new PalettePreferences(layout.width(), files.height, find.height, files.expanded, find.expanded,
-            palettes.active(PaletteModel.Mode.FILES).getFirst().id == PaletteModel.Id.FILE_SEARCH,
+            palettes.active(PaletteModel.Mode.FILES).indexOf(find) < palettes.active(PaletteModel.Mode.FILES).indexOf(files),
             layout.maximized() == null ? PalettePreferences.Maximized.NONE : layout.maximized() == Content.FOLDERS
-                ? PalettePreferences.Maximized.FILES : PalettePreferences.Maximized.SEARCH, layout.visible(), files.hints, find.hints);
+                ? PalettePreferences.Maximized.FILES : layout.maximized() == Content.SEARCH
+                    ? PalettePreferences.Maximized.SEARCH : PalettePreferences.Maximized.NONE, layout.visible(), files.hints, find.hints);
     }
     void defaults(PalettePreferences value) {
         var files = palettes.palette(PaletteModel.Id.FILES); var find = palettes.palette(PaletteModel.Id.FILE_SEARCH);
@@ -160,7 +170,7 @@ final class SidebarState implements AutoCloseable {
         tree.setShowCompactSizes(showCompactSizes);
         content = maximized != null ? maximized : Content.FOLDERS;
         headerFocused = maximized == null && !expanded(content); visible = true; focused = true;
-        splitterState = Splitter.State.initial(); heightState = Splitter.State.initial();
+        splitterState = Splitter.State.initial(); heightStates.clear();
         closeMenus(); placement = null; capturePlacement = null;
     }
     SplitPane prepareLayout(Rect body) {
@@ -175,14 +185,19 @@ final class SidebarState implements AutoCloseable {
         Rect left = split.firstBounds();
         if (notesMode) notesSearch.hintsVisible = hintsVisible(Content.SEARCH);
         var items = palettes.active(mode()).stream().map(palette -> new PaletteDock.Item<>(palette.id.slot,
-            palette.expanded, palette.height, palette.id.slot == Content.FOLDERS ? 3
+            palette.expanded, palette.height, palette.id.slot == Content.GIT ? 3 : palette.id.slot == Content.FOLDERS ? 3
                 : notesMode ? NotesSearchPanel.minimumHeight(notesSearch, left.width())
                     : ProjectSearchView.minimumHeight(search, left.width()))).toList();
         var dock = PaletteDock.layout(left, items, content, maximized);
         var files = dock.slot(Content.FOLDERS);
         var find = dock.slot(Content.SEARCH);
-        var filesBody = ToolPalette.bodyLayout(files == null ? new Rect(left.x(), left.y(), 0, 0) : files.body(), hintsVisible(Content.FOLDERS), 1);
+        var gitSlot = dock.slot(Content.GIT);
+        var gitBody = ToolPalette.bodyLayout(gitSlot == null ? new Rect(left.x(), left.y(), 0, 0) : gitSlot.body(),
+            gitSlot != null && hintsVisible(Content.GIT), 1);
         // Overlays take input ownership without disabling the visible palette contents.
+        var gitView = gitSlot == null || gitBody.contentBounds().isEmpty() ? null
+            : git.place(gitBody.contentBounds(), focused && content == Content.GIT && !headerFocused && interactive, true);
+        var filesBody = ToolPalette.bodyLayout(files == null ? new Rect(left.x(), left.y(), 0, 0) : files.body(), hintsVisible(Content.FOLDERS), 1);
         var placedTree = notesMode || files == null || files.body().isEmpty() || tree == null ? null
             : tree.place(filesBody.contentBounds(), clip, focused && content == Content.FOLDERS && !headerFocused && interactive, true);
         var notesView = !notesMode || files == null || files.body().isEmpty() ? null
@@ -192,7 +207,7 @@ final class SidebarState implements AutoCloseable {
         var notesSearchBody = ToolPalette.bodyLayout(find == null ? new Rect(left.x(), left.y(), 0, 0) : find.body(), false, 0);
         var notesSearchView = !notesMode || find == null || find.body().isEmpty() ? null
             : notesSearch.place(find.body(), focused && content == Content.SEARCH && !headerFocused && interactive, true);
-        if (focused && !headerFocused && (content == Content.FOLDERS
+        if (focused && !headerFocused && (content == Content.GIT ? gitView == null : content == Content.FOLDERS
             ? notesMode ? notesView == null : placedTree == null && tree != null
             : notesMode ? notesSearchView == null : searchView == null)) headerFocused = true;
         ArrayList<Header> placedHeaders = new ArrayList<>();
@@ -201,8 +216,10 @@ final class SidebarState implements AutoCloseable {
             var id = slot.id();
             HashSet<ToolPalette.Action> disabled = new HashSet<>();
             if (order().getFirst() == id) disabled.add(ToolPalette.Action.MOVE_UP);
-            else disabled.add(ToolPalette.Action.MOVE_DOWN);
-            if (dock.dividers().isEmpty()) { disabled.add(ToolPalette.Action.TALLER); disabled.add(ToolPalette.Action.SHORTER); }
+            if (order().getLast() == id) disabled.add(ToolPalette.Action.MOVE_DOWN);
+            if (dock.dividers().stream().noneMatch(value -> value.before() == id || value.after() == id)) {
+                disabled.add(ToolPalette.Action.TALLER); disabled.add(ToolPalette.Action.SHORTER);
+            }
             String title = palette(id).id.title;
             if (id == Content.SEARCH && slot.body().isEmpty()) title = ProjectSearchPresentation.collapsedTitle(notesMode ? notesSearch : search);
             if (expanded(id) && slot.body().isEmpty()) title += " · compact";
@@ -213,10 +230,10 @@ final class SidebarState implements AutoCloseable {
         }
         ArrayList<HeightDivider> dividers = new ArrayList<>();
         for (var divider : dock.dividers()) dividers.add(new HeightDivider(divider.before(), divider.after(),
-            new Splitter(divider.split(), heightState).layout(), divider.split()));
+            new Splitter(divider.split(), heightStates.getOrDefault(divider.before(), Splitter.State.initial())).layout(), divider.split()));
         placement = new Placement(left, split.secondBounds(), placedTree, new Splitter(split, splitterState).layout(),
             root(), focused && interactive, List.copyOf(placedHeaders), searchView, dock, List.copyOf(dividers),
-            headerFocused, content, insertionRow, filesBody, filesHint(left.width()), notesView, notesSearchView, notesSearchBody);
+            headerFocused, content, insertionRow, filesBody, filesHint(left.width()), notesView, notesSearchView, notesSearchBody, gitView, gitBody);
         capturePlacement = placement;
         return placement;
     }
@@ -231,7 +248,7 @@ final class SidebarState implements AutoCloseable {
     void resizeHeight(HeightDivider divider, Splitter.StateChanged changed) {
         height(divider.before(), changed.firstExtent() - 1);
         height(divider.after(), divider.split().bounds().height() - changed.firstExtent() - 2);
-        heightState = changed.state();
+        heightStates.put(divider.before(), changed.state());
     }
     void adopt(Content id, ToolPalette.Change change) {
         if (!reorderable && (change.action() == ToolPalette.Action.DRAG || change.action() == ToolPalette.Action.DROP
@@ -257,7 +274,8 @@ final class SidebarState implements AutoCloseable {
             case NARROWER -> preferredWidth = Math.max(16, preferredWidth - 2);
             case TALLER, SHORTER -> {
                 if (placement != null && !placement.heights().isEmpty()) {
-                    var divider = placement.heights().getFirst();
+                    var divider = placement.heights().stream().filter(value -> value.before() == id).findFirst()
+                        .orElseGet(() -> placement.heights().stream().filter(value -> value.after() == id).findFirst().orElseThrow());
                     int delta = (change.action() == ToolPalette.Action.TALLER ? 2 : -2) * (divider.before() == id ? 1 : -1);
                     int extent = divider.split().clampFirstExtent((long) divider.split().firstExtent() + delta);
                     resizeHeight(divider, new Splitter.StateChanged(extent, Splitter.State.initial()));
@@ -265,12 +283,14 @@ final class SidebarState implements AutoCloseable {
             }
             case DRAG, DROP -> {
                 if (placement == null || !placement.bounds().contains(change.column(), change.row())) break;
-                for (var slot : placement.dock().slots()) if (slot.id() != id) {
-                    boolean before = change.row() < slot.bounds().y() + Math.max(1, slot.bounds().height() / 2);
-                    int marker = before ? slot.bounds().y() : Math.max(slot.bounds().y(), slot.bounds().bottomExclusive() - 1);
-                    if (change.action() == ToolPalette.Action.DRAG) insertionRow = marker;
-                    else palettes.position(mode(), id, slot.id(), before);
-                }
+                var others = placement.dock().slots().stream().filter(slot -> slot.id() != id).toList();
+                if (others.isEmpty()) break;
+                var anchor = others.stream().filter(slot -> change.row() < slot.bounds().y() + Math.max(1, slot.bounds().height() / 2))
+                    .findFirst().orElse(others.getLast());
+                boolean before = change.row() < anchor.bounds().y() + Math.max(1, anchor.bounds().height() / 2);
+                int marker = before ? anchor.bounds().y() : Math.max(anchor.bounds().y(), anchor.bounds().bottomExclusive() - 1);
+                if (change.action() == ToolPalette.Action.DRAG) insertionRow = marker;
+                else palettes.position(mode(), id, anchor.id(), before);
             }
             default -> { }
         }
@@ -279,14 +299,14 @@ final class SidebarState implements AutoCloseable {
         if (tree != null) tree.close(); tree = null;
         // Layout preferences survive disposal so normal-exit settings capture can persist them.
         focused = false; placement = null; capturePlacement = null;
-        splitterState = Splitter.State.initial(); heightState = Splitter.State.initial(); insertionRow = -1;
+        splitterState = Splitter.State.initial(); heightStates.clear(); insertionRow = -1;
         closeMenus();
         for (var mode : PaletteModel.Mode.values()) for (var palette : palettes.active(mode)) palette.header = ToolPalette.State.initial();
     }
     record Header(Content id, ToolPalette.Placement view, FocusScope<String, ToolPalette.Change> scope) {}
     record HeightDivider(Content before, Content after, Splitter.Placement view, SplitPane split) {
         FocusScope<String, Splitter.StateChanged> scope() {
-            return FocusScope.single(HEIGHT_SCOPE, FocusResetPolicy.CLEARED,
+            return FocusScope.single(HEIGHT_SCOPES.get(before), FocusResetPolicy.CLEARED,
                 new RoutedTarget<>("height", view, FocusSpace.root(split.bounds()), false, true));
         }
     }
@@ -295,7 +315,8 @@ final class SidebarState implements AutoCloseable {
                      ProjectSearchView.Placement search, PaletteDock.Layout<Content> dock,
                      List<HeightDivider> heights, boolean headerFocused, Content content, int insertionRow,
                      ToolPalette.BodyLayout filesBody, String filesHint, NotesPanel.Placement notes,
-                     NotesSearchPanel.Placement notesSearch, ToolPalette.BodyLayout notesSearchBody) {
+                     NotesSearchPanel.Placement notesSearch, ToolPalette.BodyLayout notesSearchBody,
+                     GitPanel.Placement git, ToolPalette.BodyLayout gitBody) {
         Header header(Content id) { return headers.stream().filter(header -> header.id() == id).findFirst().orElse(null); }
         Header menu() { return headers.stream().filter(header -> header.view().menuOpen()).findFirst().orElse(null); }
         FocusScope<String, FileTreeView.Action> treeScope() {
@@ -305,6 +326,10 @@ final class SidebarState implements AutoCloseable {
         FocusScope<String, NotesPanel.Action> notesScope() {
             return FocusScope.single(NOTES_SCOPE, FocusResetPolicy.CLEARED,
                 new RoutedTarget<>("notes", notes.captureTarget(), FocusSpace.root(bounds), false, notes.enabled()));
+        }
+        FocusScope<String, ListView.Action> gitScope() {
+            return FocusScope.single(GIT_SCOPE, FocusResetPolicy.CLEARED,
+                new RoutedTarget<>("git", git, FocusSpace.root(bounds), false, true));
         }
         FocusScope<String, Splitter.StateChanged> dividerScope() {
             return FocusScope.single(DIVIDER_SCOPE, FocusResetPolicy.CLEARED,
@@ -324,6 +349,8 @@ final class SidebarState implements AutoCloseable {
             if (notesSearch != null) {
                 notesSearch.paint(canvas, theme);
             }
+            if (git != null) git.paint(canvas, theme, new WidgetState(focused && !headerFocused && content == Content.GIT, true));
+            gitBody.paintHint(canvas, theme, "Alt+R Refresh · Esc Editor");
             for (var height : heights) height.view().paint(canvas, theme, new WidgetState(false, true));
             for (var header : headers) header.view().paint(canvas, theme,
                 new WidgetState(focused && headerFocused && content == header.id(), true));

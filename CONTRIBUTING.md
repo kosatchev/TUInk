@@ -64,6 +64,9 @@ Use the [repository layout](README.md#repository-layout) to place new code:
   API, engine, and session modules.
 - `libs/project/` owns project-level services. Project search has a portable
   coordinator and a JVM filesystem adapter; windows own its lifecycle and UI.
+  `project-git` defines Java 17 repository snapshots and byte-preserving paths;
+  `project-git-jvm` owns discovery and bounded system Git processes. Shared
+  repository coordination belongs to `apps/tuink/`, independently of controls.
 - `libs/notes/` owns the portable Notes metadata/grouping/search model and its
   JVM vault adapter. YAML library types stay inside the metadata parser; Notes
   workflows and terminal controls belong to the application.

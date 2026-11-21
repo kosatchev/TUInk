@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import struct
@@ -36,7 +37,9 @@ def startup_ready(screen, document=None, directory=False):
                 and any(row.startswith(root_caption) for row in sidebar))
     _, separator, caption = header.partition(" | ")
     caption = caption.strip().lstrip("?* ")
-    return bool(separator and caption and not caption.startswith("--no name--"))
+    position = re.search(r"\bLn \d+/\d+, Col \d+", text)
+    preview = any(marker in text for marker in ("Preview (live)", "Preview (snapshot)", "MD:live", "MD:snapshot"))
+    return bool(separator and caption and not caption.startswith(("--no name--", "--n…me--")) and (position or preview))
 
 
 def measured_pty_fork(baud):

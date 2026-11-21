@@ -24,6 +24,8 @@ dependencies {
     implementation project(':core')
     implementation project(':project-search')
     implementation project(':project-search-jvm')
+    implementation project(':project-git')
+    implementation project(':project-git-jvm')
     implementation project(':notes')
     implementation project(':notes-jvm')
     implementation project(':file-operations-jvm')

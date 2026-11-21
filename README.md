@@ -263,6 +263,26 @@ Filters header counts active restrictions. One action changes between
 separate messages; selecting a result shows its full path and exact position in
 the window status. Match highlighting and zero-width markers also work without color.
 
+### Git status
+
+Open a working folder, then use **View → Git status** or `Alt+G` to add the Git
+palette. `Alt+R` or **Explorer → Refresh Git status** refreshes it. The palette
+is available alongside Files/Search and Notes/Search; arrows and Page Up/Down
+scroll it, and Escape returns to the document.
+
+Git 2.31 or newer must be installed for repository features. The palette shows
+the repository root, branch or detached/unborn HEAD, locally known upstream
+counts, and separate staged, unstaged, untracked and conflict groups. A path
+can appear in both staged and unstaged. Submodule changes are marked explicitly.
+Unsaved editor buffers are reported separately from saved working-tree data.
+Saving refreshes status; visible Git palettes also refresh every 30 seconds.
+Missing Git, query failures and incomplete results have explicit states.
+
+This first Git step provides status viewing. Diff, branch/history browsing and
+source navigation remain in [G1](docs/03-git-support-plan.md); Git write operations
+belong to later stages. Git palette layout is retained for the current window.
+Existing Files/Search preferences keep their current format.
+
 ### File safety
 
 Resident decoding uses a 64 MiB threshold that can decrease with available heap.
@@ -380,6 +400,8 @@ a long rescan. These cases do not have a constant-time responsiveness guarantee.
 | `Ctrl+O` | Open the tree-based file picker |
 | `Ctrl+B` | Show / hide the palette dock |
 | `Ctrl+E` | Show and focus the folder explorer |
+| `Alt+G` | Show and focus Git status |
+| `Alt+R` | Refresh Git status |
 | `Ctrl+Shift+F` | Show project search and focus Find, when the terminal sends a distinct sequence |
 | `Ctrl+S` | Save the current file |
 | `Ctrl+K` / `Ctrl+Shift+S` / `Ctrl+Shift+F4` | Save As |
@@ -1042,6 +1064,8 @@ libs/
   project/
     search/                 # :project-search — portable search over text sources
     search-jvm/             # :project-search-jvm — filesystem and ignore adapter
+    git/                    # :project-git — Java 17 repository contracts and byte path identities
+    git-jvm/                # :project-git-jvm — bounded read-only system Git adapter
   notes/
     model/                  # :notes — Java 17 metadata, grouping and search
     jvm/                    # :notes-jvm — configuration, inventory and publication

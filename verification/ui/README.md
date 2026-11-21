@@ -96,6 +96,20 @@ the insertion marker and final order; the manifest records the timing, exits
 and unchanged file hashes. No reorder preference is written. Per-instance
 `reorderable=false` behavior is covered by the widget tests.
 
+Git status has an end-to-end scenario:
+
+```sh
+python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-status
+```
+
+It creates a private real repository, distinguishes index, disk and an unsaved
+buffer, opens the third palette with Alt+G, proves Git input cannot edit the
+document, and verifies refresh after Save and external staging. It also checks
+escaped filename labels, closing the folder and an explicit missing-Git state.
+Git 2.31+ must be available to create the fixture; each editor still uses its
+isolated home. Backend tests cover worktrees, unborn/detached HEAD, conflicts,
+submodules, cancellation and output/time limits.
+
 Unsupported settings also have a focused JVM/native gate:
 
 ```sh

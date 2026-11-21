@@ -10,7 +10,8 @@ final class PaletteModel {
     enum Mode { FILES, NOTES }
     enum Id {
         FILES(SidebarState.Content.FOLDERS, "Files"), FILE_SEARCH(SidebarState.Content.SEARCH, "Search"),
-        NOTES(SidebarState.Content.FOLDERS, "Notes"), NOTE_SEARCH(SidebarState.Content.SEARCH, "Search");
+        NOTES(SidebarState.Content.FOLDERS, "Notes"), NOTE_SEARCH(SidebarState.Content.SEARCH, "Search"),
+        GIT(SidebarState.Content.GIT, "Git");
         final SidebarState.Content slot;
         final String title;
         Id(SidebarState.Content slot, String title) { this.slot = slot; this.title = title; }
@@ -29,10 +30,15 @@ final class PaletteModel {
         palettes.put(Id.FILE_SEARCH, new Palette(Id.FILE_SEARCH, 18, false));
         palettes.put(Id.NOTES, new Palette(Id.NOTES, 6, true));
         palettes.put(Id.NOTE_SEARCH, new Palette(Id.NOTE_SEARCH, 18, true));
+        palettes.put(Id.GIT, new Palette(Id.GIT, 14, true));
         orders.put(Mode.FILES, new ArrayList<>(List.of(Id.FILES, Id.FILE_SEARCH)));
         orders.put(Mode.NOTES, new ArrayList<>(List.of(Id.NOTES, Id.NOTE_SEARCH)));
     }
     Palette palette(Id id) { return palettes.get(id); }
+    void enableGit() {
+        for (var order : orders.values()) if (!order.contains(Id.GIT)) order.add(Id.GIT);
+    }
+    boolean gitEnabled() { return orders.get(Mode.FILES).contains(Id.GIT); }
     Palette palette(Mode mode, SidebarState.Content slot) {
         return active(mode).stream().filter(palette -> palette.id.slot == slot).findFirst().orElseThrow();
     }

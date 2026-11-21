@@ -33,6 +33,9 @@ class StartupObservationTest(unittest.TestCase):
         for header, footer in (("File | --no name--", "Ln 1/1, Col 1/0"),
                                ("File | --no name--", "Opening document: 0 MiB"),
                                ("File | /tmp/large.txt", "Opening document: 10 MiB"),
+                               ("File | --n…me-- READ", "Ln 1/1, Col 1/0"),
+                               ("File | --n…me-- READ", "Предпросмотр · начало · только чтение · UTF-8?"),
+                               ("File | /tmp/large.txt", "Подготовка файла: 10 МиБ · Esc — отмена"),
                                ("File | ", "Ln 1/1, Col 1/0")):
             with self.subTest(header=header, footer=footer):
                 self.assertFalse(startup_ready(self.screen(header, "large.txt body text", footer), "/tmp/large.txt"))

@@ -28,7 +28,7 @@ apply from: rootProject.file('gradle/scripts/clean.gradle')
 // compatibility claim for the remaining editor runtime.
 def java17Libraries = [':editor-search-text', ':project-search', ':unicode-text', ':editor-contract', ':core', ':editor-session',
                        ':highlight-regex', ':editor-diff-jgit', ':markdown-preview',
-                       ':markdown-commonmark', ':markdown-math', ':markdown-mermaid', ':notes'] as Set
+                       ':markdown-commonmark', ':markdown-math', ':markdown-mermaid', ':notes', ':project-git'] as Set
 
 subprojects {
     pluginManager.withPlugin('java') {
@@ -85,6 +85,8 @@ def allowedProjectDependencies = [
     ':editor-search-text': [':editor-contract'] as Set,
     ':project-search': [':editor-search-text', ':editor-contract'] as Set,
     ':project-search-jvm': [':project-search', ':core', ':editor-storage-jvm', ':editor-contract'] as Set,
+    ':project-git': [] as Set,
+    ':project-git-jvm': [':project-git'] as Set,
     ':notes': [':project-search'] as Set,
     ':notes-jvm': [':notes', ':core', ':editor-contract', ':editor-storage-jvm', ':file-operations-jvm'] as Set,
     ':file-operations-jvm': [] as Set,
@@ -97,7 +99,7 @@ def allowedProjectDependencies = [
     ':tui'             : [':tuiframe-core', ':tuiframe-jline', ':tuiframe-widgets', ':tuiframe-explorer', ':editor-contract', ':core',
                          ':editor-session', ':project-search', ':project-search-jvm', ':render', ':highlight-regex', ':editor-diff-jgit',
                          ':editor-storage-jvm', ':notes', ':notes-jvm', ':file-operations-jvm', ':markdown-preview', ':markdown-commonmark',
-                         ':markdown-math', ':markdown-mermaid'] as Set,
+                         ':markdown-math', ':markdown-mermaid', ':project-git', ':project-git-jvm'] as Set,
     ':app'            : [':tui'] as Set
 ]
 def allowedTestProjectDependencies = [
@@ -124,6 +126,7 @@ def externallyDependencyFreeProductionConfigurations = [
 ] as Set
 def projectsByPath = subprojects.collectEntries { [(it.path): it] }
 def portableRuntimeProjects = [
+    ':project-git': [':project-git'] as Set,
     ':notes': [':notes', ':project-search', ':editor-search-text', ':editor-contract'] as Set,
     ':markdown-preview': [':markdown-preview', ':editor-contract'] as Set,
     ':markdown-math': [':markdown-math', ':markdown-preview', ':editor-contract'] as Set,
@@ -179,6 +182,7 @@ dependencies {
     portableJava17Consumer project(':project-search')
     portableJava17Consumer project(':highlight-regex')
     portableJava17Consumer project(':notes')
+    portableJava17Consumer project(':project-git')
     add('coreJava17ApiConsumer', project(':core'))
     add('sessionJava17ApiConsumer', project(':editor-session'))
 }
@@ -209,6 +213,25 @@ def verifySessionJava17Api = tasks.register('verifySessionJava17Api', JavaCompil
     javaCompiler = providers.provider {
         projectsByPath[':core'].tasks.named('compileJava', JavaCompile).get().javaCompiler.get()
     }
+}
+
+def verifyProjectGitJava17Api = tasks.register('verifyProjectGitJava17Api', JavaCompile) {
+    group = 'verification'
+    description = 'Compile an external Java 17 consumer of repository contracts.'
+    source(file('verification/compatibility/jvm/PortableGitApiProbe.java'))
+    classpath = java17Consumer
+    destinationDirectory = layout.buildDirectory.dir('compatibility/java17-git-api')
+    sourceCompatibility = '17'; targetCompatibility = '17'; options.release = 17
+    javaCompiler = providers.provider { projectsByPath[':project-git'].tasks.named('compileJava', JavaCompile).get().javaCompiler.get() }
+}
+def verifyProjectGitJvm = tasks.register('verifyProjectGitJvm', JavaExec) {
+    group = 'verification'
+    description = 'Run the repository API consumer on Java 17.'
+    dependsOn(verifyProjectGitJava17Api)
+    classpath = files(layout.buildDirectory.dir('compatibility/java17-git-api'), java17Consumer)
+    mainClass = 'dev.tuink.compat.PortableGitApiProbe'
+    maxHeapSize = '128m'
+    javaLauncher = projectsByPath[':project-git'].javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
 }
 
 def verifyProjectDependencies = tasks.register('verifyProjectDependencies') {
@@ -261,7 +284,7 @@ def verifyProjectDependencies = tasks.register('verifyProjectDependencies') {
                             )
                         }
                         if ([':unicode-text', ':tuiframe-core', ':tuiframe-widgets', ':tuiframe-explorer', ':editor-contract',
-                             ':editor-session', ':editor-search-text', ':project-search'].contains(sourceProject.path)
+                             ':editor-session', ':editor-search-text', ':project-search', ':project-git'].contains(sourceProject.path)
                             && externallyDependencyFreeProductionConfigurations.contains(configuration.name)) {
                             violations.add(
                                 "${sourceProject.path}:${configuration.name} -> "
@@ -407,6 +430,7 @@ tasks.register('writeMarkdownRuntimeClasspath') {
 }
 
 tasks.named('check') {
+    dependsOn(verifyProjectGitJvm)
     dependsOn(verifyNotesJvm)
     dependsOn(verifyMarkdownJvm)
     dependsOn(verifyProjectDependencies)

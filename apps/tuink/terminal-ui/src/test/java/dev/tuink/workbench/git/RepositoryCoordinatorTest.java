@@ -3,6 +3,8 @@ package dev.tuink.workbench.git;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.project.git.RepositoryService;
 import dev.tuink.project.git.RepositorySnapshot;
+import dev.tuink.project.git.RepositoryBranches;
+import dev.tuink.project.git.RepositoryHistory;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -11,6 +13,26 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class RepositoryCoordinatorTest {
+    @Test void historyBootstrapNeverContinuesAnOldFoldersLateStatusReply() throws Exception {
+        var entered = new CountDownLatch(1); var release = new CountDownLatch(1); var histories = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        RepositoryService service = new RepositoryService() {
+            public Result status(String folder, java.util.function.BooleanSupplier token) {
+                if (folder.equals("file:///old/")) { entered.countDown(); await(release); }
+                return ready(folder);
+            }
+            public RepositoryHistory.PageResult history(RepositoryHistory.PageRequest request, java.util.function.BooleanSupplier token) {
+                histories.add(request.target().context().location().workTree());
+                return new RepositoryHistory.PageReady(new RepositoryHistory.Page(request, List.of(), false, false, "a".repeat(64)));
+            }
+        };
+        try (var coordinator = new RepositoryCoordinator(service, () -> {})) {
+            coordinator.context("file:///old/", 1); coordinator.openHistory(null); assertTrue(entered.await(2, TimeUnit.SECONDS));
+            coordinator.context("file:///new/", 2); long latest = coordinator.openHistory(null); release.countDown(); collect(coordinator);
+            assertEquals(List.of("file:///new/"), histories); assertEquals(latest, coordinator.query().id());
+            var reply = assertInstanceOf(RepositoryCoordinator.HistoryReply.class, coordinator.query().reply());
+            assertEquals("file:///new/", assertInstanceOf(RepositoryHistory.PageReady.class, reply.result()).page().request().target().context().location().workTree());
+        } finally { release.countDown(); }
+    }
     @Test void switchingFoldersRevokesEvenAnUncooperativeLateReply() throws Exception {
         var entered = new CountDownLatch(1); var release = new CountDownLatch(1);
         RepositoryService service = (folder, cancelled) -> {
@@ -101,6 +123,48 @@ class RepositoryCoordinatorTest {
     private static void collect(RepositoryCoordinator coordinator) {
         assertTimeoutPreemptively(Duration.ofSeconds(3), () -> { while (!coordinator.ready()) Thread.sleep(5); });
         coordinator.tick(10, false);
+    }
+    @Test void aNewForegroundQueryCancelsThePreviousKindAndCloseRevokesALateBranchReply() throws Exception {
+        var entered = new CountDownLatch(1); var release = new CountDownLatch(1); var cancelled = new CountDownLatch(1);
+        var changes = new AtomicInteger(); var calls = new AtomicInteger();
+        RepositoryService service = new RepositoryService() {
+            public Result status(String folder, java.util.function.BooleanSupplier token) { return ready(folder); }
+            public RepositoryBranches.CatalogResult branches(RepositoryBranches.Request request, java.util.function.BooleanSupplier token) {
+                calls.incrementAndGet(); entered.countDown(); await(release);
+                if (token.getAsBoolean()) cancelled.countDown();
+                return new RepositoryBranches.CatalogReady(new RepositoryBranches.Catalog(request, List.of(), false, 0));
+            }
+            public RepositoryBranches.ComparisonResult compareBranches(RepositoryBranches.ComparisonRequest request, java.util.function.BooleanSupplier token) {
+                changes.incrementAndGet(); return new RepositoryBranches.Failure(Problem.COMMAND_FAILED, "latest comparison");
+            }
+        };
+        var state = ready("file:///repo/").snapshot();
+        var request = new RepositoryBranches.Request(state.location(), state.head());
+        var ref = new RepositoryBranches.Ref("refs/heads/topic", "topic", "b".repeat(40), RepositoryBranches.Scope.LOCAL, "", "", "", RepositoryBranches.Tracking.NONE, 0, 0);
+        try (var coordinator = new RepositoryCoordinator(service, () -> {})) {
+            coordinator.context("file:///repo/", 1); coordinator.branches(request);
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            for (int i = 0; i < 100; i++) coordinator.branches(request);
+            long latest = coordinator.compareBranches(new RepositoryBranches.ComparisonRequest(request, ref, RepositoryBranches.Mode.TIPS));
+            release.countDown(); assertTrue(cancelled.await(2, TimeUnit.SECONDS)); collect(coordinator);
+            assertEquals(1, calls.get()); assertEquals(1, changes.get()); assertEquals(latest, coordinator.query().id());
+            var reply = assertInstanceOf(RepositoryCoordinator.ChangesReply.class, coordinator.query().reply());
+            assertEquals("latest comparison", assertInstanceOf(RepositoryBranches.Failure.class, reply.result()).message());
+            assertNull(coordinator.comparison().result());
+        } finally { release.countDown(); }
+        var lateEntered = new CountDownLatch(1); var lateRelease = new CountDownLatch(1); var closedToken = new CountDownLatch(1);
+        var coordinator = new RepositoryCoordinator(new RepositoryService() {
+            public Result status(String folder, java.util.function.BooleanSupplier token) { return ready(folder); }
+            public RepositoryBranches.CatalogResult branches(RepositoryBranches.Request request, java.util.function.BooleanSupplier token) {
+                lateEntered.countDown(); await(lateRelease); if (token.getAsBoolean()) closedToken.countDown();
+                return new RepositoryBranches.CatalogReady(new RepositoryBranches.Catalog(request, List.of(), false, 0));
+            }
+        }, () -> {});
+        try {
+            coordinator.context("file:///repo/", 1); coordinator.branches(request); assertTrue(lateEntered.await(2, TimeUnit.SECONDS));
+            coordinator.close(); lateRelease.countDown(); assertTrue(closedToken.await(2, TimeUnit.SECONDS));
+            assertFalse(coordinator.ready()); assertNull(coordinator.query().reply());
+        } finally { coordinator.close(); lateRelease.countDown(); }
     }
     private static void await(CountDownLatch latch) {
         boolean interrupted = false;

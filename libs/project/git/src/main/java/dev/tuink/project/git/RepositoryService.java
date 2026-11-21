@@ -12,6 +12,27 @@ public interface RepositoryService {
     }
     /** Revalidate saved inputs before navigation; never consult an editor buffer here. */
     default boolean comparisonCurrent(RepositoryComparison.Snapshot snapshot, BooleanSupplier cancelled) { return false; }
+    default RepositoryBranches.CatalogResult branches(RepositoryBranches.Request request, BooleanSupplier cancelled) {
+        return new RepositoryBranches.Failure(Problem.COMMAND_FAILED, "Branch browsing is unavailable");
+    }
+    default RepositoryBranches.ComparisonResult compareBranches(RepositoryBranches.ComparisonRequest request, BooleanSupplier cancelled) {
+        return new RepositoryBranches.Failure(Problem.COMMAND_FAILED, "Branch comparison is unavailable");
+    }
+    default RepositoryBranches.FileResult compareBranchFile(RepositoryBranches.FileRequest request, BooleanSupplier cancelled) {
+        return new RepositoryBranches.Failure(Problem.COMMAND_FAILED, "Branch file comparison is unavailable");
+    }
+    default RepositoryHistory.PageResult history(RepositoryHistory.PageRequest request, BooleanSupplier cancelled) {
+        return new RepositoryHistory.Failure(Problem.COMMAND_FAILED, "Repository history is unavailable");
+    }
+    default RepositoryHistory.FilesResult commitFiles(RepositoryHistory.CommitRequest request, BooleanSupplier cancelled) {
+        return new RepositoryHistory.Failure(Problem.COMMAND_FAILED, "Commit files are unavailable");
+    }
+    default RepositoryHistory.DiffResult commitDiff(RepositoryHistory.FileRequest request, BooleanSupplier cancelled) {
+        return new RepositoryHistory.Failure(Problem.COMMAND_FAILED, "Commit comparisons are unavailable");
+    }
+    default RepositoryHistory.VersionResult historicalFile(RepositoryHistory.VersionRequest request, BooleanSupplier cancelled) {
+        return new RepositoryHistory.Failure(Problem.COMMAND_FAILED, "Historical files are unavailable");
+    }
 
     sealed interface Result permits Ready, NotRepository, Failure, Cancelled {}
     record Ready(RepositorySnapshot snapshot) implements Result { public Ready { Objects.requireNonNull(snapshot); } }

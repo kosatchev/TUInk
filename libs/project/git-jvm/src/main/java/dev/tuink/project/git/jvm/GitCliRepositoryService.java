@@ -2,6 +2,8 @@ package dev.tuink.project.git.jvm;
 
 import dev.tuink.project.git.GitPath;
 import dev.tuink.project.git.RepositoryComparison;
+import dev.tuink.project.git.RepositoryBranches;
+import dev.tuink.project.git.RepositoryHistory;
 import dev.tuink.project.git.RepositoryService;
 import dev.tuink.project.git.RepositorySnapshot.Location;
 import java.io.IOException;
@@ -81,6 +83,45 @@ public final class GitCliRepositoryService implements RepositoryService {
         try { return new GitComparison(process, timeoutNanos, snapshot.request(), cancelled).current(snapshot.version()); }
         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return false; }
         catch (IOException | IllegalArgumentException | SecurityException failed) { return false; }
+    }
+    @Override public RepositoryBranches.CatalogResult branches(RepositoryBranches.Request request, BooleanSupplier cancelled) {
+        return branchRead(request.location(), cancelled, reader -> new RepositoryBranches.CatalogReady(reader.catalog(request)), failure -> failure, RepositoryBranches.Cancelled::new);
+    }
+    @Override public RepositoryBranches.ComparisonResult compareBranches(RepositoryBranches.ComparisonRequest request, BooleanSupplier cancelled) {
+        return branchRead(request.context().location(), cancelled, reader -> new RepositoryBranches.ComparisonReady(reader.compare(request)), failure -> failure, RepositoryBranches.Cancelled::new);
+    }
+    @Override public RepositoryBranches.FileResult compareBranchFile(RepositoryBranches.FileRequest request, BooleanSupplier cancelled) {
+        return branchRead(request.comparison().request().context().location(), cancelled, reader -> new RepositoryBranches.FileReady(reader.file(request)), failure -> failure, RepositoryBranches.Cancelled::new);
+    }
+    @FunctionalInterface private interface BranchRead<R> { R read(GitBranchesReader reader) throws IOException, InterruptedException; }
+    @Override public RepositoryHistory.PageResult history(RepositoryHistory.PageRequest request, BooleanSupplier cancelled) {
+        return historyRead(request.target(), cancelled, reader -> new RepositoryHistory.PageReady(reader.page(request)), failure -> failure, RepositoryHistory.Cancelled::new);
+    }
+    @Override public RepositoryHistory.FilesResult commitFiles(RepositoryHistory.CommitRequest request, BooleanSupplier cancelled) {
+        return historyRead(request.target(), cancelled, reader -> new RepositoryHistory.FilesReady(reader.files(request)), failure -> failure, RepositoryHistory.Cancelled::new);
+    }
+    @Override public RepositoryHistory.DiffResult commitDiff(RepositoryHistory.FileRequest request, BooleanSupplier cancelled) {
+        return historyRead(request.files().request().target(), cancelled, reader -> new RepositoryHistory.DiffReady(reader.diff(request)), failure -> failure, RepositoryHistory.Cancelled::new);
+    }
+    @Override public RepositoryHistory.VersionResult historicalFile(RepositoryHistory.VersionRequest request, BooleanSupplier cancelled) {
+        return historyRead(request.file().files().request().target(), cancelled, reader -> new RepositoryHistory.VersionReady(reader.version(request)), failure -> failure, RepositoryHistory.Cancelled::new);
+    }
+    @FunctionalInterface private interface HistoryRead<R> { R read(GitHistoryReader reader) throws IOException, InterruptedException; }
+    private <R> R historyRead(RepositoryHistory.Target target, BooleanSupplier cancelled, HistoryRead<R> work,
+        java.util.function.Function<RepositoryHistory.Failure, R> failure, java.util.function.Supplier<R> cancellation) {
+        try { return work.read(new GitHistoryReader(new GitReadContext(process, timeoutNanos, target.context().location(), cancelled), maximumEntries)); }
+        catch (GitProcess.Failure failed) { return failure.apply(new RepositoryHistory.Failure(failed.problem, failed.getMessage())); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return cancellation.get(); }
+        catch (IllegalArgumentException malformed) { return failure.apply(new RepositoryHistory.Failure(Problem.INVALID_RESPONSE, "Unsupported Git history response")); }
+        catch (IOException | SecurityException inaccessible) { return failure.apply(new RepositoryHistory.Failure(Problem.ACCESS, "Cannot read history: " + safe(inaccessible.getMessage()))); }
+    }
+    private <R> R branchRead(Location location, BooleanSupplier cancelled, BranchRead<R> work,
+        java.util.function.Function<RepositoryBranches.Failure, R> failure, java.util.function.Supplier<R> cancellation) {
+        try { return work.read(new GitBranchesReader(new GitReadContext(process, timeoutNanos, location, cancelled), maximumEntries)); }
+        catch (GitProcess.Failure failed) { return failure.apply(new RepositoryBranches.Failure(failed.problem, failed.getMessage())); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return cancellation.get(); }
+        catch (IllegalArgumentException malformed) { return failure.apply(new RepositoryBranches.Failure(Problem.INVALID_RESPONSE, "Unsupported Git branch response")); }
+        catch (IOException | SecurityException inaccessible) { return failure.apply(new RepositoryBranches.Failure(Problem.ACCESS, "Cannot read branches: " + safe(inaccessible.getMessage()))); }
     }
     private static Path path(byte[] bytes) throws IOException {
         if (bytes.length < 2 || bytes[bytes.length - 1] != '\n') throw new IllegalArgumentException("Missing Git path terminator");

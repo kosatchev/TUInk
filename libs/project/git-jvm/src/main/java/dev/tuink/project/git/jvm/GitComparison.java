@@ -151,7 +151,7 @@ final class GitComparison {
     private static Version version(String head, ObjectEntry index, Disk disk) {
         return new Version(head, index.token(), disk == null ? "" : disk.digest(), disk == null ? -1 : disk.bytes().length);
     }
-    private static List<String> lines(byte[] bytes) throws IOException {
+    static List<String> lines(byte[] bytes) throws IOException {
         for (byte value : bytes) if (value == 0) return null;
         String text;
         try { text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)

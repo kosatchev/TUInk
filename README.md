@@ -263,7 +263,7 @@ Filters header counts active restrictions. One action changes between
 separate messages; selecting a result shows its full path and exact position in
 the window status. Match highlighting and zero-width markers also work without color.
 
-### Git status
+### Git status, branches and history
 
 Open a working folder, then use **View → Git status** or `Alt+G` to add the Git
 palette. `Alt+R` or **Explorer → Refresh Git status** refreshes it. The palette
@@ -299,8 +299,47 @@ characters per line. Binary/non-UTF-8 files show an explicit summary; oversized
 inputs, unresolved conflicts and submodules have explicit refusal states.
 Work-limited comparisons can coalesce changes and say so.
 
-Branch/history browsing and tree decorations remain in
-[G1](docs/03-git-support-plan.md); Git write operations belong to later stages.
+**View → Git branches** or `Alt+K` opens local and remote-tracking branches.
+Type to filter by name; `Ctrl+F` focuses the filter. The selected branch's last
+commit, date, upstream and ahead/behind counts appear in the status row.
+Remote-tracking data is local; the last fetch time is unknown.
+Left/Right or the **Tips / Merge base** buttons select **Between tips**
+(current HEAD → selected tip) or **From merge base** (common ancestor → selected
+tip). Enter lists changed files; Enter or a double-click opens the same Diff tab.
+Escape returns to branches, retaining the filter and selection. `Alt+G` returns
+to status; `Alt+R` refreshes branches and status.
+
+Branch comparisons read pinned commit trees, independent of index, disk and
+unsaved buffers. A moved/deleted ref or changed HEAD requires Refresh. Unrelated
+histories and multiple merge bases have explicit refusal states in merge-base
+mode; Between tips remains available. These Diff tabs show saved revisions and
+do not offer a Source-line transition. Binary/non-UTF-8 and non-blob entries have
+summaries, and branch/file list limits are shown explicitly.
+
+**View → Git history** or `Alt+L` opens the current HEAD's history in the document
+area. From the branch browser it opens the selected branch's history. Rows show
+commit, author, date and subject; Enter opens the commit's changed files.
+History loads 100 commits at a time through **More** or **Load more commits**,
+up to 5,000 commits. `Ctrl+Home/End` jump to the first/last row; `Ctrl+F` searches
+loaded rows. The full selected commit ID appears in the status row.
+
+Enter on a changed file opens the shared Diff. **Version** or `V` opens its
+historical contents in a separate read-only tab; **Before** or `B` opens the
+parent's version. For a deleted file, Version opens the parent version.
+The tab shows commit, path and blob identity, with its own Find, Copy and
+viewport. `Ctrl+A`, `Ctrl+C` copy the historical text; Save, Undo and Source
+navigation are unavailable. Existing Source buffers and their Undo remain intact.
+Escape returns from commit files to the selected history row. **Refresh** or
+`Alt+R` refreshes an active history tab and pins the new tip.
+
+Root commits compare against an empty tree; merge commits explicitly compare
+against their first parent. Shallow history is labelled, and missing parent
+objects have an explicit refusal state. Changed HEAD/ref or history boundaries
+require Refresh. Historical files use the same text limits as Diff; binary,
+non-UTF-8 and non-blob entries have summaries. Symlinks show their stored target.
+
+Tree decorations remain in [G1](docs/03-git-support-plan.md); the history graph
+and Git write operations belong to later stages.
 Git palette layout is retained for the current window.
 Existing Files/Search preferences keep their current format.
 
@@ -422,6 +461,8 @@ a long rescan. These cases do not have a constant-time responsiveness guarantee.
 | `Ctrl+B` | Show / hide the palette dock |
 | `Ctrl+E` | Show and focus the folder explorer |
 | `Alt+G` | Show and focus Git status |
+| `Alt+K` | Show and focus Git branches |
+| `Alt+L` | Open current or selected-branch Git history |
 | `Alt+R` | Refresh Git status |
 | `Ctrl+Shift+F` | Show project search and focus Find, when the terminal sends a distinct sequence |
 | `Ctrl+S` | Save the current file |

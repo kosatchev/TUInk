@@ -79,12 +79,44 @@ CLI-backend требует Git 2.31+, использует `--no-optional-locks`
 render/input adapter, selection, Find и viewport. Copy/search/reveal используют
 порты B2; Save и Undo принадлежат Source, а не сравнению.
 
+`RepositoryBranches` описывает каталог local/remote-tracking refs, явно выбранный
+режим tips/merge-base, список изменений двух commit trees и file comparison.
+`GitBranchesPanel` (`Alt+K`) фильтрует сохранённый каталог и передаёт typed requests;
+все виды foreground-запросов делят один замещаемый слот `RepositoryCoordinator`.
+Каталог не отзывается при вводе фильтра; compare/file reply проверяют владельца,
+intent, контекст и эпоху списка. Backend повторно проверяет repository/worktree,
+HEAD (включая symbolic identity) и выбранный ref до и после чтения immutable OID.
+Отсутствующая/неоднозначная merge base требует явного выбора tips.
+`RepositoryDiff` объединяет поверхность saved-data и branch comparisons;
+`UnifiedComparison` использует один ограниченный алгоритм и renderer. Tree Diff
+не получает фиктивные index/disk versions или Source mapping. Его Source-порт
+отсутствует; несохранённые документы и их Undo не участвуют в сравнении.
+
 `ResourceRangeOpenRequest` отделяет общий B4 admission от query/options поиска.
 Files/Notes Search поставляют оформление и Source/Preview policy; Diff —
 immutable comparison version и явный Source presenter. Переходы проверяют
 инициатора, intent, binding, документ и его text/recovery revision. Неоднозначная
 позиция в dirty buffer отклоняется, его текст и история сохраняются.
-История, ветки и decorations остаются следующими частями G1; операции записи — G2.
+`RepositoryHistory` задаёт страницы истории, commit files, Diff и исторические
+версии. `GitHistoryTab` располагается в области документа; `GitRevisionTab`
+хранит отдельный immutable blob subject. `GitTextTab` разделяет с `DiffTab`
+render/input, Find, Copy и viewport, сохраняя разные subjects и операции.
+Выбор строки использует отдельный B2 Activate-порт, не подменяя RevealSource.
+Исторический файл не создаёт editing view, document binding, save или Undo owner.
+Его путь служит подписью; открытый Source с этим путём не участвует в чтении.
+
+История запрашивает до 200 записей на страницу (TUI использует 100) и хранит до
+5000 коммитов. OID вершины, HEAD/ref и repository/worktree закреплены; страницы
+также фиксируют digest shallow/graft boundaries и повторно проверяют его.
+Commit files читают canonical parent headers с лимитом 128 KiB, отличая root
+от отсутствующего shallow parent. Merge явно использует первого родителя.
+Raw tree parser и bounded blob/unified renderer общие для branches и commits.
+Глобальный foreground-слот координатора также обслуживает историю/версии;
+публикация проверяет presentation identity, lifetime, intent, контекст и эпоху.
+Смена root/закрытие owner отзывают операции; сохранённые исторические вкладки
+остаются доступны для чтения, Find и Copy.
+
+Decorations дерева остаются следующей частью G1; операции записи — G2.
 
 `NotesWorkbench` координирует vault, формы и обычные документные действия.
 Каталог получает захваченные владельцем immutable Source snapshots и

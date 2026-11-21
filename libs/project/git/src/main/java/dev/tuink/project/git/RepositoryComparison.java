@@ -40,11 +40,14 @@ public final class RepositoryComparison {
         return safe.toString();
     }
     public record Snapshot(Request request, Version version, List<Row> rows, List<Integer> hunks,
-        Source source, boolean detailLimited, String notice) {
+        Source source, boolean detailLimited, String notice) implements RepositoryDiff {
         public Snapshot {
             Objects.requireNonNull(request); Objects.requireNonNull(version); rows = List.copyOf(rows);
             hunks = List.copyOf(hunks); Objects.requireNonNull(notice);
         }
+        @Override public RepositorySnapshot.Location location() { return request.location(); }
+        @Override public GitPath path() { return request.entry().path(); }
+        @Override public String label() { return request.kind().label(); }
     }
     public sealed interface Result permits Ready, Failure, Cancelled {}
     public record Ready(Snapshot snapshot) implements Result { public Ready { Objects.requireNonNull(snapshot); } }

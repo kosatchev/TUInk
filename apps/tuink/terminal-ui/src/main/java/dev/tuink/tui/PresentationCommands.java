@@ -6,7 +6,10 @@ import java.util.function.BooleanSupplier;
 
 /** Optional, typed operations supplied by a presentation's frontend adapter. */
 record PresentationCommands(Copy copy, Search search, Save save, Export export,
-    RevealSource revealSource, History history) {
+    RevealSource revealSource, Activate activate, History history) {
+    PresentationCommands(Copy copy, Search search, Save save, Export export, RevealSource revealSource, History history) {
+        this(copy, search, save, export, revealSource, null, history);
+    }
     static final PresentationCommands NONE = new PresentationCommands(null, null, null, null, null, null);
 
     enum CopyAction { COPY, SELECT_ALL }
@@ -20,6 +23,7 @@ record PresentationCommands(Copy copy, Search search, Save save, Export export,
     @FunctionalInterface interface Save { void execute(SaveAction action); }
     @FunctionalInterface interface Export { void execute(); }
     @FunctionalInterface interface RevealSource { void execute(); }
+    @FunctionalInterface interface Activate { void execute(); }
     record History(HistoryOwner owner, BooleanSupplier canUndo, BooleanSupplier canRedo,
         java.util.function.Consumer<HistoryAction> execute) {
         History {
@@ -31,7 +35,10 @@ record PresentationCommands(Copy copy, Search search, Save save, Export export,
 
     /** Cached support only; no callbacks, text reads or filesystem work during menu construction. */
     record Capabilities(boolean copy, boolean search, boolean save, boolean export,
-        boolean revealSource, HistoryOwner history) {
+        boolean revealSource, boolean activate, HistoryOwner history) {
+        Capabilities(boolean copy, boolean search, boolean save, boolean export, boolean revealSource, HistoryOwner history) {
+            this(copy, search, save, export, revealSource, false, history);
+        }
         static final Capabilities NONE = new Capabilities(false, false, false, false, false, HistoryOwner.NONE);
         static final Capabilities SOURCE = new Capabilities(true, true, true, false, false, HistoryOwner.DOCUMENT_TEXT);
         static final Capabilities LIVE_PREVIEW = new Capabilities(true, true, true, false, true, HistoryOwner.NONE);
@@ -41,12 +48,16 @@ record PresentationCommands(Copy copy, Search search, Save save, Export export,
 
     Capabilities capabilities() {
         return new Capabilities(copy != null, search != null, save != null, export != null,
-            revealSource != null, history == null ? HistoryOwner.NONE : history.owner());
+            revealSource != null, activate != null, history == null ? HistoryOwner.NONE : history.owner());
     }
 
     boolean dispatch(TuinkCommand command) {
         if (command == null) return false;
         switch (command) {
+            case EDIT_INSERT_NEWLINE -> {
+                if (activate == null) return false;
+                activate.execute();
+            }
             case VIEW_REVEAL_SOURCE -> {
                 if (revealSource == null) return false;
                 revealSource.execute();

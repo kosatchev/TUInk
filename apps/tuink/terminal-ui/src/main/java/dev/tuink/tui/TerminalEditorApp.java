@@ -1534,7 +1534,7 @@ public class TerminalEditorApp {
             null, layers, composition.fullRedraw());
     }
 
-    private Frame renderDiffFrame(DiffFrameComposition composition, RenderFrameController services) {
+    private Frame renderGitFrame(GitFrameComposition composition, RenderFrameController services) {
         int rows = composition.rows(), cols = composition.cols();
         var surface = composition.surface(); var layers = composition.layers();
         CellBuffer cells = new CellBuffer(rows, cols); Canvas canvas = frameCanvas(cells, rows, cols);
@@ -1735,7 +1735,7 @@ public class TerminalEditorApp {
         Frame renderOpeningFrameIfNeeded(OpeningFrameComposition composition) {
             return renderOpeningFrame(composition, this);
         }
-        Frame renderDiffFrameIfNeeded(DiffFrameComposition composition) { return renderDiffFrame(composition, this); }
+        Frame renderGitFrameIfNeeded(GitFrameComposition composition) { return renderGitFrame(composition, this); }
 
         Frame renderLogFrameIfNeeded(LogFrameComposition composition) {
             return renderLogFrame(composition, this);

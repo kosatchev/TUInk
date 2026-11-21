@@ -119,6 +119,26 @@ coordinates, stale-input refusal and closing Diff without closing Source:
 python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-diff
 ```
 
+`git-branches` exercises Alt+K → filtered branch → tips/merge-base file lists →
+the shared Diff, Find and Back. It verifies that current-only files disappear in
+merge-base mode, index/HEAD remain unchanged, the dirty Source saves exactly,
+a moved ref refuses stale opening, Refresh rebuilds the catalog and Alt+G
+returns to status:
+
+```sh
+python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-branches
+```
+
+`git-history` creates 104 real commits and exercises Alt+L, page loading,
+Find in loaded commits, commit files, the shared Diff, current/before historical
+file tabs, resize, stale HEAD refusal and Refresh. It verifies unchanged
+index/HEAD during browsing, the exact dirty Source after Save and history of a
+selected branch:
+
+```sh
+python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-history
+```
+
 Unsupported settings also have a focused JVM/native gate:
 
 ```sh

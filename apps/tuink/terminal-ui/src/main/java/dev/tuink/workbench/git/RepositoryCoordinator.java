@@ -2,6 +2,8 @@ package dev.tuink.workbench.git;
 
 import dev.tuink.project.git.RepositoryService;
 import dev.tuink.project.git.RepositoryComparison;
+import dev.tuink.project.git.RepositoryBranches;
+import dev.tuink.project.git.RepositoryHistory;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -14,19 +16,31 @@ public final class RepositoryCoordinator implements AutoCloseable {
     private record Request(String folder, long generation, AtomicBoolean cancelled) {}
     private record Completion(Request request, RepositoryService.Result result) {}
     public record ComparisonObservation(long id, long generation, boolean loading, RepositoryComparison.Result result) {}
-    private record ComparisonTask(long id, long generation, RepositoryComparison.Request request, AtomicBoolean cancelled) {}
-    private record ComparisonCompletion(ComparisonTask request, RepositoryComparison.Result result) {}
+    public sealed interface Reply permits DiffReply, BranchesReply, ChangesReply, BranchFileReply, HistoryReply, CommitFilesReply, CommitDiffReply, HistoricalFileReply {}
+    public record DiffReply(RepositoryComparison.Result result) implements Reply {}
+    public record BranchesReply(RepositoryBranches.CatalogResult result) implements Reply {}
+    public record ChangesReply(RepositoryBranches.ComparisonResult result) implements Reply {}
+    public record BranchFileReply(RepositoryBranches.FileResult result) implements Reply {}
+    public record HistoryReply(RepositoryHistory.PageResult result) implements Reply {}
+    public record CommitFilesReply(RepositoryHistory.FilesResult result) implements Reply {}
+    public record CommitDiffReply(RepositoryHistory.DiffResult result) implements Reply {}
+    public record HistoricalFileReply(RepositoryHistory.VersionResult result) implements Reply {}
+    public record QueryObservation(long id, long generation, boolean loading, Reply reply) {}
+    @FunctionalInterface private interface Work { Reply read(RepositoryService service, java.util.function.BooleanSupplier cancelled); }
+    private record QueryTask(long id, long generation, Work work,
+        java.util.function.BiFunction<RepositoryService.Problem, String, Reply> failure, AtomicBoolean cancelled) {}
+    private record QueryCompletion(QueryTask request, Reply result) {}
     private final Thread owner = Thread.currentThread();
     private final RepositoryService service;
     private final Runnable wakeup;
     private final Object mailbox = new Object();
     private final AtomicReference<Completion> completion = new AtomicReference<>();
-    private final AtomicReference<ComparisonCompletion> comparisonCompletion = new AtomicReference<>();
+    private final AtomicReference<QueryCompletion> comparisonCompletion = new AtomicReference<>();
     private final Thread worker;
     private volatile boolean closed;
     private Request pending, running, submitted;
-    private ComparisonTask pendingComparison, runningComparison, submittedComparison;
-    private RepositoryComparison.Result comparisonResult;
+    private QueryTask pendingComparison, runningComparison, submittedComparison;
+    private Reply queryResult;
     private long comparisonId;
     private String folder;
     private long contextGeneration = Long.MIN_VALUE, generation, completedAt, nextRefresh;
@@ -47,16 +61,79 @@ public final class RepositoryCoordinator implements AutoCloseable {
     public void refresh() { requireOwner(); if (!closed && folder != null) requested = true; }
     public Observation observation() { requireOwner(); return new Observation(folder, generation, submitted != null || requested, result, completedAt); }
     public long compare(RepositoryComparison.Request request) {
-        requireOwner(); cancelComparison();
+        Objects.requireNonNull(request);
+        return submit((service, token) -> new DiffReply(service.compare(request, token)),
+            (problem, text) -> new DiffReply(new RepositoryComparison.Failure(problem, text)));
+    }
+    public long branches(RepositoryBranches.Request request) {
+        Objects.requireNonNull(request);
+        return submit((service, token) -> new BranchesReply(service.branches(request, token)),
+            (problem, text) -> new BranchesReply(new RepositoryBranches.Failure(problem, text)));
+    }
+    public long compareBranches(RepositoryBranches.ComparisonRequest request) {
+        Objects.requireNonNull(request);
+        return submit((service, token) -> new ChangesReply(service.compareBranches(request, token)),
+            (problem, text) -> new ChangesReply(new RepositoryBranches.Failure(problem, text)));
+    }
+    public long compareBranchFile(RepositoryBranches.FileRequest request) {
+        Objects.requireNonNull(request);
+        return submit((service, token) -> new BranchFileReply(service.compareBranchFile(request, token)),
+            (problem, text) -> new BranchFileReply(new RepositoryBranches.Failure(problem, text)));
+    }
+    public long history(RepositoryHistory.PageRequest request) {
+        Objects.requireNonNull(request);
+        return submit((service, token) -> new HistoryReply(service.history(request, token)),
+            (problem, text) -> new HistoryReply(new RepositoryHistory.Failure(problem, text)));
+    }
+    /** Refresh the selected ref/current HEAD on the same worker, then pin its first history page. */
+    public long openHistory(RepositoryHistory.Target previous) {
+        requireOwner(); String captured = folder;
+        return submit((service, token) -> {
+            var status = service.status(captured, token);
+            if (status instanceof RepositoryService.Cancelled || token.getAsBoolean()) return new HistoryReply(new RepositoryHistory.Cancelled());
+            if (status instanceof RepositoryService.Failure failure) return new HistoryReply(new RepositoryHistory.Failure(failure.problem(), failure.message()));
+            if (!(status instanceof RepositoryService.Ready ready)) return new HistoryReply(new RepositoryHistory.Failure(RepositoryService.Problem.ACCESS, "No Git repository in this folder"));
+            var context = new RepositoryBranches.Request(ready.snapshot().location(), ready.snapshot().head());
+            RepositoryBranches.Ref selected = null;
+            if (previous != null && previous.branch() != null) {
+                var result = service.branches(context, token);
+                if (result instanceof RepositoryBranches.Cancelled || token.getAsBoolean()) return new HistoryReply(new RepositoryHistory.Cancelled());
+                if (result instanceof RepositoryBranches.Failure failure) return new HistoryReply(new RepositoryHistory.Failure(failure.problem(), failure.message()));
+                var catalog = ((RepositoryBranches.CatalogReady) result).catalog();
+                selected = catalog.refs().stream().filter(ref -> ref.fullName().equals(previous.branch().fullName())).findFirst().orElse(null);
+                if (selected == null) return new HistoryReply(new RepositoryHistory.Failure(RepositoryService.Problem.CONTEXT_CHANGED,
+                    catalog.truncated() ? "Selected branch is outside the limited catalog" : "Selected branch no longer exists"));
+            }
+            return new HistoryReply(service.history(RepositoryHistory.PageRequest.first(new RepositoryHistory.Target(context, selected)), token));
+        }, (problem, text) -> new HistoryReply(new RepositoryHistory.Failure(problem, text)));
+    }
+    public long commitFiles(RepositoryHistory.CommitRequest request) {
+        Objects.requireNonNull(request);
+        return submit((service, token) -> new CommitFilesReply(service.commitFiles(request, token)),
+            (problem, text) -> new CommitFilesReply(new RepositoryHistory.Failure(problem, text)));
+    }
+    public long commitDiff(RepositoryHistory.FileRequest request) {
+        Objects.requireNonNull(request);
+        return submit((service, token) -> new CommitDiffReply(service.commitDiff(request, token)),
+            (problem, text) -> new CommitDiffReply(new RepositoryHistory.Failure(problem, text)));
+    }
+    public long historicalFile(RepositoryHistory.VersionRequest request) {
+        Objects.requireNonNull(request);
+        return submit((service, token) -> new HistoricalFileReply(service.historicalFile(request, token)),
+            (problem, text) -> new HistoricalFileReply(new RepositoryHistory.Failure(problem, text)));
+    }
+    private long submit(Work work, java.util.function.BiFunction<RepositoryService.Problem, String, Reply> failure) {
+        requireOwner(); cancelQuery();
         if (closed || folder == null) return comparisonId;
-        var task = new ComparisonTask(comparisonId, generation, Objects.requireNonNull(request), new AtomicBoolean());
+        var task = new QueryTask(comparisonId, generation, work, failure, new AtomicBoolean());
         submittedComparison = task;
         synchronized (mailbox) { pendingComparison = task; mailbox.notifyAll(); }
         if (!workerStarted) { workerStarted = true; worker.start(); }
         return comparisonId;
     }
-    public void cancelComparison() {
-        requireOwner(); comparisonId++; comparisonResult = null;
+    public void cancelComparison() { cancelQuery(); }
+    public void cancelQuery() {
+        requireOwner(); comparisonId++; queryResult = null;
         synchronized (mailbox) {
             if (pendingComparison != null) pendingComparison.cancelled().set(true);
             if (runningComparison != null) runningComparison.cancelled().set(true);
@@ -66,7 +143,10 @@ public final class RepositoryCoordinator implements AutoCloseable {
         submittedComparison = null; comparisonCompletion.set(null);
     }
     public ComparisonObservation comparison() {
-        requireOwner(); return new ComparisonObservation(comparisonId, generation, submittedComparison != null, comparisonResult);
+        requireOwner(); return new ComparisonObservation(comparisonId, generation, submittedComparison != null, queryResult instanceof DiffReply reply ? reply.result() : null);
+    }
+    public QueryObservation query() {
+        requireOwner(); return new QueryObservation(comparisonId, generation, submittedComparison != null, queryResult);
     }
     public boolean ready() { return completion.get() != null || comparisonCompletion.get() != null; }
     public boolean tick(long now, boolean visible) {
@@ -75,7 +155,7 @@ public final class RepositoryCoordinator implements AutoCloseable {
         var comparison = comparisonCompletion.getAndSet(null);
         if (comparison != null && comparison.request() == submittedComparison && comparison.request().generation() == generation
             && !comparison.request().cancelled().get()) {
-            submittedComparison = null; comparisonResult = comparison.result(); changed = true;
+            submittedComparison = null; queryResult = comparison.result(); changed = true;
         }
         var finished = completion.getAndSet(null);
         if (finished != null && finished.request() == submitted && finished.request().generation() == generation
@@ -105,7 +185,7 @@ public final class RepositoryCoordinator implements AutoCloseable {
     }
     private void work() {
         while (!closed) {
-            Request request; ComparisonTask comparison;
+            Request request; QueryTask comparison;
             synchronized (mailbox) {
                 while (pending == null && pendingComparison == null && !closed) {
                     try { mailbox.wait(); } catch (InterruptedException interrupted) { if (closed) return; }
@@ -117,13 +197,13 @@ public final class RepositoryCoordinator implements AutoCloseable {
             }
             Thread.interrupted();
             if (comparison != null) {
-                RepositoryComparison.Result value;
-                try { value = service.compare(comparison.request(), comparison.cancelled()::get); }
-                catch (RuntimeException failure) { value = new RepositoryComparison.Failure(RepositoryService.Problem.COMMAND_FAILED, "Repository comparison failed"); }
-                catch (OutOfMemoryError exhausted) { value = new RepositoryComparison.Failure(RepositoryService.Problem.OUTPUT_LIMIT, "Not enough memory to read Git Diff"); }
+                Reply value;
+                try { value = comparison.work().read(service, comparison.cancelled()::get); }
+                catch (RuntimeException failure) { value = comparison.failure().apply(RepositoryService.Problem.COMMAND_FAILED, "Repository query failed"); }
+                catch (OutOfMemoryError exhausted) { value = comparison.failure().apply(RepositoryService.Problem.OUTPUT_LIMIT, "Not enough memory to read Git data"); }
                 synchronized (mailbox) {
                     runningComparison = null;
-                    if (!closed && !comparison.cancelled().get()) comparisonCompletion.set(new ComparisonCompletion(comparison, value));
+                    if (!closed && !comparison.cancelled().get()) comparisonCompletion.set(new QueryCompletion(comparison, value));
                 }
                 if (!closed && !comparison.cancelled().get()) wakeup.run();
                 continue;

@@ -350,7 +350,7 @@ final class SidebarState implements AutoCloseable {
                 notesSearch.paint(canvas, theme);
             }
             if (git != null) git.paint(canvas, theme, new WidgetState(focused && !headerFocused && content == Content.GIT, true));
-            gitBody.paintHint(canvas, theme, "Enter Diff · Alt+R Refresh · Esc Editor");
+            gitBody.paintHint(canvas, theme, git != null && git.browsing() ? "←/→ mode · Enter compare · Alt+L history · Esc back · Alt+R refresh" : "Enter Diff · Alt+K Branches · Alt+R Refresh · Esc Editor");
             for (var height : heights) height.view().paint(canvas, theme, new WidgetState(false, true));
             for (var header : headers) header.view().paint(canvas, theme,
                 new WidgetState(focused && headerFocused && content == header.id(), true));

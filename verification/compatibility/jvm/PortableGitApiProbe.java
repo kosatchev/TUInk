@@ -4,6 +4,9 @@ import dev.tuink.project.git.GitPath;
 import dev.tuink.project.git.RepositoryService;
 import dev.tuink.project.git.RepositorySnapshot;
 import dev.tuink.project.git.RepositoryComparison;
+import dev.tuink.project.git.RepositoryBranches;
+import dev.tuink.project.git.RepositoryDiff;
+import dev.tuink.project.git.RepositoryHistory;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -26,5 +29,34 @@ public final class PortableGitApiProbe {
         if (!comparison.rows().get(0).label().contains("new") || service.comparisonCurrent(comparison, () -> false)
             || !(service.compare(request, () -> false) instanceof RepositoryComparison.Failure))
             throw new AssertionError("Portable comparison API unavailable");
+        var context = new RepositoryBranches.Request(snapshot.location(), snapshot.head());
+        var ref = new RepositoryBranches.Ref("refs/heads/topic", "topic", "b".repeat(40), RepositoryBranches.Scope.LOCAL,
+            "subject", "", "", RepositoryBranches.Tracking.NONE, 0, 0);
+        var treeRequest = new RepositoryBranches.ComparisonRequest(context, ref, RepositoryBranches.Mode.MERGE_BASE);
+        var change = new RepositoryBranches.Change(RepositoryBranches.ChangeKind.ADDED, null, path, "000000", "100644", "", "c".repeat(40));
+        var trees = new RepositoryBranches.Comparison(treeRequest, "a".repeat(40), ref.objectId(), List.of(change), false);
+        RepositoryDiff diff = new RepositoryBranches.FileDiff(new RepositoryBranches.FileRequest(trees, change),
+            new RepositoryDiff.Text(comparison.rows(), comparison.hunks(), false, ""));
+        if (diff.source() != null || !diff.path().equals(path) || !diff.label().contains("From merge base")
+            || !(service.branches(context, () -> false) instanceof RepositoryBranches.Failure)
+            || !(service.compareBranches(treeRequest, () -> false) instanceof RepositoryBranches.Failure)
+            || !(service.compareBranchFile(new RepositoryBranches.FileRequest(trees, change), () -> false) instanceof RepositoryBranches.Failure))
+            throw new AssertionError("Portable branch API unavailable");
+        var historyTarget = new RepositoryHistory.Target(context, ref);
+        var historyRequest = new RepositoryHistory.PageRequest(historyTarget, 0, 2, "");
+        var commit = new RepositoryHistory.Commit(ref.objectId(), List.of(), "author", "2026-11-16", "subject");
+        var page = new RepositoryHistory.Page(historyRequest, List.of(commit), false, false, "d".repeat(64));
+        var commitRequest = new RepositoryHistory.CommitRequest(page, commit);
+        var files = new RepositoryHistory.CommitFiles(commitRequest, "", List.of(), List.of(change), false);
+        var historyFile = new RepositoryHistory.FileRequest(files, change);
+        var versionRequest = new RepositoryHistory.VersionRequest(historyFile, RepositoryHistory.Side.AFTER);
+        var version = new RepositoryHistory.Version(versionRequest, commit.objectId(), path, "c".repeat(40), "100644", List.of("new\n"), "");
+        RepositoryDiff commitDiff = new RepositoryHistory.FileDiff(historyFile, new RepositoryDiff.Text(comparison.rows(), comparison.hunks(), false, ""));
+        if (!version.commitObject().equals(commit.objectId()) || commitDiff.source() != null
+            || !(service.history(historyRequest, () -> false) instanceof RepositoryHistory.Failure)
+            || !(service.commitFiles(commitRequest, () -> false) instanceof RepositoryHistory.Failure)
+            || !(service.commitDiff(historyFile, () -> false) instanceof RepositoryHistory.Failure)
+            || !(service.historicalFile(versionRequest, () -> false) instanceof RepositoryHistory.Failure))
+            throw new AssertionError("Portable history API unavailable");
     }
 }

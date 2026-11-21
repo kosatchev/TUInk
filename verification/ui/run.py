@@ -2443,6 +2443,164 @@ class Regressions:
         assert document.read_text(encoding="utf-8") == original
 
 
+    def git_history(self):
+        repository = self.root / "git-history-project"
+        repository.mkdir()
+        git_home = self.root / "git-history-home"
+        git_home.mkdir()
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        environment.update(HOME=str(git_home), XDG_CONFIG_HOME=str(git_home / ".config"),
+                           GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(git_home / "no-config"))
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                   "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + str(git_home / "no-hooks"), *args],
+                                  cwd=repository, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  check=True, timeout=15).stdout.decode().strip()
+
+        document = repository / "file.txt"
+        document.write_text("one\nold\nend\n", encoding="utf-8")
+        git("init", "-b", "main"); git("add", "."); git("commit", "-m", "base subject")
+        base = git("rev-parse", "HEAD")
+        saved = "one\ncommitted\nend\n"
+        document.write_text(saved, encoding="utf-8"); git("add", "."); git("commit", "-m", "changed subject")
+        changed = git("rev-parse", "HEAD"); parent = changed; tree = git("rev-parse", "HEAD^{tree}")
+        for number in range(102):
+            parent = git("commit-tree", tree, "-p", parent, "-m", "page commit " + str(number))
+        git("update-ref", "refs/heads/main", parent); git("branch", "topic", changed)
+        index = (repository / ".git/index").read_bytes()
+        buffer = "unsaved prefix\n" + saved
+        with self.session("git-history", repository, timeout=100) as session:
+            session.resize(40, 120)
+            session.send(b"\x05\x1b[C\r")
+            session.expect(lambda: "committed" in session.screen.text and session.screen.cursor_visible, "Source before history")
+            session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
+            session.send(b"\x1bl")
+            session.expect(lambda: "History: main" in session.screen.text and "Loaded commits: 100" in session.screen.text,
+                           "first bounded history page")
+            session.snapshot("history-first-page")
+            session.send(b"\x1b[1;5F")
+            session.expect(lambda: "[Load more commits]" in session.screen.text, "Ctrl+End selects the next page action")
+            session.send(b"\r")
+            session.expect(lambda: "changed subject" in session.screen.text and "[More]" not in session.screen.text, "second history page")
+            session.send(b"\x1b[1;5H")
+            session.expect(lambda: "Loaded commits: 104" in session.screen.text, "all locally available commits loaded once")
+            session.send(b"\x06changed subject\r\x1b", 0.7)
+            session.send(b"\r")
+            session.expect(lambda: "Commit: " + changed in session.screen.text and "M file.txt" in session.screen.text,
+                           "selected commit's files in the document area")
+            session.snapshot("commit-files")
+            session.send(b"\r")
+            session.expect(lambda: "+++ Commit @" in session.screen.text and "committed" in session.screen.text,
+                           "commit file opens the shared Diff")
+            session.send(b"\x17v")
+            session.expect(lambda: "Historical file · read only" in session.screen.text and "Commit: " + changed in session.screen.text
+                           and "Path: file.txt" in session.screen.text, "a distinct historical file tab")
+            session.send(b"\x1aIGNORED\x1b[200~IGNORED\x1b[201~")
+            assert "IGNORED" not in session.screen.text
+            session.send(b"\x06committed\r\x1b", 0.7)
+            session.resize(24, 80); session.resize(40, 120)
+            session.snapshot("historical-file")
+            assert document.read_text(encoding="utf-8") == saved
+            assert (repository / ".git/index").read_bytes() == index
+            assert git("rev-parse", "HEAD") == parent
+            session.send(b"\x17\x1b", 0.7)
+            session.expect(lambda: "History: main" in session.screen.text or "changed subject" in session.screen.text,
+                           "Back retains the loaded history and selected commit")
+            git("update-ref", "refs/heads/main", changed)
+            session.send(b"\r")
+            session.expect(lambda: "HEAD changed" in session.screen.text, "a moved HEAD refuses stale history actions")
+            session.send(b"\x1br")
+            session.expect(lambda: "Loaded commits: 2" in session.screen.text and "page commit" not in session.screen.text, "Refresh pins the new history tip")
+            session.send(b"\r")
+            session.expect(lambda: "Commit: " + changed in session.screen.text and "M file.txt" in session.screen.text,
+                           "files of the refreshed commit")
+            session.send(b"b")
+            session.expect(lambda: "Historical file · read only" in session.screen.text and "Commit: " + base in session.screen.text,
+                           "Before opens the parent's file revision")
+            session.send(b"\x17\x17")
+            session.expect(lambda: "unsaved prefix" in session.screen.text and "*" in session.screen.lines[0], "Source and its unsaved text survive history")
+            session.save(document, buffer, "the exact dirty Source survives all history views")
+            session.send(b"\x1bk")
+            session.expect(lambda: "Current: main" in session.screen.text and "topic ·" in session.screen.text, "branches before selected history")
+            session.send(b"topic\x1bl")
+            session.expect(lambda: "History: topic" in session.screen.text, "history of the selected branch")
+            session.finish()
+
+    def git_branches(self):
+        repository = self.root / "git-branches-project"
+        repository.mkdir()
+        git_home = self.root / "git-branches-home"
+        git_home.mkdir()
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        environment.update(HOME=str(git_home), XDG_CONFIG_HOME=str(git_home / ".config"),
+                           GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(git_home / "no-config"))
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                   "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + str(git_home / "no-hooks"), *args],
+                                  cwd=repository, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  check=True, timeout=15).stdout.decode().strip()
+
+        document = repository / "common.txt"
+        saved = "common\nbase value\nend\n"
+        document.write_text(saved, encoding="utf-8")
+        git("init", "-b", "main"); git("add", "."); git("commit", "-m", "base"); git("branch", "topic")
+        (repository / "main-only").write_text("main\n", encoding="utf-8")
+        git("add", "."); git("commit", "-m", "main commit"); git("checkout", "topic")
+        document.write_text("common\ntopic value\nend\n", encoding="utf-8")
+        (repository / "topic-only").write_text("topic\n", encoding="utf-8")
+        git("add", "."); git("commit", "-m", "topic commit"); git("checkout", "main")
+        index = (repository / ".git/index").read_bytes()
+        head = git("rev-parse", "HEAD")
+        buffer = "unsaved prefix\n" + saved
+        with self.session("git-branches", repository, timeout=100) as session:
+            session.resize(40, 120)
+            session.send(b"\x05\x1b[C\r")
+            session.expect(lambda: "base value" in session.screen.text and session.screen.cursor_visible, "Source before branch comparison")
+            session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
+            session.send(b"\x1bk")
+            session.expect(lambda: "Current: main" in session.screen.text and "main commit" in session.screen.text
+                           and "topic ·" in session.screen.text,
+                           "local branches with commit metadata")
+            session.send(b"topic\r")
+            session.expect(lambda: "Between tips" in session.screen.text and "main-only" in session.screen.text
+                           and "topic-only" in session.screen.text, "tip comparison includes both branches' changes")
+            session.snapshot("branch-tips-files")
+            session.send(b"\x1b", 0.7)
+            session.expect(lambda: "Filter:topic" in session.screen.text.replace(" ", ""), "branch filter survives Back")
+            session.send(b"\x1b[C\r")
+            session.expect(lambda: "From merge base" in session.screen.text and "topic-only" in session.screen.text
+                           and "main-only" not in session.screen.text, "merge-base comparison excludes current-only changes")
+            session.snapshot("branch-merge-base-files")
+            session.send(b"\r")
+            session.expect(lambda: "--- merge-base @" in session.screen.text and "topic value" in session.screen.text,
+                           "branch file uses the shared unified Diff")
+            session.send(b"\x06topic value\r\x1b", 0.7)
+            session.send(b"\x1aIGNORED\x1b[200~IGNORED\x1b[201~\r")
+            assert "IGNORED" not in session.screen.text
+            assert document.read_text(encoding="utf-8") == saved
+            assert git("rev-parse", "HEAD") == head and git("symbolic-ref", "HEAD") == "refs/heads/main"
+            assert (repository / ".git/index").read_bytes() == index
+            session.snapshot("branch-file-diff")
+            session.send(b"\x17")
+            session.expect(lambda: "unsaved prefix" in session.screen.text and "*" in session.screen.lines[0], "dirty Source survives branch Diff")
+            session.save(document, buffer, "the exact unsaved Source survives branch comparisons")
+            session.send(b"\x1bk")
+            session.expect(lambda: "Current: main" in session.screen.text and "topic commit" in session.screen.text, "reopened branch catalog")
+            session.send(b"\r")
+            session.expect(lambda: "Base:" in session.screen.text and "common.txt" in session.screen.text, "selected topic retains its filter")
+            git("update-ref", "refs/heads/topic", head)
+            session.send(b"\r")
+            session.expect(lambda: "Selected branch changed" in session.screen.text, "moved branch refuses stale file Diff")
+            session.send(b"\x1br")
+            session.expect(lambda: "Current: main" in session.screen.text and "topic commit" not in session.screen.text, "Refresh rereads moved refs")
+            session.send(b"\r")
+            session.expect(lambda: "No changed files" in session.screen.text, "equal pinned trees are explicitly empty")
+            session.send(b"\x1bg")
+            session.expect(lambda: "Unstaged (1)" in session.screen.text, "Alt+G restores status independently")
+            session.finish()
+
     def git_diff(self):
         repository = self.root / "git-diff-project"
         repository.mkdir()
@@ -2575,7 +2733,7 @@ class Regressions:
             session.finish()
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-status", "git-diff")
+SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-status", "git-diff", "git-branches", "git-history")
 
 
 def classpath_manifest(classpath):

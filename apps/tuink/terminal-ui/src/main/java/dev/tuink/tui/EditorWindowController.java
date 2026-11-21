@@ -134,8 +134,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private final ProjectSearchController projectSearch;
     private final dev.tuink.workbench.git.RepositoryCoordinator repository;
     private final dev.tuink.project.git.RepositoryService repositoryService = new dev.tuink.project.git.jvm.GitCliRepositoryService();
-    private record PendingGitDiff(long id, java.util.function.BooleanSupplier current) {}
-    private PendingGitDiff pendingGitDiff;
+    private record PendingGitQuery(long id, java.util.function.BooleanSupplier current,
+        java.util.function.Consumer<dev.tuink.workbench.git.RepositoryCoordinator.Reply> accept, Runnable cancelled) {}
+    private PendingGitQuery pendingGitQuery;
     private final NotesWorkbench notes;
     private final NotesSavePolicy notesSave;
     private final ResourcePresenceObserver resourcePresence;
@@ -245,6 +246,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         this.repository = new dev.tuink.workbench.git.RepositoryCoordinator(
             repositoryService, eventLoop::invalidate);
         uiSessionState.sidebar.git.onOpen(this::openGitDiff);
+        uiSessionState.sidebar.git.branches.onCompare(this::compareGitBranches);
+        uiSessionState.sidebar.git.branches.onOpen(this::openGitBranchFile);
         this.notes = new NotesWorkbench(uiSessionState, documentIo, pagedText, new NotesWorkbench.Host() {
             public List<TuiDocumentSession> sources() { return tabs.stream().filter(tab -> tab.uiState().log == null
                 && tab.uiState().partialView == null).map(TerminalEditorApp.EditorTab::documentSession).toList(); }
@@ -1149,7 +1152,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             || command == TuinkCommand.VIEW_TOGGLE_LOG
             || command == TuinkCommand.VIEW_TOGGLE_DOCUMENT_PATH || command == TuinkCommand.EXPLORER_FOCUS
             || command == TuinkCommand.EXPLORER_TOGGLE || command == TuinkCommand.PROJECT_SEARCH_OPEN
-            || command == TuinkCommand.GIT_OPEN || command == TuinkCommand.GIT_REFRESH);
+            || command == TuinkCommand.GIT_OPEN || command == TuinkCommand.GIT_REFRESH || command == TuinkCommand.GIT_BRANCHES || command == TuinkCommand.GIT_HISTORY);
     }
 
     private OpeningPreviewView.Anchor openingAnchor(FilePickerOpenWorkflow.OpenRequest request) {
@@ -1885,7 +1888,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (host.profileEnabled) {
             host.frameProfiler.beginFrame(sessionContext.activePresentation() instanceof PreviewTab ? "preview" : "source");
         }
-        if (sessionContext.activePresentation() instanceof DiffTab diff) {
+        if (sessionContext.activePresentation() instanceof GitTextTab diff) {
             var prepared = WindowChrome.prepare(chromeInput(), null);
             Rect bounds = prepared.contentBounds(true);
             var content = diff.prepare(bounds, modalState().isNone() && !ui().openFileMode && !topMenu.isOpen() && !uiSessionState.sidebar.focused);
@@ -1895,7 +1898,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             contentTopRow = bounds.y(); contentLeft = bounds.x(); contentRows = bounds.height(); contentCols = bounds.width();
             plan = null; lastPreviewPrompt = null;
             if (host.profileEnabled) host.frameProfiler.compositionFinished(true);
-            lastPreviewFrame = renderFrameController.renderDiffFrameIfNeeded(new DiffFrameComposition(chrome.surface(), chrome.layers(), content, rows, cols, frameTicket.fullRedraw()));
+            lastPreviewFrame = renderFrameController.renderGitFrameIfNeeded(new GitFrameComposition(chrome.surface(), chrome.layers(), content, rows, cols, frameTicket.fullRedraw()));
             return true;
         }
         var readOnly = readOnlyView();
@@ -2048,13 +2051,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             focus = ui().openFileFocusState.focus() == OpenFileInputRouter.Focus.LOCATION
                 ? ActiveSurface.Focus.EDITABLE_TEXT : ActiveSurface.Focus.CONTROL;
         else if (modal.isNone() && uiSessionState.sidebar.focused)
-            focus = uiSessionState.sidebar.content == SidebarState.Content.SEARCH
-                && !uiSessionState.sidebar.headerFocused && (uiSessionState.sidebar.notesMode()
-                    ? uiSessionState.sidebar.notesSearch.focusedField() != null : uiSessionState.sidebar.search.focusedField() != null)
+            focus = !uiSessionState.sidebar.headerFocused && (uiSessionState.sidebar.content == SidebarState.Content.GIT
+                ? uiSessionState.sidebar.git.focusedField() != null : uiSessionState.sidebar.content == SidebarState.Content.SEARCH
+                    && (uiSessionState.sidebar.notesMode() ? uiSessionState.sidebar.notesSearch.focusedField() != null : uiSessionState.sidebar.search.focusedField() != null))
                 ? ActiveSurface.Focus.EDITABLE_TEXT : ActiveSurface.Focus.CONTROL;
         else if (modal.isNone() && presentation instanceof PreviewTab && ui().preview.searchVisible && !ui().searchEditorFocused)
             focus = previewQueryFocused() ? ActiveSurface.Focus.EDITABLE_TEXT : ActiveSurface.Focus.CONTROL;
-        else if (modal.isNone() && presentation instanceof DiffTab diff && diff.searchOpen() && diff.queryFocused)
+        else if (modal.isNone() && presentation instanceof GitTextTab diff && diff.searchOpen() && diff.queryFocused)
             focus = ActiveSurface.Focus.EDITABLE_TEXT;
         else if (modal.isNone() && kind == ActiveSurface.Kind.SOURCE && ui().searchMode && !ui().searchEditorFocused)
             focus = SearchController.isSearchFieldFocus(host.currentSearchFocus())
@@ -2455,8 +2458,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (sessionContext.activePresentation() instanceof PreviewTab) {
             frame.addScope(previewPointerScope(), ignored -> {});
-        } else if (sessionContext.activePresentation() instanceof DiffTab diff && diff.placement != null) {
-            frame.addScope(diffPointerScope(diff), ignored -> eventLoop.invalidate(), modalState().isNone() && !topMenu.isOpen() && !ui().openFileMode);
+        } else if (sessionContext.activePresentation() instanceof GitTextTab diff && diff.placement != null) {
+            frame.addScope(gitTextPointerScope(diff), ignored -> eventLoop.invalidate(), modalState().isNone() && !topMenu.isOpen() && !ui().openFileMode);
         } else if (plan != null) {
             frame.addScope(documentPointerScope(), ignored -> {});
         }
@@ -3537,7 +3540,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             : routedSaveAsCommand == null ? binding : null;
 
         if (routedMenuCommand != null && routedMenuResult == null) return WindowInput.Consumed.INSTANCE;
-        if (pendingCommand == null && routeDiffInput(inputEvent)) return WindowInput.Consumed.INSTANCE;
+        if (pendingCommand == null && routeGitTextInput(inputEvent)) return WindowInput.Consumed.INSTANCE;
         return routedSaveAsCommand != null
             ? WindowInput.command(commandRouter, routedSaveAsCommand, currentRecipient())
             : TerminalEditorApp.resolveEditorInput(commandRouter, inputEvent, pendingCommand, routedMenuResult, currentRecipient());
@@ -3770,24 +3773,159 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (path != null) dirty.add(path.toUri().toString());
         }
         sidebar.git.adopt(repository.observation(), dirty);
-        for (var presentation : sessionContext.presentations()) if (presentation instanceof DiffTab diff)
+        for (var presentation : sessionContext.presentations()) if (presentation instanceof GitTextTab diff)
             diff.contextCurrent = diff.repositoryGeneration == repository.observation().generation();
-        if (pendingGitDiff != null) {
-            var pending = pendingGitDiff;
-            if (!pending.current().getAsBoolean()) { repository.cancelComparison(); pendingGitDiff = null; }
+        if (pendingGitQuery != null) {
+            var pending = pendingGitQuery;
+            if (!pending.current().getAsBoolean()) { cancelGitQuery(); }
             else {
-                var comparison = repository.comparison();
-                if (comparison.id() == pending.id() && !comparison.loading() && comparison.result() != null) {
-                    pendingGitDiff = null;
-                    if (comparison.result() instanceof dev.tuink.project.git.RepositoryComparison.Ready ready) {
-                        var tab = new DiffTab(ready.snapshot(), comparison.generation(), text -> { host.clipboard.setText(text); systemClipboard.synchronize(); }, this::revealDiffSource);
-                        sessionContext.addProjection(tab); activatePresentation(sessionContext.presentations().indexOf(tab));
-                        focusDocument(); notice().info("Diff · " + ready.snapshot().request().kind().label());
-                    } else if (comparison.result() instanceof dev.tuink.project.git.RepositoryComparison.Failure failed) notice().warning(failed.message());
-                    eventLoop.invalidate();
+                var query = repository.query();
+                if (query.id() == pending.id() && !query.loading() && query.reply() != null) {
+                    pendingGitQuery = null; pending.accept().accept(query.reply()); eventLoop.invalidate();
                 }
             }
         }
+        if (sidebar.git.browsing() && sidebar.git.branches.catalogRequested() && pendingGitQuery == null) {
+            var observation = repository.observation();
+            if (folder == null) sidebar.git.branches.unavailable("Open a folder to view branches");
+            else if (!observation.refreshing() && observation.result() instanceof dev.tuink.project.git.RepositoryService.Ready ready)
+                readGitBranches(new dev.tuink.project.git.RepositoryBranches.Request(ready.snapshot().location(), ready.snapshot().head()));
+            else if (observation.result() instanceof dev.tuink.project.git.RepositoryService.NotRepository)
+                sidebar.git.branches.unavailable("No Git repository in this folder");
+            else if (observation.result() instanceof dev.tuink.project.git.RepositoryService.Failure failed)
+                sidebar.git.branches.failure(failed.message());
+        }
+    }
+
+    private void cancelGitQuery() {
+        var old = pendingGitQuery; pendingGitQuery = null; repository.cancelQuery();
+        if (old != null) old.cancelled().run();
+    }
+    private void addGitDiff(dev.tuink.project.git.RepositoryDiff subject, long generation) {
+        var tab = new DiffTab(subject, generation, text -> { host.clipboard.setText(text); systemClipboard.synchronize(); }, this::revealDiffSource);
+        sessionContext.addProjection(tab); activatePresentation(sessionContext.presentations().indexOf(tab));
+        focusDocument(); notice().info("Diff · " + subject.label()); eventLoop.invalidate();
+    }
+    private java.util.function.BooleanSupplier gitHistoryIntent(GitTextTab owner) {
+        var origin = owner == null ? currentRecipient() : UiRecipient.presentation(owner, UiRecipient.Flow.LOCAL);
+        long intent = inputIntentRevision, generation = repository.observation().generation(), project = uiSessionState.project.generation();
+        long epoch = owner == null ? 0 : owner.epoch();
+        return () -> !disposed && current(origin) && sessionContext.activePresentation().presentationId().equals(origin.presentationId())
+            && inputIntentRevision == intent && repository.observation().generation() == generation && uiSessionState.project.generation() == project
+            && (owner == null || owner.contextCurrent && owner.epoch() == epoch)
+            && modalState().isNone() && !ui().openFileMode;
+    }
+    private void openGitHistory(dev.tuink.project.git.RepositoryHistory.Target target, GitHistoryTab existing) {
+        if (existing != null && !existing.contextCurrent) { notice().warning("Repository context changed; reopen history from the current folder"); return; }
+        cancelGitQuery(); if (existing != null) existing.busy();
+        long generation = repository.observation().generation(); var current = gitHistoryIntent(existing);
+        pendingGitQuery = new PendingGitQuery(repository.openHistory(target), current, reply -> {
+            if (!(reply instanceof dev.tuink.workbench.git.RepositoryCoordinator.HistoryReply history)) return;
+            if (history.result() instanceof dev.tuink.project.git.RepositoryHistory.PageReady ready) {
+                if (existing != null) existing.reset(ready.page());
+                else {
+                    var tab = new GitHistoryTab(ready.page(), generation, this::copyGitText);
+                    tab.onMore(request -> loadGitHistoryPage(tab, request));
+                    tab.onCommit(request -> openGitCommit(tab, request));
+                    tab.onDiff(request -> openGitCommitDiff(tab, request));
+                    tab.onVersion(request -> openGitRevision(tab, request));
+                    tab.onRefresh(() -> openGitHistory(tab.target(), tab));
+                    sessionContext.addProjection(tab); activatePresentation(sessionContext.presentations().indexOf(tab)); focusDocument();
+                }
+                notice().info("History · " + ready.page().request().target().label());
+            } else if (history.result() instanceof dev.tuink.project.git.RepositoryHistory.Failure failed) {
+                if (existing != null) existing.failure(failed.message()); notice().warning(failed.message());
+            } else if (existing != null) existing.cancelled();
+        }, existing == null ? () -> {} : existing::cancelled);
+        notice().info("Reading Git history…"); eventLoop.invalidate();
+    }
+    private void copyGitText(String text) { host.clipboard.setText(text); systemClipboard.synchronize(); }
+    private void loadGitHistoryPage(GitHistoryTab tab, dev.tuink.project.git.RepositoryHistory.PageRequest request) {
+        cancelGitQuery(); tab.busy();
+        pendingGitQuery = new PendingGitQuery(repository.history(request), gitHistoryIntent(tab), reply -> {
+            if (reply instanceof dev.tuink.workbench.git.RepositoryCoordinator.HistoryReply history) {
+                if (history.result() instanceof dev.tuink.project.git.RepositoryHistory.PageReady ready) tab.append(ready.page());
+                else if (history.result() instanceof dev.tuink.project.git.RepositoryHistory.Failure failed) tab.failure(failed.message());
+                else tab.cancelled();
+            }
+        }, tab::cancelled); eventLoop.invalidate();
+    }
+    private void openGitCommit(GitHistoryTab tab, dev.tuink.project.git.RepositoryHistory.CommitRequest request) {
+        cancelGitQuery(); tab.busy();
+        pendingGitQuery = new PendingGitQuery(repository.commitFiles(request), gitHistoryIntent(tab), reply -> {
+            if (reply instanceof dev.tuink.workbench.git.RepositoryCoordinator.CommitFilesReply files) {
+                if (files.result() instanceof dev.tuink.project.git.RepositoryHistory.FilesReady ready) tab.accept(ready.files());
+                else if (files.result() instanceof dev.tuink.project.git.RepositoryHistory.Failure failed) tab.failure(failed.message());
+                else tab.cancelled();
+            }
+        }, tab::cancelled); eventLoop.invalidate();
+    }
+    private void openGitCommitDiff(GitHistoryTab tab, dev.tuink.project.git.RepositoryHistory.FileRequest request) {
+        cancelGitQuery(); tab.busy();
+        pendingGitQuery = new PendingGitQuery(repository.commitDiff(request), gitHistoryIntent(tab), reply -> {
+            tab.cancelled();
+            if (reply instanceof dev.tuink.workbench.git.RepositoryCoordinator.CommitDiffReply diff) {
+                if (diff.result() instanceof dev.tuink.project.git.RepositoryHistory.DiffReady ready) addGitDiff(ready.diff(), tab.repositoryGeneration);
+                else if (diff.result() instanceof dev.tuink.project.git.RepositoryHistory.Failure failed) tab.failure(failed.message());
+            }
+        }, tab::cancelled); eventLoop.invalidate();
+    }
+    private void openGitRevision(GitHistoryTab tab, dev.tuink.project.git.RepositoryHistory.VersionRequest request) {
+        cancelGitQuery(); tab.busy();
+        pendingGitQuery = new PendingGitQuery(repository.historicalFile(request), gitHistoryIntent(tab), reply -> {
+            tab.cancelled();
+            if (reply instanceof dev.tuink.workbench.git.RepositoryCoordinator.HistoricalFileReply version) {
+                if (version.result() instanceof dev.tuink.project.git.RepositoryHistory.VersionReady ready) {
+                    var revision = new GitRevisionTab(ready.version(), tab.repositoryGeneration, this::copyGitText);
+                    sessionContext.addProjection(revision); activatePresentation(sessionContext.presentations().indexOf(revision)); focusDocument();
+                    notice().info("Historical file · " + ready.version().path().label());
+                } else if (version.result() instanceof dev.tuink.project.git.RepositoryHistory.Failure failed) tab.failure(failed.message());
+            }
+        }, tab::cancelled); eventLoop.invalidate();
+    }
+    private void readGitBranches(dev.tuink.project.git.RepositoryBranches.Request request) {
+        cancelGitQuery(); var browser = uiSessionState.sidebar.git.branches;
+        browser.catalogStarted(); long generation = repository.observation().generation();
+        pendingGitQuery = new PendingGitQuery(repository.branches(request),
+            () -> !disposed && uiSessionState.sidebar.git.browsing() && repository.observation().generation() == generation,
+            reply -> {
+                if (reply instanceof dev.tuink.workbench.git.RepositoryCoordinator.BranchesReply branches) {
+                    if (branches.result() instanceof dev.tuink.project.git.RepositoryBranches.CatalogReady ready) browser.accept(ready.catalog());
+                    else if (branches.result() instanceof dev.tuink.project.git.RepositoryBranches.Failure failed) browser.failure(failed.message());
+                    else browser.failure("Branch read cancelled; refresh branches");
+                }
+            }, browser::cancelled);
+    }
+    private java.util.function.BooleanSupplier gitBrowserIntent() {
+        var origin = currentRecipient(); long intent = inputIntentRevision, project = uiSessionState.project.generation();
+        long generation = repository.observation().generation(), epoch = uiSessionState.sidebar.git.branches.epoch();
+        return () -> !disposed && current(origin) && sessionContext.activePresentation().presentationId().equals(origin.presentationId())
+            && inputIntentRevision == intent && uiSessionState.project.generation() == project
+            && repository.observation().generation() == generation && uiSessionState.sidebar.git.browsing()
+            && uiSessionState.sidebar.git.branches.epoch() == epoch && modalState().isNone() && !ui().openFileMode;
+    }
+    private void compareGitBranches(dev.tuink.project.git.RepositoryBranches.ComparisonRequest request) {
+        cancelGitQuery(); var browser = uiSessionState.sidebar.git.branches; browser.busy();
+        var current = gitBrowserIntent();
+        pendingGitQuery = new PendingGitQuery(repository.compareBranches(request), current, reply -> {
+            if (reply instanceof dev.tuink.workbench.git.RepositoryCoordinator.ChangesReply changes) {
+                if (changes.result() instanceof dev.tuink.project.git.RepositoryBranches.ComparisonReady ready) browser.accept(ready.comparison());
+                else if (changes.result() instanceof dev.tuink.project.git.RepositoryBranches.Failure failed) browser.failure(failed.message());
+                else browser.failure("Comparison cancelled; select a branch again");
+            }
+        }, browser::cancelled);
+    }
+    private void openGitBranchFile(dev.tuink.project.git.RepositoryBranches.FileRequest request) {
+        cancelGitQuery(); var browser = uiSessionState.sidebar.git.branches; browser.busy();
+        long generation = repository.observation().generation(); var current = gitBrowserIntent();
+        pendingGitQuery = new PendingGitQuery(repository.compareBranchFile(request), current, reply -> {
+            browser.cancelled();
+            if (reply instanceof dev.tuink.workbench.git.RepositoryCoordinator.BranchFileReply file) {
+                if (file.result() instanceof dev.tuink.project.git.RepositoryBranches.FileReady ready) addGitDiff(ready.diff(), generation);
+                else if (file.result() instanceof dev.tuink.project.git.RepositoryBranches.Failure failed) browser.failure(failed.message());
+                else browser.failure("File comparison cancelled; select the file again");
+            }
+        }, browser::cancelled);
     }
 
     private void openGitDiff(GitPanel.Selection selected) {
@@ -3797,30 +3935,37 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             && sessionContext.activePresentation().presentationId().equals(origin.presentationId())
             && inputIntentRevision == intent && uiSessionState.project.generation() == project
             && repository.observation().generation() == selected.generation() && modalState().isNone() && !ui().openFileMode;
-        pendingGitDiff = new PendingGitDiff(repository.compare(selected.request()), current);
+        cancelGitQuery();
+        pendingGitQuery = new PendingGitQuery(repository.compare(selected.request()), current, reply -> {
+            if (reply instanceof dev.tuink.workbench.git.RepositoryCoordinator.DiffReply diff) {
+                if (diff.result() instanceof dev.tuink.project.git.RepositoryComparison.Ready ready) addGitDiff(ready.snapshot(), selected.generation());
+                else if (diff.result() instanceof dev.tuink.project.git.RepositoryComparison.Failure failed) notice().warning(failed.message());
+            }
+        }, () -> {});
         notice().info("Reading Diff…"); eventLoop.invalidate();
     }
 
-    private FocusScope<String, ListView.Action> diffPointerScope(DiffTab tab) {
+    private FocusScope<String, ListView.Action> gitTextPointerScope(GitTextTab tab) {
         return FocusScope.single("diff-content", FocusResetPolicy.CLEARED,
             new RoutedTarget<>("content", tab.placement, FocusSpace.root(new Rect(0, 0, cols, rows)), false, true));
     }
 
-    private boolean routeDiffInput(TuiInputEvent event) {
-        if (!(sessionContext.activePresentation() instanceof DiffTab tab) || !modalState().isNone() || ui().openFileMode
+    private boolean routeGitTextInput(TuiInputEvent event) {
+        if (!(sessionContext.activePresentation() instanceof GitTextTab tab) || !modalState().isNone() || ui().openFileMode
             || topMenu.isOpen() || tab.placement == null) return false;
         if (event instanceof PointerEvent pointer) {
             if (!tab.placement.bounds().contains(pointer.column(), pointer.row())) return false;
             focusDocument();
         } else if (uiSessionState.sidebar.focused) return false;
         var result = tab.placement.handle(event, new FocusContext(true, true, FocusSpace.root(new Rect(0, 0, cols, rows))));
-        pointerCapture.observe(this, diffPointerScope(tab), "content", result);
+        pointerCapture.observe(this, gitTextPointerScope(tab), "content", result);
         eventLoop.invalidate(); return true;
     }
 
-    private boolean handleDiffCommand(DiffTab tab, TuinkCommand command) {
+    private boolean handleGitTextCommand(GitTextTab tab, TuinkCommand command) {
         if (command == TuinkCommand.UI_ESCAPE) {
             if (tab.searchOpen()) tab.commands().search().execute(PresentationCommands.SearchAction.CLOSE);
+            else tab.escape();
             return true;
         }
         if (tab.searchOpen() && tab.queryFocused) {
@@ -3831,7 +3976,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (command == TuinkCommand.EDIT_INSERT_TAB || command == TuinkCommand.SEARCH_FOCUS_NEXT) {
             if (tab.searchOpen()) tab.queryFocused = !tab.queryFocused; return true;
         }
-        if (command == TuinkCommand.EDIT_INSERT_NEWLINE) { presentationCommandTarget().revealSource(sessionContext, globalUi); return true; }
         if (tab.commands().dispatch(command)) return true;
         if (command.name().startsWith("CURSOR_") || ControlCommandRouter.unsupportedLocally(command)) {
             ControlCommandRouter.eventFor(command).ifPresent(tab::scroll); return true;
@@ -3844,7 +3988,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (tab.repositoryGeneration != repository.observation().generation()) {
             notice().warning("Repository context changed; open Diff from the current Git palette"); return;
         }
-        var comparison = tab.snapshot; var source = comparison.source(); int line = tab.selected().sourceLine();
+        var comparison = tab.snapshot; if (comparison == null) return; var source = comparison.source(); int line = tab.selected().sourceLine();
         if (source == null || line < 0 || line >= source.lines().size()) {
             notice().warning("This row has no unchanged working-file location; select a mapped line or view the unstaged Diff"); return;
         }
@@ -3890,15 +4034,29 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private boolean handleGitCommand(TuinkCommand command) {
-        if (command != TuinkCommand.GIT_OPEN && command != TuinkCommand.GIT_REFRESH) return false;
+        if (command != TuinkCommand.GIT_OPEN && command != TuinkCommand.GIT_REFRESH && command != TuinkCommand.GIT_BRANCHES && command != TuinkCommand.GIT_HISTORY) return false;
         var access = activeSurface().availability(command);
         if (!access.enabled()) { notice().warning(access.reason()); return true; }
         topMenu.close();
         var sidebar = uiSessionState.sidebar;
         boolean enabled = sidebar.gitEnabled(); sidebar.enableGit();
-        if (command == TuinkCommand.GIT_OPEN || !enabled) selectSidebarPanel(SidebarState.Content.GIT);
+        if (command == TuinkCommand.GIT_HISTORY) {
+            updateRepository();
+            if (uiSessionState.project.root() == null) { notice().info("Open a folder to view Git history"); return true; }
+            var existing = !gitFocused() && sessionContext.activePresentation() instanceof GitHistoryTab history && history.contextCurrent ? history : null;
+            var target = gitFocused() && sidebar.git.browsing() ? sidebar.git.branches.historyTarget() : existing == null ? null : existing.target();
+            openGitHistory(target, existing); return true;
+        }
+        if (command == TuinkCommand.GIT_OPEN || command == TuinkCommand.GIT_BRANCHES || !enabled) selectSidebarPanel(SidebarState.Content.GIT);
+        if (command == TuinkCommand.GIT_OPEN) { cancelGitQuery(); sidebar.git.showStatus(); }
+        if (command == TuinkCommand.GIT_BRANCHES) {
+            cancelGitQuery(); sidebar.git.showBranches(); sidebar.maximized = SidebarState.Content.GIT; sidebar.headerFocused = false;
+        }
+        if (command == TuinkCommand.GIT_REFRESH) {
+            cancelGitQuery(); if (sidebar.git.browsing()) sidebar.git.branches.requestCatalog(); repository.refresh();
+            if (!gitFocused() && sessionContext.activePresentation() instanceof GitHistoryTab history) openGitHistory(history.target(), history);
+        }
         updateRepository();
-        if (command == TuinkCommand.GIT_REFRESH) repository.refresh();
         eventLoop.invalidate(); return true;
     }
 
@@ -3909,6 +4067,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     private boolean routeGitInput(TuiInputEvent event, TuinkCommand binding) {
         if (!gitFocused() || !modalState().isNone() || ui().openFileMode || topMenu.isOpen() || event instanceof PointerEvent) return false;
+        if (uiSessionState.sidebar.git.browsing() && !uiSessionState.sidebar.headerFocused
+            && event instanceof KeyStroke key && key.key() == KeyStroke.Key.TAB) { deliverGitInput(event); return true; }
         if (routeSidebarHeader(event, binding)) return true;
         if (binding != null) return false;
         deliverGitInput(event); return true;
@@ -4045,7 +4205,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (menu != null) {
             if (binding == TuinkCommand.APP_QUIT || binding == TuinkCommand.EXPLORER_FOCUS
                 || binding == TuinkCommand.EXPLORER_TOGGLE || binding == TuinkCommand.PROJECT_SEARCH_OPEN
-                || binding == TuinkCommand.GIT_OPEN || binding == TuinkCommand.GIT_REFRESH) {
+                || binding == TuinkCommand.GIT_OPEN || binding == TuinkCommand.GIT_REFRESH || binding == TuinkCommand.GIT_BRANCHES || binding == TuinkCommand.GIT_HISTORY) {
                 sidebar.closeMenus(); return false;
             }
             var result = menu.view().handle(event, new FocusContext(true, true, FocusSpace.root(placement.bounds())));
@@ -4056,7 +4216,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (placement.notesSearch() != null && placement.notesSearch().popupOpen()) {
             if (binding == TuinkCommand.APP_QUIT || binding == TuinkCommand.EXPLORER_FOCUS
                 || binding == TuinkCommand.EXPLORER_TOGGLE || binding == TuinkCommand.PROJECT_SEARCH_OPEN
-                || binding == TuinkCommand.GIT_OPEN || binding == TuinkCommand.GIT_REFRESH) {
+                || binding == TuinkCommand.GIT_OPEN || binding == TuinkCommand.GIT_REFRESH || binding == TuinkCommand.GIT_BRANCHES || binding == TuinkCommand.GIT_HISTORY) {
                 sidebar.notesSearch.dismissPopups(); return false;
             }
             notes.searchAction(placement.notesSearch().handle(event, pointerCapture, this)); return true;
@@ -4065,7 +4225,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (searchPopup != null && searchPopup.popupOpen()) {
             if (binding == TuinkCommand.APP_QUIT || binding == TuinkCommand.EXPLORER_FOCUS
                 || binding == TuinkCommand.EXPLORER_TOGGLE || binding == TuinkCommand.PROJECT_SEARCH_OPEN
-                || binding == TuinkCommand.GIT_OPEN || binding == TuinkCommand.GIT_REFRESH) {
+                || binding == TuinkCommand.GIT_OPEN || binding == TuinkCommand.GIT_REFRESH || binding == TuinkCommand.GIT_BRANCHES || binding == TuinkCommand.GIT_HISTORY) {
                 sidebar.search.dismissPopups(); return false;
             }
             applyProjectSearchAction(searchPopup.handle(event, pointerCapture, this), searchPopup); return true;
@@ -4902,9 +5062,23 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (modalState().isNone() && !ui().openFileMode) {
             if (handleGitCommand(availability)) return;
+            if (gitFocused() && uiSessionState.sidebar.git.browsing() && availability == TuinkCommand.SEARCH_OPEN) {
+                uiSessionState.sidebar.git.branches.focusFilter(); return;
+            }
             if (gitFocused() && ControlCommandRouter.owns(availability)) {
-                if (availability == TuinkCommand.UI_ESCAPE || availability == TuinkCommand.SEARCH_CLOSE) focusDocument();
-                else ControlCommandRouter.eventFor(availability).ifPresent(this::deliverGitInput);
+                var browser = uiSessionState.sidebar.git.browsing() ? uiSessionState.sidebar.git.branches : null;
+                if (availability == TuinkCommand.UI_ESCAPE || availability == TuinkCommand.SEARCH_CLOSE) {
+                    if (browser == null || !browser.escape()) focusDocument();
+                } else {
+                    var field = uiSessionState.sidebar.git.focusedField();
+                    if (readSystemClipboard && availability == TuinkCommand.EDIT_PASTE && field != null) {
+                        systemClipboard.paste(clipboardTarget(key, activeSurface()), () -> executeResolvedCommand(key, false)); return;
+                    }
+                    var editing = FieldInputDispatcher.command(availability, field, host.clipboard, 4096);
+                    if (editing instanceof FieldInputDispatcher.Applied applied) {
+                        if (browser != null && applied.valueChanged()) browser.changed();
+                    } else ControlCommandRouter.eventFor(availability).ifPresent(this::deliverGitInput);
+                }
                 return;
             }
             if (handleNotesCommand(availability)) return;
@@ -4980,12 +5154,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var access = surface.availability(availability);
         if (!access.enabled()) { notice().warning(access.reason()); return; }
         if (availability == TuinkCommand.VIEW_REVEAL_SOURCE) { executeCommonContentCommand(availability); return; }
-        if (sessionContext.activePresentation() instanceof DiffTab diff && modalState().isNone() && !ui().openFileMode
+        if (sessionContext.activePresentation() instanceof GitTextTab diff && modalState().isNone() && !ui().openFileMode
             && !uiSessionState.sidebar.focused) {
             if (readSystemClipboard && availability == TuinkCommand.EDIT_PASTE && diff.searchOpen() && diff.queryFocused) {
                 systemClipboard.paste(clipboardTarget(key, surface), () -> executeResolvedCommand(key, false)); return;
             }
-            if (handleDiffCommand(diff, availability)) return;
+            if (handleGitTextCommand(diff, availability)) return;
         }
         if (availability == TuinkCommand.DOCUMENT_UPDATE_EXTERNAL) {
             requestExternalReload();

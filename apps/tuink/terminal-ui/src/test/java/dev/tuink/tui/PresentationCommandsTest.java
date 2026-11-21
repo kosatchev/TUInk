@@ -11,6 +11,15 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class PresentationCommandsTest {
+    @Test void selectionActivationIsIndependentOfSourceNavigationAndDocumentEditing() {
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var commands = new PresentationCommands(null, null, null, null, null, calls::incrementAndGet, null);
+        var surface = TestSurfaces.source(false).withKind(ActiveSurface.Kind.PROJECTION).withCapabilities(commands.capabilities());
+        assertTrue(surface.allows(TuinkCommand.EDIT_INSERT_NEWLINE)); assertFalse(surface.allows(TuinkCommand.VIEW_REVEAL_SOURCE));
+        assertTrue(commands.dispatch(TuinkCommand.EDIT_INSERT_NEWLINE)); assertEquals(1, calls.get());
+        assertFalse(commands.dispatch(TuinkCommand.VIEW_REVEAL_SOURCE)); assertFalse(commands.dispatch(TuinkCommand.DOCUMENT_SAVE));
+        assertFalse(commands.dispatch(TuinkCommand.EDIT_UNDO));
+    }
     @Test void aProjectionCanCopySearchExportAndRevealWithoutAMarkdownOrDocumentOwner() {
         var calls = new ArrayList<String>();
         var commands = projectionCommands(calls);

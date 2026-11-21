@@ -1,0 +1,102 @@
+package dev.tuink.project.git.jvm;
+
+import dev.tuink.project.git.RepositorySnapshot;
+import dev.tuink.project.git.RepositoryService.Problem;
+import java.io.IOException;
+import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+
+/** One bounded, pinned read of refs/trees. Ref names and object IDs are never shell input. */
+final class GitReadContext {
+    private final GitProcess process;
+    private final RepositorySnapshot.Location location;
+    private final Path root, gitDirectory;
+    private final long deadline;
+    final BooleanSupplier cancelled;
+    GitReadContext(GitProcess process, long timeout, RepositorySnapshot.Location location, BooleanSupplier cancelled) {
+        this.process = process; this.location = location; this.cancelled = cancelled; deadline = System.nanoTime() + timeout;
+        root = Path.of(URI.create(location.workTree())); gitDirectory = Path.of(URI.create(location.gitDirectory()));
+    }
+    void verify(RepositorySnapshot.Head expected) throws IOException, InterruptedException {
+        if (!root.equals(path(query(false, "rev-parse", "--path-format=absolute", "--show-toplevel")))
+            || !gitDirectory.equals(path(query(false, "rev-parse", "--absolute-git-dir")))
+            || !Path.of(URI.create(location.commonDirectory())).equals(path(query(false, "rev-parse", "--path-format=absolute", "--git-common-dir"))))
+            throw changed("Repository identity changed; refresh branches");
+        var oid = run(true, "rev-parse", "--verify", "HEAD");
+        String actual = oid.exitCode() == 0 ? utf8(oid.stdout()).strip() : "";
+        if (oid.exitCode() != 0 && expected.kind() != RepositorySnapshot.HeadKind.UNBORN
+            || !actual.equals(expected.objectId())) throw changed("HEAD changed; refresh branches");
+        var symbolic = run(true, "symbolic-ref", "-q", "HEAD");
+        if (symbolic.exitCode() != 0 && symbolic.exitCode() != 1) throw changed("Cannot resolve current branch");
+        String name = symbolic.exitCode() == 0 ? utf8(symbolic.stdout()).stripTrailing() : "";
+        String wanted = expected.kind() == RepositorySnapshot.HeadKind.DETACHED ? "" : "refs/heads/" + expected.name();
+        if (!wanted.equals(name)) throw changed("Current branch changed; refresh branches");
+    }
+    void verifyRef(String ref, String expected) throws IOException, InterruptedException {
+        if (!(ref.startsWith("refs/heads/") || ref.startsWith("refs/remotes/"))
+            || run(true, "check-ref-format", ref).exitCode() != 0) throw invalid("Invalid branch reference");
+        var value = run(true, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}");
+        if (value.exitCode() != 0 || !utf8(value.stdout()).strip().equals(expected)) throw changed("Selected branch changed; refresh branches");
+    }
+    byte[] blob(String oid) throws IOException, InterruptedException {
+        if (oid.isEmpty()) return new byte[0];
+        return object("blob", oid, GitComparison.MAX_BYTES);
+    }
+    byte[] object(String type, String oid, int maximum) throws IOException, InterruptedException {
+        if (!oid.matches("[0-9a-f]{40}|[0-9a-f]{64}")) throw invalid("Invalid Git object identity");
+        long size;
+        try { size = Long.parseLong(utf8(query(true, "cat-file", "-s", oid)).strip()); }
+        catch (NumberFormatException malformed) { throw invalid("Invalid Git object size"); }
+        if (size < 0 || size > maximum) throw new GitProcess.Failure(Problem.OUTPUT_LIMIT, "Git " + type + " limit: " + maximum + " bytes per input");
+        byte[] bytes = query(true, "cat-file", type, oid);
+        if (bytes.length != size) throw invalid("Git object size changed");
+        return bytes;
+    }
+    String historyVersion() throws IOException, InterruptedException {
+        final java.security.MessageDigest digest;
+        try { digest = java.security.MessageDigest.getInstance("SHA-256"); }
+        catch (java.security.NoSuchAlgorithmException unavailable) { throw new AssertionError(unavailable); }
+        for (String name : List.of("shallow", "info/grafts")) {
+            check(); byte[] raw = query(true, "rev-parse", "--path-format=absolute", "--git-path", name);
+            if (raw.length < 2 || raw[raw.length - 1] != '\n') throw invalid("Invalid history metadata path");
+            Path file = Path.of(utf8(java.util.Arrays.copyOf(raw, raw.length - 1)));
+            digest.update(name.getBytes(StandardCharsets.US_ASCII));
+            try (var input = java.nio.file.Files.newInputStream(file, java.nio.file.StandardOpenOption.READ, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                byte[] bytes = input.readNBytes(1024 * 1024 + 1);
+                if (bytes.length > 1024 * 1024) throw new GitProcess.Failure(Problem.OUTPUT_LIMIT, "History boundary metadata exceeds 1 MiB");
+                digest.update((byte) 1); digest.update(bytes);
+            } catch (java.nio.file.NoSuchFileException absent) { digest.update((byte) 0); }
+        }
+        return java.util.HexFormat.of().formatHex(digest.digest());
+    }
+    byte[] query(boolean pinned, String... arguments) throws IOException, InterruptedException {
+        var value = run(pinned, arguments);
+        if (value.exitCode() != 0) throw new GitProcess.Failure(Problem.COMMAND_FAILED, "Cannot read Git branches or trees");
+        return value.stdout();
+    }
+    GitProcess.Output run(boolean pinned, String... arguments) throws IOException, InterruptedException {
+        check(); var args = new ArrayList<String>(); args.addAll(List.of("--literal-pathspecs", "--no-replace-objects"));
+        if (pinned) args.addAll(List.of("--git-dir=" + gitDirectory, "--work-tree=" + root));
+        args.addAll(List.of(arguments)); return process.run(root, args, deadline, cancelled);
+    }
+    void check() throws IOException, InterruptedException {
+        if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new InterruptedException();
+        if (System.nanoTime() - deadline >= 0) throw new GitProcess.Failure(Problem.TIMEOUT, "Git branch query timed out");
+    }
+    static String utf8(byte[] bytes) throws IOException {
+        return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
+    }
+    private static Path path(byte[] bytes) throws IOException {
+        if (bytes.length < 2 || bytes[bytes.length - 1] != '\n') throw invalid("Invalid repository path");
+        return Path.of(utf8(java.util.Arrays.copyOf(bytes, bytes.length - 1))).toRealPath();
+    }
+    static GitProcess.Failure invalid(String text) { return new GitProcess.Failure(Problem.INVALID_RESPONSE, text); }
+    static GitProcess.Failure changed(String text) { return new GitProcess.Failure(Problem.CONTEXT_CHANGED, text); }
+}

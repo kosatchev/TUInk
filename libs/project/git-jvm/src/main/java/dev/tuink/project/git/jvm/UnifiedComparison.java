@@ -41,11 +41,23 @@ final class UnifiedComparison {
                 }
             }
         }
-        var rows = new ArrayList<Row>(); var hunks = new ArrayList<Integer>();
         var entry = request.entry();
-        rows.add(new Row('h', -1, -1, -1, "--- " + (request.kind() == Kind.STAGED ? "HEAD: " : "Index: ")
-            + (request.kind() == Kind.STAGED && entry.originalPath() != null ? entry.originalPath() : entry.path()).label()));
-        rows.add(new Row('h', -1, -1, -1, "+++ " + (request.kind() == Kind.STAGED ? "Index: " : "Working tree: ") + entry.path().label()));
+        var text = render((request.kind() == Kind.STAGED ? "HEAD: " : "Index: ")
+                + (request.kind() == Kind.STAGED && entry.originalPath() != null ? entry.originalPath() : entry.path()).label(),
+            (request.kind() == Kind.STAGED ? "Index: " : "Working tree: ") + entry.path().label(), before, after, mapping, edits, cancelled);
+        return new Snapshot(request, version, text.rows(), text.hunks(), source, text.detailLimited(), text.notice());
+    }
+    static dev.tuink.project.git.RepositoryDiff.Text render(String beforeLabel, String afterLabel,
+        List<String> before, List<String> after, BooleanSupplier cancelled) throws InterruptedException {
+        check(cancelled); int[] mapping = new int[after.size()]; Arrays.fill(mapping, -1);
+        var edits = new JgitLineDiff().compute(before, after, LineDiff.Algorithm.HISTOGRAM, WORK);
+        check(cancelled); return render(beforeLabel, afterLabel, before, after, mapping, edits, cancelled);
+    }
+    private static dev.tuink.project.git.RepositoryDiff.Text render(String beforeLabel, String afterLabel,
+        List<String> before, List<String> after, int[] mapping, List<LineEdit> edits, BooleanSupplier cancelled) throws InterruptedException {
+        var rows = new ArrayList<Row>(); var hunks = new ArrayList<Integer>();
+        rows.add(new Row('h', -1, -1, -1, "--- " + beforeLabel));
+        rows.add(new Row('h', -1, -1, -1, "+++ " + afterLabel));
         for (int first = 0; first < edits.size();) {
             int last = first;
             while (last + 1 < edits.size() && edits.get(last + 1).beforeStart() - edits.get(last).beforeEnd() <= 6) last++;
@@ -71,7 +83,7 @@ final class UnifiedComparison {
         boolean limited = bound(before, after) > WORK;
         String notice = edits.isEmpty() ? "No text changes (file metadata may differ)" : limited ? "Diff detail may be coalesced by the work limit" : "";
         if (!notice.isEmpty()) rows.add(new Row('h', -1, -1, -1, notice));
-        return new Snapshot(request, version, rows, hunks, source, limited, notice);
+        return new dev.tuink.project.git.RepositoryDiff.Text(rows, hunks, limited, notice);
     }
     private static long bound(List<String> a, List<String> b) {
         long span = (long) a.size() + b.size(), chars = 0;

@@ -30,6 +30,7 @@ final class UiSessionState {
     ProjectSearchSettingsDialog.State searchSettingsDialog;
     NotesDialogs.State notesDialog;
     boolean notesAvailable, notesAutomatic;
+    boolean gitAvailable;
     boolean showTabBarSetting;
     boolean showDocumentPathSetting = true;
     boolean wrapLinesSetting;

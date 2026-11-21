@@ -3762,10 +3762,18 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     private void updateRepository() {
         var sidebar = uiSessionState.sidebar;
-        Path folder = sidebar.gitEnabled() ? uiSessionState.project.root() : null;
+        Path folder = uiSessionState.project.root();
         repository.context(folder == null ? null : folder.toUri().toString(), uiSessionState.project.generation());
-        if (repository.tick(System.nanoTime(), sidebar.gitStatusVisible()))
+        if (repository.tick(System.nanoTime(), sidebar.gitStatusVisible()
+            || topMenu.isOpen() && topMenu.state().openMenuIndex() == TopMenuController.GIT_INDEX))
             eventLoop.invalidate();
+        uiSessionState.gitAvailable = repository.observation().result() instanceof dev.tuink.project.git.RepositoryService.Ready;
+        if (!uiSessionState.gitAvailable && topMenu.isOpen()
+            && topMenu.state().openMenuIndex() == TopMenuController.GIT_INDEX) {
+            cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+            topMenu.close();
+            eventLoop.invalidate();
+        }
         var dirty = new java.util.HashSet<String>();
         if (sidebar.gitEnabled()) for (var tab : tabs) {
             if (tab.uiState().log != null || !tab.state().isDirty()) continue;
@@ -3773,7 +3781,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (path != null) dirty.add(path.toUri().toString());
         }
         sidebar.git.adopt(repository.observation(), dirty);
-        sidebar.gitTree.adopt(repository.observation());
+        if (sidebar.gitEnabled()) sidebar.gitTree.adopt(repository.observation());
+        else sidebar.gitTree.clear();
         if (sidebar.tree != null) sidebar.tree.setDecorations(sidebar.gitTree.rows());
         for (var presentation : sessionContext.presentations()) if (presentation instanceof GitTextTab diff)
             diff.contextCurrent = diff.repositoryGeneration == repository.observation().generation();
@@ -4050,7 +4059,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             openGitHistory(target, existing); return true;
         }
         if (command == TuinkCommand.GIT_OPEN || command == TuinkCommand.GIT_BRANCHES || !enabled) selectSidebarPanel(SidebarState.Content.GIT);
-        if (command == TuinkCommand.GIT_OPEN) { cancelGitQuery(); sidebar.git.showStatus(); }
+        if (command == TuinkCommand.GIT_OPEN) { cancelGitQuery(); sidebar.git.showStatus(); repository.refresh(); }
         if (command == TuinkCommand.GIT_BRANCHES) {
             cancelGitQuery(); sidebar.git.showBranches(); sidebar.maximized = SidebarState.Content.GIT; sidebar.headerFocused = false;
         }

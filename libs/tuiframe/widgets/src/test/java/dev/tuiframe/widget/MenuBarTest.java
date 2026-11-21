@@ -26,6 +26,35 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class MenuBarTest {
+    @Test void disabledHeadingsKeepTheirGeometryAndCannotOpenByPointerOrStaleState() {
+        var menus = List.of(new MenuBar.Menu<String>("File", 0, List.of()),
+            new MenuBar.Menu<String>("Git", 0, List.of(new MenuBar.Item<>("status", "Status", 0, true)), false));
+        var placed = new MenuBar<>(menus, MenuBar.State.closed()).layout(ROOT_CLIP);
+        var buffer = filled(24, 80);
+        placed.paint(new Canvas(buffer), THEME, WidgetState.NORMAL);
+        assertEquals(DISABLED_BAR, buffer.get(0, 5).style());
+        var click = new PointerEvent(0, 5, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT, Set.of());
+        assertTrue(placed.handle(click, UNFOCUSED).consumed());
+        assertTrue(placed.handle(click, UNFOCUSED).output().isEmpty());
+        var revoked = new MenuBar<>(menus, MenuBar.State.open(1)).layout(ROOT_CLIP);
+        assertFalse(revoked.state().isOpen());
+        assertTrue(revoked.cursorPosition(FOCUSED).isEmpty());
+        assertFalse(revoked.pointerCaptureActive());
+    }
+
+    @Test void headingNavigationSkipsDisabledMenusInBothDirectionsAndWraps() {
+        var menus = List.of(new MenuBar.Menu<String>("File", 0, List.of()),
+            new MenuBar.Menu<String>("Git", 0, List.of(), false),
+            new MenuBar.Menu<String>("Help", 0, List.of()));
+        var first = new MenuBar<>(menus, MenuBar.State.open(0)).layout(ROOT_CLIP);
+        var right = first.handle(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT), FOCUSED).output().orElseThrow();
+        assertEquals(2, ((MenuBar.StateChanged<?>) right).state().openMenuIndex());
+        var last = new MenuBar<>(menus, MenuBar.State.open(2)).layout(ROOT_CLIP);
+        var left = last.handle(KeyStroke.of(KeyStroke.Key.ARROW_LEFT), FOCUSED).output().orElseThrow();
+        assertEquals(0, ((MenuBar.StateChanged<?>) left).state().openMenuIndex());
+        var wrap = last.handle(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT), FOCUSED).output().orElseThrow();
+        assertEquals(0, ((MenuBar.StateChanged<?>) wrap).state().openMenuIndex());
+    }
     private static final Rect ROOT_CLIP = new Rect(0, 0, 80, 24);
     private static final FocusContext FOCUSED = new FocusContext(
         true,

@@ -12,9 +12,75 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class GitPaletteIntegrationTest {
     @TempDir Path directory;
+    @ParameterizedTest
+    @CsvSource({"false, false", "true, false", "true, true"})
+    void applicationOverlaysBorrowGitFocusWithoutDisablingItsContents(boolean branches, boolean filterFocused) throws Exception {
+        try (var window = new EditorWindowFixture(directory, "document.txt", false, List.of("original"))) {
+            window.resize(40, 100);
+            git(directory, "init", "-b", "main"); git(directory, "add", "document.txt"); git(directory, "commit", "-m", "initial");
+            Files.writeString(directory.resolve("document.txt"), "disk change");
+            window.controller.openFolder(directory);
+            window.command(branches ? TuinkCommand.GIT_BRANCHES : TuinkCommand.GIT_OPEN);
+            var sidebar = window.ui.sidebar;
+            if (branches) window.await(() -> sidebar.git.branches.selectionStatus().startsWith("main ·"));
+            else window.await(() -> sidebar.git.rows().stream().anyMatch(row -> row.contains("document.txt")));
+            window.await(() -> window.active().tabSession().model().snapshotLines().equals(List.of("disk change")));
+            window.await(() -> sidebar.git.rows().stream().noneMatch(row -> row.startsWith("Refreshing")));
+            if (filterFocused) {
+                window.event(KeyStroke.of(KeyStroke.Key.F, KeyStroke.Modifier.CTRL));
+                window.event(new TextInput("main"));
+            }
+            var rows = statusRows(sidebar.git.rows());
+            String selected = sidebar.git.selectionStatus();
+            String filter = sidebar.git.branches.filter.text();
+            var source = window.active().tabSession().model().snapshotLines();
+
+            window.event(KeyStroke.of(KeyStroke.Key.F5));
+            assertTrue(window.menu.isOpen());
+            assertTrue(sidebar.focused, "The palette retains ownership for when the overlay closes");
+            assertFalse(sidebar.placement.focused());
+            assertNotNull(sidebar.placement.git());
+            if (branches) {
+                var field = sidebar.git.branches.placement.field.bounds();
+                assertEquals(window.host.styles.windows().inputField(), window.screenStyle(field.y(), field.x() + 1));
+            } else {
+                var bounds = sidebar.placement.git().bounds();
+                int row = java.util.stream.IntStream.range(bounds.y(), bounds.bottomExclusive())
+                    .filter(index -> window.screenRow(index).contains("document.txt")).findFirst().orElseThrow();
+                assertEquals(window.host.styles.windows().sidebarSelected(), window.screenStyle(row, bounds.rightExclusive() - 1));
+            }
+            window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+            assertEquals(rows, statusRows(sidebar.git.rows()));
+            assertEquals(selected, sidebar.git.selectionStatus());
+            assertEquals(filter, sidebar.git.branches.filter.text());
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertFalse(window.menu.isOpen());
+            assertTrue(sidebar.placement.focused());
+
+            window.command(TuinkCommand.DOCUMENT_OPEN);
+            assertTrue(java.util.stream.IntStream.range(0, window.height)
+                .anyMatch(row -> window.screenRow(row).contains("Open File")));
+            assertFalse(sidebar.placement.focused());
+            assertNotNull(sidebar.placement.git());
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertFalse(java.util.stream.IntStream.range(0, window.height)
+                .anyMatch(row -> window.screenRow(row).contains("Open File")));
+            assertEquals(rows, statusRows(sidebar.git.rows()));
+            assertEquals(selected, sidebar.git.selectionStatus());
+            assertEquals(filterFocused, sidebar.git.branches.filterFocused);
+            assertEquals(filter, sidebar.git.branches.filter.text());
+            assertEquals(source, window.active().tabSession().model().snapshotLines());
+        }
+    }
+    private static List<String> statusRows(List<String> rows) {
+        return rows.stream().filter(row -> !row.startsWith("Refreshing")).toList();
+    }
+
     @Test void gitIsAnIndependentThirdPaletteAndItsInputCannotEditTheDocument() throws Exception {
         try (var window = new EditorWindowFixture(directory, "document.txt", false, List.of("original"))) {
             window.event(new TextInput("buffer "));

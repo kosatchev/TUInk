@@ -24,7 +24,7 @@ class GitTreeIntegrationTest {
             window.await(() -> screen(window).contains("[MM] both.txt"));
             assertTrue(window.ui.sidebar.tree.select(directory.resolve("both.txt"))); window.frame();
             var selected = window.ui.sidebar.tree.state().selectedId();
-            assertTrue(screen(window).contains("index: modified"));
+            window.await(() -> screen(window).contains("index: modified"));
             assertTrue(window.ui.sidebar.tree.snapshot().entries().stream().noneMatch(entry -> entry.path().equals(directory.resolve("deleted/file.txt"))));
             assertEquals(revision, source.tabSession().model().revision()); assertTrue(source.state().isDirty());
             assertArrayEquals(index, Files.readAllBytes(directory.resolve(".git/index"))); assertEquals(head, git("rev-parse", "HEAD"));

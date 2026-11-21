@@ -34,6 +34,7 @@ class PathIdentityIntegrationTest {
         List<Path> paths = distinctPaths();
         for (int index = 0; index < paths.size(); index++) Files.writeString(paths.get(index), "content " + index);
         try (EditorWindowFixture window = new EditorWindowFixture(directory, false, List.of("initial"))) {
+            window.resize(24, 100);
             window.command(TuinkCommand.DOCUMENT_OPEN);
             window.await(() -> !window.tree.loading());
             for (Path path : paths) assertTrue(screen(window).contains(PathPresentation.name(path)), screen(window));

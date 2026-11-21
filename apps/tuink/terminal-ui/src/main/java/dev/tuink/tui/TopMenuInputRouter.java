@@ -44,11 +44,13 @@ final class TopMenuInputRouter {
         Objects.requireNonNull(commandRouter, "commandRouter");
         Objects.requireNonNull(event, "event");
 
-        if (event instanceof KeyStroke stroke
-            && commandRouter.invocationFor(stroke).filter(controller::openFor).isPresent()) {
-            // A keyboard menu shortcut opens or switches the menu directly.
-            // Do not adopt the placement from the frame that preceded it.
-            return captured();
+        if (event instanceof KeyStroke stroke) {
+            var invocation = commandRouter.invocationFor(stroke);
+            if (invocation.isPresent() && TopMenuController.menuIndex(invocation.orElseThrow().id()) >= 0) {
+                // Disabled headings consume their shortcut without opening an invisible owner.
+                if (placement.canOpen(invocation.orElseThrow())) controller.openFor(invocation.orElseThrow());
+                return captured();
+            }
         }
 
         // Layout may normalize a stale dynamic-item selection or viewport.

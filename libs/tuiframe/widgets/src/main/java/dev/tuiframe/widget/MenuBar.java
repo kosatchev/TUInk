@@ -234,7 +234,8 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
     }
 
     private static State normalizeMenu(State requested, List<? extends Menu<?>> menus) {
-        if (!requested.isOpen() || requested.openMenuIndex() >= menus.size()) {
+        if (!requested.isOpen() || requested.openMenuIndex() >= menus.size()
+            || !menus.get(requested.openMenuIndex()).enabled()) {
             return State.closed();
         }
         List<? extends Entry<?>> entries = menus.get(requested.openMenuIndex()).entries();
@@ -277,6 +278,7 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
     }
 
     private static State openState(int menuIndex, List<? extends Menu<?>> menus, int capacity) {
+        if (!menus.get(menuIndex).enabled()) return State.closed();
         List<? extends Entry<?>> entries = menus.get(menuIndex).entries();
         State state = new State(menuIndex, firstSelectable(entries), 0);
         return revealSelection(state, menus, capacity);
@@ -398,8 +400,12 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
     public record Menu<C>(
         String label,
         int mnemonicGraphemeIndex,
-        List<Entry<C>> entries
+        List<Entry<C>> entries,
+        boolean enabled
     ) {
+        public Menu(String label, int mnemonicGraphemeIndex, List<Entry<C>> entries) {
+            this(label, mnemonicGraphemeIndex, entries, true);
+        }
         public Menu {
             requireLabel(label, "label");
             if (mnemonicGraphemeIndex < -1) {
@@ -620,12 +626,13 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                     canvas.fill(bounds.x(), bounds.y(), right - bounds.x(), 1, ordinaryTop);
                 }
                 for (PreparedTop item : top) {
-                    CellStyle style = !widgetState.enabled()
+                    boolean enabled = widgetState.enabled() && menus.get(item.menuIndex()).enabled();
+                    CellStyle style = !enabled
                         ? disabledBar
                         : state.isOpen() && item.menuIndex() == state.openMenuIndex()
                             ? activeBar
                             : bar;
-                    CellStyle mnemonicStyle = widgetState.enabled() && state.isOpen()
+                    CellStyle mnemonicStyle = !menus.get(item.menuIndex()).enabled() ? disabledBar : widgetState.enabled() && state.isOpen()
                         && item.menuIndex() == state.openMenuIndex()
                             ? activeMnemonic
                             : ordinaryMnemonic;
@@ -804,6 +811,7 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
             }
             PreparedTop topHit = topAt(point);
             if (topHit != null) {
+                if (!menus.get(topHit.menuIndex()).enabled()) return InteractionResult.handled();
                 State next = state.isOpen() && state.openMenuIndex() == topHit.menuIndex()
                     ? State.closed()
                     : openState(topHit.menuIndex(), menus, rowCapacity);
@@ -845,8 +853,12 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
         }
 
         private InteractionResult<Action<C>> switchMenu(int delta) {
-            int next = Math.floorMod(state.openMenuIndex() + delta, menus.size());
-            return InteractionResult.output(new StateChanged<>(openState(next, menus, rowCapacity)));
+            for (int step = 1; step <= menus.size(); step++) {
+                int next = Math.floorMod(state.openMenuIndex() + step * delta, menus.size());
+                if (menus.get(next).enabled())
+                    return InteractionResult.output(new StateChanged<>(openState(next, menus, rowCapacity)));
+            }
+            return InteractionResult.handled();
         }
 
         private InteractionResult<Action<C>> move(int delta) {

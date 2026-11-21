@@ -410,6 +410,8 @@ def paired_lifecycle(args, output):
     document.write_text(original, encoding='utf-8')
     with Session(output / 'pair-session', args.java, args.classpath, document,
                  native_executable=args.binary, timeout=60) as session:
+        # Keep complete document names visible beside the full menu bar.
+        session.resize(24, 100)
         session.send(b'draft ')
         session.expect(lambda: '*' in session.screen.lines[0], 'dirty paired source')
         session.send(b'\x10')
@@ -498,6 +500,8 @@ def snapshot_save_as(args, output):
     home = preview_only_home(args, output / 'snapshot-profile')
     with Session(output / 'snapshot-session', args.java, args.classpath, document, home=home,
                  native_executable=args.binary, timeout=45) as session:
+        # Keep complete document names visible beside the full menu bar.
+        session.resize(24, 100)
         expect_preview(session, 'actual startup Preview-only frozen snapshot', mode='snapshot')
         expect_editing_instances(session, args.jcmd, 'preview-only-save-no-editing-owner', 0)
         session.send(b'\x0b')

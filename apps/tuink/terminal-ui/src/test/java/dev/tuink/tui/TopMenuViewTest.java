@@ -161,7 +161,7 @@ class TopMenuViewTest {
     }
 
     @Test
-    void buildsSevenFixedMenusWithSemanticCommandsAndDynamicTabs() {
+    void buildsFixedMenusWithSemanticCommandsAndDynamicTabs() {
         CommandRouter router = new CommandRouter();
         TopMenuView tabView = TopMenuView.build(
             ui(),
@@ -178,10 +178,10 @@ class TopMenuViewTest {
         TopMenuView editView = view(ui(), MenuBar.State.open(TopMenuController.EDIT_INDEX));
 
         assertEquals(
-            List.of(" File ", " Explorer ", " Edit ", " View ", " Tab ", " Settings ", " Help ", " Notes "),
+            List.of(" File ", " Explorer ", " Edit ", " View ", " Tab ", " Settings ", " Help ", " Notes ", " Git "),
             tabView.menus().stream().map(MenuBar.Menu::label).toList()
         );
-        assertEquals(List.of(2, 2, 1, 1, 1, 1, 1, 1), tabView.menus().stream()
+        assertEquals(List.of(2, 2, 1, 1, 1, 1, 1, 1, 1), tabView.menus().stream()
             .map(MenuBar.Menu::mnemonicGraphemeIndex)
             .toList());
 
@@ -278,9 +278,6 @@ class TopMenuViewTest {
                 "tuink.view.toggle-markdown-preview",
                 "tuink.explorer.focus",
                 "tuink.project-search.open",
-                "tuink.git.open",
-                "tuink.git.branches",
-                "tuink.git.history",
                 "tuink.view.reveal-source",
                 "tuink.explorer.toggle",
                 "tuink.settings.toggle-reading-mode",
@@ -360,17 +357,18 @@ class TopMenuViewTest {
     void topBarSnapshotPreservesPrefixDirtyAndReadAlignment() {
         TopMenuView closed = view(ui(), MenuBar.State.closed());
         TopMenuView.TopBar normal = closed.topBar(Path.of("demo.txt"), true, 80, false);
-        String closedBase = " ".repeat(63) + " | demo.txt *";
-
-        assertEquals(CellText.fit(closedBase, 80), normal.text());
-        assertEquals(66, normal.menuPrefixWidth());
-        assertEquals(66, closed.menuPrefixWidth());
+        assertEquals(80, CellText.width(normal.text()));
+        assertTrue(normal.text().startsWith(" ".repeat(69) + " | "));
+        assertTrue(normal.text().endsWith(" *"));
+        assertEquals(72, normal.menuPrefixWidth());
+        assertEquals(72, closed.menuPrefixWidth());
 
         TopMenuView open = view(ui(), MenuBar.State.open(TopMenuController.FILE_INDEX));
         TopMenuView.TopBar reading = open.topBar(Path.of("demo.txt"), false, 80, true);
-        String openBase = " ".repeat(63) + " | demo.txt";
-        assertEquals(CellText.fit(openBase, 74) + " READ ", reading.text());
-        assertEquals(66, reading.menuPrefixWidth());
+        assertEquals(80, CellText.width(reading.text()));
+        assertTrue(reading.text().startsWith(" ".repeat(69) + " | "));
+        assertTrue(reading.text().endsWith(" READ "));
+        assertEquals(72, reading.menuPrefixWidth());
     }
 
     @Test

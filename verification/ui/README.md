@@ -150,6 +150,12 @@ monochrome, incomplete/error results, bounds and fixed size/date columns:
 python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-tree
 ```
 
+`git-menu` checks the dedicated F8 menu outside and inside a repository, explicit
+discovery after `git init`, revocation on folder close, and menu/file-dialog
+overlays over Git status and the focused branch filter. It verifies retained
+query, Source, index and HEAD. The ordinary-folder fixture lives outside the
+checkout so an enclosing repository cannot enable the menu accidentally.
+
 Unsupported settings also have a focused JVM/native gate:
 
 ```sh

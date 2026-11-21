@@ -117,6 +117,7 @@ public enum TuinkCommand {
     MENU_HELP("tuink.menu.help", "Open Help menu"),
     MENU_EXPLORER("tuink.menu.explorer", "Open Explorer menu"),
     MENU_NOTES("tuink.menu.notes", "Open Notes menu"),
+    MENU_GIT("tuink.menu.git", "Open Git menu"),
 
     VIEW_TOGGLE_TAB_BAR("tuink.view.toggle-tab-bar", "Toggle tab bar"),
     VIEW_TOGGLE_DOCUMENT_PATH("tuink.view.toggle-document-path", "Toggle document path"),

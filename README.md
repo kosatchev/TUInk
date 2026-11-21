@@ -265,8 +265,13 @@ the window status. Match highlighting and zero-width markers also work without c
 
 ### Git status, branches and history
 
-Open a working folder, then use **View → Git status** or `Alt+G` to add the Git
-palette. `Alt+R` or **Explorer → Refresh Git status** refreshes it. The palette
+The **Git** menu (`F8`) becomes available after background repository detection
+for the opened working folder, including folders nested inside a repository.
+It is disabled without a readable repository. Changing or closing the folder
+revokes the previous availability; `Alt+R` refreshes repository state.
+
+Use **Git → Status** or `Alt+G` to add the Git
+palette. `Alt+R` or **Git → Refresh** refreshes it. The palette
 is available alongside Files/Search and Notes/Search; arrows and Page Up/Down
 select and scroll its rows, and Escape returns to the document. Enter or a
 double-click on a file opens its saved-data comparison.
@@ -299,7 +304,7 @@ characters per line. Binary/non-UTF-8 files show an explicit summary; oversized
 inputs, unresolved conflicts and submodules have explicit refusal states.
 Work-limited comparisons can coalesce changes and say so.
 
-**View → Git branches** or `Alt+K` opens local and remote-tracking branches.
+**Git → Branches** or `Alt+K` opens local and remote-tracking branches.
 Type to filter by name; `Ctrl+F` focuses the filter. The selected branch's last
 commit, date, upstream and ahead/behind counts appear in the status row.
 Remote-tracking data is local; the last fetch time is unknown.
@@ -316,7 +321,7 @@ mode; Between tips remains available. These Diff tabs show saved revisions and
 do not offer a Source-line transition. Binary/non-UTF-8 and non-blob entries have
 summaries, and branch/file list limits are shown explicitly.
 
-**View → Git history** or `Alt+L` opens the current HEAD's history in the document
+**Git → History** or `Alt+L` opens the current HEAD's history in the document
 area. From the branch browser it opens the selected branch's history. Rows show
 commit, author, date and subject; Enter opens the commit's changed files.
 History loads 100 commits at a time through **More** or **Load more commits**,
@@ -500,6 +505,7 @@ a long rescan. These cases do not have a constant-time responsiveness guarantee.
 | `F5` / `Alt+S` | Open the Settings menu |
 | `F6` / `Alt+H` | Open the Help menu |
 | `F7` | Open the Explorer menu |
+| `F8` | Open the Git menu when a repository is available |
 | Arrows / Page Up / Page Down / Home / End | Navigate the document |
 | `Shift` + Arrow keys | Extend the selection |
 | `Shift+Home` / `Shift+End` | Select to the line start / end, respecting Smart Home/End |

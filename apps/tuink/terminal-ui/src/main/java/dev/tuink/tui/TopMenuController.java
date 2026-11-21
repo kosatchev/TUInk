@@ -24,6 +24,7 @@ final class TopMenuController {
     static final int SETTINGS_INDEX = 5;
     static final int HELP_INDEX = 6;
     static final int NOTES_INDEX = 7;
+    static final int GIT_INDEX = 8;
 
     enum SettingsPage { MAIN, RESOURCE_MODES, LOG_OPTIONS, LOG_AUTO_THRESHOLDS, LOG_REFRESH_INTERVALS }
 
@@ -95,7 +96,8 @@ final class TopMenuController {
         return true;
     }
 
-    private static int menuIndex(CommandId id) {
+    static int menuIndex(CommandId id) {
+        if (dev.tuink.tui.command.TuinkCommand.MENU_GIT.id().equals(id)) return GIT_INDEX;
         if (MENU_FILE.id().equals(id)) {
             return FILE_INDEX;
         }

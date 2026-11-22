@@ -235,6 +235,7 @@ final class NotesCatalogController implements AutoCloseable {
                 if (result.configuration() != null) {
                     if (configuration == null) identity = new Object();
                     configuration = result.configuration();
+                    root = configuration.configuration().root();
                 }
                 if (result.disk() != null) disk = result.disk();
                 if (result.error() != null) error = result.error();
@@ -271,11 +272,15 @@ final class NotesCatalogController implements AutoCloseable {
         VaultConfiguration.Loaded loaded = work.configuration(); VaultScanner.Catalog catalog = null;
         try {
             if (work.kind() == Kind.OPEN) {
-                // Optional detection must stay quiet for an ordinary folder, including a folder alias.
-                try { Files.readAttributes(work.root().resolve(".tuink/vault.json"), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS); }
-                catch (NoSuchFileException absent) { return new Result(work, null, null, Map.of(), null); }
-                try { loaded = VaultConfiguration.read(work.root(), work.operation()); }
-                catch (NoSuchFileException absent) { return new Result(work, null, null, Map.of(), null); }
+                // The nearest configured ancestor owns a standalone document, just as Git discovery does.
+                Path candidate = work.root();
+                for (int depth = 0; candidate != null && depth < 256; depth++, candidate = candidate.getParent()) {
+                    work.operation().checkCancelled();
+                    try { Files.readAttributes(candidate.resolve(".tuink/vault.json"), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS); }
+                    catch (NoSuchFileException absent) { continue; }
+                    loaded = VaultConfiguration.read(candidate, work.operation());
+                    break;
+                }
             }
             if (loaded == null) return new Result(work, null, null, Map.of(), null);
             if (work.kind() == Kind.PATHS && work.disk() != null) catalog = refreshEntries(work, loaded.configuration());

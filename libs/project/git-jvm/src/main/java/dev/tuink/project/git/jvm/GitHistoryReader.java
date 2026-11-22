@@ -83,7 +83,7 @@ final class GitHistoryReader {
             }
         }
     }
-    private void verify(CommitRequest request) throws IOException, InterruptedException {
+    void verify(CommitRequest request) throws IOException, InterruptedException {
         verify(request.target());
         if (!request.page().traversalVersion().equals(read.historyVersion())) throw changed();
         boolean reachable;

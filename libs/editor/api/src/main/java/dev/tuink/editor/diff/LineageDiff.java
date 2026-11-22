@@ -1,4 +1,4 @@
-package dev.tuink.core;
+package dev.tuink.editor.diff;
 
 import dev.tuink.editor.diff.LineDiff;
 import dev.tuink.editor.diff.LineEdit;
@@ -12,7 +12,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 
 /** Skips shared source ranges before invoking a bounded diff on changed gaps. */
-final class LineageDiff {
+public final class LineageDiff {
     private final ImmutableLineSource before;
     private final ImmutableLineSource after;
     private final LineDiff provider;
@@ -27,7 +27,7 @@ final class LineageDiff {
         this.algorithm = algorithm; this.remaining = maximumWork; this.operation = operation;
     }
 
-    static List<LineEdit> compute(ImmutableLineSource before, ImmutableLineSource after, LineDiff provider,
+    public static List<LineEdit> compute(ImmutableLineSource before, ImmutableLineSource after, LineDiff provider,
                                    LineDiff.Algorithm algorithm, long maximumWork, TextReadOperation operation)
         throws IOException {
         operation.checkCancelled();

@@ -28,7 +28,7 @@ class NotesScopeIntegrationTest {
             window.resize(40, 110);
             window.controller.openFolder(directory);
             window.await(() -> window.ui.notesAvailable && window.ui.sidebar.notesMode());
-            window.command(TuinkCommand.PROJECT_SEARCH_OPEN);
+            window.command(TuinkCommand.NOTES_SEARCH);
             var panel = window.ui.sidebar.notesSearch;
             openScope(window);
             toggle(window, 0); // All notes off.
@@ -39,7 +39,7 @@ class NotesScopeIntegrationTest {
             assertEquals(NotesPanel.Scope.all(), window.ui.sidebar.notes.scope(), "Search scopes do not replace the overview selection");
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_LEFT));
             assertFalse(placement(window).popupOpen());
-            window.command(TuinkCommand.PROJECT_SEARCH_OPEN);
+            window.command(TuinkCommand.NOTES_SEARCH);
             window.event(new TextInput("needle"));
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             window.await(() -> panel.completed() && panel.searchStatus().state() == ProjectSearchPresentation.State.COMPLETE);

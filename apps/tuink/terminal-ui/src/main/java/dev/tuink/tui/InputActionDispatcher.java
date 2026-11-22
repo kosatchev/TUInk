@@ -50,7 +50,7 @@ final class InputActionDispatcher {
         String statusMessage;
         switch (command) {
             case MENU_GIT -> {
-                if (ui.gitAvailable) Objects.requireNonNull(topMenu, "topMenu")
+                if (ui.gitAvailable || ui.gitFileHistoryAvailable) Objects.requireNonNull(topMenu, "topMenu")
                     .openFor(CommandInvocation.of(TuinkCommand.MENU_GIT.id()));
                 return DispatchResult.handled(null);
             }
@@ -86,6 +86,23 @@ final class InputActionDispatcher {
                 Objects.requireNonNull(topMenu, "topMenu").openFor(CommandInvocation.of(MENU_SETTINGS.id()));
                 return DispatchResult.handled(null);
             }
+            case VIEW_PALETTES_SINGLE, VIEW_PALETTES_EQUAL, VIEW_PALETTES_CUSTOM -> {
+                ui.sidebar.layout(switch (command) {
+                    case VIEW_PALETTES_SINGLE -> dev.tuink.tui.flow.PalettePreferences.Layout.SINGLE;
+                    case VIEW_PALETTES_EQUAL -> dev.tuink.tui.flow.PalettePreferences.Layout.EQUAL;
+                    default -> dev.tuink.tui.flow.PalettePreferences.Layout.CUSTOM;
+                });
+                return DispatchResult.handled("Palette layout: " + ui.sidebar.layout().label());
+            }
+            case SETTINGS_TOGGLE_LOCAL_HISTORY -> {
+                ui.localHistorySetting = !ui.localHistorySetting;
+                return DispatchResult.handled(ui.localHistorySetting ? "Session local history enabled" : "Session local history disabled; snapshots released");
+            }
+            case VIEW_DIFF_UNIFIED, VIEW_DIFF_PARALLEL -> {
+                ui.diffLayoutSetting = command == TuinkCommand.VIEW_DIFF_UNIFIED
+                    ? dev.tuink.tui.flow.DiffLayout.UNIFIED : dev.tuink.tui.flow.DiffLayout.PARALLEL;
+                return DispatchResult.handled("Diff layout: " + ui.diffLayoutSetting);
+            }
             case VIEW_TOGGLE_TAB_BAR -> {
                 ui.showTabBarSetting = !ui.showTabBarSetting;
                 statusMessage = ui.showTabBarSetting ? "Tab bar shown" : "Tab bar hidden";
@@ -114,13 +131,11 @@ final class InputActionDispatcher {
                 return DispatchResult.handled(statusMessage);
             }
             case SETTINGS_TOGGLE_MARKDOWN_OPEN_BOTH_TABS -> {
-                if (ui.sidebar.notesMode()) return DispatchResult.handled("Change Markdown opening in the Notes menu", StatusLevel.WARNING);
                 ui.markdownOpenBothTabsSetting = !ui.markdownOpenBothTabsSetting;
                 return DispatchResult.handled(ui.markdownOpenBothTabsSetting
                     ? "Markdown opens both Source and Preview tabs" : "Markdown opens one tab");
             }
             case SETTINGS_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW -> {
-                if (ui.sidebar.notesMode()) return DispatchResult.handled("Change Markdown opening in the Notes menu", StatusLevel.WARNING);
                 ui.markdownOpenInPreviewSetting = !ui.markdownOpenInPreviewSetting;
                 return DispatchResult.handled(ui.markdownOpenInPreviewSetting
                     ? "Markdown opens in Preview" : "Markdown opens in Source");
@@ -136,7 +151,6 @@ final class InputActionDispatcher {
                     ? "Notes open in Preview" : "Notes open in Source");
             }
             case SETTINGS_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE -> {
-                if (ui.sidebar.notesMode()) return DispatchResult.handled("Change Markdown presentation in the Notes menu", StatusLevel.WARNING);
                 ui.markdownReplaceTabOnToggleSetting = !ui.markdownReplaceTabOnToggleSetting;
                 return DispatchResult.handled(ui.markdownReplaceTabOnToggleSetting
                     ? "Markdown Ctrl+P replaces the current tab" : "Markdown Ctrl+P uses paired tabs");

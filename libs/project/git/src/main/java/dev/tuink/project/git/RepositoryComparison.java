@@ -1,6 +1,9 @@
 package dev.tuink.project.git;
 
+import dev.tuink.editor.diff.TextComparison;
+
 import java.util.List;
+import dev.tuink.editor.diff.TextComparison.Row;
 import java.util.Objects;
 
 /** Immutable saved-data comparison. Line numbers are zero based; -1 means no corresponding line. */
@@ -21,23 +24,6 @@ public final class RepositoryComparison {
     }
     public record Source(String uri, String digest, long byteSize, List<String> lines) {
         public Source { Objects.requireNonNull(uri); Objects.requireNonNull(digest); lines = List.copyOf(lines); }
-    }
-    public record Row(char marker, int before, int after, int sourceLine, String text) {
-        public Row { Objects.requireNonNull(text); }
-        public String label() {
-            return marker == '@' || marker == 'h' ? text
-                : String.format("%5s %5s %c %s", before < 0 ? "" : before + 1, after < 0 ? "" : after + 1,
-                    marker, displayText(text));
-        }
-    }
-    private static String displayText(String text) {
-        StringBuilder safe = new StringBuilder();
-        text.codePoints().forEach(value -> {
-            if (value == '\t') safe.append("\\t");
-            else if (Character.isISOControl(value) || value == 0x2028 || value == 0x2029) safe.append(String.format("\\u%04x", value));
-            else safe.appendCodePoint(value);
-        });
-        return safe.toString();
     }
     public record Snapshot(Request request, Version version, List<Row> rows, List<Integer> hunks,
         Source source, boolean detailLimited, String notice) implements RepositoryDiff {

@@ -69,6 +69,8 @@ public final class AppSettingsStore {
     private static final String RETIRED_KEY_REORDER_PALETTES = "ui.reorderPalettes";
     private static final String RETIRED_KEY_REORDER_TABS = "ui.reorderTabs";
     private static final String KEY_SHOW_HIDDEN_EXPLORER = "ui.showHiddenExplorer";
+    private static final String KEY_LOCAL_HISTORY = "ui.localHistory";
+    private static final String KEY_DIFF_LAYOUT = "ui.diffLayout";
     private static final String KEY_SHOW_EXPLORER_SIZES = "ui.showExplorerSizes";
     private static final String KEY_RESOURCE_MODE = "ui.resourceMode";
     private static final String KEY_LOG_AUTO_THRESHOLD = "ui.logAutoThresholdMiB";
@@ -80,8 +82,20 @@ public final class AppSettingsStore {
     private static final String KEY_THEME = "ui.theme";
     private static final String SEARCH = "search.";
     private static final String PALETTES = "palettes.";
-    private static final Set<String> PALETTE_KEYS = Set.of("width", "filesHeight", "searchHeight", "filesExpanded",
-        "searchExpanded", "searchFirst", "maximized", "visible", "filesHints", "searchHints");
+    private static final Set<String> PALETTE_KEYS = paletteKeys();
+    private static Set<String> paletteKeys() {
+        var keys = new java.util.HashSet<>(Set.of("width", "filesHeight", "searchHeight", "filesExpanded",
+            "searchExpanded", "searchFirst", "maximized", "visible", "filesHints", "searchHints", "order", "layout", "singlePalette"));
+        for (var palette : PalettePreferences.defaultContextual()) {
+            String prefix = palettePrefix(palette.id());
+            keys.add(prefix + "Height"); keys.add(prefix + "Expanded"); keys.add(prefix + "Hints");
+        }
+        return Set.copyOf(keys);
+    }
+    private static String palettePrefix(PalettePreferences.Id id) {
+        return switch (id) { case NOTES -> "notes"; case NOTE_SEARCH -> "noteSearch"; case GIT -> "gitChanges";
+            case GIT_BRANCHES -> "gitBranches"; case HISTORY -> "history"; default -> throw new IllegalArgumentException("not contextual"); };
+    }
     private static final Set<String> SEARCH_KEYS = Set.of("automatic", "respectIgnore", "hidden", "exclusions",
         "encoding", "maximumFileMiB", "maximumMatches");
     private static final Set<String> KEYS = Set.of(
@@ -232,8 +246,10 @@ public final class AppSettingsStore {
             setting(repair, markdownOpenInPreview, () -> parseOptionalBoolean(p, KEY_NOTES_MARKDOWN_OPEN_IN_PREVIEW, markdownOpenInPreview, path)),
             markdownReplaceTabOnToggle,
             setting(repair, markdownReplaceTabOnToggle, () -> parseOptionalBoolean(p, KEY_NOTES_MARKDOWN_REPLACE_TAB_ON_TOGGLE, markdownReplaceTabOnToggle, path)),
-            setting(repair, defaults.showExplorerSizes(), () -> parseOptionalBoolean(p, KEY_SHOW_EXPLORER_SIZES, false, path))
-        );
+            setting(repair, defaults.showExplorerSizes(), () -> parseOptionalBoolean(p, KEY_SHOW_EXPLORER_SIZES, false, path)),
+            setting(repair, defaults.diffLayout(), () -> p.containsKey(KEY_DIFF_LAYOUT)
+                ? parseEnum(p, KEY_DIFF_LAYOUT, DiffLayout.class, path) : DiffLayout.UNIFIED),
+            setting(repair, false, () -> parseOptionalBoolean(p, KEY_LOCAL_HISTORY, false, path)));
     }
 
     @FunctionalInterface
@@ -346,6 +362,8 @@ public final class AppSettingsStore {
         p.setProperty(KEY_AUTO_REFRESH_EXPLORER, Boolean.toString(settings.autoRefreshExplorer()));
         p.setProperty(KEY_DRAG_SELECTED_TEXT, Boolean.toString(settings.dragSelectedText()));
         p.setProperty(KEY_SHOW_HIDDEN_EXPLORER, Boolean.toString(settings.showHiddenExplorer()));
+        p.setProperty(KEY_DIFF_LAYOUT, canonical(settings.diffLayout()));
+        p.setProperty(KEY_LOCAL_HISTORY, Boolean.toString(settings.localHistory()));
         p.setProperty(KEY_SHOW_EXPLORER_SIZES, Boolean.toString(settings.showExplorerSizes()));
         p.setProperty(KEY_RESOURCE_MODE, canonical(settings.resourceMode()));
         p.setProperty(KEY_LOG_AUTO_THRESHOLD, Integer.toString(settings.logAutoThresholdMiB()));
@@ -374,6 +392,15 @@ public final class AppSettingsStore {
         p.setProperty(PALETTES + "visible", Boolean.toString(palettes.visible()));
         p.setProperty(PALETTES + "filesHints", Boolean.toString(palettes.filesHints()));
         p.setProperty(PALETTES + "searchHints", Boolean.toString(palettes.searchHints()));
+        p.setProperty(PALETTES + "order", palettes.order().stream().map(AppSettingsStore::canonical).collect(java.util.stream.Collectors.joining(",")));
+        p.setProperty(PALETTES + "layout", canonical(palettes.layout()));
+        p.setProperty(PALETTES + "singlePalette", canonical(palettes.singlePalette()));
+        for (var palette : palettes.contextual()) {
+            String prefix = PALETTES + palettePrefix(palette.id());
+            p.setProperty(prefix + "Height", Integer.toString(palette.height()));
+            if (palette.expansionSpecified()) p.setProperty(prefix + "Expanded", Boolean.toString(palette.expanded()));
+            p.setProperty(prefix + "Hints", Boolean.toString(palette.hints()));
+        }
 
         byte[] encoded;
         try (var output = new ByteArrayOutputStream()) {
@@ -649,6 +676,8 @@ public final class AppSettingsStore {
         unknown.remove(RETIRED_KEY_REORDER_TABS);
         unknown.remove(KEY_SHOW_HIDDEN_EXPLORER);
         unknown.remove(KEY_SHOW_EXPLORER_SIZES);
+        unknown.remove(KEY_DIFF_LAYOUT);
+        unknown.remove(KEY_LOCAL_HISTORY);
         unknown.remove(KEY_RESOURCE_MODE);
         unknown.remove(KEY_LOG_AUTO_THRESHOLD);
         unknown.remove(KEY_LOG_REFRESH_INTERVAL);
@@ -683,15 +712,35 @@ public final class AppSettingsStore {
     private static PalettePreferences parsePalettes(Properties p, Path path) throws IOException {
         var defaults = PalettePreferences.defaults();
         try {
+            boolean searchFirst = parseOptionalBoolean(p, PALETTES + "searchFirst", defaults.searchFirst(), path);
+            var order = PalettePreferences.defaultOrder(searchFirst);
+            if (p.containsKey(PALETTES + "order")) {
+                order = java.util.Arrays.stream(p.getProperty(PALETTES + "order").split(",", -1)).map(value -> {
+                    var id = PalettePreferences.Id.valueOf(value.toUpperCase(java.util.Locale.ROOT));
+                    if (!canonical(id).equals(value)) throw new IllegalArgumentException("non-canonical palette id");
+                    return id;
+                }).toList();
+                if (!p.containsKey(PALETTES + "searchFirst")) searchFirst = order.indexOf(PalettePreferences.Id.FILE_SEARCH) < order.indexOf(PalettePreferences.Id.FILES);
+            }
+            var contextual = new java.util.ArrayList<PalettePreferences.ContextPalette>();
+            for (var palette : defaults.contextual()) {
+                String prefix = palettePrefix(palette.id());
+                boolean specified = palette.id() != PalettePreferences.Id.NOTES || p.containsKey(PALETTES + prefix + "Expanded");
+                contextual.add(new PalettePreferences.ContextPalette(palette.id(), optionalPaletteInt(p, prefix + "Height", palette.height()),
+                    parseOptionalBoolean(p, PALETTES + prefix + "Expanded", palette.expanded(), path),
+                    parseOptionalBoolean(p, PALETTES + prefix + "Hints", palette.hints(), path), specified));
+            }
             return new PalettePreferences(optionalPaletteInt(p, "width", defaults.width()),
                 optionalPaletteInt(p, "filesHeight", defaults.filesHeight()), optionalPaletteInt(p, "searchHeight", defaults.searchHeight()),
                 parseOptionalBoolean(p, PALETTES + "filesExpanded", defaults.filesExpanded(), path),
                 parseOptionalBoolean(p, PALETTES + "searchExpanded", defaults.searchExpanded(), path),
-                parseOptionalBoolean(p, PALETTES + "searchFirst", defaults.searchFirst(), path),
+                searchFirst,
                 p.containsKey(PALETTES + "maximized") ? parseEnum(p, PALETTES + "maximized", PalettePreferences.Maximized.class, path) : defaults.maximized(),
                 parseOptionalBoolean(p, PALETTES + "visible", defaults.visible(), path),
                 parseOptionalBoolean(p, PALETTES + "filesHints", defaults.filesHints(), path),
-                parseOptionalBoolean(p, PALETTES + "searchHints", defaults.searchHints(), path));
+                parseOptionalBoolean(p, PALETTES + "searchHints", defaults.searchHints(), path), contextual, order,
+                p.containsKey(PALETTES + "layout") ? parseEnum(p, PALETTES + "layout", PalettePreferences.Layout.class, path) : defaults.layout(),
+                p.containsKey(PALETTES + "singlePalette") ? parseEnum(p, PALETTES + "singlePalette", PalettePreferences.Id.class, path) : defaults.singlePalette());
         } catch (IllegalArgumentException invalid) { throw invalid(path, "invalid palette preferences: " + invalid.getMessage()); }
     }
     private static int optionalPaletteInt(Properties p, String key, int fallback) {

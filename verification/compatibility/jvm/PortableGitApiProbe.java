@@ -27,7 +27,7 @@ public final class PortableGitApiProbe {
             RepositorySnapshot.Change.NONE, false, RepositorySnapshot.Submodule.NONE);
         var request = new RepositoryComparison.Request(snapshot.location(), snapshot.head(), entry, RepositoryComparison.Kind.STAGED);
         var comparison = new RepositoryComparison.Snapshot(request, new RepositoryComparison.Version("", "", "a".repeat(64), 1),
-            List.of(new RepositoryComparison.Row('+', -1, 0, 0, "new")), List.of(0),
+            List.of(new dev.tuink.editor.diff.TextComparison.Row('+', -1, 0, 0, "new")), List.of(0),
             new RepositoryComparison.Source("file:///repo/note.md", "a".repeat(64), 1, List.of("new")), false, "");
         if (!comparison.rows().get(0).label().contains("new") || service.comparisonCurrent(comparison, () -> false)
             || !(service.compare(request, () -> false) instanceof RepositoryComparison.Failure))
@@ -39,7 +39,7 @@ public final class PortableGitApiProbe {
         var change = new RepositoryBranches.Change(RepositoryBranches.ChangeKind.ADDED, null, path, "000000", "100644", "", "c".repeat(40));
         var trees = new RepositoryBranches.Comparison(treeRequest, "a".repeat(40), ref.objectId(), List.of(change), false);
         RepositoryDiff diff = new RepositoryBranches.FileDiff(new RepositoryBranches.FileRequest(trees, change),
-            new RepositoryDiff.Text(comparison.rows(), comparison.hunks(), false, ""));
+            new dev.tuink.editor.diff.TextComparison(comparison.rows(), comparison.hunks(), false, ""));
         if (diff.source() != null || !diff.path().equals(path) || !diff.label().contains("From merge base")
             || !(service.branches(context, () -> false) instanceof RepositoryBranches.Failure)
             || !(service.compareBranches(treeRequest, () -> false) instanceof RepositoryBranches.Failure)
@@ -54,7 +54,7 @@ public final class PortableGitApiProbe {
         var historyFile = new RepositoryHistory.FileRequest(files, change);
         var versionRequest = new RepositoryHistory.VersionRequest(historyFile, RepositoryHistory.Side.AFTER);
         var version = new RepositoryHistory.Version(versionRequest, commit.objectId(), path, "c".repeat(40), "100644", List.of("new\n"), "");
-        RepositoryDiff commitDiff = new RepositoryHistory.FileDiff(historyFile, new RepositoryDiff.Text(comparison.rows(), comparison.hunks(), false, ""));
+        RepositoryDiff commitDiff = new RepositoryHistory.FileDiff(historyFile, new dev.tuink.editor.diff.TextComparison(comparison.rows(), comparison.hunks(), false, ""));
         if (!version.commitObject().equals(commit.objectId()) || commitDiff.source() != null
             || !(service.history(historyRequest, () -> false) instanceof RepositoryHistory.Failure)
             || !(service.commitFiles(commitRequest, () -> false) instanceof RepositoryHistory.Failure)

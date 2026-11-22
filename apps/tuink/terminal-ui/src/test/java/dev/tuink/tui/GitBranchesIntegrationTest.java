@@ -47,21 +47,21 @@ class GitBranchesIntegrationTest {
             openBranches(window); window.event(new TextInput("topic"));
             window.event(KeyStroke.of(KeyStroke.Key.ENTER)); window.event(new TextInput("b"));
             window.await(() -> screen(window).contains("From merge base") && screen(window).contains("Base:"));
-            assertTrue(screen(window).contains("common.txt")); assertFalse(screen(window).contains("main-only"));
+            assertTrue(branchesScreen(window).contains("common.txt")); assertFalse(branchesScreen(window).contains("main-only"));
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
-            assertEquals("topic", window.ui.sidebar.git.branches.filter.text());
-            assertTrue(window.ui.sidebar.git.selectionStatus().startsWith("topic ·"));
-            window.command(TuinkCommand.SEARCH_OPEN); assertTrue(window.ui.sidebar.git.branches.filterFocused);
+            assertEquals("topic", window.ui.sidebar.branches.filter.text());
+            assertTrue(window.ui.sidebar.branches.selectionStatus().startsWith("topic ·"));
+            window.command(TuinkCommand.SEARCH_OPEN); assertTrue(window.ui.sidebar.branches.filterFocused);
             window.command(TuinkCommand.EDIT_SELECT_ALL); window.event(new TextInput("missing"));
             assertTrue(screen(window).contains("No matching branches"));
             window.command(TuinkCommand.EDIT_SELECT_ALL); window.event(new PasteEvent("topic", false));
             window.event(KeyStroke.of(KeyStroke.Key.ENTER)); window.event(new TextInput("c"));
             window.await(() -> screen(window).contains("Between tips") && screen(window).contains("main-only"));
             window.ui.sidebar.notesMode(true); window.frame();
-            window.ui.sidebar.activate(SidebarState.Content.GIT); window.frame();
+            window.ui.sidebar.activate(SidebarState.Content.GIT_BRANCHES); window.frame();
             assertTrue(screen(window).contains("main-only"));
             window.ui.sidebar.notesMode(false); window.command(TuinkCommand.GIT_OPEN);
-            assertFalse(window.ui.sidebar.git.browsing()); assertTrue(screen(window).contains("Working tree clean"));
+            assertEquals(SidebarState.Content.GIT, window.ui.sidebar.content); assertTrue(screen(window).contains("Working tree clean"));
         }
     }
     @Test void movedSelectedRefRefusesFileOpeningAndRefreshRebuildsTheCatalog() throws Exception {
@@ -71,15 +71,15 @@ class GitBranchesIntegrationTest {
             window.await(() -> screen(window).contains("Base:"));
             git("update-ref", "refs/heads/topic", git("rev-parse", "main").strip());
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
-            window.await(() -> window.ui.sidebar.git.selectionStatus().contains("Selected branch changed"));
+            window.await(() -> window.ui.sidebar.branches.selectionStatus().contains("Selected branch changed"));
             assertFalse(window.selected() instanceof DiffTab);
             window.command(TuinkCommand.GIT_REFRESH);
-            window.await(() -> window.ui.sidebar.git.selectionStatus().contains("main commit"));
+            window.await(() -> window.ui.sidebar.branches.selectionStatus().contains("main commit"));
             window.event(new TextInput("c"));
             window.await(() -> screen(window).contains("No changed files"));
             window.controller.openFolder(outside);
-            window.await(() -> screen(window).contains("No Git repository in this folder"));
-            assertEquals("", window.ui.sidebar.git.branches.filter.text());
+            window.await(() -> !window.ui.gitAvailable && !window.ui.sidebar.order().contains(SidebarState.Content.GIT_BRANCHES));
+            assertEquals("", window.ui.sidebar.branches.filter.text());
         }
     }
     private EditorWindowFixture fixture() throws Exception {
@@ -91,12 +91,20 @@ class GitBranchesIntegrationTest {
         git("checkout", "main"); return window;
     }
     private void openBranches(EditorWindowFixture window) throws Exception {
+        window.resize(64, 120);
         window.controller.openFolder(directory); window.event(KeyStroke.of(KeyStroke.Key.K, KeyStroke.Modifier.ALT));
-        window.await(() -> window.ui.sidebar.git.selectionStatus().contains("main commit"));
-        assertTrue(window.ui.sidebar.git.browsing()); assertTrue(screen(window).contains("Local")); assertTrue(screen(window).contains("Remote"));
+        window.await(() -> window.ui.sidebar.branches.selectionStatus().contains("main commit"));
+        assertEquals(SidebarState.Content.GIT_BRANCHES, window.ui.sidebar.content); assertTrue(screen(window).contains("Local")); assertTrue(screen(window).contains("Remote"));
     }
     private static String screen(EditorWindowFixture window) {
         var rows = new StringBuilder(); for (int i = 0; i < window.height; i++) rows.append(window.screenRow(i)).append('\n'); return rows.toString();
+    }
+    private static String branchesScreen(EditorWindowFixture window) {
+        var bounds = window.ui.sidebar.placement.branches().bounds();
+        var rows = new StringBuilder();
+        for (int y = bounds.y(); y < bounds.bottomExclusive(); y++)
+            rows.append(window.screenRow(y), bounds.x(), bounds.rightExclusive()).append('\n');
+        return rows.toString();
     }
     private String git(String... arguments) throws Exception {
         var args = new ArrayList<>(List.of("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",

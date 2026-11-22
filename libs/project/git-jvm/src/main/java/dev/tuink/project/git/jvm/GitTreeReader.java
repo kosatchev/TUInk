@@ -1,5 +1,7 @@
 package dev.tuink.project.git.jvm;
 
+import dev.tuink.editor.diff.TextComparison;
+
 import dev.tuink.project.git.*;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -14,7 +16,7 @@ final class GitTreeReader {
         args.add(target);
         return GitBranchRecords.changes(read.query(true, args.toArray(String[]::new)), limit);
     }
-    static RepositoryDiff.Text text(GitReadContext read, RepositoryBranches.Change change, String before, String after) throws IOException, InterruptedException {
+    static TextComparison text(GitReadContext read, RepositoryBranches.Change change, String before, String after) throws IOException, InterruptedException {
         String left = before + ": " + (change.beforePath() == null ? "∅" : change.beforePath().label()) + " [" + change.beforeMode() + "]";
         String right = after + ": " + (change.afterPath() == null ? "∅" : change.afterPath().label()) + " [" + change.afterMode() + "]";
         if (change.beforeMode().equals("160000") || change.afterMode().equals("160000")
@@ -25,8 +27,8 @@ final class GitTreeReader {
         return beforeLines == null || afterLines == null ? summary(left, right, "Binary or non-UTF-8 content: text comparison is unavailable")
             : UnifiedComparison.render(left, right, beforeLines, afterLines, read.cancelled);
     }
-    private static RepositoryDiff.Text summary(String left, String right, String notice) {
-        return new RepositoryDiff.Text(List.of(new RepositoryComparison.Row('h', -1, -1, -1, "--- " + left),
-            new RepositoryComparison.Row('h', -1, -1, -1, "+++ " + right), new RepositoryComparison.Row('h', -1, -1, -1, notice)), List.of(), false, notice);
+    private static TextComparison summary(String left, String right, String notice) {
+        return new TextComparison(List.of(new TextComparison.Row('h', -1, -1, -1, "--- " + left),
+            new TextComparison.Row('h', -1, -1, -1, "+++ " + right), new TextComparison.Row('h', -1, -1, -1, notice)), List.of(), false, notice);
     }
 }

@@ -13,6 +13,8 @@ public interface DocumentSaveSubject {
     ResourceBinding binding();
     DocumentFileMetadata metadata();
     DocumentIoCoordinator io();
+    /** Optional document-owned session checkpoints; implementations retain no extra text when disabled. */
+    default dev.tuink.editor.storage.DocumentCheckpoints localHistory() { return null; }
 
     /**
      * Accepts a host-confirmed move or removal against the captured file binding.

@@ -1,5 +1,9 @@
 package dev.tuink.project.git.jvm;
 
+import dev.tuink.editor.diff.TextComparison;
+
+import dev.tuink.editor.diff.TextComparison.Row;
+
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.project.git.*;
 import dev.tuink.project.git.RepositoryComparison.*;
@@ -20,11 +24,11 @@ class UnifiedComparisonTest {
                 if (random.nextBoolean()) after.remove(at); else after.add(at, "insert " + attempt + ":" + i + "\n");
             }
             var disk = new java.util.ArrayList<>(after); disk.addFirst("disk prefix\n");
-            var source = new Source("file:///repo/f", "a".repeat(64), 100, disk.stream().map(UnifiedComparison::plain).toList());
+            var source = new Source("file:///repo/f", "a".repeat(64), 100, disk.stream().map(dev.tuink.diff.jgit.UnifiedTextDiff::plain).toList());
             var result = UnifiedComparison.build(request(), new Version("", "", "a".repeat(64), 100), before, after, source, disk, () -> false);
             for (var row : result.rows()) {
-                if (row.before() >= 0) assertEquals(UnifiedComparison.plain(before.get(row.before())), row.text());
-                if (row.after() >= 0) assertEquals(UnifiedComparison.plain(after.get(row.after())), row.text());
+                if (row.before() >= 0) assertEquals(dev.tuink.diff.jgit.UnifiedTextDiff.plain(before.get(row.before())), row.text());
+                if (row.after() >= 0) assertEquals(dev.tuink.diff.jgit.UnifiedTextDiff.plain(after.get(row.after())), row.text());
                 if (row.after() >= 0 && row.sourceLine() >= 0) assertEquals(row.text(), source.lines().get(row.sourceLine()));
             }
         }

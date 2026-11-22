@@ -12,6 +12,51 @@ import org.junit.jupiter.api.io.TempDir;
 
 class GitDiffIntegrationTest {
     @TempDir Path directory;
+    @Test void parallelModeChoiceKeepsTheSourceAndMapsClicksToTheCorrectSide() throws Exception {
+        try (var window = fixture()) {
+            window.resize(36, 120); var source = window.active();
+            window.command(TuinkCommand.EDIT_SELECT_ALL);
+            window.event(new PasteEvent("unsaved prefix\nprefix\none\nstaged\nend", false));
+            long revision = source.tabSession().model().revision();
+            window.controller.openFolder(directory); window.command(TuinkCommand.GIT_OPEN);
+            window.await(() -> window.ui.sidebar.git.rows().contains("Staged (1)"));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            window.await(() -> window.selected() instanceof DiffTab);
+            var tab = (DiffTab) window.selected();
+            window.command(TuinkCommand.VIEW_DIFF_PARALLEL); assertTrue(tab.diffFiles().parallel());
+            int y = -1, left = -1, right = -1;
+            for (int row = 0; row < window.height; row++) {
+                var line = window.screenRow(row);
+                if (line.indexOf("old", 31) >= 0 && line.indexOf("staged", 31) >= 0) {
+                    y = row; left = line.indexOf("old", 31); right = line.indexOf("staged", 31); break;
+                }
+            }
+            assertTrue(y >= 0);
+            assertFalse(window.screenRow(y).substring(31).contains("││"), window.screenRow(y));
+            int after = tab.snapshot.rows().stream().filter(row -> row.marker() == '+').findFirst().orElseThrow().after();
+            assertTrue(window.screenRow(y).contains(String.format("%5d + staged", after + 1)), window.screenRow(y));
+            assertNotEquals(window.screenStyle(y, left).fg(), window.screenStyle(y, right).fg());
+            while (window.host.theme != dev.tuink.tui.style.UiStyles.Theme.MONOCHROME) window.command(TuinkCommand.VIEW_CYCLE_THEME);
+            assertEquals(window.screenStyle(y, left).fg(), window.screenStyle(y, right).fg());
+            window.command(TuinkCommand.SEARCH_OPEN); window.event(new TextInput("staged"));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER)); window.command(TuinkCommand.SEARCH_CLOSE);
+            assertEquals("staged", tab.selected().text());
+            window.pointer(PointerEvent.Kind.PRESS, y, left); window.pointer(PointerEvent.Kind.RELEASE, y, left);
+            assertEquals(tab.snapshot.rows().stream().filter(row -> row.marker() == '-').findFirst().orElseThrow(), tab.selected());
+            window.command(TuinkCommand.VIEW_DIFF_UNIFIED); window.command(TuinkCommand.VIEW_DIFF_PARALLEL);
+            window.pointer(PointerEvent.Kind.PRESS, y, right); window.pointer(PointerEvent.Kind.RELEASE, y, right);
+            assertEquals('+', tab.selected().marker());
+            // Changing the global layout keeps the file expanded.
+            window.command(TuinkCommand.VIEW_DIFF_UNIFIED); window.command(TuinkCommand.VIEW_DIFF_PARALLEL);
+            assertTrue(tab.diffFiles().row(tab.diffFiles().firstFile()).text().startsWith("▾"));
+            window.command(TuinkCommand.VIEW_REVEAL_SOURCE);
+            window.await(() -> window.selected() == source);
+            assertEquals(3, source.state().getCursor().line());
+            assertEquals(revision, source.tabSession().model().revision());
+            assertEquals("prefix\none\nstaged\nend", Files.readString(window.document));
+            window.command(TuinkCommand.EDIT_UNDO); assertNotEquals(revision, source.tabSession().model().revision());
+        }
+    }
     @Test void stagedDiffIsARealProjectionAndRevealsTheVersionedLineInADirtySourceWithoutSaving() throws Exception {
         try (var window = fixture()) {
             var source = window.active();
@@ -32,7 +77,7 @@ class GitDiffIntegrationTest {
             window.command(TuinkCommand.EDIT_UNDO);
             assertEquals(revision, source.tabSession().model().revision());
             window.command(TuinkCommand.EDIT_SELECT_ALL); window.command(TuinkCommand.EDIT_COPY);
-            assertTrue(window.host.clipboard.text().contains("staged")); assertTrue(window.host.clipboard.text().contains("--- HEAD:"));
+            assertTrue(window.host.clipboard.text().contains("staged")); assertFalse(window.host.clipboard.text().contains("--- HEAD:"));
             window.command(TuinkCommand.SEARCH_OPEN); window.event(new TextInput("staged"));
             window.command(TuinkCommand.EDIT_INSERT_NEWLINE); assertEquals("staged", diff.selected().text());
             window.command(TuinkCommand.SEARCH_CLOSE);

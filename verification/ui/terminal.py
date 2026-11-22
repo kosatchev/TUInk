@@ -83,6 +83,7 @@ class Session:
         self.config_home = Path(config_home) if config_home is not None else home / ".config"
         self.screen = Screen()
         self.log = bytearray()
+        self.snapshots = []
         self.status = None
         self.closed = False
         self.timeout = timeout
@@ -257,7 +258,10 @@ class Session:
         self.drain(0.3)
 
     def snapshot(self, name):
-        (self.root / f"{name}.txt").write_text(self.screen.text, encoding="utf-8")
+        path = self.root / f"{name}.txt"
+        path.write_text(self.screen.text, encoding="utf-8")
+        if path not in self.snapshots:
+            self.snapshots.append(path)
 
     def finish(self):
         self.send(b"\x11")

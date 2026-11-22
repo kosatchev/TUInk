@@ -129,6 +129,7 @@ class OpeningPreviewWindowIntegrationTest {
         var jobs = new ArrayDeque<Runnable>();
         try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add);
              var opening = new DelayedOpen(directory.resolve("sidebar-cancel.txt"), false)) {
+            window.ui.project.open(directory);
             window.resize(24, 200);
             var original = window.active();
             opening.start(window, jobs);

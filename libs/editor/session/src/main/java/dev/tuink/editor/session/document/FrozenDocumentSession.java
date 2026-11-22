@@ -47,6 +47,7 @@ public final class FrozenDocumentSession implements DocumentSaveSubject, AutoClo
     private final Object externalOwnerKey = new Object();
     private FrozenDocumentSource source;
     private long generation;
+    private final dev.tuink.editor.storage.DocumentCheckpoints checkpoints = new dev.tuink.editor.storage.DocumentCheckpoints();
     private Content acceptedDisk;
     private boolean externalDirty;
     private boolean retainedLocalEdits;
@@ -92,6 +93,7 @@ public final class FrozenDocumentSession implements DocumentSaveSubject, AutoClo
     public FrozenDocumentSource source() { requireOwner(); return source; }
     public long generation() { requireOwner(); return generation; }
     @Override public DocumentId documentId() { return documentId; }
+    @Override public dev.tuink.editor.storage.DocumentCheckpoints localHistory() { requireOwner(); if (checkpoints.enabled()) checkpoints.observeDetached(source.text().source(), source.metadata()); return checkpoints; }
     @Override public boolean isOwnerThread() { return Thread.currentThread() == ownerThread; }
     @Override public ResourceBinding binding() { requireOwner(); return source.binding(); }
     @Override public DocumentFileMetadata metadata() { requireOwner(); return source.metadata(); }
@@ -416,6 +418,10 @@ public final class FrozenDocumentSession implements DocumentSaveSubject, AutoClo
             acceptedDisk = accepted;
             externalDirty = false;
             retainedLocalEdits = false;
+            if (checkpoints.enabled()) {
+                checkpoints.observeDetached(write.capture.source.text().source(), write.capture.source.metadata());
+                checkpoints.capture(next.text().source(), receipt.metadata(), binding, dev.tuink.editor.storage.DocumentCheckpoints.Kind.SAVED);
+            }
             generation++;
         }
     }

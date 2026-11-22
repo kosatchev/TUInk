@@ -177,10 +177,29 @@ class NotesWorkbenchTest {
         VaultConfiguration.replace(loaded, new VaultConfiguration(root, "notes", "attachments", false), StorageOperation.untracked());
         try (var h = new Harness(root)) {
             h.drain(); assertTrue(h.ui.notesAvailable); assertFalse(h.ui.notesAutomatic);
-            assertFalse(h.ui.sidebar.notesMode());
+            assertTrue(h.ui.sidebar.notesMode());
+            assertFalse(h.ui.sidebar.expanded(SidebarState.Content.NOTES));
+            assertFalse(h.ui.sidebar.expanded(SidebarState.Content.NOTE_SEARCH));
             h.workbench.mode(true);
             assertTrue(h.ui.sidebar.notesMode()); assertFalse(h.ui.notesAutomatic);
             assertFalse(VaultConfiguration.read(root).configuration().automatic(), "Explicit opening must not rewrite the automatic preference");
+        }
+    }
+
+    @Test void standaloneVaultConfigurationDoesNotRequireAnOpenedFolder() throws Exception {
+        Path root = vault("standalone-settings");
+        try (var h = new Harness(root)) {
+            h.drain(); h.ui.project.close();
+            h.workbench.toggleAutomatic(); h.drain();
+            assertFalse(VaultConfiguration.read(root).configuration().automatic());
+            assertFalse(h.ui.notesAutomatic);
+            h.workbench.settings(false);
+            var form = h.ui.notesDialog;
+            assertNotNull(form); form.notesDirectory.set("other-notes");
+            h.workbench.dialog(new NotesDialogs.Action(NotesDialogs.Kind.APPLY, form.draft(), null)); h.drain();
+            assertNull(h.ui.notesDialog); assertNull(h.ui.project.root());
+            assertEquals("other-notes", VaultConfiguration.read(root).configuration().notesDirectory());
+            assertEquals(root, h.workbench.catalog.configuration().configuration().root());
         }
     }
 

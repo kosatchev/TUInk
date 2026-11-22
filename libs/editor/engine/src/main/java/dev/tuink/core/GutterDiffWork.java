@@ -1,5 +1,7 @@
 package dev.tuink.core;
 
+import dev.tuink.editor.diff.LineageDiff;
+
 import dev.tuink.editor.diff.LineDiff;
 import dev.tuink.editor.diff.LineEdit;
 import dev.tuink.editor.document.ImmutableLineSource;

@@ -94,6 +94,7 @@ public final class CoreDocumentBackend implements DocumentBackend {
     }
 
     @Override public DocumentId documentId() { return documentId; }
+    @Override public dev.tuink.editor.storage.DocumentCheckpoints localHistory() { requireOwnerThread(); document.history.checkpoints.observeState(document.history.checkpointNamespace, document.history.currentDocumentStateId); return document.history.checkpoints; }
     @Override public boolean isOwnerThread() { return Thread.currentThread() == ownerThread; }
     @Override public ViewId defaultViewId() { return defaultViewId; }
 

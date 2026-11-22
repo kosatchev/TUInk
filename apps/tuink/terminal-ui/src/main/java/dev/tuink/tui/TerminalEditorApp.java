@@ -1196,6 +1196,8 @@ public class TerminalEditorApp {
         Theme roles = key -> {
             var graph = GitGraphStyles.resolve(key, body, colorEnabled && theme != UiStyles.Theme.MONOCHROME);
             if (graph != null) return graph;
+            var diff = GitDiffStyles.resolve(key, body, colorEnabled && theme != UiStyles.Theme.MONOCHROME);
+            if (diff != null) return diff;
             if (GitTreeDecorations.ADDED.equals(key) || GitTreeDecorations.MODIFIED.equals(key) || GitTreeDecorations.DELETED.equals(key)
                 || GitTreeDecorations.CONFLICT.equals(key) || GitTreeDecorations.UNTRACKED.equals(key)) {
                 CellStyle accent = GitTreeDecorations.ADDED.equals(key) ? windows.renderGutterAdded()
@@ -1400,7 +1402,7 @@ public class TerminalEditorApp {
         if (layers.explorer() != null && layers.explorer().focused() && !menuOpen && !openFile
             && !help && layers.format() == null && !layers.saveAsMode() && layers.confirm() == null) {
             if (layers.explorer().headerFocused()) return new ResolvedCursor(ScreenCursor.hidden(), false);
-            if (layers.explorer().content() == SidebarState.Content.SEARCH && layers.explorer().notesSearch() != null) return layers.explorer().notesSearch().cursor()
+            if (layers.explorer().content() == SidebarState.Content.NOTE_SEARCH && layers.explorer().notesSearch() != null) return layers.explorer().notesSearch().cursor()
                 .map(position -> new ResolvedCursor(new ScreenCursor(position, true), false))
                 .orElseGet(() -> new ResolvedCursor(ScreenCursor.hidden(), false));
             if (layers.explorer().content() == SidebarState.Content.SEARCH && layers.explorer().search() != null) return layers.explorer().search().cursor()
@@ -2335,6 +2337,8 @@ public class TerminalEditorApp {
             var current = editor.documentSession().document().freezeSource();
             var frozen = preview.freeze(captured.withBinding(current.binding(), current.reopenMode()),
                 editor.state().isDirty() || captured.text().revision() != current.text().revision());
+            var checkpoints = editor.documentSession().document().localHistory();
+            if (checkpoints != null) ((PreviewTab.ClosedSnapshot) frozen.source()).subject().localHistory().inherit(checkpoints);
             var next = new ArrayList<EditorWorkspace.Presentation<WindowTab>>();
             for (var item : workspace.presentations()) {
                 if (item.id().equals(editor.presentationId())) continue;
@@ -2350,6 +2354,7 @@ public class TerminalEditorApp {
 
         EditorTab replacePreviewWithSource(PreviewTab preview, EditorTab editor, boolean activate) {
             if (!(preview.source() instanceof PreviewTab.ClosedSnapshot)) throw new IllegalArgumentException("Expected a closed snapshot");
+            inheritPreviewHistory(preview, editor);
             showSource(editor.documentSession().viewId());
             PresentationId selected = workspace.activePresentation().id();
             EditorTab owner = editor.withPresentationUi(preview.presentationId(), preview.groupId(), editor.uiState());
@@ -2373,6 +2378,7 @@ public class TerminalEditorApp {
                 preview.close();
                 return paired;
             }
+            inheritPreviewHistory(preview, editor);
             EditorTab grouped = editor.withGroup(preview.groupId());
             PreviewTab linked = preview.relink(grouped);
             var next = new ArrayList<EditorWorkspace.Presentation<WindowTab>>();
@@ -2386,6 +2392,13 @@ public class TerminalEditorApp {
             }
             workspace.replacePresentations(next, activate ? grouped.presentationId() : selected);
             return grouped;
+        }
+
+        private static void inheritPreviewHistory(PreviewTab preview, EditorTab editor) {
+            if (preview.source() instanceof PreviewTab.ClosedSnapshot frozen) {
+                var history = editor.documentSession().document().localHistory();
+                if (history != null) history.inherit(frozen.subject().localHistory());
+            }
         }
 
         boolean hasOtherViews(ViewId viewId) {

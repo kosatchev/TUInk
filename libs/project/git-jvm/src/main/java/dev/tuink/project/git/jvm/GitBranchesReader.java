@@ -1,5 +1,7 @@
 package dev.tuink.project.git.jvm;
 
+import dev.tuink.editor.diff.TextComparison;
+
 import dev.tuink.project.git.*;
 import dev.tuink.project.git.RepositoryBranches.*;
 import java.io.IOException;
@@ -59,7 +61,7 @@ final class GitBranchesReader {
         String left = (comparison.request().mode() == Mode.TIPS ? comparison.request().context().head().label() : "merge-base")
             + " @" + shortId(comparison.baseObject());
         String right = GitPath.display(comparison.request().selected().name()) + " @" + shortId(comparison.targetObject());
-        RepositoryDiff.Text text = GitTreeReader.text(read, change, left, right);
+        TextComparison text = GitTreeReader.text(read, change, left, right);
         verify(comparison.request()); return new FileDiff(request, text);
     }
     private void verify(ComparisonRequest request) throws IOException, InterruptedException {

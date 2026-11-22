@@ -295,6 +295,7 @@ class UnifiedRangesWindowIntegrationTest {
         var jobs = new ArrayDeque<Runnable>();
         try (var window = new EditorWindowFixture(directory, false, List.of("original document"), jobs::add, false);
              var controlled = new ControlledOpen(directory.resolve(logMode ? "pointer-focus.log" : "pointer-focus.txt"), logMode)) {
+            window.ui.project.open(directory);
             window.controller.openInitialPath(controlled.path, controlled.prepared);
             controlled.start(jobs.removeFirst());
             assertTrue(controlled.entered.await(5, TimeUnit.SECONDS));

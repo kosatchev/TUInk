@@ -291,18 +291,22 @@ final class WindowChrome {
             if (tab.log.history) status = "Лог · история снимка · Ctrl+End — хвост · " + status;
         }
         var sidebar = input.preferences().sidebar;
-        ProjectSearchPanel search = sidebar.notesMode() ? sidebar.notesSearch : sidebar.search;
-        if (explorer != null && explorer.focused() && !explorer.headerFocused() && sidebar.content == SidebarState.Content.SEARCH
+        ProjectSearchPanel search = sidebar.content == SidebarState.Content.NOTE_SEARCH ? sidebar.notesSearch : sidebar.search;
+        if (explorer != null && explorer.focused() && !explorer.headerFocused() && (sidebar.content == SidebarState.Content.SEARCH || sidebar.content == SidebarState.Content.NOTE_SEARCH)
             && search.focus.focused().orElse(null) == ProjectSearchPanel.Target.RESULTS
             && input.modal().isNone() && !tab.openFileMode && !input.menu().state().isOpen()) {
             String detail = ProjectSearchPresentation.selectionStatus(search);
             if (!detail.isEmpty()) status = detail;
         }
-        if (explorer != null && explorer.focused() && !explorer.headerFocused() && sidebar.content == SidebarState.Content.GIT
+        if (explorer != null && explorer.focused() && !explorer.headerFocused() && sidebar.content == SidebarState.Content.GIT_BRANCHES
             && input.modal().isNone() && !tab.openFileMode && !input.menu().state().isOpen()) {
-            String detail = sidebar.git.selectionStatus(); if (!detail.isEmpty()) status = detail;
+            String detail = sidebar.branches.selectionStatus(); if (!detail.isEmpty()) status = detail;
         }
-        if (explorer != null && explorer.focused() && !explorer.headerFocused() && !sidebar.notesMode() && sidebar.content == SidebarState.Content.FOLDERS
+        if (explorer != null && explorer.focused() && !explorer.headerFocused() && sidebar.content == SidebarState.Content.HISTORY
+            && input.modal().isNone() && !tab.openFileMode && !input.menu().state().isOpen()) {
+            String detail = sidebar.history.status(); if (!detail.isEmpty()) status = detail;
+        }
+        if (explorer != null && explorer.focused() && !explorer.headerFocused() && sidebar.content == SidebarState.Content.FOLDERS
             && input.modal().isNone() && !tab.openFileMode && !input.menu().state().isOpen()) {
             String detail = sidebar.gitTree.selectionStatus(sidebar.selectedEntry()); if (!detail.isEmpty()) status = detail;
         }

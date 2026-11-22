@@ -225,15 +225,20 @@ class MarkdownReplaceTabIntegrationTest {
         }
     }
 
-    @Test void notesAndOrdinaryReplacementPreferencesAreIndependentForTheSamePhysicalMarkdownSource() throws Exception {
+    @Test void notesAndOrdinaryReplacementPreferencesFollowTheDocumentsVaultMembership() throws Exception {
         Path root = Files.createDirectory(directory.resolve("vault")); var vault = VaultConfiguration.defaults(root);
         VaultConfiguration.create(vault, StorageOperation.untracked());
+        try (var window = new EditorWindowFixture(directory, "ordinary.md", false, List.of("# Ordinary", "body"))) {
+            window.ui.markdownReplaceTabOnToggleSetting = true; window.ui.notesMarkdownReplaceTabOnToggleSetting = false;
+            toggle(window); window.await(() -> window.preview().ready()); assertEquals(1, window.context.presentations().size());
+            toggle(window); assertInstanceOf(TerminalEditorApp.EditorTab.class, window.selected());
+            assertEquals(1, window.context.presentations().size());
+        }
         try (var window = new EditorWindowFixture(vault.notesRoot(), "note.md", false, List.of("# Note", "body"))) {
             var session = window.active().documentSession();
             window.ui.markdownReplaceTabOnToggleSetting = true; window.ui.notesMarkdownReplaceTabOnToggleSetting = false;
-            toggle(window); window.await(() -> window.preview().ready()); assertEquals(1, window.context.presentations().size());
-            toggle(window); window.controller.openFolder(root);
             window.await(() -> window.ui.sidebar.notesMode());
+            assertNull(window.ui.project.root(), "Standalone notes use their own Markdown preferences immediately");
             toggle(window); window.await(() -> window.preview() != null && window.preview().ready());
             assertEquals(2, window.context.presentations().size()); assertEquals(1, window.tabs.size());
             assertSame(session, window.context.source(session.viewId()).documentSession());

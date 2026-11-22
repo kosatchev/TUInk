@@ -72,7 +72,8 @@ class ExplorerCompactSizesIntegrationTest {
             window.await(() -> entry(window.ui.sidebar.tree, file).sizeValue().equals("2.0K"));
             assertTrue(window.ui.showExplorerSizesSetting); assertTrue(window.ui.sidebar.tree.showCompactSizes());
             assertEquals(saved, settings.preferences(window.ui.settingsSnapshot(settings.initialSettings().theme())));
-            window.ui.notesAvailable = true; window.ui.sidebar.notesMode(true); window.frame();
+            window.ui.notesAvailable = true; window.ui.sidebar.notesMode(true);
+            window.ui.sidebar.activate(SidebarState.Content.NOTES); window.frame();
             window.command(TuinkCommand.EXPLORER_TOGGLE_COMPACT_SIZES);
             assertTrue(window.ui.showExplorerSizesSetting, "The Files-only command must not alter virtual Notes presentation");
             assertTrue(window.ui.sidebar.tree.showCompactSizes());

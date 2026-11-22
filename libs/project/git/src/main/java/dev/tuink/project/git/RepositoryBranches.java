@@ -1,5 +1,7 @@
 package dev.tuink.project.git;
 
+import dev.tuink.editor.diff.TextComparison;
+
 import java.util.List;
 import java.util.Objects;
 
@@ -65,12 +67,12 @@ public final class RepositoryBranches {
             if (!comparison.changes().contains(change)) throw new IllegalArgumentException("File is not in this comparison");
         }
     }
-    public record FileDiff(FileRequest request, RepositoryDiff.Text text) implements RepositoryDiff {
+    public record FileDiff(FileRequest request, TextComparison text) implements RepositoryDiff {
         public FileDiff { Objects.requireNonNull(request); Objects.requireNonNull(text); }
         @Override public RepositorySnapshot.Location location() { return request.comparison().request().context().location(); }
         @Override public GitPath path() { return request.change().path(); }
         @Override public String label() { return request.comparison().request().label(); }
-        @Override public List<RepositoryComparison.Row> rows() { return text.rows(); }
+        @Override public List<TextComparison.Row> rows() { return text.rows(); }
         @Override public List<Integer> hunks() { return text.hunks(); }
         @Override public boolean detailLimited() { return text.detailLimited(); }
         @Override public String notice() { return text.notice(); }

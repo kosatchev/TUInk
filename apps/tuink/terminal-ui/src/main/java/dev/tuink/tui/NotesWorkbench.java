@@ -82,7 +82,7 @@ final class NotesWorkbench implements AutoCloseable {
     private Object dialogVault;
     private VaultScanner.Entry deleteTarget;
     private StorageOperation mutation;
-    private boolean closed;
+    private boolean closed, focusOverviewAfterConfiguration;
 
     NotesWorkbench(UiSessionState ui, DocumentIoController io, PagedTextController text, Host host) {
         this(ui, io, text, host, new NotesCatalogController(host::invalidate), new NotesSearchController(host::invalidate));
@@ -129,7 +129,8 @@ final class NotesWorkbench implements AutoCloseable {
         ui.notesAutomatic = ui.notesAvailable && catalog.configuration().configuration().automatic();
         if (shownIdentity != catalog.identity()) {
             shownIdentity = catalog.identity(); shownRevision = -1;
-            if (catalog.configuration() != null && catalog.configuration().configuration().automatic()) mode(true);
+            mode(ui.notesAvailable);
+            if (ui.notesAvailable) ui.sidebar.notesAutomatic(catalog.configuration().configuration().automatic());
         }
         if (catalog.revision() != shownRevision) {
             shownRevision = catalog.revision(); changed = true;
@@ -190,32 +191,31 @@ final class NotesWorkbench implements AutoCloseable {
         return physical == null ? JvmDocumentStorage.pathOf(binding.resource()) : physical;
     }
     void settings(boolean useCurrentFolder) {
-        if (ui.project.root() == null) { host.notice("Open a folder first", false); return; }
+        if (ui.project.root() == null && catalog.configuration() == null) { host.notice("Open a folder first", false); return; }
         if (catalog.busy() && catalog.configuration() == null) { host.notice("Wait for folder inspection to finish", false); return; }
         if (io.busy()) { host.notice("A file operation is already in progress", false); return; }
         var loaded = catalog.configuration();
         var config = loaded == null ? VaultConfiguration.defaults(ui.project.root()) : loaded.configuration();
         show(NotesDialogs.State.settings(config.notesDirectory(), config.attachmentsDirectory(), config.automatic()), null);
+        focusOverviewAfterConfiguration = useCurrentFolder;
     }
     void toggleAutomatic() {
-        if (closed || catalog.configuration() == null || ui.project.root() == null) return;
+        if (closed || catalog.configuration() == null) return;
         if (io.busy()) { host.notice("A file operation is already in progress", false); return; }
         var loaded = catalog.configuration(); var previous = loaded.configuration();
-        Path root = ui.project.root(); Object vault = catalog.identity();
-        if (!root.equals(previous.root())) return;
+        Path root = previous.root(); Object vault = catalog.identity();
         var config = new VaultConfiguration(root, previous.notesDirectory(), previous.attachmentsDirectory(), !previous.automatic());
         var operation = new StorageOperation(StorageOperation.Phase.STAGING);
         mutation = operation; host.invalidate();
         io.submitMutation(() -> VaultConfiguration.replace(loaded, config, operation), completion -> {
             if (mutation == operation) mutation = null;
-            boolean current = !closed && catalog.identity() == vault && root.equals(ui.project.root())
-                && catalog.configuration() == loaded;
+            boolean current = !closed && catalog.identity() == vault && catalog.configuration() == loaded;
             if (!completion.succeeded()) {
                 if (current) host.notice(completion.failure().getMessage(), true);
             } else if (current) {
                 acceptConfiguration(completion.value());
-                host.notice(config.automatic() ? "This folder will open in Notes automatically"
-                    : "Automatic Notes opening is disabled for this folder", false);
+                host.notice(config.automatic() ? "Automatic Notes overview: on"
+                    : "Automatic Notes overview: off", false);
             } else if (!closed) host.notice("Saved notes configuration: " + config.configurationPath(), false);
             host.invalidate();
         });
@@ -230,7 +230,7 @@ final class NotesWorkbench implements AutoCloseable {
         host.notice("Enable Notes for this folder first", false); return false;
     }
     private NotesCatalogController.Note selected() {
-        Path path = ui.sidebar.focused && ui.sidebar.notes.selectedNote() != null ? ui.sidebar.notes.selectedNote().path() : null;
+        Path path = ui.sidebar.focused && ui.sidebar.notesFocused() && ui.sidebar.notes.selectedNote() != null ? ui.sidebar.notes.selectedNote().path() : null;
         if (path == null) path = host.activePath();
         var note = path == null ? null : catalog.note(path);
         if (note == null) host.notice("Select a note from this folder", false);
@@ -456,7 +456,8 @@ final class NotesWorkbench implements AutoCloseable {
     }
     private void configure(NotesDialogs.State state, NotesDialogs.Draft draft) {
         if (io.busy()) return;
-        var loaded = catalog.configuration(); Path root = ui.project.root(); Object vault = catalog.identity();
+        var loaded = catalog.configuration();
+        Path root = loaded == null ? ui.project.root() : loaded.configuration().root(); Object vault = catalog.identity();
         VaultConfiguration config;
         try { config = new VaultConfiguration(root, draft.notesDirectory(), draft.attachmentsDirectory(), draft.automatic()); }
         catch (IllegalArgumentException invalid) { state.error = invalid.getMessage(); return; }
@@ -464,9 +465,14 @@ final class NotesWorkbench implements AutoCloseable {
         io.submitMutation(() -> loaded == null ? VaultConfiguration.create(config, operation) : VaultConfiguration.replace(loaded, config, operation), completion -> {
             finishMutation(state);
             if (!completion.succeeded()) { failure(state, completion.failure()); return; }
-            if (!closed && catalog.identity() == vault && root.equals(ui.project.root())) {
+            if (!closed && catalog.identity() == vault && catalog.configuration() == loaded
+                && (loaded != null || root.equals(ui.project.root()))) {
                 acceptConfiguration(completion.value());
-                if (ui.notesDialog == state) { dismiss(); mode(true); }
+                if (ui.notesDialog == state) {
+                    boolean overview = focusOverviewAfterConfiguration;
+                    dismiss(); mode(true);
+                    if (overview) ui.sidebar.activate(SidebarState.Content.NOTES);
+                }
             } else if (!closed) host.notice("Saved notes configuration: " + config.configurationPath(), false);
             host.invalidate();
         });
@@ -474,8 +480,8 @@ final class NotesWorkbench implements AutoCloseable {
     private void acceptConfiguration(VaultConfiguration.Loaded loaded) {
         catalog.configuration(loaded);
         ui.notesAvailable = true; ui.notesAutomatic = loaded.configuration().automatic();
-        // This receipt updates an already open folder. Automatic admission applies to a new open lifetime;
-        // changing its preference must not undo an explicit Exit or switch the current presentation.
+        // Initial expansion applies to a new context; changing the preference
+        // must not change the user's current expansion or document focus.
         shownIdentity = catalog.identity(); shownRevision = -1;
     }
     private void applyProperties(NotesDialogs.State state, NotesDialogs.Draft draft) { applyProperties(state, draft, this::dismiss); }
@@ -565,7 +571,7 @@ final class NotesWorkbench implements AutoCloseable {
         if (ui.readingModeSetting) { state.error = "Reading mode: return to editing to add attachments"; return; }
         if (!currentDialog(state)) { state.error = "The note changed; reopen its attachments"; return; }
         Path source;
-        try { source = Path.of(name); if (!source.isAbsolute()) source = ui.project.root().resolve(source); }
+        try { source = Path.of(name); if (!source.isAbsolute()) source = catalog.configuration().configuration().root().resolve(source); }
         catch (IllegalArgumentException invalid) { state.error = "Invalid attachment path"; return; }
         Path input = source; var config = catalog.configuration().configuration(); Object vault = catalog.identity();
         var operations = ui.fileOperations; var files = new VaultFiles(operations);

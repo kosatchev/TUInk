@@ -64,16 +64,16 @@ class ReorderingObservationTest(unittest.TestCase):
         return SimpleNamespace(screen=SimpleNamespace(lines=lines))
 
     def test_palette_order_uses_real_headers_for_files_and_notes(self):
-        files = self.session("File", "▾ Files  ⋮", "    Search.txt", "▾ Search  ⋮")
-        notes = self.session("File", "▾ Search  ⋮", "    Files note", "▾ Notes  ⋮")
-        self.assertEqual(("Files", "Search"), _palette_order(files))
-        self.assertEqual(("Search", "Notes"), _palette_order(notes, "Notes"))
+        files = self.session("File", "▾ Files  ⋮", "    Search.txt", "▾ File Search  ⋮")
+        notes = self.session("File", "▾ Note Search  ⋮", "    Files note", "▾ Notes  ⋮")
+        self.assertEqual(("Files", "File Search"), _palette_order(files))
+        self.assertEqual(("Note Search", "Notes"), _palette_order(notes, "Notes"))
         self.assertIsNone(_palette_order(notes))
 
     def test_collapsed_search_status_keeps_order_but_document_labels_are_not_headers(self):
-        session = self.session("File", "▸ Search · stopped  ⋮", "body Files and Search", "▾ Files  ⋮")
-        self.assertEqual(("Search", "Files"), _palette_order(session))
-        self.assertIsNone(_palette_order(self.session("File", "    ▾ Files", "    ▾ Search")))
+        session = self.session("File", "▸ File Search · stopped  ⋮", "body Files and Search", "▾ Files  ⋮")
+        self.assertEqual(("File Search", "Files"), _palette_order(session))
+        self.assertIsNone(_palette_order(self.session("File", "    ▾ Files", "    ▾ File Search")))
 
     def test_tab_order_requires_both_names_in_the_actual_strip(self):
         session = self.session("File | bravo.txt", "[bravo.txt] [alpha.txt]", "alpha.txt bravo.txt")

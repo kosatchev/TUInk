@@ -126,6 +126,7 @@ class ExplorerHiddenSettingsIntegrationTest {
             assertTrue(picker.showHiddenFiles(), "The open/save picker's temporary setting has its own owner");
 
             window.ui.notesAvailable = true; window.ui.sidebar.notesMode(true); window.frame();
+            window.ui.sidebar.activate(SidebarState.Content.NOTES); window.frame();
             var scope = window.ui.sidebar.notes.scope();
             window.command(TuinkCommand.EXPLORER_TOGGLE_HIDDEN);
             assertFalse(window.ui.showHiddenExplorerSetting);

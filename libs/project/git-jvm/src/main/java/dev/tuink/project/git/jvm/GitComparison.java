@@ -1,5 +1,9 @@
 package dev.tuink.project.git.jvm;
 
+import dev.tuink.editor.diff.TextComparison;
+
+import dev.tuink.editor.diff.TextComparison.Row;
+
 import dev.tuink.project.git.GitPath;
 import dev.tuink.project.git.RepositoryComparison.*;
 import dev.tuink.project.git.RepositoryService.Problem;
@@ -59,7 +63,7 @@ final class GitComparison {
             result = new Snapshot(request, version, List.of(new Row('h', -1, -1, -1, notice)), List.of(), null, false, notice);
         } else {
             Source source = disk == null || diskLines == null ? null : new Source(disk.path().toUri().toString(), disk.digest(),
-                disk.bytes().length, diskLines.isEmpty() ? List.of("") : diskLines.stream().map(UnifiedComparison::plain).toList());
+                disk.bytes().length, diskLines.isEmpty() ? List.of("") : diskLines.stream().map(dev.tuink.diff.jgit.UnifiedTextDiff::plain).toList());
             result = UnifiedComparison.build(request, version, left, right, source, diskLines == null ? List.of() : diskLines, cancelled);
         }
         if (!current(version)) throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Saved inputs changed while reading Diff; refresh Git status");

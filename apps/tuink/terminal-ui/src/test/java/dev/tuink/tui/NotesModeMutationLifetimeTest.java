@@ -34,7 +34,9 @@ class NotesModeMutationLifetimeTest {
             long textRevision = source.tabSession().model().revision();
             window.controller.openFolder(root);
             window.await(() -> window.ui.notesAvailable && !window.ui.sidebar.tree.loading());
-            assertFalse(window.ui.sidebar.notesMode(), "automatic=false must initially retain Files mode");
+            assertTrue(window.ui.sidebar.notesMode());
+            assertFalse(window.ui.sidebar.expanded(SidebarState.Content.NOTES));
+            assertEquals(SidebarState.Content.FOLDERS, window.ui.sidebar.content);
             var tree = window.ui.sidebar.tree;
             var operations = tree.operations();
             long projectGeneration = window.ui.project.generation();
@@ -71,7 +73,8 @@ class NotesModeMutationLifetimeTest {
             window.command(TuinkCommand.NOTES_OVERVIEW);
             assertTrue(window.ui.sidebar.notesMode());
             window.command(TuinkCommand.NOTES_EXIT_MODE);
-            assertFalse(window.ui.sidebar.notesMode());
+            assertTrue(window.ui.sidebar.notesMode());
+            assertEquals(SidebarState.Content.FOLDERS, window.ui.sidebar.content);
             assertSame(tree, window.ui.sidebar.tree);
             assertSame(operations, window.ui.sidebar.tree.operations(), "Tree/operations identity cannot detect a Files→Notes→Files lifetime change");
             assertEquals(root, window.ui.project.root()); assertEquals(projectGeneration, window.ui.project.generation());
@@ -111,7 +114,8 @@ class NotesModeMutationLifetimeTest {
             assertNotNull(recovery.fileBaseline());
             assertSame(tree, window.ui.sidebar.tree); assertSame(operations, window.ui.sidebar.tree.operations());
             assertEquals(root, window.ui.project.root()); assertEquals(projectGeneration, window.ui.project.generation());
-            assertFalse(window.ui.sidebar.notesMode()); assertTrue(source.uiState().modalState.isNone());
+            assertTrue(window.ui.sidebar.notesMode());
+            assertEquals(SidebarState.Content.FOLDERS, window.ui.sidebar.content); assertTrue(source.uiState().modalState.isNone());
             assertTrue(source.uiState().openFileMode); assertTrue(source.uiState().choosingFolder);
             assertSame(picker, source.uiState().openFileTree); assertEquals(pickerRoot, picker.root());
             assertSame(location, source.uiState().openFileFocusState.location());

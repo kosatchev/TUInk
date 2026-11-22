@@ -133,6 +133,8 @@ def settings_text(*, mouse: bool, wrap: bool) -> str:
         "notes.markdownReplaceTabOnToggle": "false",
         "ui.markdownCodeHighlighting": "false", "ui.markdownVisualCopy": "false",
         "ui.fileHistoryNotifications": "false",
+        "ui.diffLayout": "unified",
+        "ui.localHistory": "false",
         "ui.showDocumentPath": "false",
         "ui.smartHomeEnd": "true", "ui.autoIndent": "true", "ui.autoPairs": "true",
         "ui.autoList": "true", "ui.visibleWhitespace": "true", "ui.syntaxHighlighting": "true",

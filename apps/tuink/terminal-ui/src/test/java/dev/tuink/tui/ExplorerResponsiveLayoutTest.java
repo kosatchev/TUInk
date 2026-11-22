@@ -19,6 +19,7 @@ class ExplorerResponsiveLayoutTest {
     void automaticallyHiddenExplorerReturnsTheReadyPreviewCaretToContentInTheSameFrame() throws Exception {
         try (var window = new EditorWindowFixture(directory, "document.md", false,
                 List.of("alpha beta gamma"))) {
+            window.ui.project.open(directory);
             // Removing the 30-column sidebar and divider at width 40 preserves
             // the ready 40-column layout, so focus is tested without an async reflow.
             window.resize(24, 71);
@@ -45,6 +46,7 @@ class ExplorerResponsiveLayoutTest {
     void automaticallyHiddenExplorerRestoresTheRetainedPreviewQueryCaretInTheSameFrame() throws Exception {
         try (var window = new EditorWindowFixture(directory, "document.md", false,
                 List.of("alpha beta gamma"))) {
+            window.ui.project.open(directory);
             window.resize(24, 71);
             window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
             window.command(TuinkCommand.SEARCH_OPEN);
@@ -71,6 +73,7 @@ class ExplorerResponsiveLayoutTest {
     @Test
     void tabLocalNotificationRetainsTheSidebarAndItsTabStripOffsetInAShortWindow() throws Exception {
         try (var window = new EditorWindowFixture(directory, false, List.of("source"))) {
+            window.ui.project.open(directory);
             window.ui.showTabBarSetting = true;
             window.command(TuinkCommand.TAB_NEW);
             window.ui.sidebar.visible = true;

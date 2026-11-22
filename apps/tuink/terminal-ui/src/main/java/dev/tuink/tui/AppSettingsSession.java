@@ -138,6 +138,6 @@ final class AppSettingsSession {
             base.logAutoThresholdMiB(), base.logRefreshIntervalMs(), base.autoRefreshExplorer(),
             base.showHiddenExplorer(),
             base.notesMarkdownOpenBothTabs(), base.notesMarkdownOpenInPreview(),
-            base.markdownReplaceTabOnToggle(), base.notesMarkdownReplaceTabOnToggle(), base.showExplorerSizes());
+            base.markdownReplaceTabOnToggle(), base.notesMarkdownReplaceTabOnToggle(), base.showExplorerSizes(), base.diffLayout(), base.localHistory());
     }
 }

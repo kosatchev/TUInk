@@ -147,7 +147,11 @@ def _notes_setting(session, label, enabled):
 
 
 def _search_and_open(session, mode, query):
-    session.send(CTRL_SHIFT_F)
+    if mode == "notes":
+        from notes import _click
+        _click(session, " Notes ", header=True); _click(session, "Find in notes...")
+    else:
+        session.send(CTRL_SHIFT_F)
     session.expect(lambda: any(re.match(r"^\s*Find:\s", line[:54]) for line in session.screen.lines), "shared search field")
     session.send(b"\x01" + query.encode("utf-8") + b"\r")
     count = "1 match in 1 " + ("note" if mode == "notes" else "file")

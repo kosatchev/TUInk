@@ -17,6 +17,27 @@ import org.junit.jupiter.api.io.TempDir;
 class FolderSelectionIntegrationTest {
     @TempDir Path directory;
 
+    @Test void requestingFileToolsWithoutARootChoosesAFolderBeforeOpeningThePalette() throws Exception {
+        Path selected = Files.createDirectory(directory.resolve("workspace"));
+        for (var command : List.of(TuinkCommand.EXPLORER_FOCUS, TuinkCommand.PROJECT_SEARCH_OPEN)) {
+            try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
+                var source = window.active(); long revision = source.tabSession().model().revision();
+                window.command(command); var owner = source.uiState();
+                assertTrue(owner.openFileMode); assertTrue(owner.choosingFolder); assertNull(window.ui.project.root());
+                assertFalse(window.ui.sidebar.available(SidebarState.Content.FOLDERS));
+                window.await(() -> !owner.openFileTree.loading());
+                window.event(KeyStroke.of(KeyStroke.Key.L, KeyStroke.Modifier.CTRL)); window.event(new TextInput(selected.toString()));
+                window.event(KeyStroke.of(KeyStroke.Key.TAB)); window.event(KeyStroke.of(KeyStroke.Key.TAB));
+                assertEquals(OpenFileInputRouter.Focus.OK, owner.openFileFocusState.focus());
+                window.event(KeyStroke.of(KeyStroke.Key.ENTER)); window.await(() -> !owner.openFileMode);
+                assertEquals(selected, window.ui.project.root());
+                assertEquals(command == TuinkCommand.EXPLORER_FOCUS ? SidebarState.Content.FOLDERS : SidebarState.Content.SEARCH, window.ui.sidebar.content);
+                assertTrue(window.ui.sidebar.focused); assertEquals(revision, source.tabSession().model().revision());
+                assertEquals(List.of("original"), source.tabSession().model().snapshotLines());
+            }
+        }
+    }
+
     @Test void selectingAFolderUpdatesTheFieldAndConfirmationOpensThatFolder() throws Exception {
         Path selected = Files.createDirectory(directory.resolve("alpha"));
         try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {

@@ -4,6 +4,7 @@ import dev.tuink.project.git.RepositoryService;
 import dev.tuink.project.git.RepositoryComparison;
 import dev.tuink.project.git.RepositoryBranches;
 import dev.tuink.project.git.RepositoryHistory;
+import dev.tuink.project.git.RepositoryFileHistory;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -16,7 +17,7 @@ public final class RepositoryCoordinator implements AutoCloseable {
     private record Request(String folder, long generation, AtomicBoolean cancelled) {}
     private record Completion(Request request, RepositoryService.Result result) {}
     public record ComparisonObservation(long id, long generation, boolean loading, RepositoryComparison.Result result) {}
-    public sealed interface Reply permits DiffReply, BranchesReply, ChangesReply, BranchFileReply, HistoryReply, CommitFilesReply, CommitDiffReply, HistoricalFileReply {}
+    public sealed interface Reply permits DiffReply, BranchesReply, ChangesReply, BranchFileReply, HistoryReply, CommitFilesReply, CommitDiffReply, HistoricalFileReply, FileHistoryReply {}
     public record DiffReply(RepositoryComparison.Result result) implements Reply {}
     public record BranchesReply(RepositoryBranches.CatalogResult result) implements Reply {}
     public record ChangesReply(RepositoryBranches.ComparisonResult result) implements Reply {}
@@ -25,6 +26,7 @@ public final class RepositoryCoordinator implements AutoCloseable {
     public record CommitFilesReply(RepositoryHistory.FilesResult result) implements Reply {}
     public record CommitDiffReply(RepositoryHistory.DiffResult result) implements Reply {}
     public record HistoricalFileReply(RepositoryHistory.VersionResult result) implements Reply {}
+    public record FileHistoryReply(RepositoryFileHistory.PageResult result) implements Reply {}
     public record QueryObservation(long id, long generation, boolean loading, Reply reply) {}
     @FunctionalInterface private interface Work { Reply read(RepositoryService service, java.util.function.BooleanSupplier cancelled); }
     private record QueryTask(long id, long generation, Work work,
@@ -129,6 +131,11 @@ public final class RepositoryCoordinator implements AutoCloseable {
         Objects.requireNonNull(request);
         return submit((service, token) -> new HistoricalFileReply(service.historicalFile(request, token)),
             (problem, text) -> new HistoricalFileReply(new RepositoryHistory.Failure(problem, text)));
+    }
+    public long fileHistory(RepositoryFileHistory.PageRequest request) {
+        Objects.requireNonNull(request);
+        return submit((service, token) -> new FileHistoryReply(service.fileHistory(request, token)),
+            (problem, text) -> new FileHistoryReply(new RepositoryFileHistory.Failure(problem, text)));
     }
     private long submit(Work work, java.util.function.BiFunction<RepositoryService.Problem, String, Reply> failure) {
         requireOwner(); cancelQuery();

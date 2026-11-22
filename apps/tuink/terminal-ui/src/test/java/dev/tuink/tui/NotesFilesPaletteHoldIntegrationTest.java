@@ -61,7 +61,9 @@ class NotesFilesPaletteHoldIntegrationTest {
             window.pointer(PointerEvent.Kind.DRAG, target.y(), target.x() + 5);
             assertEquals(target.y(), sidebar.insertionRow);
             window.pointer(PointerEvent.Kind.RELEASE, target.y(), target.x() + 5);
-            assertEquals(List.of(SidebarState.Content.SEARCH, SidebarState.Content.FOLDERS), sidebar.order());
+            var moved = new java.util.ArrayList<>(order);
+            moved.remove(SidebarState.Content.SEARCH); moved.addFirst(SidebarState.Content.SEARCH);
+            assertEquals(moved, sidebar.order());
             assertTrue(sidebar.expanded(SidebarState.Content.FOLDERS));
             assertTrue(sidebar.expanded(SidebarState.Content.SEARCH));
             assertSame(session, window.active().documentSession());

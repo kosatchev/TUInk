@@ -65,7 +65,10 @@ Java 25 and is outside that portable graph.
 
 Notes configuration uses `.tuink/vault.json` with the current `format: 1`
 marker and the exact `notesDirectory`, `attachmentsDirectory` and `automatic`
-fields. Invalid JSON, unknown fields, duplicate keys, unsupported markers,
+fields. `automatic` supplies the initial Notes overview expansion until an
+explicit palette preference is saved; Note Search starts collapsed. Configured
+vaults always make their palettes available in the current directory context.
+Invalid JSON, unknown fields, duplicate keys, unsupported markers,
 unsafe paths and symlink components are rejected. Creating configuration is
 exclusive; replacing it requires the captured current version. A rejected
 configuration is preserved for manual correction. This format adds no reader
@@ -323,6 +326,9 @@ ui.dragSelectedText=false
 ui.rightClickClipboard=false
 # Optional; omission means true.
 ui.fileHistoryNotifications=true
+# Optional; omission means unified. Accepted: unified or parallel.
+ui.diffLayout=unified
+ui.localHistory=false
 ui.markdownOpenBothTabs=false
 ui.markdownOpenInPreview=false
 ui.highlightActiveLineNumber=true
@@ -343,6 +349,34 @@ ui.tabWidth=4
 ui.tabInsertMode=...
 ui.theme=...
 ```
+
+`ui.diffLayout` is an optional format-2 preference shared by all Git and local-history comparisons.
+The writer records `unified` or `parallel`; absence means `unified`. Invalid
+values use the existing unsupported-settings flow and preserve the file.
+
+`ui.localHistory` is an optional strict Boolean in format 2, defaulting to
+`false` when absent. The writer always records the preference. Enabling it
+retains opening/current and successful-save checkpoints separately for each
+document in the running process. Snapshot text, identifiers, times and the
+marked comparison pair are never serialized or restored. The in-memory limits
+are 128 entries and an estimated 32 MiB of additional retained old text/structure
+per document, excluding the newest shared baseline; older checkpoints are
+released first. Disabling releases the pins. This adds no on-disk history schema
+and does not change the recovery format or Git repository.
+
+Checkpoint event IDs, previous-event links, known provenance and optional byte
+fingerprints also remain session-only. A fingerprint is the raw SHA-256 and
+size of confirmed saved bytes, including BOM/EOL; it is not a Git object ID.
+Enabling history for a dirty buffer leaves that fingerprint unknown. Equal
+fingerprints may share text without merging events or file-format metadata.
+Retention or an optional capture failure can leave a missing predecessor; the
+reader reports that boundary instead of comparing against invented empty text.
+
+The current source API shares `editor.diff.TextComparison` rows/results and
+`editor.diff.LineageDiff` between providers; Git result records expose these
+portable types. Git content requests return immutable raw blob bytes for the
+document decoder. These contracts remain Java 17 compatible. No historical
+type aliases or changes to the persisted settings/recovery formats are added.
 
 The reader accepts only the current schema. Unknown formats, malformed values, missing required fields, and unsupported combinations are incompatible. TUInk must preserve the incompatible file, use documented defaults for the running process, and emit a clear warning. It must not silently rewrite the file as though it had been read successfully.
 
@@ -415,8 +449,8 @@ The optional Booleans `notes.markdownOpenBothTabs` and
 `notes.markdownOpenInPreview` store the Notes opening policy separately. If a
 key is absent, it inherits that profile's corresponding ordinary Markdown value
 when loading, preserving earlier behavior. The writer records both keys
-explicitly so later choices stay independent. While Notes is active, its menu
-owns these controls and the ordinary Settings items are disabled. Metadata
+explicitly so later choices stay independent. The Notes menu
+owns its controls while ordinary Settings items remain independently available. Metadata
 editing and new-note creation still admit Source directly. Files/Notes search
 navigation shares one guarded opener and uses the relevant mode's independent
 Source/Preview and Open both preferences; already open views are preserved.
@@ -443,6 +477,37 @@ Palette help adds optional format 2 Booleans `palettes.filesHints` and
 records both values explicitly. Their values are independent of palette
 expansion, focus and layout. Invalid Boolean spellings reject the profile
 without rewriting it; unknown-key rejection remains strict.
+
+All seven palettes retain their layout with optional format 2 fields.
+`palettes.layout` accepts exactly `single`, `equal` or `custom` and defaults to
+`custom`. `palettes.singlePalette` defaults to `files` and accepts one stable
+palette ID from the full order below. Both fields are written explicitly.
+Single displays only its chosen body's expansion while retaining the multiple
+expansion preferences; Equal retains custom weights without applying them.
+Custom heights remain relative weights in the existing 1–10000 range; a divider
+adjustment normalizes their sum to 10000 and records the new proportions.
+Invalid mode spellings or palette IDs reject the profile without rewriting it.
+
+`palettes.order` lists each ID exactly once, with no spaces or duplicates:
+`files,file_search,notes,note_search,git,git_branches,history`. If omitted, this
+order follows `palettes.searchFirst` for the first two entries. If both fields
+are present their relative Files/File Search order must agree. The optional
+`palettes.maximized` additionally accepts `notes`, `note_search`, `git`,
+`git_branches` and `history`, alongside `none`, `files` and `search`.
+Temporarily unavailable palettes keep their settings without affecting the
+currently applicable layout.
+
+The prefixes `palettes.notes`, `palettes.noteSearch`, `palettes.gitChanges`,
+`palettes.gitBranches` and `palettes.history` accept `Height`, `Expanded` and
+`Hints` suffixes. Height defaults are respectively 6, 18, 14, 14 and 14, using
+canonical integers 1–10000. Hints default to `true`. Expansion defaults to
+`false` except Git Changes (`true`) and Notes overview (the vault's automatic
+preference). `palettes.notesExpanded` is omitted until an explicit user choice;
+the writer records other contextual fields. An explicit Notes expansion takes
+priority over the vault preference; Note Search opens on demand. All expansion
+and hint values use strict Booleans. Invalid layout fields follow the same
+preservation and repair flow as other invalid preferences. Full defaults and
+opening rules are documented in [Tool palettes](tool-palettes.md).
 
 Readable, bounded settings with unsupported schema, values, or properties
 syntax open **Fix / Delete / Later**, initially focused on Later. The question
@@ -771,3 +836,16 @@ Tests cover the current schema and rejection of missing, unknown, or malformed m
 Documentation and release notes describe the current supported contract,
 including the recovery-reading exception and its Save As guidance. Other
 obsolete versions do not receive migration instructions.
+
+### File history view capture
+
+File history View is window state: Current branch, All local branches or Latest
+per branch. It does not change settings or snapshot storage. Cross-branch pages
+pin the local ref names and object IDs together with history boundaries. A ref
+move, creation or deletion requires refresh before pagination or comparisons.
+Remote-tracking refs and tags are outside these modes. The bounded traversal
+supports 512 local branches, 128 historical names and 5000 displayed commits;
+its candidate budget is 32 MiB and 65536 events, under the existing 20-second
+and 4-MiB-per-command Git limits. An exceeded limit reports an explicit error;
+it does not silently substitute the current branch. The last immutable traversal
+is cached for paging and is revalidated before reuse.

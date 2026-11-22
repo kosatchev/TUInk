@@ -15,15 +15,15 @@ import org.junit.jupiter.api.io.TempDir;
 class GitMenuIntegrationTest {
     @TempDir Path directory;
 
-    @Test void aNestedFolderEnablesGitWithoutOpeningItsPaletteAndClosingTheFolderRevokesIt() throws Exception {
+    @Test void aNestedFolderOpensGitPalettesAndClosingItKeepsTheOpenDocumentsRepositoryAvailable() throws Exception {
         git(directory, "init", "-b", "main");
         Path nested = Files.createDirectories(directory.resolve("nested"));
         try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
             window.resize(40, 120);
             window.controller.openFolder(nested);
-            window.await(() -> window.ui.gitAvailable);
-            assertFalse(window.ui.sidebar.gitEnabled(), "Repository discovery must not open Git palettes");
-            assertTrue(window.ui.sidebar.gitTree.rows().isEmpty());
+            window.await(() -> window.ui.gitAvailable && window.ui.sidebar.gitEnabled());
+            assertTrue(window.ui.sidebar.gitEnabled(), () -> "Git available=" + window.ui.gitAvailable + " palettes=" + window.ui.sidebar.order() + " status=" + window.ui.sidebar.git.rows());
+            assertTrue(window.ui.sidebar.order().contains(SidebarState.Content.GIT_BRANCHES));
             Files.writeString(nested.resolve("fresh.txt"), "created after background discovery");
             assertFalse(window.ui.sidebar.git.rows().stream().anyMatch(row -> row.contains("fresh.txt")));
             window.event(KeyStroke.of(KeyStroke.Key.F8));
@@ -36,9 +36,9 @@ class GitMenuIntegrationTest {
             assertEquals(TopMenuController.GIT_INDEX, window.menu.state().openMenuIndex());
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
             window.command(TuinkCommand.FOLDER_CLOSE);
-            assertFalse(window.ui.gitAvailable);
+            window.await(() -> window.ui.gitAvailable);
             window.event(KeyStroke.of(KeyStroke.Key.F8));
-            assertFalse(window.menu.isOpen());
+            assertTrue(window.menu.isOpen());
             assertEquals(List.of("original"), window.active().tabSession().model().snapshotLines());
         }
     }
@@ -58,10 +58,10 @@ class GitMenuIntegrationTest {
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
             Files.move(directory.resolve(".git"), directory.resolve("git-backup"));
             window.command(TuinkCommand.GIT_REFRESH);
-            window.await(() -> !window.ui.gitAvailable
+            window.await(() -> !window.ui.gitAvailable && !window.ui.gitFileHistoryAvailable
                 && window.ui.sidebar.git.rows().contains("No Git repository in this folder"));
             window.event(KeyStroke.of(KeyStroke.Key.F8));
-            assertFalse(window.menu.isOpen());
+            assertFalse(window.menu.isOpen(), () -> "Git available=" + window.ui.gitAvailable + " palettes=" + window.ui.sidebar.order() + " status=" + window.ui.sidebar.git.rows());
         }
     }
 

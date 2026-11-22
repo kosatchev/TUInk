@@ -33,6 +33,16 @@ public interface RepositoryService {
     default RepositoryHistory.VersionResult historicalFile(RepositoryHistory.VersionRequest request, BooleanSupplier cancelled) {
         return new RepositoryHistory.Failure(Problem.COMMAND_FAILED, "Historical files are unavailable");
     }
+    default RepositoryFileHistory.PageResult fileHistory(RepositoryFileHistory.PageRequest request, BooleanSupplier cancelled) {
+        return new RepositoryFileHistory.Failure(Problem.COMMAND_FAILED, "File history is unavailable");
+    }
+    default RepositoryFileHistory.DiffResult fileHistoryDiff(RepositoryFileHistory.CompareRequest request, BooleanSupplier cancelled) {
+        return new RepositoryFileHistory.Failure(Problem.COMMAND_FAILED, "File history comparisons are unavailable");
+    }
+    default RepositoryFileHistory.ContentResult fileHistoryContent(RepositoryFileHistory.ContentRequest request, BooleanSupplier cancelled) {
+        return new RepositoryFileHistory.Failure(Problem.COMMAND_FAILED, "File versions are unavailable");
+    }
+    default boolean fileHistoryCurrent(RepositoryFileHistory.EntryRequest request, BooleanSupplier cancelled) { return false; }
 
     sealed interface Result permits Ready, NotRepository, Failure, Cancelled {}
     record Ready(RepositorySnapshot snapshot) implements Result { public Ready { Objects.requireNonNull(snapshot); } }

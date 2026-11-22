@@ -40,12 +40,13 @@ class GitTreeIntegrationTest {
         try (var window = fixture()) {
             window.controller.openFolder(directory); window.command(TuinkCommand.GIT_OPEN);
             window.await(() -> badge(window, "both.txt").equals("[MM]"));
+            var filesTree = window.ui.sidebar.tree;
             var cached = window.ui.sidebar.gitTree.rows(); window.ui.sidebar.notesMode(true); window.frame();
-            assertNull(window.ui.sidebar.placement.tree()); assertEquals(cached, window.ui.sidebar.gitTree.rows());
+            assertSame(filesTree, window.ui.sidebar.tree); assertEquals(cached, window.ui.sidebar.gitTree.rows());
             window.ui.sidebar.notesMode(false); window.command(TuinkCommand.EXPLORER_FOCUS); window.frame();
-            window.await(() -> screen(window).contains("[MM]"));
+            window.await(() -> badge(window, "both.txt").equals("[MM]"));
             Files.writeString(outside.resolve("both.txt"), "foreign"); window.controller.openFolder(outside);
-            window.await(() -> window.ui.sidebar.gitTree.header().contains("no Git"));
+            window.await(() -> !window.ui.gitAvailable && window.ui.sidebar.gitTree.rows().isEmpty());
             assertTrue(window.ui.sidebar.gitTree.rows().isEmpty()); assertFalse(screen(window).contains("[MM]"));
             window.command(TuinkCommand.FOLDER_CLOSE); window.frame();
             assertEquals("", window.ui.sidebar.gitTree.header()); assertTrue(window.ui.sidebar.gitTree.rows().isEmpty());

@@ -57,19 +57,14 @@ class FolderExplorerIntegrationTest {
     }
 
     @Test
-    void rightClickOnAnEmptySidebarDoesNotOpenTheFolderPicker() throws Exception {
+    void aFileWithoutAWorkspaceDoesNotExposeAnEmptySidebar() throws Exception {
         try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
-            window.event(KeyStroke.of(KeyStroke.Key.E, KeyStroke.Modifier.CTRL));
+            window.command(TuinkCommand.EXPLORER_TOGGLE);
             var explorer = window.ui.sidebar;
-            assertTrue(explorer.visible);
-            assertNull(explorer.tree);
-            var bounds = explorer.placement.bounds();
-            window.event(new PointerEvent(bounds.y() + 1, bounds.x() + 1,
-                PointerEvent.Kind.PRESS, PointerEvent.Button.RIGHT, Set.of()));
-            assertFalse(window.active().uiState().openFileMode);
-            assertTrue(window.active().uiState().modalState.isNone());
-            assertNull(explorer.tree);
-            assertEquals(List.of("original"), window.active().tabSession().model().snapshotLines());
+            assertFalse(explorer.visible); assertNull(explorer.placement); assertTrue(explorer.order().isEmpty());
+            window.event(new PointerEvent(2, 1, PointerEvent.Kind.PRESS, PointerEvent.Button.RIGHT, Set.of()));
+            assertFalse(window.active().uiState().openFileMode); assertTrue(window.active().uiState().modalState.isNone());
+            assertNull(explorer.tree); assertEquals(List.of("original"), window.active().tabSession().model().snapshotLines());
         }
     }
 

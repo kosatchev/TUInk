@@ -30,6 +30,7 @@ word. Release and lifecycle cancellation retire the gesture.
 | `DropDown<T>` | An ordinary button with a down arrow when closed; the open list inverts its own container's colors. Typed immutable choices, current value and retained popup interaction. Enter, Space, Down or Alt+Down opens the list. Arrows, Home/End and Page keys navigate; Enter/Space confirms. Esc, Tab and an outside press cancel without changing the value. |
 | `ToolPalette` | Accented headers by default, single-click expansion and captured reorder gestures. The dots menu prefers the owner's body and avoids the header when space allows. A per-palette hint toggle and optional help row share the same component. |
 | `PaletteDock` | Placement, minimum sizes, separators and space allocation for palettes. |
+| `MenuBar<C>` | Native nested command menus, semantic checkbox/radio indicators, retained parent selection and viewports, keyboard mnemonics, and captured scrollbars. |
 
 `ControlStyles` defines default input, list selection and popup surfaces. `ACCENT`
 is the common focused input/list role. Themes can explicitly
@@ -63,6 +64,35 @@ terminal's default colors differ. Semantic inversion remains available to themes
 which use terminal-default colors; swapping two unspecified colors would not
 provide contrast. The renderer resets
 reverse video when writing a subsequent ordinary style.
+
+## Command menus
+
+TUInk orders the headings as File, Edit, View, Tabs, Explorer, Git, Notes,
+Settings and Help. Existing function-key bindings retain their semantic targets.
+Git is disabled without a repository; Notes keeps its folder-opening commands.
+View owns presentation and palette layout, Settings owns application behavior,
+and domain menus keep their file, repository or note operations.
+
+`MenuBar.Submenu` uses a key unique among siblings. `MenuBar.State` retains the
+parent keys, their selections and scroll positions, plus the active level.
+Right, Enter or Space opens a readable enabled submenu; Left or Escape restores
+its parent, and Escape at the root or Tab dismisses the menu. Home, End and Page
+keys navigate the active level. Hover opens visible submenus; outside presses
+close the menu without reaching document content. Each scrolling level uses the
+shared scrollbar and pointer-capture contract.
+
+Popups prefer an adjacent column, including the left side when necessary. When
+neither side fits, the active level replaces the parent and offers `‹ Back` when
+space permits. Left and Escape also work on tiny frames. Resize retains the
+logical path. A clipped label cannot activate until it becomes fully readable.
+
+Labels contain no state markup. `Item.indicator` separately represents `[✓]` /
+`[ ]` checkboxes and `(●)` / `( )` radio choices. Indicator columns align within
+a popup; `›` marks its highlighted row independently of the selected value.
+Shortcuts align at the right, and submenu rows use `▸`. Disabled entries remain
+visible and cannot become the keyboard selection. `Item.keepOpen` lets a
+consumer retain the native path after activation, as TUInk does for the three
+Editor / Markdown / Diff checkboxes of each text-display feature.
 
 ## Placing and routing a dropdown
 

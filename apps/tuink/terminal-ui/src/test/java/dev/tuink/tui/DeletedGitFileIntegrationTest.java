@@ -55,6 +55,11 @@ class DeletedGitFileIntegrationTest {
             int row = row(window, "gone.txt"), x = window.screenRow(row).indexOf("gone.txt");
             window.event(new PointerEvent(row, x, PointerEvent.Kind.PRESS, PointerEvent.Button.RIGHT, java.util.Set.of()));
             assertTrue(window.menu.isOpen()); assertEquals(TopMenuController.EXPLORER_INDEX, window.menu.state().openMenuIndex());
+            var explorerMenu = TopMenuView.buildForController(window.ui, List.of(), -1, window.host.theme.label(),
+                new CommandRouter(window.keymap), window.menu, window.controller.activeSurface());
+            assertTrue(MenuTestSupport.item(explorerMenu, TopMenuController.EXPLORER_INDEX, TuinkCommand.FOLDER_OPEN).enabled());
+            assertTrue(MenuTestSupport.item(explorerMenu, TopMenuController.EXPLORER_INDEX, TuinkCommand.EXPLORER_REFRESH).enabled());
+            assertTrue(MenuTestSupport.item(explorerMenu, TopMenuController.EXPLORER_INDEX, TuinkCommand.EXPLORER_OPEN_DELETED).enabled());
             window.selectMenuCommand(TuinkCommand.EXPLORER_DIFF_DELETED); window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             window.await(() -> window.context.activePresentation() instanceof DiffTab);
             assertFalse(Files.exists(file));

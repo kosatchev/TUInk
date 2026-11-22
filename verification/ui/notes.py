@@ -1,5 +1,7 @@
 """Notes workflows through the real, isolated JVM PTY and published file bytes."""
 
+import menus
+
 from datetime import datetime
 import hashlib
 import json
@@ -84,8 +86,8 @@ def _search(session, query, kind):
 def _open_hit(session, kind):
     _click(session, "  " + kind + ": ", sidebar=True)
     session.send(b"\r")
-    session.expect(lambda: source_selected(session.screen.text) and session.screen.cursor_visible
-                   and session.screen.col >= 55, "Notes hit admitted to the body Source", timeout=8)
+    session.expect(lambda: source_selected(session.screen.text), "Notes hit admitted to the body Source", timeout=8)
+    session.expect_document_focus("Notes hit owns document navigation")
 
 
 def _timestamp(raw, field):
@@ -225,7 +227,7 @@ def _create_exit(regressions, result):
         session.expect(lambda: draft.decode() in session.screen.text and "*" in session.screen.lines[0]
                        and "Created PTY.md" in session.screen.lines[0], "creation retaining the original dirty Source")
         _click(session, " Notes ", header=True)
-        _click(session, "Focus files")
+        menus.activate(session, None, "Folder", "Focus files")
         session.expect(lambda: any(line.startswith("▾ Files") for line in session.screen.lines)
                        and any(line.startswith("▼ " + root.name + "/") for line in session.screen.lines)
                        and draft.decode() in session.screen.text and "*" in session.screen.lines[0],

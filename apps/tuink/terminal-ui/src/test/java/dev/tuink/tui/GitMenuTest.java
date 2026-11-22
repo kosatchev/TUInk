@@ -17,7 +17,7 @@ class GitMenuTest {
             ui.gitAvailable = available;
             var view = view(ui, MenuBar.State.open(TopMenuController.GIT_INDEX));
             var git = view.menus().get(TopMenuController.GIT_INDEX);
-            assertEquals(" Git ", git.label());
+            assertEquals(" Git", git.label());
             assertEquals(available, git.enabled());
             assertEquals(List.of(GIT_OPEN.id(), GIT_BRANCHES.id(), GIT_HISTORY.id(), FILE_HISTORY.id(), GIT_OPEN_ROOT.id(), GIT_REFRESH.id()),
                 git.entries().stream().filter(e -> e instanceof MenuBar.Item<?>)

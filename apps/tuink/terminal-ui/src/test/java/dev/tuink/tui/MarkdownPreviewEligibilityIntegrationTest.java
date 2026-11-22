@@ -35,10 +35,7 @@ class MarkdownPreviewEligibilityIntegrationTest {
             boolean allowed = window.controller.activeSurface().allows(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
             var menu = TopMenuView.build(window.ui, List.of(), -1, "Cyan", new CommandRouter(window.keymap),
                 dev.tuiframe.widget.MenuBar.State.open(TopMenuController.VIEW_INDEX), window.controller.activeSurface());
-            var item = menu.menus().get(TopMenuController.VIEW_INDEX).entries().stream()
-                .filter(value -> value instanceof dev.tuiframe.widget.MenuBar.Item<?> candidate
-                    && ((CommandInvocation) candidate.value()).id().equals(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW.id()))
-                .map(value -> (dev.tuiframe.widget.MenuBar.Item<?>) value).findFirst().orElseThrow();
+            var item = MenuTestSupport.item(menu, TopMenuController.VIEW_INDEX, TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
             openPreview(window, entry);
             assertAll(
                 () -> assertEquals(markdown, allowed, "the dispatcher capability follows the bound file"),
@@ -186,7 +183,8 @@ class MarkdownPreviewEligibilityIntegrationTest {
             }
             case MOUSE_MENU -> {
                 window.command(TuinkCommand.MENU_VIEW);
-                Point at = menuItem(window, "MD Preview");
+                window.openMenuSubmenu("markdown");
+                Point at = menuItem(window, "Preview");
                 window.pointer(PointerEvent.Kind.PRESS, at.y(), at.x());
                 window.pointer(PointerEvent.Kind.RELEASE, at.y(), at.x());
             }

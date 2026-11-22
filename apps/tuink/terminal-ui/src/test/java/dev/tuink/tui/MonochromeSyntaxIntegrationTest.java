@@ -27,7 +27,7 @@ class MonochromeSyntaxIntegrationTest {
             window.selectMenuCommand(TuinkCommand.VIEW_TOGGLE_SYNTAX);
             int row = syntaxRow(window);
             String line = window.screenRow(row);
-            assertTrue(line.contains("[x] Syntax highlighting"), line);
+            assertTrue(line.contains("[✓] Syntax highlighting"), line);
             int column = line.indexOf("Syntax highlighting");
             window.pointer(PointerEvent.Kind.PRESS, row, column);
             window.pointer(PointerEvent.Kind.RELEASE, row, column);

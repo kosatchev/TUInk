@@ -37,10 +37,8 @@ import static dev.tuink.tui.command.TuinkCommand.TAB_PREVIOUS;
 import static dev.tuink.tui.command.TuinkCommand.VIEW_CYCLE_GUTTER_DIFF;
 import static dev.tuink.tui.command.TuinkCommand.VIEW_CYCLE_TAB_WIDTH;
 import static dev.tuink.tui.command.TuinkCommand.VIEW_CYCLE_THEME;
-import static dev.tuink.tui.command.TuinkCommand.VIEW_TOGGLE_ACTIVE_GUTTER;
 import static dev.tuink.tui.command.TuinkCommand.VIEW_TOGGLE_LINE_WRAP;
 import static dev.tuink.tui.command.TuinkCommand.VIEW_TOGGLE_RAINBOW_BRACKETS;
-import static dev.tuink.tui.command.TuinkCommand.VIEW_TOGGLE_SELECTION_HIGHLIGHT;
 import static dev.tuink.tui.command.TuinkCommand.VIEW_TOGGLE_SYNTAX;
 import static dev.tuink.tui.command.TuinkCommand.VIEW_TOGGLE_TAB_BAR;
 import static dev.tuink.tui.command.TuinkCommand.VIEW_TOGGLE_DOCUMENT_PATH;
@@ -84,7 +82,6 @@ import java.util.Set;
 
 /** TUInk menu descriptors and exact-frame adapter over the generic menu bar. */
 final class TopMenuView {
-    private static final String SEPARATOR = "----------------";
     private static final String DEFAULT_THEME_LABEL = "Cyan";
     private static final String MENU_SUFFIX = " | ";
     private static final String READING_BADGE = " READ ";
@@ -101,8 +98,6 @@ final class TopMenuView {
         String themeLabel,
         CommandRouter commandRouter,
         MenuBar.State state,
-        TopMenuController.SettingsPage settingsPage,
-        dev.tuink.tui.flow.TextViewPreferences.Feature textOptionsPage,
         ActiveSurface surface
     ) {
         Objects.requireNonNull(ui, "ui");
@@ -123,49 +118,34 @@ final class TopMenuView {
         MenuBar.State requiredState = Objects.requireNonNull(state, "state");
         int openMenuIndex = requiredState.isOpen() ? requiredState.openMenuIndex() : -1;
         this.menus = List.of(
-            menu(" File ", 2, openMenuIndex == TopMenuController.FILE_INDEX ? fileEntries(ui, surface) : List.of()),
-            menu(" Explorer ", 2, openMenuIndex == TopMenuController.EXPLORER_INDEX
+            menu(" File", 2, openMenuIndex == TopMenuController.FILE_INDEX ? fileEntries(ui, surface) : List.of()),
+            menu(" Edit", 1, openMenuIndex == TopMenuController.EDIT_INDEX ? editEntries(surface) : List.of()),
+            menu(" View", 1, openMenuIndex == TopMenuController.VIEW_INDEX
+                ? viewEntries(ui, surface, normalizedTheme) : List.of()),
+            menu(" Tabs", 1, openMenuIndex == TopMenuController.TABS_INDEX
+                ? tabEntries(tabSnapshot, activeTabIndex, requiredRouter) : List.of()),
+            menu(" Explorer", 2, openMenuIndex == TopMenuController.EXPLORER_INDEX
                 ? explorerEntries(ui, surface) : List.of()),
-            menu(" Edit ", 1, openMenuIndex == TopMenuController.EDIT_INDEX ? editEntries(surface) : List.of()),
-            menu(
-                " View ",
-                1,
-                openMenuIndex == TopMenuController.VIEW_INDEX
-                    ? viewEntries(ui, surface, normalizedTheme, textOptionsPage)
-                    : List.of()
-            ),
-            menu(
-                " Tab ",
-                1,
-                openMenuIndex == TopMenuController.TABS_INDEX
-                    ? tabEntries(tabSnapshot, activeTabIndex, requiredRouter)
-                    : List.of()
-            ),
-            menu(
-                " Settings ",
-                1,
-                openMenuIndex == TopMenuController.SETTINGS_INDEX
-                    ? settingsEntries(ui, surface, settingsPage) : List.of()
-            ),
-            menu(" Help ", 1, openMenuIndex == TopMenuController.HELP_INDEX ? helpEntries() : List.of()),
-            menu(" Notes ", 1, openMenuIndex == TopMenuController.NOTES_INDEX ? notesEntries(ui, surface) : List.of()),
-            new MenuBar.Menu<>(" Git ", 1, openMenuIndex == TopMenuController.GIT_INDEX
-                ? prepareEntries(gitEntries(ui)) : List.of(), ui.gitAvailable || ui.gitFileHistoryAvailable)
+            new MenuBar.Menu<>(" Git", 1, openMenuIndex == TopMenuController.GIT_INDEX
+                ? prepareEntries(gitEntries(ui)) : List.of(), ui.gitAvailable || ui.gitFileHistoryAvailable),
+            menu(" Notes", 1, openMenuIndex == TopMenuController.NOTES_INDEX ? notesEntries(ui, surface) : List.of()),
+            menu(" Settings", 1, openMenuIndex == TopMenuController.SETTINGS_INDEX
+                ? settingsEntries(ui, surface) : List.of()),
+            menu(" Help", 1, openMenuIndex == TopMenuController.HELP_INDEX ? helpEntries() : List.of())
         );
         this.widget = new MenuBar<>(menus, requiredState);
     }
 
     static TopMenuView build(UiSessionState ui, List<TabItem> tabs, int activeTabIndex,
         String themeLabel, CommandRouter commandRouter, MenuBar.State state, ActiveSurface surface) {
-        return new TopMenuView(ui, tabs, activeTabIndex, themeLabel, commandRouter, state,
-            TopMenuController.SettingsPage.MAIN, null, surface);
+        return new TopMenuView(ui, tabs, activeTabIndex, themeLabel, commandRouter, state, surface);
     }
 
     static TopMenuView buildForController(UiSessionState ui, List<TabItem> tabs, int activeTabIndex,
         String themeLabel, CommandRouter commandRouter, TopMenuController controller, ActiveSurface surface) {
         Objects.requireNonNull(controller, "controller");
         return new TopMenuView(ui, tabs, activeTabIndex, themeLabel, commandRouter,
-            controller.state(), controller.settingsPage(), controller.textOptionsPage(), surface);
+            controller.state(), surface);
     }
 
     Placement place(Rect fullLayerBounds) {
@@ -351,30 +331,32 @@ final class TopMenuView {
     }
 
     private static List<EntrySpec> fileEntries(UiSessionState ui, ActiveSurface surface) {
-        var entries = new ArrayList<>(List.of(
+        return List.of(
             item(TAB_NEW, "New"),
             item(DOCUMENT_OPEN, "Open..."),
             item(TuinkCommand.DOCUMENT_OPEN_ENCODING, "Open with encoding..."),
             separator(),
             item(DOCUMENT_SAVE, "Save"),
             item(DOCUMENT_SAVE_AS, "Save As..."),
+            separator(),
             item(TuinkCommand.DOCUMENT_UPDATE_EXTERNAL, "Update from disk", surface.allows(TuinkCommand.DOCUMENT_UPDATE_EXTERNAL)),
-            item(TuinkCommand.DOCUMENT_FORMAT, "Format...", !surface.preview()),
+            item(TuinkCommand.DOCUMENT_RESTORE_DELETED, "Restore deleted file", ui.deletedFileAvailable && ui.deletedFileRestoreEnabled, 'r'),
+            item(TuinkCommand.DOCUMENT_DISMISS_DELETED_NOTICE, "Dismiss file warning", ui.deletedWarningAvailable),
+            separator(),
+            item(TuinkCommand.DOCUMENT_FORMAT, "Encoding & line endings...", !surface.preview()),
             item(TuinkCommand.DOCUMENT_REOPEN_ENCODING, "Reopen with encoding...", !surface.preview()),
             separator(),
             item(TuinkCommand.DOCUMENT_RECOVER_DRAFTS, "Recover drafts..."),
             separator(),
             item(APP_QUIT, "Quit")
-        ));
-        if (ui.deletedFileAvailable) entries.add(7, item(TuinkCommand.DOCUMENT_RESTORE_DELETED, "Restore deleted file", ui.deletedFileRestoreEnabled, 'r'));
-        return List.copyOf(entries);
+        );
     }
 
     private static List<EntrySpec> gitEntries(UiSessionState ui) {
         return List.of(
             item(TuinkCommand.GIT_OPEN, "Changes", ui.gitAvailable, 's'),
             item(TuinkCommand.GIT_BRANCHES, "Branches & Tags", ui.gitAvailable, 'b'),
-            item(TuinkCommand.GIT_HISTORY, "History", ui.gitAvailable, 'h'),
+            item(TuinkCommand.GIT_HISTORY, "Repository history", ui.gitAvailable, 'h'),
             item(TuinkCommand.FILE_HISTORY, "File history", ui.gitFileHistoryAvailable, 'f'),
             separator(),
             item(TuinkCommand.GIT_OPEN_ROOT, "Open repository in Files", ui.gitAvailable || ui.gitFileHistoryAvailable, 'o'),
@@ -384,7 +366,6 @@ final class TopMenuView {
 
     private static List<EntrySpec> editEntries(ActiveSurface surface) {
         boolean writable = surface.editableField() || surface.documentWritable();
-        boolean documentWritable = surface.documentWritable();
         return List.of(
             item(EDIT_UNDO, "Undo", surface.allows(EDIT_UNDO)),
             item(EDIT_REDO, "Redo", surface.allows(EDIT_REDO)),
@@ -392,14 +373,15 @@ final class TopMenuView {
             item(EDIT_CUT, "Cut", writable),
             item(EDIT_COPY, "Copy"),
             item(EDIT_PASTE, "Paste", writable),
-            separator(),
-            item(TuinkCommand.VIEW_PREVIEW_COPY_SOURCE, "Copy block source", surface.preview()),
-            item(TuinkCommand.VIEW_PREVIEW_COPY_TABLE_TSV, "Copy table as TSV", surface.preview()),
+            submenu("copy-special", "Copy special", List.of(
+                item(TuinkCommand.VIEW_PREVIEW_COPY_SOURCE, "Block source", surface.preview()),
+                item(TuinkCommand.VIEW_PREVIEW_COPY_TABLE_TSV, "Table as TSV", surface.preview()))),
             separator(),
             item(EDIT_SELECT_ALL, "Select All"),
-            item(EDIT_TOGGLE_LINE_COMMENT, "Toggle Line Comment", documentWritable),
+            item(EDIT_TOGGLE_LINE_COMMENT, "Toggle Line Comment", surface.documentWritable()),
             separator(),
-            item(SEARCH_OPEN, "Find")
+            item(SEARCH_OPEN, "Find..."),
+            item(TuinkCommand.PROJECT_SEARCH_OPEN, "Find in project...")
         );
     }
 
@@ -409,94 +391,98 @@ final class TopMenuView {
         boolean available = mode && ui.notesAvailable;
         boolean idle = !sidebar.mutating && !surface.windowIoBusy();
         var selected = sidebar.focused && sidebar.notesFocused() ? sidebar.notes.selectedNote() : null;
-        // A document-origin command is resolved by the owner, independently of the palette's last selected row.
         boolean target = available && idle && (selected != null || !sidebar.focused);
         var preferences = sidebar.notes.preferences();
         return List.of(
-            item(TuinkCommand.NOTES_OPEN_FOLDER, "Open notes folder...", idle),
-            item(TuinkCommand.NOTES_USE_CURRENT_FOLDER, "Use current folder...", idle && ui.project.root() != null),
-            item(TuinkCommand.NOTES_TOGGLE_AUTOMATIC, checked(ui.notesAutomatic) + " Expand Notes automatically",
-                ui.notesAvailable && idle),
-            separator(),
-            item(TuinkCommand.NOTES_TOGGLE_MARKDOWN_OPEN_BOTH_TABS, checked(ui.notesMarkdownOpenBothTabsSetting) + " Open both Markdown tabs"),
-            item(TuinkCommand.NOTES_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW, checked(ui.notesMarkdownOpenInPreviewSetting) + " Open Markdown in Preview"),
-            item(TuinkCommand.NOTES_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE, checked(ui.notesMarkdownReplaceTabOnToggleSetting) + " Replace Markdown tab on Ctrl+P"),
-            separator(),
             item(TuinkCommand.NOTES_CREATE, "New note...", available && idle && sidebar.notes.scope().group() != NotesPanel.Group.TRASH),
             item(TuinkCommand.NOTES_PROPERTIES, "Note properties...", target),
-            item(TuinkCommand.NOTES_TOGGLE_FAVORITE, selected == null ? "Favorite" : checked(selected.favorite()) + " Favorite", target),
+            selected == null ? item(TuinkCommand.NOTES_TOGGLE_FAVORITE, "Favorite", target)
+                : toggle(TuinkCommand.NOTES_TOGGLE_FAVORITE, "Favorite", selected.favorite(), target),
             item(TuinkCommand.NOTES_ATTACHMENTS, "Attachments...", target),
-            item(TuinkCommand.NOTES_TRASH, "Move to Trash", target && (selected == null || !selected.deleted())),
-            item(TuinkCommand.NOTES_RESTORE, "Restore", target && (selected == null || selected.deleted())),
-            item(TuinkCommand.NOTES_DELETE_PERMANENTLY, "Delete permanently...", target && (selected == null || selected.deleted())),
             separator(),
             item(TuinkCommand.NOTES_SEARCH, "Find in notes...", available),
             item(TuinkCommand.NOTES_OVERVIEW, "Focus notes overview", available),
             item(TuinkCommand.NOTES_REFRESH, "Refresh notes", available),
             separator(),
-            item(TuinkCommand.NOTES_SORT_TITLE, checked(preferences.sort() == NotesPanel.Sort.TITLE) + " Sort by title", available),
-            item(TuinkCommand.NOTES_SORT_CREATED, checked(preferences.sort() == NotesPanel.Sort.CREATED) + " Sort by created", available),
-            item(TuinkCommand.NOTES_SORT_MODIFIED, checked(preferences.sort() == NotesPanel.Sort.MODIFIED) + " Sort by modified", available),
-            item(TuinkCommand.NOTES_SORT_REVERSE, checked(preferences.descending()) + " Descending order", available),
-            item(TuinkCommand.NOTES_TOGGLE_DATES, checked(preferences.dates()) + " Show note dates", available),
+            submenu("sort", "Sort", List.of(
+                choice(TuinkCommand.NOTES_SORT_TITLE, "Title", preferences.sort() == NotesPanel.Sort.TITLE, available),
+                choice(TuinkCommand.NOTES_SORT_CREATED, "Created", preferences.sort() == NotesPanel.Sort.CREATED, available),
+                choice(TuinkCommand.NOTES_SORT_MODIFIED, "Modified", preferences.sort() == NotesPanel.Sort.MODIFIED, available),
+                separator(),
+                toggle(TuinkCommand.NOTES_SORT_REVERSE, "Descending order", preferences.descending(), available))),
+            submenu("options", "Options", List.of(
+                toggle(TuinkCommand.NOTES_TOGGLE_DATES, "Show note dates", preferences.dates(), available),
+                toggle(TuinkCommand.NOTES_TOGGLE_AUTOMATIC, "Expand Notes automatically", ui.notesAutomatic, ui.notesAvailable && idle))),
+            submenu("markdown", "Markdown opening", List.of(
+                toggle(TuinkCommand.NOTES_TOGGLE_MARKDOWN_OPEN_BOTH_TABS, "Open both tabs", ui.notesMarkdownOpenBothTabsSetting),
+                toggle(TuinkCommand.NOTES_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW, "Open in Preview", ui.notesMarkdownOpenInPreviewSetting),
+                toggle(TuinkCommand.NOTES_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE, "Replace tab on Ctrl+P", ui.notesMarkdownReplaceTabOnToggleSetting))),
+            submenu("folder", "Folder", List.of(
+                item(TuinkCommand.NOTES_OPEN_FOLDER, "Open notes folder...", idle),
+                item(TuinkCommand.NOTES_USE_CURRENT_FOLDER, "Use current folder...", idle && ui.project.root() != null),
+                item(TuinkCommand.NOTES_FOLDER_SETTINGS, "Folder settings...", available && idle),
+                separator(),
+                item(TuinkCommand.NOTES_EXIT_MODE, "Focus files", mode))),
             separator(),
-            item(TuinkCommand.NOTES_FOLDER_SETTINGS, "Folder settings...", available && idle),
-            item(TuinkCommand.NOTES_EXIT_MODE, "Focus files", mode)
+            item(TuinkCommand.NOTES_TRASH, "Move to Trash", target && (selected == null || !selected.deleted())),
+            item(TuinkCommand.NOTES_RESTORE, "Restore", target && (selected == null || selected.deleted())),
+            item(TuinkCommand.NOTES_DELETE_PERMANENTLY, "Delete permanently...", target && (selected == null || selected.deleted()))
         );
     }
 
-    private static List<EntrySpec> viewEntries(UiSessionState ui, ActiveSurface surface, String themeLabel,
-        dev.tuink.tui.flow.TextViewPreferences.Feature page) {
-        if (page != null) {
-            var entries = new ArrayList<EntrySpec>();
-            entries.add(item(TuinkCommand.VIEW_TEXT_BACK, "[<] View: " + page.label()));
-            entries.add(separator());
-            for (var view : dev.tuink.tui.flow.TextViewPreferences.View.values()) {
-                var options = ui.textOptions(view);
-                entries.add(new EntrySpec(new CommandInvocation(TuinkCommand.VIEW_TEXT_TOGGLE.id(),
-                    java.util.Map.of("feature", page.name(), "view", view.name())),
-                    checked(options.enabled(page)) + " " + view.label(), options.available(page), false, 0));
-            }
-            return List.copyOf(entries);
-        }
-        boolean wrapLines = ui.wrapLinesSetting;
-        GutterDiffMode gutterDiff = ui.gutterDiffModeSetting == null
-            ? GutterDiffMode.MYERS : ui.gutterDiffModeSetting;
+    private static List<EntrySpec> viewEntries(UiSessionState ui, ActiveSurface surface, String themeLabel) {
+        GutterDiffMode gutterDiff = ui.gutterDiffModeSetting == null ? GutterDiffMode.MYERS : ui.gutterDiffModeSetting;
+        var themes = new ArrayList<EntrySpec>();
+        for (var theme : dev.tuink.tui.style.UiStyles.Theme.values())
+            themes.add(valueChoice(VIEW_CYCLE_THEME, theme.label(), theme.name(), theme.label().equals(themeLabel)));
+        var gutterModes = new ArrayList<EntrySpec>();
+        for (var mode : GutterDiffMode.values())
+            gutterModes.add(valueChoice(VIEW_CYCLE_GUTTER_DIFF, mode.label(), mode.name(), mode == gutterDiff));
         return List.of(
-            item(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW, surface.preview() ? "MD Source" : "MD Preview"),
-            item(TuinkCommand.EXPLORER_FOCUS, "Files", 'l'),
-            item(TuinkCommand.PROJECT_SEARCH_OPEN, "Project search", 'j'),
-            item(TuinkCommand.FILE_HISTORY, "History", ui.fileHistoryAvailable),
-            item(TuinkCommand.VIEW_REVEAL_SOURCE, "Open source", 'u'),
-            item(TuinkCommand.EXPLORER_TOGGLE, checked(ui.sidebar.visible) + " Show sidebar", 'o'),
-            item(SETTINGS_TOGGLE_READING_MODE, checked(ui.readingModeSetting) + " Reading mode"),
-            item(TuinkCommand.VIEW_TOGGLE_LOG, checked(surface.logMode()) + " Log"),
+            toggle(TuinkCommand.EXPLORER_TOGGLE, "Show sidebar", ui.sidebar.visible, true, 'o'),
+            submenu("palettes", "Palettes", List.of(
+                item(TuinkCommand.EXPLORER_FOCUS, "Files", 'l'),
+                item(TuinkCommand.PROJECT_SEARCH_OPEN, "Search", 'j'),
+                item(TuinkCommand.FILE_HISTORY, "History", ui.fileHistoryAvailable),
+                separator(),
+                item(TuinkCommand.GIT_OPEN, "Git changes", ui.gitAvailable),
+                item(TuinkCommand.GIT_BRANCHES, "Git branches & tags", ui.gitAvailable),
+                item(TuinkCommand.NOTES_OVERVIEW, "Notes", ui.notesAvailable && ui.sidebar.notesMode()))),
+            submenu("palette-layout", "Palette layout", List.of(
+                choice(TuinkCommand.VIEW_PALETTES_SINGLE, "Single", ui.sidebar.layout() == dev.tuink.tui.flow.PalettePreferences.Layout.SINGLE),
+                choice(TuinkCommand.VIEW_PALETTES_EQUAL, "Equal", ui.sidebar.layout() == dev.tuink.tui.flow.PalettePreferences.Layout.EQUAL),
+                choice(TuinkCommand.VIEW_PALETTES_CUSTOM, "Custom", ui.sidebar.layout() == dev.tuink.tui.flow.PalettePreferences.Layout.CUSTOM))),
+            submenu("interface", "Interface", List.of(
+                toggle(VIEW_TOGGLE_TAB_BAR, "Show tab bar", ui.showTabBarSetting),
+                toggle(VIEW_TOGGLE_DOCUMENT_PATH, "Document path", ui.showDocumentPathSetting),
+                submenu("theme", "Theme", themes))),
             separator(),
-            item(TuinkCommand.VIEW_PALETTES_SINGLE, checked(ui.sidebar.layout() == dev.tuink.tui.flow.PalettePreferences.Layout.SINGLE) + " Palette layout: Single"),
-            item(TuinkCommand.VIEW_PALETTES_EQUAL, checked(ui.sidebar.layout() == dev.tuink.tui.flow.PalettePreferences.Layout.EQUAL) + " Palette layout: Equal"),
-            item(TuinkCommand.VIEW_PALETTES_CUSTOM, checked(ui.sidebar.layout() == dev.tuink.tui.flow.PalettePreferences.Layout.CUSTOM) + " Palette layout: Custom"),
+            submenu("wrapping", "Line wrapping", List.of(
+                toggle(VIEW_TOGGLE_LINE_WRAP, "Wrap lines", ui.wrapLinesSetting, true, 'w'),
+                toggle(VIEW_TOGGLE_WORD_WRAP, "Wrap by words", ui.wrapWordsSetting, ui.wrapLinesSetting))),
+            textOptionsItem(ui, dev.tuink.tui.flow.TextViewPreferences.Feature.LINE_NUMBERS),
+            textOptionsItem(ui, dev.tuink.tui.flow.TextViewPreferences.Feature.ACTIVE_LINE_NUMBER),
+            textOptionsItem(ui, dev.tuink.tui.flow.TextViewPreferences.Feature.CURSOR_COLUMN),
+            textOptionsItem(ui, dev.tuink.tui.flow.TextViewPreferences.Feature.BRACKET_PAIR),
+            textOptionsItem(ui, dev.tuink.tui.flow.TextViewPreferences.Feature.SELECTION_MATCHES),
+            submenu("text-appearance", "Text appearance", List.of(
+                toggle(VIEW_TOGGLE_WHITESPACE, "Visible tabs/spaces", ui.visibleWhitespaceSetting),
+                toggle(VIEW_TOGGLE_SYNTAX, "Syntax highlighting", ui.syntaxHighlightingSetting),
+                toggle(VIEW_TOGGLE_RAINBOW_BRACKETS, "Rainbow brackets", ui.rainbowBracketsSetting),
+                submenu("gutter-diff", "Gutter diff", gutterModes))),
             separator(),
-            item(VIEW_TOGGLE_LINE_WRAP, checked(wrapLines) + " Wrap Lines"),
-            item(VIEW_TOGGLE_WORD_WRAP, checked(ui.wrapWordsSetting) + " Wrap by words", wrapLines),
-            separator(),
-            item(VIEW_TOGGLE_TAB_BAR, checked(ui.showTabBarSetting) + " Show Tab Bar"),
-            item(VIEW_TOGGLE_DOCUMENT_PATH, checked(ui.showDocumentPathSetting) + " Document Path"),
-            textOptionsItem(dev.tuink.tui.flow.TextViewPreferences.Feature.BRACKET_PAIR),
-            textOptionsItem(dev.tuink.tui.flow.TextViewPreferences.Feature.SELECTION_MATCHES),
-            textOptionsItem(dev.tuink.tui.flow.TextViewPreferences.Feature.CURSOR_COLUMN),
-            textOptionsItem(dev.tuink.tui.flow.TextViewPreferences.Feature.ACTIVE_LINE_NUMBER),
-            textOptionsItem(dev.tuink.tui.flow.TextViewPreferences.Feature.LINE_NUMBERS),
-            item(VIEW_TOGGLE_WHITESPACE, checked(ui.visibleWhitespaceSetting) + " Visible tabs/spaces"),
-            item(VIEW_TOGGLE_SYNTAX, checked(ui.syntaxHighlightingSetting) + " Syntax highlighting"),
-            item(VIEW_TOGGLE_RAINBOW_BRACKETS, checked(ui.rainbowBracketsSetting) + " Rainbow brackets"),
-            item(TuinkCommand.VIEW_DIFF_UNIFIED, checked(ui.diffLayoutSetting == dev.tuink.tui.flow.DiffLayout.UNIFIED) + " Diff layout: Unified"),
-            item(TuinkCommand.VIEW_DIFF_PARALLEL, checked(ui.diffLayoutSetting == dev.tuink.tui.flow.DiffLayout.PARALLEL) + " Diff layout: Parallel"),
-            item(VIEW_CYCLE_GUTTER_DIFF, "[>] Gutter diff: " + gutterDiff.label()),
-            item(VIEW_CYCLE_THEME, "[>] Theme: " + themeLabel),
-            separator(),
-            item(TuinkCommand.VIEW_PREVIEW_FOLLOW_LINK, "Follow internal link", surface.preview()),
-            item(TuinkCommand.VIEW_PREVIEW_NEXT_HEADING, "Next heading", surface.preview()),
-            item(TuinkCommand.VIEW_PREVIEW_PREVIOUS_HEADING, "Previous heading", surface.preview())
+            submenu("markdown", "Markdown", List.of(
+                item(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW, surface.preview() ? "Source" : "Preview"),
+                item(TuinkCommand.VIEW_REVEAL_SOURCE, "Open source", 'u'),
+                separator(),
+                item(TuinkCommand.VIEW_PREVIEW_FOLLOW_LINK, "Follow internal link", surface.preview()),
+                item(TuinkCommand.VIEW_PREVIEW_PREVIOUS_HEADING, "Previous heading", surface.preview()),
+                item(TuinkCommand.VIEW_PREVIEW_NEXT_HEADING, "Next heading", surface.preview()))),
+            submenu("diff-layout", "Diff layout", List.of(
+                choice(TuinkCommand.VIEW_DIFF_UNIFIED, "Unified", ui.diffLayoutSetting == dev.tuink.tui.flow.DiffLayout.UNIFIED),
+                choice(TuinkCommand.VIEW_DIFF_PARALLEL, "Parallel", ui.diffLayoutSetting == dev.tuink.tui.flow.DiffLayout.PARALLEL))),
+            toggle(SETTINGS_TOGGLE_READING_MODE, "Reading mode", ui.readingModeSetting, true, 'r'),
+            toggle(TuinkCommand.VIEW_TOGGLE_LOG, "Log mode", surface.logMode())
         );
     }
 
@@ -505,235 +491,199 @@ final class TopMenuView {
         boolean open = explorer.root() != null;
         boolean idle = !explorer.mutating && !surface.windowIoBusy();
         var selection = explorer.selectedEntry();
-        boolean actionable = selection != null && (selection.kind() == dev.tuiframe.explorer.file.FileTreeModel.Kind.FILE
-            || selection.kind() == dev.tuiframe.explorer.file.FileTreeModel.Kind.DIRECTORY);
+        boolean actionable = selection != null && (selection.kind() == FileTreeModel.Kind.FILE || selection.kind() == FileTreeModel.Kind.DIRECTORY);
         boolean create = open && actionable && !selection.virtual() && idle;
         boolean selectedChild = create && !explorer.selectedRoot();
-        if (selection != null && selection.virtual() && selection.kind() == dev.tuiframe.explorer.file.FileTreeModel.Kind.FILE) return List.of(
-            item(TuinkCommand.EXPLORER_OPEN_DELETED, "Open last saved version", idle),
-            item(TuinkCommand.EXPLORER_DIFF_DELETED, "Show deletion Diff", idle),
-            item(TuinkCommand.EXPLORER_RESTORE_DELETED, "Restore to working tree", idle),
-            separator(), item(TuinkCommand.EXPLORER_REFRESH, "Refresh", idle));
-        String width = switch (explorer.preferredWidth) {
-            case 24 -> "Narrow (24)";
-            case 30 -> "Normal (30)";
-            case 40 -> "Wide (40)";
-            default -> "Custom (" + explorer.preferredWidth + ")";
-        };
+        boolean deleted = selection != null && selection.virtual() && selection.kind() == FileTreeModel.Kind.FILE && idle;
+        var widths = new ArrayList<EntrySpec>();
+        for (int width : new int[] {24, 30, 40}) {
+            String name = switch (width) { case 24 -> "Narrow"; case 30 -> "Normal"; default -> "Wide"; };
+            widths.add(valueChoice(TuinkCommand.EXPLORER_CYCLE_WIDTH, name + " (" + width + ")", Integer.toString(width), explorer.preferredWidth == width));
+        }
+        if (explorer.preferredWidth != 24 && explorer.preferredWidth != 30 && explorer.preferredWidth != 40)
+            widths.add(valueChoice(TuinkCommand.EXPLORER_CYCLE_WIDTH, "Custom (" + explorer.preferredWidth + ")",
+                Integer.toString(explorer.preferredWidth), true));
         return List.of(
             item(TuinkCommand.FOLDER_OPEN, "Open folder...", !explorer.mutating),
             item(TuinkCommand.FOLDER_CLOSE, "Close folder", open && !explorer.mutating),
-            item(TuinkCommand.PROJECT_SEARCH_IN_FOLDER, "Find in this folder", open && selection != null && selection.directory(), 'n'),
+            item(TuinkCommand.PROJECT_SEARCH_IN_FOLDER, "Find in this folder...", open && selection != null && selection.directory(), 'n'),
             separator(),
             item(TuinkCommand.EXPLORER_NEW_FILE, "Create file...", create),
             item(TuinkCommand.EXPLORER_NEW_DIRECTORY, "Create folder...", create),
             item(TuinkCommand.EXPLORER_RENAME, "Rename...", selectedChild),
             item(TuinkCommand.EXPLORER_COPY, "Copy...", create && selection.path().getFileName() != null),
             item(TuinkCommand.EXPLORER_MOVE, "Move...", selectedChild),
-            item(TuinkCommand.EXPLORER_TRASH, "Move to Trash...", selectedChild),
-            item(TuinkCommand.EXPLORER_DELETE, "Delete permanently...", selectedChild),
+            submenu("deleted-file", "Deleted file", List.of(
+                item(TuinkCommand.EXPLORER_OPEN_DELETED, "Open last saved version", deleted),
+                item(TuinkCommand.EXPLORER_DIFF_DELETED, "Show deletion Diff", deleted),
+                item(TuinkCommand.EXPLORER_RESTORE_DELETED, "Restore to working tree", deleted))),
             separator(),
             item(TuinkCommand.EXPLORER_UNDO, explorer.undoLabel(), idle && explorer.canUndo()),
             item(TuinkCommand.EXPLORER_REDO, explorer.redoLabel(), idle && explorer.canRedo()),
             separator(),
             item(TuinkCommand.EXPLORER_REFRESH, "Refresh explorer", open && idle),
-            item(TuinkCommand.EXPLORER_TOGGLE_HIDDEN, checked(explorer.tree == null ? ui.showHiddenExplorerSetting
-                : explorer.tree.showHiddenFiles()) + " Show hidden files and folders", idle && !explorer.notesFocused()),
-            item(TuinkCommand.EXPLORER_TOGGLE_COMPACT_SIZES, checked(ui.showExplorerSizesSetting) + " Show compact sizes", idle && !explorer.notesFocused()),
-            item(TuinkCommand.EXPLORER_TOGGLE, checked(explorer.visible) + " Show sidebar"),
-            item(TuinkCommand.EXPLORER_FOCUS, "Focus explorer"),
-            item(TuinkCommand.EXPLORER_CYCLE_WIDTH, "[>] Width: " + width)
+            submenu("options", "Options", List.of(
+                toggle(TuinkCommand.EXPLORER_TOGGLE_HIDDEN, "Show hidden files and folders",
+                    explorer.tree == null ? ui.showHiddenExplorerSetting : explorer.tree.showHiddenFiles(), idle && !explorer.notesFocused()),
+                toggle(TuinkCommand.EXPLORER_TOGGLE_COMPACT_SIZES, "Show compact sizes", ui.showExplorerSizesSetting, idle && !explorer.notesFocused()),
+                toggle(TuinkCommand.SETTINGS_TOGGLE_AUTO_REFRESH_EXPLORER, "Refresh automatically", ui.autoRefreshExplorerSetting),
+                submenu("width", "Width", widths))),
+            separator(),
+            item(TuinkCommand.EXPLORER_TRASH, "Move to Trash...", selectedChild),
+            item(TuinkCommand.EXPLORER_DELETE, "Delete permanently...", selectedChild)
         );
     }
 
-    private static List<EntrySpec> tabEntries(
-        List<TabItem> tabs,
-        int activeTabIndex,
-        CommandRouter commandRouter
-    ) {
-        ArrayList<EntrySpec> entries = new ArrayList<>(5 + tabs.size());
-        entries.add(item(TAB_NEW, "New Tab"));
-        entries.add(item(TAB_CLOSE, "Close Tab"));
-        entries.add(item(TAB_NEXT, "Next Tab"));
-        entries.add(item(TAB_PREVIOUS, "Previous Tab"));
-        entries.add(item(TuinkCommand.DOCUMENT_DISMISS_DELETED_NOTICE, "Dismiss file warning"));
+    private static List<EntrySpec> tabEntries(List<TabItem> tabs, int activeTabIndex, CommandRouter commandRouter) {
+        ArrayList<EntrySpec> entries = new ArrayList<>();
+        entries.add(item(TAB_CLOSE, "Close tab"));
         entries.add(separator());
+        entries.add(item(TAB_NEXT, "Next tab"));
+        entries.add(item(TAB_PREVIOUS, "Previous tab"));
+        if (!tabs.isEmpty()) entries.add(separator());
         for (int index = 0; index < tabs.size(); index++) {
             TabItem tab = Objects.requireNonNull(tabs.get(index), "tab");
-            String marker = index == activeTabIndex ? "> " : "   ";
             String title = TabBarView.formatTabTitle(tab.file(), tab.dirty(), tab.hasMatch(),
                 tab.searching(), tab.awaitingAnswer(), tab.qualifier());
-            entries.add(new EntrySpec(
-                commandRouter.tabActivationInvocation(index),
-                marker + title,
-                true,
-                false,
-                0
-            ));
+            entries.add(marked(commandRouter.tabActivationInvocation(index), title, true, 0,
+                index == activeTabIndex ? MenuBar.Indicator.SELECTED : MenuBar.Indicator.UNSELECTED));
         }
         return List.copyOf(entries);
     }
 
-    private static List<EntrySpec> settingsEntries(UiSessionState ui, ActiveSurface surface,
-        TopMenuController.SettingsPage page) {
-        return switch (page) {
-            case MAIN -> settingsEntries(ui, surface);
-            case RESOURCE_MODES -> resourceModeEntries(ui);
-            case LOG_OPTIONS -> logOptionsEntries(ui);
-            case LOG_AUTO_THRESHOLDS -> logAutoThresholdEntries(ui);
-            case LOG_REFRESH_INTERVALS -> logRefreshIntervalEntries(ui);
-        };
-    }
-
     private static List<EntrySpec> settingsEntries(UiSessionState ui, ActiveSurface surface) {
         TabInsertMode insertMode = ui.tabInsertModeSetting == null ? TabInsertMode.AUTO : ui.tabInsertModeSetting;
+        var insertion = new ArrayList<EntrySpec>();
+        for (var mode : TabInsertMode.values()) insertion.add(valueChoice(SETTINGS_CYCLE_TAB_INSERT_MODE, mode.label(), mode.name(), mode == insertMode));
         return List.of(
-            item(SETTINGS_TOGGLE_CONFIRM_ON_CLOSE, checked(ui.confirmOnCloseSetting) + " Confirm on close"),
-            item(TuinkCommand.SETTINGS_RESOURCE_MODE, "[>] Resource mode: " + resourceModeLabel(ui.resourceModeSetting)),
-            item(TuinkCommand.SETTINGS_LOG_MODE, "[>] Log mode"),
+            submenu("documents", "Documents", List.of(
+                toggle(SETTINGS_TOGGLE_CONFIRM_ON_CLOSE, "Confirm on close", ui.confirmOnCloseSetting),
+                toggle(TuinkCommand.SETTINGS_TOGGLE_AUTO_RELOAD_UNMODIFIED, "Auto reload unmodified files", ui.autoReloadUnmodifiedFilesSetting),
+                toggle(TuinkCommand.SETTINGS_TOGGLE_LOCAL_HISTORY, "Local history (session)", ui.localHistorySetting),
+                toggle(TuinkCommand.SETTINGS_TOGGLE_FILE_HISTORY_NOTIFICATIONS, "File Undo/Redo notifications", ui.showFileHistoryNotificationsSetting))),
+            submenu("text-input", "Text input", List.of(
+                toggle(SETTINGS_TOGGLE_SMART_HOME_END, "Smart Home/End", ui.smartHomeEndSetting),
+                toggle(SETTINGS_TOGGLE_AUTO_INDENT, "Auto indent", ui.autoIndentSetting),
+                toggle(SETTINGS_TOGGLE_AUTO_PAIRS, "Autopairs", ui.autoPairsSetting),
+                toggle(SETTINGS_TOGGLE_AUTO_LIST, "Auto list", ui.autoListSetting),
+                separator(),
+                submenu("tab-width", "Tab width", List.of(valueChoice(VIEW_CYCLE_TAB_WIDTH, "2", "2", ui.tabWidthSetting == 2),
+                    valueChoice(VIEW_CYCLE_TAB_WIDTH, "4", "4", ui.tabWidthSetting == 4))),
+                submenu("tab-insertion", "Tab insertion", insertion))),
+            submenu("mouse", "Mouse", List.of(
+                toggle(SETTINGS_TOGGLE_MOUSE, "Mouse mode", ui.mouseModeSetting && surface.mouseAvailable()),
+                toggle(TuinkCommand.SETTINGS_TOGGLE_DRAG_SELECTED_TEXT, "Drag selected text", ui.dragSelectedTextSetting),
+                toggle(SETTINGS_TOGGLE_RIGHT_CLICK_CLIPBOARD, "Right-click: copy/paste", ui.rightClickClipboardSetting))),
+            submenu("markdown", "Markdown", List.of(
+                toggle(SETTINGS_TOGGLE_MARKDOWN_OPEN_BOTH_TABS, "Open both tabs", ui.markdownOpenBothTabsSetting),
+                toggle(SETTINGS_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW, "Open in Preview", ui.markdownOpenInPreviewSetting),
+                toggle(TuinkCommand.SETTINGS_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE, "Replace tab on Ctrl+P", ui.markdownReplaceTabOnToggleSetting),
+                separator(),
+                toggle(SETTINGS_TOGGLE_MARKDOWN_CODE_SYNTAX, "Code syntax highlighting", ui.markdownCodeHighlightingSetting),
+                toggle(SETTINGS_TOGGLE_MARKDOWN_VISUAL_COPY, "Copy as displayed", ui.markdownVisualCopySetting))),
             item(TuinkCommand.PROJECT_SEARCH_SETTINGS, "Search...", 'j'),
             separator(),
-            item(TuinkCommand.SETTINGS_TOGGLE_LOCAL_HISTORY, checked(ui.localHistorySetting) + " Local history (session)"),
-            item(TuinkCommand.SETTINGS_TOGGLE_AUTO_RELOAD_UNMODIFIED, checked(ui.autoReloadUnmodifiedFilesSetting) + " Auto reload unmodified files"),
-            item(TuinkCommand.SETTINGS_TOGGLE_AUTO_REFRESH_EXPLORER, checked(ui.autoRefreshExplorerSetting) + " Auto refresh explorer"),
-            item(SETTINGS_TOGGLE_MOUSE, checked(ui.mouseModeSetting && surface.mouseAvailable()) + " Mouse mode"),
-            item(TuinkCommand.SETTINGS_TOGGLE_DRAG_SELECTED_TEXT, checked(ui.dragSelectedTextSetting) + " Drag selected text"),
-            item(SETTINGS_TOGGLE_RIGHT_CLICK_CLIPBOARD, checked(ui.rightClickClipboardSetting) + " Right-click: copy/paste"),
-            item(TuinkCommand.SETTINGS_TOGGLE_FILE_HISTORY_NOTIFICATIONS,
-                checked(ui.showFileHistoryNotificationsSetting) + " File Undo/Redo notifications"),
-            separator(),
-            item(SETTINGS_TOGGLE_SMART_HOME_END, checked(ui.smartHomeEndSetting) + " Smart Home/End"),
-            item(SETTINGS_TOGGLE_AUTO_INDENT, checked(ui.autoIndentSetting) + " Auto indent"),
-            item(SETTINGS_TOGGLE_AUTO_PAIRS, checked(ui.autoPairsSetting) + " Autopairs"),
-            item(SETTINGS_TOGGLE_AUTO_LIST, checked(ui.autoListSetting) + " Auto list"),
-            item(VIEW_CYCLE_TAB_WIDTH, "[>] Tab width: " + ui.tabWidthSetting),
-            item(SETTINGS_CYCLE_TAB_INSERT_MODE, "[>] Tab insert mode: " + insertMode.label()),
-            separator(),
-            item(SETTINGS_TOGGLE_MARKDOWN_OPEN_BOTH_TABS, checked(ui.markdownOpenBothTabsSetting) + " Open both Markdown tabs", true),
-            item(SETTINGS_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW, checked(ui.markdownOpenInPreviewSetting) + " Open Markdown in Preview", true),
-            item(TuinkCommand.SETTINGS_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE, checked(ui.markdownReplaceTabOnToggleSetting) + " Replace Markdown tab on Ctrl+P", true),
-            item(SETTINGS_TOGGLE_MARKDOWN_CODE_SYNTAX, checked(ui.markdownCodeHighlightingSetting) + " MD code syntax"),
-            item(SETTINGS_TOGGLE_MARKDOWN_VISUAL_COPY, checked(ui.markdownVisualCopySetting) + " MD copy as displayed")
-        );
-    }
-
-    private static List<EntrySpec> resourceModeEntries(UiSessionState ui) {
-        return List.of(
-            item(TuinkCommand.SETTINGS_RESOURCE_AUTO, checked(ui.resourceModeSetting == ResourceMode.AUTO) + " Auto"),
-            item(TuinkCommand.SETTINGS_RESOURCE_MEMORY, checked(ui.resourceModeSetting == ResourceMode.MEMORY) + " Save memory"),
-            item(TuinkCommand.SETTINGS_RESOURCE_TIME, checked(ui.resourceModeSetting == ResourceMode.TIME) + " Save time"),
-            separator(),
-            item(TuinkCommand.MENU_SETTINGS, "[<] Settings")
-        );
-    }
-
-    private static String resourceModeLabel(ResourceMode mode) {
-        return switch (mode == null ? ResourceMode.AUTO : mode) {
-            case AUTO -> "Auto";
-            case MEMORY -> "Save memory";
-            case TIME -> "Save time";
-        };
-    }
-
-    private static List<EntrySpec> logOptionsEntries(UiSessionState ui) {
-        String threshold = ui.logAutoThresholdMiBSetting == 0 ? "Disabled" : ui.logAutoThresholdMiBSetting + " MiB";
-        return List.of(
-            item(TuinkCommand.SETTINGS_LOG_AUTO_THRESHOLD, "[>] Auto above: " + threshold),
-            item(TuinkCommand.SETTINGS_LOG_REFRESH_INTERVAL, "[>] Refresh: " + ui.logRefreshIntervalMsSetting + " ms"),
-            separator(),
-            item(TuinkCommand.MENU_SETTINGS, "[<] Settings")
+            submenu(TopMenuController.RESOURCE_MODES, "Resource mode", List.of(
+                choice(TuinkCommand.SETTINGS_RESOURCE_AUTO, "Auto", ui.resourceModeSetting == null || ui.resourceModeSetting == ResourceMode.AUTO),
+                choice(TuinkCommand.SETTINGS_RESOURCE_MEMORY, "Save memory", ui.resourceModeSetting == ResourceMode.MEMORY),
+                choice(TuinkCommand.SETTINGS_RESOURCE_TIME, "Save time", ui.resourceModeSetting == ResourceMode.TIME))),
+            submenu(TopMenuController.LOG_OPTIONS, "Log mode options", List.of(
+                submenu(TopMenuController.LOG_AUTO_THRESHOLDS, "Auto above: " + (ui.logAutoThresholdMiBSetting == 0 ? "Disabled" : ui.logAutoThresholdMiBSetting + " MiB"), logAutoThresholdEntries(ui)),
+                submenu(TopMenuController.LOG_REFRESH_INTERVALS, "Refresh: " + ui.logRefreshIntervalMsSetting + " ms", logRefreshIntervalEntries(ui))))
         );
     }
 
     private static List<EntrySpec> logAutoThresholdEntries(UiSessionState ui) {
-        int threshold = ui.logAutoThresholdMiBSetting;
         return List.of(
-            item(TuinkCommand.SETTINGS_LOG_AUTO_DISABLED, checked(threshold == 0) + " Disabled"),
-            item(TuinkCommand.SETTINGS_LOG_AUTO_100_MIB, checked(threshold == 100) + " 100 MiB"),
-            item(TuinkCommand.SETTINGS_LOG_AUTO_250_MIB, checked(threshold == 250) + " 250 MiB"),
-            item(TuinkCommand.SETTINGS_LOG_AUTO_500_MIB, checked(threshold == 500) + " 500 MiB"),
-            item(TuinkCommand.SETTINGS_LOG_AUTO_1000_MIB, checked(threshold == 1000) + " 1000 MiB"),
-            separator(),
-            item(TuinkCommand.SETTINGS_LOG_MODE, "[<] Log mode")
-        );
+            choice(TuinkCommand.SETTINGS_LOG_AUTO_DISABLED, "Disabled", ui.logAutoThresholdMiBSetting == 0),
+            choice(TuinkCommand.SETTINGS_LOG_AUTO_100_MIB, "100 MiB", ui.logAutoThresholdMiBSetting == 100),
+            choice(TuinkCommand.SETTINGS_LOG_AUTO_250_MIB, "250 MiB", ui.logAutoThresholdMiBSetting == 250),
+            choice(TuinkCommand.SETTINGS_LOG_AUTO_500_MIB, "500 MiB", ui.logAutoThresholdMiBSetting == 500),
+            choice(TuinkCommand.SETTINGS_LOG_AUTO_1000_MIB, "1000 MiB", ui.logAutoThresholdMiBSetting == 1000));
     }
 
     private static List<EntrySpec> logRefreshIntervalEntries(UiSessionState ui) {
-        int interval = ui.logRefreshIntervalMsSetting;
         return List.of(
-            item(TuinkCommand.SETTINGS_LOG_REFRESH_100_MS, checked(interval == 100) + " 100 ms"),
-            item(TuinkCommand.SETTINGS_LOG_REFRESH_250_MS, checked(interval == 250) + " 250 ms"),
-            item(TuinkCommand.SETTINGS_LOG_REFRESH_500_MS, checked(interval == 500) + " 500 ms"),
-            item(TuinkCommand.SETTINGS_LOG_REFRESH_1000_MS, checked(interval == 1000) + " 1000 ms"),
-            item(TuinkCommand.SETTINGS_LOG_REFRESH_2000_MS, checked(interval == 2000) + " 2000 ms"),
-            separator(),
-            item(TuinkCommand.SETTINGS_LOG_MODE, "[<] Log mode")
-        );
+            choice(TuinkCommand.SETTINGS_LOG_REFRESH_100_MS, "100 ms", ui.logRefreshIntervalMsSetting == 100),
+            choice(TuinkCommand.SETTINGS_LOG_REFRESH_250_MS, "250 ms", ui.logRefreshIntervalMsSetting == 250),
+            choice(TuinkCommand.SETTINGS_LOG_REFRESH_500_MS, "500 ms", ui.logRefreshIntervalMsSetting == 500),
+            choice(TuinkCommand.SETTINGS_LOG_REFRESH_1000_MS, "1000 ms", ui.logRefreshIntervalMsSetting == 1000),
+            choice(TuinkCommand.SETTINGS_LOG_REFRESH_2000_MS, "2000 ms", ui.logRefreshIntervalMsSetting == 2000));
     }
 
     private static List<EntrySpec> helpEntries() {
-        return List.of(
-            item(HELP_KEY_HINTS, "Keyboard hints"),
-            item(HELP_LICENSES, "Licenses"),
-            item(HELP_AUTHOR, "About")
-        );
+        return List.of(item(HELP_KEY_HINTS, "Keyboard hints"), item(HELP_LICENSES, "Licenses"), item(HELP_AUTHOR, "About"));
     }
 
-    private static EntrySpec textOptionsItem(dev.tuink.tui.flow.TextViewPreferences.Feature feature) {
-        return new EntrySpec(new CommandInvocation(TuinkCommand.VIEW_TEXT_OPTIONS.id(),
-            java.util.Map.of("feature", feature.name())), "[>] " + feature.label(), true, false, 0);
+    private static EntrySpec textOptionsItem(UiSessionState ui, dev.tuink.tui.flow.TextViewPreferences.Feature feature) {
+        var entries = new ArrayList<EntrySpec>();
+        for (var view : dev.tuink.tui.flow.TextViewPreferences.View.values()) {
+            var options = ui.textOptions(view);
+            entries.add(marked(new CommandInvocation(TuinkCommand.VIEW_TEXT_TOGGLE.id(),
+                java.util.Map.of("feature", feature.name(), "view", view.name())), view.label(), options.available(feature), 0,
+                options.enabled(feature) ? MenuBar.Indicator.CHECKED : MenuBar.Indicator.UNCHECKED));
+        }
+        return submenu(TopMenuController.textOptionsKey(feature), feature.label(), entries);
     }
 
-    private static EntrySpec item(TuinkCommand command, String label) {
-        return item(command, label, true);
-    }
-
-    private static EntrySpec item(TuinkCommand command, String label, boolean enabled) {
-        return item(command, label, enabled, 0);
-    }
-
-    private static EntrySpec item(TuinkCommand command, String label, int preferredMnemonic) {
-        return item(command, label, true, preferredMnemonic);
-    }
-
+    private static EntrySpec item(TuinkCommand command, String label) { return item(command, label, true); }
+    private static EntrySpec item(TuinkCommand command, String label, boolean enabled) { return item(command, label, enabled, 0); }
+    private static EntrySpec item(TuinkCommand command, String label, int preferredMnemonic) { return item(command, label, true, preferredMnemonic); }
     private static EntrySpec item(TuinkCommand command, String label, boolean enabled, int preferredMnemonic) {
-        return new EntrySpec(CommandInvocation.of(command.id()), label, enabled, false, preferredMnemonic);
+        return marked(CommandInvocation.of(command.id()), label, enabled, preferredMnemonic, MenuBar.Indicator.NONE);
     }
-
-    private static EntrySpec separator() {
-        return new EntrySpec(null, SEPARATOR, false, true, 0);
+    private static EntrySpec marked(CommandInvocation command, String label, boolean enabled, int mnemonic, MenuBar.Indicator indicator) {
+        return new EntrySpec(command, label, enabled, mnemonic, null, List.of(), indicator);
     }
-
-    private static String checked(boolean checked) {
-        return checked ? "[x]" : "[ ]";
+    private static EntrySpec toggle(TuinkCommand command, String label, boolean checked) { return toggle(command, label, checked, true); }
+    private static EntrySpec toggle(TuinkCommand command, String label, boolean checked, boolean enabled) { return toggle(command, label, checked, enabled, 0); }
+    private static EntrySpec toggle(TuinkCommand command, String label, boolean checked, boolean enabled, int mnemonic) {
+        return marked(CommandInvocation.of(command.id()), label, enabled, mnemonic,
+            checked ? MenuBar.Indicator.CHECKED : MenuBar.Indicator.UNCHECKED);
     }
+    private static EntrySpec choice(TuinkCommand command, String label, boolean selected) { return choice(command, label, selected, true); }
+    private static EntrySpec choice(TuinkCommand command, String label, boolean selected, boolean enabled) {
+        return marked(CommandInvocation.of(command.id()), label, enabled, 0,
+            selected ? MenuBar.Indicator.SELECTED : MenuBar.Indicator.UNSELECTED);
+    }
+    private static EntrySpec valueChoice(TuinkCommand command, String label, String value, boolean selected) {
+        return marked(new CommandInvocation(command.id(), java.util.Map.of("value", value)), label, true, 0,
+            selected ? MenuBar.Indicator.SELECTED : MenuBar.Indicator.UNSELECTED);
+    }
+    private static EntrySpec submenu(String key, String label, List<EntrySpec> entries) {
+        return new EntrySpec(null, label, true, 0, key, entries, MenuBar.Indicator.NONE);
+    }
+    private static EntrySpec separator() { return new EntrySpec(null, "", false, 0, null, List.of(), MenuBar.Indicator.NONE); }
 
     private List<MenuBar.Entry<CommandInvocation>> prepareEntries(List<EntrySpec> specs) {
         ArrayList<MenuBar.Entry<CommandInvocation>> result = new ArrayList<>(specs.size());
         Set<Integer> usedMnemonics = new HashSet<>();
         for (EntrySpec spec : specs) {
-            if (spec.separator()) {
-                result.add(new MenuBar.Separator<>());
+            if (spec.separator()) { result.add(new MenuBar.Separator<>()); continue; }
+            if (spec.key() != null) {
+                var children = prepareEntries(spec.children());
+                boolean enabled = spec.enabled();
+                int mnemonic = enabled ? mnemonicGraphemeIndex(spec.label(), usedMnemonics, spec.preferredMnemonic()) : -1;
+                result.add(new MenuBar.Submenu<>(spec.key(), spec.label(), mnemonic, enabled, children, PathPresentation.LABEL_POLICY));
                 continue;
             }
             boolean enabled = spec.enabled() && TuinkCommand.fromId(spec.value().id()).map(surface::allows).orElse(true);
-            int mnemonic = enabled
-                ? mnemonicGraphemeIndex(spec.label(), usedMnemonics, spec.preferredMnemonic())
-                : -1;
+            int mnemonic = enabled ? mnemonicGraphemeIndex(spec.label(), usedMnemonics, spec.preferredMnemonic()) : -1;
             String shortcut = switch (TuinkCommand.fromId(spec.value().id()).orElse(null)) {
                 case EXPLORER_TRASH -> "Delete";
                 case EXPLORER_DELETE -> "Shift+Delete";
                 case null, default -> commandRouter.shortcutFor(spec.value());
             };
+            boolean keepOpen = spec.value().id().equals(TuinkCommand.VIEW_TEXT_TOGGLE.id());
             result.add(new MenuBar.Item<>(spec.value(), spec.label(), mnemonic, enabled,
-                PathPresentation.LABEL_POLICY, shortcut));
+                PathPresentation.LABEL_POLICY, shortcut, spec.indicator(), keepOpen));
         }
         return List.copyOf(result);
     }
 
     private static int mnemonicGraphemeIndex(String label, Set<Integer> used, int preferred) {
         List<TerminalText.Grapheme> graphemes = TerminalText.graphemes(label);
-        int textStart = textStartOffset(label);
+        int textStart = 0;
         ArrayList<MnemonicCandidate> candidates = new ArrayList<>();
         for (int index = 0; index < graphemes.size(); index++) {
             TerminalText.Grapheme grapheme = graphemes.get(index);
@@ -766,14 +716,6 @@ final class TopMenuView {
         return -1;
     }
 
-    private static int textStartOffset(String text) {
-        if (!text.startsWith("[")) {
-            return 0;
-        }
-        int close = text.indexOf("] ");
-        return close >= 0 && close + 2 < text.length() ? close + 2 : 0;
-    }
-
     private static int firstLetterOffset(String text, int start, int end) {
         for (int offset = start; offset < end;) {
             int codePoint = text.codePointAt(offset);
@@ -785,19 +727,14 @@ final class TopMenuView {
         return -1;
     }
 
-    private record EntrySpec(
-        CommandInvocation value,
-        String label,
-        boolean enabled,
-        boolean separator,
-        int preferredMnemonic
-    ) {
+    private record EntrySpec(CommandInvocation value, String label, boolean enabled, int preferredMnemonic,
+        String key, List<EntrySpec> children, MenuBar.Indicator indicator) {
         private EntrySpec {
-            Objects.requireNonNull(label, "label");
-            if (separator == (value != null)) {
-                throw new IllegalArgumentException("separator and command item are mutually exclusive");
-            }
+            Objects.requireNonNull(label);
+            children = List.copyOf(children);
+            Objects.requireNonNull(indicator);
         }
+        boolean separator() { return value == null && key == null; }
     }
 
     private record MnemonicCandidate(int graphemeIndex, int key, boolean wordStart) {

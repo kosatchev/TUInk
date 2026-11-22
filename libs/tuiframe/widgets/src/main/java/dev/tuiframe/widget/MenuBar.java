@@ -28,8 +28,9 @@ import java.util.Optional;
  *
  * <p>Labels are presentation text. The widget inserts one blank cell between
  * top-level labels and reveals the active heading when they do not all fit.
- * Command registries, shortcuts, checked-marker
- * formatting, application models, and modal capture policy remain consumer-owned.
+ * Nested popups, checkboxes, radio choices and their retained viewports belong
+ * to the widget. Command registries, shortcuts, application models, and modal
+ * capture policy remain consumer-owned.
  * Layout returns an immutable exact-frame snapshot used by paint, hit testing,
  * input, and optional cursor geometry.</p>
  *
@@ -89,12 +90,12 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
         if (base.selectedEntryIndex() != state.selectedEntryIndex()) {
             normalized = revealSelection(normalized, menus, rowCapacity);
         }
-        Popup<C> popup = preparePopup(required, activeTop, normalized, rowCapacity);
-        if (normalized.drag() != null && (popup == null || popup.scrollbar() == null)) {
-            normalized = new State(normalized.openMenuIndex(), normalized.selectedEntryIndex(),
-                normalized.firstVisibleEntryIndex());
+        List<Popup<C>> popups = preparePopups(required, activeTop, normalized, rowCapacity);
+        if (!popups.isEmpty()) normalized = popups.getLast().state();
+        if (normalized.drag() != null && (popups.isEmpty() || popups.getLast().scrollbar() == null)) {
+            normalized = normalized.cancelPointerInteraction();
         }
-        return new Placement<>(required, menus, normalized, top, popup, rowCapacity);
+        return new Placement<>(required, menus, normalized, top, popups, rowCapacity);
     }
 
     private List<PreparedTop> prepareTop(Rect bounds, State normalized) {
@@ -149,79 +150,108 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
         return List.copyOf(prepared);
     }
 
-    private Popup<C> preparePopup(
-        Rect bounds,
-        PreparedTop activeTop,
-        State normalized,
-        int rowCapacity
-    ) {
-        if (!normalized.isOpen() || rowCapacity <= 0
-            || bounds.width() < MIN_POPUP_WIDTH) {
-            return null;
+    private List<Popup<C>> preparePopups(Rect bounds, PreparedTop top, State requested, int capacity) {
+        if (!requested.isOpen() || capacity <= 0) return List.of();
+        List<Popup<C>> result = new ArrayList<>();
+        List<Parent> parents = new ArrayList<>();
+        int x = top == null ? bounds.x() : top.bounds().x();
+        int y = bounds.y() + 1;
+        for (int depth = 0; depth <= requested.parents().size(); depth++) {
+            boolean active = depth == requested.parents().size();
+            int selected = active ? requested.selectedEntryIndex() : requested.parents().get(depth).selectedEntryIndex();
+            int first = active ? requested.firstVisibleEntryIndex() : requested.parents().get(depth).firstVisibleEntryIndex();
+            State level = new State(requested.openMenuIndex(), selected, first,
+                active ? requested.drag() : null, parents);
+            Popup<C> previous = result.isEmpty() ? null : result.getLast();
+            boolean compact = false;
+            if (previous != null) {
+                PreparedRow<C> owner = previous.rowForEntry(previous.state().selectedEntryIndex());
+                List<Entry<C>> children = activeEntries(menus, level);
+                int width = popupWidth(children, bounds.width(), children.size() > capacity && capacity >= 2);
+                int right = result.stream().mapToInt(popup -> popup.bounds().rightExclusive()).max().orElse(bounds.x());
+                int left = result.stream().mapToInt(popup -> popup.bounds().x()).min().orElse(bounds.rightExclusive());
+                if (owner != null && right + width <= bounds.rightExclusive()) x = right;
+                else if (owner != null && left - width >= bounds.x()) x = left - width;
+                else {
+                    result.clear();
+                    compact = true;
+                    x = top == null ? bounds.x() : top.bounds().x();
+                }
+                y = compact ? bounds.y() + 1 : owner.y();
+            }
+            Popup<C> popup = preparePopup(bounds, x, y, level, capacity, compact);
+            if (popup == null) break;
+            result.add(popup);
+            if (!active) {
+                Parent parent = requested.parents().get(depth);
+                parents.add(new Parent(parent.key(), popup.state().selectedEntryIndex(),
+                    popup.state().firstVisibleEntryIndex()));
+            }
         }
-        List<Entry<C>> entries = menus.get(normalized.openMenuIndex()).entries();
-        if (entries.isEmpty()) {
-            return null;
-        }
+        return List.copyOf(result);
+    }
+
+    private Popup<C> preparePopup(Rect bounds, int anchorX, int anchorY, State requested,
+        int capacity, boolean compact) {
+        List<Entry<C>> entries = activeEntries(menus, requested);
+        if (entries.isEmpty()) return null;
+        boolean back = compact && bounds.height() >= 6 && bounds.width() >= 10;
+        int rowCapacity = Math.max(1, capacity - (back ? 1 : 0));
+        State normalized = normalizeViewport(requested, menus, rowCapacity);
         int width = popupWidth(entries, bounds.width(), entries.size() > rowCapacity && rowCapacity >= 2);
-        if (width < MIN_POPUP_WIDTH) {
-            return null;
-        }
+        if (back) width = Math.max(width, Math.min(bounds.width(), 10));
+        if (width < MIN_POPUP_WIDTH) return null;
         int first = normalized.firstVisibleEntryIndex();
         int count = Math.min(rowCapacity, entries.size() - first);
-        if (count <= 0) {
-            return null;
-        }
-        int anchorX = activeTop == null ? bounds.x() : activeTop.bounds().x();
-        int x = Math.min(anchorX, bounds.rightExclusive() - width);
-        x = Math.max(bounds.x(), x);
-        int y = bounds.y() + 1;
-        Rect popupBounds = new Rect(x, y, width, count + 2);
-        ScrollLayout geometry = ScrollLayout.vertical(new Rect(x + 1, y + 1, width - 2, count), entries.size());
-        int contentWidth = Math.max(0, geometry.contentBounds().width() - 2);
+        if (count <= 0) return null;
+        int height = count + 2 + (back ? 1 : 0);
+        int x = Math.max(bounds.x(), Math.min(anchorX, bounds.rightExclusive() - width));
+        int y = Math.max(bounds.y() + 1, Math.min(anchorY, bounds.bottomExclusive() - height));
+        Rect popupBounds = new Rect(x, y, width, height);
+        Rect backBounds = back ? new Rect(x + 1, y + 1, width - 2, 1) : null;
+        ScrollLayout geometry = ScrollLayout.vertical(
+            new Rect(x + 1, y + 1 + (back ? 1 : 0), width - 2, count), entries.size());
+        int labelOffset = hasIndicators(entries) ? 6 : 2;
+        int contentWidth = Math.max(0, geometry.contentBounds().width() - labelOffset);
         List<PreparedRow<C>> rows = new ArrayList<>(count);
         for (int offset = 0; offset < count; offset++) {
             int entryIndex = first + offset;
             Entry<C> entry = entries.get(entryIndex);
-            int rowY = y + 1 + offset;
-            if (entry instanceof Item<C> item) {
-                PreparedLabel label = prepareVisibleLabel(
-                    item.label(),
-                    item.mnemonicGraphemeIndex(),
-                    contentWidth,
-                    item.labelPolicy()
-                );
-                PreparedLabel hint = prepareVisibleLabel(item.hint(), -1, contentWidth);
-                // Hints must never hide the action or make a previously usable row inactive.
-                if (hint.width() == 0 || !hint.text().equals(item.hint())
-                    || label.width() + 2 + hint.width() > contentWidth) {
-                    hint = null;
-                }
-                rows.add(new PreparedRow<>(entryIndex, rowY, item, label, hint));
-            } else {
-                rows.add(new PreparedRow<>(entryIndex, rowY, entry, null, null));
-            }
+            int rowY = geometry.contentBounds().y() + offset;
+            if (!(entry instanceof Separator<?>)) {
+                int labelWidth = Math.max(0, contentWidth - (entry instanceof Submenu<?> ? 3 : 0));
+                PreparedLabel label = prepareVisibleLabel(entry.label(), entry.mnemonicGraphemeIndex(),
+                    labelWidth, entry.labelPolicy());
+                String hintText = entry instanceof Submenu<?> ? "▸" : ((Item<C>) entry).hint();
+                PreparedLabel hint = prepareVisibleLabel(hintText, -1, contentWidth);
+                // A clipped action is never activated, and hints never crowd out its label.
+                if (hint.width() == 0 || !hint.text().equals(hintText)
+                    || label.width() + 2 + hint.width() > contentWidth) hint = null;
+                rows.add(new PreparedRow<>(entryIndex, rowY, entry, label, hint));
+            } else rows.add(new PreparedRow<>(entryIndex, rowY, entry, null, null));
         }
         Scrollbar scrollbar = geometry.verticalScrollbarBounds() == null ? null
             : Scrollbar.vertical(geometry.verticalScrollbarBounds(), entries.size(), first);
-        return new Popup<>(popupBounds, geometry.contentBounds(), List.copyOf(rows), scrollbar);
+        return new Popup<>(popupBounds, geometry.contentBounds(), List.copyOf(rows), scrollbar,
+            normalized, rowCapacity, labelOffset, backBounds);
+    }
+
+    private static boolean hasIndicators(List<? extends Entry<?>> entries) {
+        return entries.stream().anyMatch(entry -> entry instanceof Item<?> item && item.indicator() != Indicator.NONE);
     }
 
     private static int popupWidth(List<? extends Entry<?>> entries, int availableWidth, boolean scrolling) {
         int maximum = Math.min(availableWidth, MIN_POPUP_WIDTH);
-        int chrome = POPUP_CHROME_WIDTH + (scrolling ? 1 : 0);
+        int chrome = POPUP_CHROME_WIDTH + (hasIndicators(entries) ? 4 : 0) + (scrolling ? 1 : 0);
         int labelLimit = Math.max(0, availableWidth - chrome);
         for (Entry<?> entry : entries) {
-            if (!(entry instanceof Item<?> item)) {
-                continue;
-            }
-            int labelWidth = boundedVisualWidth(item.label(), labelLimit);
-            int hintWidth = boundedVisualWidth(item.hint(), labelLimit);
+            if (entry instanceof Separator<?>) continue;
+            int labelWidth = boundedVisualWidth(entry.label(), labelLimit);
+            String hint = entry instanceof Submenu<?> ? "▸" : ((Item<?>) entry).hint();
+            int hintWidth = boundedVisualWidth(hint, labelLimit);
             long preferred = (long) labelWidth + (hintWidth == 0 ? 0 : hintWidth + 2) + chrome;
             maximum = Math.max(maximum, (int) Math.min(availableWidth, preferred));
-            if (maximum == availableWidth) {
-                break;
-            }
+            if (maximum == availableWidth) break;
         }
         return maximum;
     }
@@ -239,31 +269,41 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
             return State.closed();
         }
         List<? extends Entry<?>> entries = menus.get(requested.openMenuIndex()).entries();
+        List<Parent> parents = new ArrayList<>();
+        for (Parent parent : requested.parents()) {
+            int index = submenuIndex(entries, parent.key());
+            if (index < 0 || !entries.get(index).enabled()) {
+                return normalizeMenu(new State(requested.openMenuIndex(), parent.selectedEntryIndex(),
+                    parent.firstVisibleEntryIndex(), null, parents), menus);
+            }
+            parents.add(new Parent(parent.key(), index, parent.firstVisibleEntryIndex()));
+            entries = ((Submenu<?>) entries.get(index)).entries();
+        }
         int selected = requested.selectedEntryIndex();
         if (!selectable(entries, selected)) {
             selected = firstSelectable(entries);
         }
-        return new State(requested.openMenuIndex(), selected, requested.firstVisibleEntryIndex(), requested.drag());
+        return new State(requested.openMenuIndex(), selected, requested.firstVisibleEntryIndex(), requested.drag(), parents);
     }
 
-    private static State normalizeViewport(
+    private static <C> State normalizeViewport(
         State requested,
-        List<? extends Menu<?>> menus,
+        List<Menu<C>> menus,
         int capacity
     ) {
         if (!requested.isOpen()) {
             return State.closed();
         }
-        int count = menus.get(requested.openMenuIndex()).entries().size();
+        int count = activeEntries(menus, requested).size();
         int first = Math.min(requested.firstVisibleEntryIndex(), Math.max(0, count - 1));
         if (capacity > 0) {
             int maxFirst = Math.max(0, count - capacity);
             first = Math.min(first, maxFirst);
         }
-        return new State(requested.openMenuIndex(), requested.selectedEntryIndex(), first, requested.drag());
+        return new State(requested.openMenuIndex(), requested.selectedEntryIndex(), first, requested.drag(), requested.parents());
     }
 
-    private static State revealSelection(State requested, List<? extends Menu<?>> menus, int capacity) {
+    private static <C> State revealSelection(State requested, List<Menu<C>> menus, int capacity) {
         State normalized = normalizeViewport(requested, menus, capacity);
         int first = normalized.firstVisibleEntryIndex();
         int selected = normalized.selectedEntryIndex();
@@ -274,10 +314,10 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                 first = selected - capacity + 1;
             }
         }
-        return new State(normalized.openMenuIndex(), selected, first);
+        return normalized.withSelection(selected, first);
     }
 
-    private static State openState(int menuIndex, List<? extends Menu<?>> menus, int capacity) {
+    private static <C> State openState(int menuIndex, List<Menu<C>> menus, int capacity) {
         if (!menus.get(menuIndex).enabled()) return State.closed();
         List<? extends Entry<?>> entries = menus.get(menuIndex).entries();
         State state = new State(menuIndex, firstSelectable(entries), 0);
@@ -286,8 +326,7 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
 
     private static boolean selectable(List<? extends Entry<?>> entries, int index) {
         return index >= 0 && index < entries.size()
-            && entries.get(index) instanceof Item<?> item
-            && item.enabled();
+            && entries.get(index).enabled();
     }
 
     private static int firstSelectable(List<? extends Entry<?>> entries) {
@@ -314,7 +353,7 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
         }
         int selectableCount = 0;
         for (Entry<?> entry : entries) {
-            if (entry instanceof Item<?> item && item.enabled()) {
+            if (entry.enabled()) {
                 selectableCount++;
             }
         }
@@ -396,6 +435,29 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
         return null;
     }
 
+    private static int submenuIndex(List<? extends Entry<?>> entries, String key) {
+        for (int index = 0; index < entries.size(); index++)
+            if (entries.get(index) instanceof Submenu<?> submenu && submenu.key().equals(key)) return index;
+        return -1;
+    }
+
+    private static <C> List<Entry<C>> activeEntries(List<Menu<C>> menus, State state) {
+        List<Entry<C>> entries = menus.get(state.openMenuIndex()).entries();
+        for (Parent parent : state.parents()) {
+            int index = submenuIndex(entries, parent.key());
+            if (index < 0) break;
+            entries = ((Submenu<C>) entries.get(index)).entries();
+        }
+        return entries;
+    }
+
+    private static void requireUniqueSubmenus(List<? extends Entry<?>> entries) {
+        var keys = new java.util.HashSet<String>();
+        for (Entry<?> entry : entries)
+            if (entry instanceof Submenu<?> submenu && !keys.add(submenu.key()))
+                throw new IllegalArgumentException("duplicate submenu key: " + submenu.key());
+    }
+
     /** One top-level menu descriptor. Its label is painted verbatim. */
     public record Menu<C>(
         String label,
@@ -412,11 +474,26 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                 throw new IllegalArgumentException("mnemonicGraphemeIndex must be -1 or greater");
             }
             entries = List.copyOf(Objects.requireNonNull(entries, "entries"));
+            requireUniqueSubmenus(entries);
         }
     }
 
     /** Popup row descriptor. */
-    public sealed interface Entry<C> permits Item, Separator {
+    public sealed interface Entry<C> permits Item, Submenu, Separator {
+        default String label() { return ""; }
+        default int mnemonicGraphemeIndex() { return -1; }
+        default boolean enabled() { return false; }
+        default LabelPolicy labelPolicy() { return LabelPolicy.DEFAULT; }
+    }
+
+    /** Semantic state independent of the label and the currently highlighted row. */
+    public enum Indicator {
+        NONE(""), UNCHECKED("[ ]"), CHECKED("[✓]"), UNSELECTED("( )"), SELECTED("(●)");
+
+        private final String text;
+        Indicator(String text) { this.text = text; }
+        public String text() { return text; }
+        public boolean selected() { return this == CHECKED || this == SELECTED; }
     }
 
     /**
@@ -430,7 +507,9 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
         int mnemonicGraphemeIndex,
         boolean enabled,
         LabelPolicy labelPolicy,
-        String hint
+        String hint,
+        Indicator indicator,
+        boolean keepOpen
     ) implements Entry<C> {
         public Item(C value, String label, int mnemonicGraphemeIndex, boolean enabled) {
             this(value, label, mnemonicGraphemeIndex, enabled, LabelPolicy.DEFAULT, "");
@@ -440,14 +519,39 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
             this(value, label, mnemonicGraphemeIndex, enabled, labelPolicy, "");
         }
 
+        public Item(C value, String label, int mnemonicGraphemeIndex, boolean enabled, LabelPolicy labelPolicy,
+            String hint) {
+            this(value, label, mnemonicGraphemeIndex, enabled, labelPolicy, hint, Indicator.NONE, false);
+        }
+
         public Item {
             Objects.requireNonNull(value, "value");
             requireLabel(label, "label");
             Objects.requireNonNull(labelPolicy, "labelPolicy");
             Objects.requireNonNull(hint, "hint");
+            Objects.requireNonNull(indicator, "indicator");
             if (mnemonicGraphemeIndex < -1) {
                 throw new IllegalArgumentException("mnemonicGraphemeIndex must be -1 or greater");
             }
+        }
+    }
+
+    /** Stable identity retains the parent selection even when its entries move. */
+    public record Submenu<C>(String key, String label, int mnemonicGraphemeIndex, boolean enabled,
+        List<Entry<C>> entries, LabelPolicy labelPolicy) implements Entry<C> {
+        public Submenu(String key, String label, int mnemonicGraphemeIndex, boolean enabled,
+            List<Entry<C>> entries) {
+            this(key, label, mnemonicGraphemeIndex, enabled, entries, LabelPolicy.DEFAULT);
+        }
+
+        public Submenu {
+            requireLabel(key, "key");
+            requireLabel(label, "label");
+            Objects.requireNonNull(labelPolicy, "labelPolicy");
+            if (mnemonicGraphemeIndex < -1)
+                throw new IllegalArgumentException("mnemonicGraphemeIndex must be -1 or greater");
+            entries = List.copyOf(Objects.requireNonNull(entries, "entries"));
+            requireUniqueSubmenus(entries);
         }
     }
 
@@ -455,14 +559,25 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
     public record Separator<C>() implements Entry<C> {
     }
 
-    /** Application-owned open menu, selection, vertical viewport, and scrollbar capture. */
+    /** Saved parent level. Keys are scoped to that parent's entries. */
+    public record Parent(String key, int selectedEntryIndex, int firstVisibleEntryIndex) {
+        public Parent {
+            requireLabel(key, "key");
+            if (selectedEntryIndex < -1 || firstVisibleEntryIndex < 0)
+                throw new IllegalArgumentException("invalid parent selection or viewport");
+        }
+    }
+
+    /** Application-owned active level, parent viewports, and scrollbar capture. */
     public record State(
         int openMenuIndex,
         int selectedEntryIndex,
         int firstVisibleEntryIndex,
-        Scrollbar.Drag drag
+        Scrollbar.Drag drag,
+        List<Parent> parents
     ) {
         public State {
+            parents = List.copyOf(Objects.requireNonNull(parents, "parents"));
             if (openMenuIndex < -1) {
                 throw new IllegalArgumentException("openMenuIndex must be -1 or greater");
             }
@@ -475,13 +590,17 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
             if (drag != null && drag.axis() != Scrollbar.Axis.VERTICAL) {
                 throw new IllegalArgumentException("a menu can only capture its vertical scrollbar");
             }
-            if (openMenuIndex == -1 && (selectedEntryIndex != -1 || firstVisibleEntryIndex != 0 || drag != null)) {
+            if (openMenuIndex == -1 && (selectedEntryIndex != -1 || firstVisibleEntryIndex != 0 || drag != null || !parents.isEmpty())) {
                 throw new IllegalArgumentException("closed state must not retain selection or viewport");
             }
         }
 
         public State(int openMenuIndex, int selectedEntryIndex, int firstVisibleEntryIndex) {
             this(openMenuIndex, selectedEntryIndex, firstVisibleEntryIndex, null);
+        }
+
+        public State(int openMenuIndex, int selectedEntryIndex, int firstVisibleEntryIndex, Scrollbar.Drag drag) {
+            this(openMenuIndex, selectedEntryIndex, firstVisibleEntryIndex, drag, List.of());
         }
 
         public static State closed() {
@@ -499,8 +618,28 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
             return openMenuIndex >= 0;
         }
 
+        /** Opens a native submenu through semantic keys, also useful for command bindings. */
+        public static State openPath(int menuIndex, String... keys) {
+            State root = open(menuIndex);
+            List<Parent> path = new ArrayList<>();
+            for (String key : keys) path.add(new Parent(key, -1, 0));
+            return new State(root.openMenuIndex(), -1, 0, null, path);
+        }
+
+        public State withSelection(int selected, int first) {
+            return new State(openMenuIndex, selected, first, null, parents);
+        }
+
+        /** Restores the parent's selection and scroll position; closes at the root. */
+        public State back() {
+            if (parents.isEmpty()) return closed();
+            Parent parent = parents.getLast();
+            return new State(openMenuIndex, parent.selectedEntryIndex(), parent.firstVisibleEntryIndex(), null,
+                parents.subList(0, parents.size() - 1));
+        }
+
         public State cancelPointerInteraction() {
-            return drag == null ? this : new State(openMenuIndex, selectedEntryIndex, firstVisibleEntryIndex);
+            return drag == null ? this : withSelection(selectedEntryIndex, firstVisibleEntryIndex);
         }
     }
 
@@ -515,14 +654,11 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
         }
     }
 
-    /** A visible enabled item was invoked; {@code state} is always closed. */
+    /** An enabled item was invoked; checkbox items may retain their native popup path. */
     public record Invoked<C>(C value, State state) implements Action<C> {
         public Invoked {
             Objects.requireNonNull(value, "value");
             Objects.requireNonNull(state, "state");
-            if (state.isOpen()) {
-                throw new IllegalArgumentException("invocation state must be closed");
-            }
         }
     }
 
@@ -545,6 +681,7 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
         private final List<Menu<C>> menus;
         private final State state;
         private final List<PreparedTop> top;
+        private final List<Popup<C>> popups;
         private final Popup<C> popup;
         private final int rowCapacity;
 
@@ -553,15 +690,16 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
             List<Menu<C>> menus,
             State state,
             List<PreparedTop> top,
-            Popup<C> popup,
+            List<Popup<C>> popups,
             int rowCapacity
         ) {
             this.bounds = bounds;
             this.menus = menus;
             this.state = state;
             this.top = top;
-            this.popup = popup;
-            this.rowCapacity = rowCapacity;
+            this.popups = popups;
+            this.popup = popups.isEmpty() ? null : popups.getLast();
+            this.rowCapacity = popup == null ? rowCapacity : popup.rowCapacity();
         }
 
         @Override
@@ -575,6 +713,10 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
 
         public Optional<Rect> popupBounds() {
             return popup == null ? Optional.empty() : Optional.of(popup.bounds());
+        }
+
+        public List<Rect> visiblePopupBounds() {
+            return popups.stream().map(Popup::bounds).toList();
         }
 
         public Optional<Scrollbar> scrollbar() {
@@ -645,15 +787,13 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                         mnemonicStyle
                     );
                 }
-                if (popup != null) {
-                    paintPopup(canvas, theme, widgetState);
-                }
+                for (Popup<C> visible : popups) paintPopup(canvas, theme, widgetState, visible);
             } finally {
                 canvas.restore(mark);
             }
         }
 
-        private void paintPopup(Canvas canvas, Theme theme, WidgetState widgetState) {
+        private void paintPopup(Canvas canvas, Theme theme, WidgetState widgetState, Popup<C> popup) {
             CellStyle popupStyle = theme.resolveStyle(WidgetThemeKeys.MENU_POPUP);
             CellStyle itemStyle = theme.resolveStyle(WidgetThemeKeys.MENU_ITEM, popupStyle);
             CellStyle selectedStyle = theme.resolveStyle(
@@ -677,38 +817,52 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                 canvas.put(box.x(), row.y(), vertical);
                 canvas.put(box.rightExclusive() - 1, row.y(), vertical);
                 if (row.entry() instanceof Separator<?>) {
+                    canvas.put(box.x(), row.y(), "├", popupStyle);
                     canvas.fillCell(box.x() + 1, row.y(), popup.contentBounds().width(), 1, horizontal);
+                    canvas.put(box.rightExclusive() - 1, row.y(), "┤", popupStyle);
                     continue;
                 }
                 CellStyle rowStyle = !widgetState.enabled() || !row.activatable()
                     ? disabledStyle
-                    : row.entryIndex() == state.selectedEntryIndex()
+                    : row.entryIndex() == popup.state().selectedEntryIndex()
                         ? selectedStyle
                         : itemStyle;
                 CellStyle mnemonicStyle = !widgetState.enabled() || !row.activatable()
                     ? disabledMnemonic
-                    : row.entryIndex() == state.selectedEntryIndex()
+                    : row.entryIndex() == popup.state().selectedEntryIndex()
                         ? selectedMnemonic
                         : itemMnemonic;
                 canvas.fill(box.x() + 1, row.y(), popup.contentBounds().width(), 1, rowStyle);
                 paintLabel(
                     canvas,
-                    box.x() + 2,
+                    box.x() + popup.labelOffset(),
                     row.y(),
                     row.label(),
                     rowStyle,
                     mnemonicStyle
                 );
+                boolean highlighted = row.activatable() && widgetState.enabled()
+                    && row.entryIndex() == popup.state().selectedEntryIndex();
+                if (highlighted) canvas.put(box.x() + 1, row.y(), "›", rowStyle);
+                if (row.entry() instanceof Item<?> item && item.indicator() != Indicator.NONE)
+                    CellText.drawClipped(canvas, box.x() + 2, row.y(), item.indicator().text(), rowStyle, 3);
                 if (row.hint() != null) {
                     paintLabel(canvas, popup.contentBounds().rightExclusive() - 1 - row.hint().width(),
                         row.y(), row.hint(), rowStyle, rowStyle);
                 }
             }
+            if (popup.backBounds() != null) {
+                Rect back = popup.backBounds();
+                canvas.put(box.x(), back.y(), vertical);
+                canvas.fill(back.x(), back.y(), back.width(), 1, itemStyle);
+                CellText.drawClipped(canvas, back.x() + 1, back.y(), "‹ Back", itemStyle, Math.max(0, back.width() - 1));
+                canvas.put(box.rightExclusive() - 1, back.y(), vertical);
+            }
             int bottom = box.bottomExclusive() - 1;
             canvas.put(box.x(), bottom, "└", popupStyle);
             canvas.fillCell(box.x() + 1, bottom, box.width() - 2, 1, horizontal);
             canvas.put(box.rightExclusive() - 1, bottom, "┘", popupStyle);
-            scrollbar().ifPresent(bar -> bar.draw(canvas, ScrollStyle.fromParent(itemStyle, popupStyle)));
+            if (popup.scrollbar() != null) popup.scrollbar().draw(canvas, ScrollStyle.fromParent(itemStyle, popupStyle));
         }
 
         private static void paintLabel(
@@ -775,81 +929,109 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
             return InteractionResult.handled();
         }
 
-        private InteractionResult<Action<C>> handlePointer(
-            PointerEvent pointer,
-            FocusContext context
-        ) {
+        private InteractionResult<Action<C>> handlePointer(PointerEvent pointer, FocusContext context) {
             if (Scrollbar.captures(pointer, state.drag())) {
                 Point point = new Point(
                     signedInt((long) pointer.column() - context.space().terminalOrigin().x()),
-                    signedInt((long) pointer.row() - context.space().terminalOrigin().y())
-                );
+                    signedInt((long) pointer.row() - context.space().terminalOrigin().y()));
                 int first = scrollbar().orElseThrow().drag(point, state.drag());
-                return InteractionResult.output(new StateChanged<>(new State(
-                    state.openMenuIndex(), state.selectedEntryIndex(), first, state.drag()
-                )));
+                return InteractionResult.output(new StateChanged<>(new State(state.openMenuIndex(),
+                    state.selectedEntryIndex(), first, state.drag(), state.parents())));
             }
             Optional<Point> local = context.localPoint(pointer).filter(bounds::contains);
-            if (local.isEmpty()) {
-                return InteractionResult.ignored();
-            }
+            if (local.isEmpty()) return InteractionResult.ignored();
             Point point = local.orElseThrow();
-            if (pointer.modifiers().isEmpty() && popup != null && popup.bounds().contains(point)
-                && (pointer.kind() == PointerEvent.Kind.SCROLL_UP
-                    || pointer.kind() == PointerEvent.Kind.SCROLL_DOWN)) {
+            Popup<C> owner = popupAt(point);
+            if (pointer.modifiers().isEmpty() && owner != null
+                && (pointer.kind() == PointerEvent.Kind.SCROLL_UP || pointer.kind() == PointerEvent.Kind.SCROLL_DOWN)) {
                 int delta = pointer.kind() == PointerEvent.Kind.SCROLL_UP ? -3 : 3;
-                int first = ScrollInteraction.scrollBy(state.firstVisibleEntryIndex(), delta, rowCapacity,
-                    menus.get(state.openMenuIndex()).entries().size());
-                State next = new State(state.openMenuIndex(), state.selectedEntryIndex(), first);
-                return next.equals(state) ? InteractionResult.handled()
-                    : InteractionResult.output(new StateChanged<>(next));
+                State level = owner.state();
+                int first = ScrollInteraction.scrollBy(level.firstVisibleEntryIndex(), delta, owner.rowCapacity(),
+                    activeEntries(menus, level).size());
+                return change(level.withSelection(level.selectedEntryIndex(), first));
             }
-            if (!pointer.modifiers().isEmpty()
-                || pointer.kind() != PointerEvent.Kind.PRESS
-                || pointer.button() != PointerEvent.Button.LEFT) {
+            if (!pointer.modifiers().isEmpty())
                 return state.isOpen() ? InteractionResult.handled() : InteractionResult.ignored();
-            }
             PreparedTop topHit = topAt(point);
-            if (topHit != null) {
-                if (!menus.get(topHit.menuIndex()).enabled()) return InteractionResult.handled();
-                State next = state.isOpen() && state.openMenuIndex() == topHit.menuIndex()
-                    ? State.closed()
-                    : openState(topHit.menuIndex(), menus, rowCapacity);
-                return InteractionResult.output(new StateChanged<>(next));
-            }
-            if (!state.isOpen()) {
-                return InteractionResult.ignored();
-            }
-            Optional<Scrollbar.Press> press = scrollbar().flatMap(bar -> bar.press(point));
-            if (press.isPresent()) {
-                Scrollbar.Press captured = press.orElseThrow();
-                return InteractionResult.<Action<C>>output(new StateChanged<>(new State(
-                    state.openMenuIndex(), state.selectedEntryIndex(), captured.offset(), captured.drag()
-                ))).withPointerCapture(captured.drag() == null
-                    ? PointerCaptureRequest.NONE : PointerCaptureRequest.ACQUIRE);
-            }
-            PreparedRow<C> row = popup == null ? null : popup.rowAt(point);
-            if (row != null && row.entry() instanceof Item<?> raw) {
-                @SuppressWarnings("unchecked")
-                Item<C> item = (Item<C>) raw;
-                return activate(row, item);
-            }
-            if (popup != null && popup.bounds().contains(point)) {
+            if (pointer.kind() == PointerEvent.Kind.MOVE && pointer.button() == PointerEvent.Button.NONE && state.isOpen()) {
+                if (topHit != null && menus.get(topHit.menuIndex()).enabled()
+                    && topHit.menuIndex() != state.openMenuIndex())
+                    return change(openState(topHit.menuIndex(), menus, rowCapacity));
+                PreparedRow<C> row = owner == null ? null : owner.rowAt(point);
+                if (row != null && row.activatable()) {
+                    State selected = owner.state().withSelection(row.entryIndex(), owner.state().firstVisibleEntryIndex());
+                    // Moving back across the open owner does not discard its child's viewport.
+                    if (row.entry() instanceof Submenu<C> submenu) {
+                        int depth = selected.parents().size();
+                        if (state.parents().size() > depth && state.parents().get(depth).key().equals(submenu.key()))
+                            return InteractionResult.handled();
+                        return openSubmenu(selected, submenu);
+                    }
+                    return change(selected);
+                }
                 return InteractionResult.handled();
             }
-            return InteractionResult.output(new StateChanged<>(State.closed()));
+            if (pointer.kind() != PointerEvent.Kind.PRESS || pointer.button() != PointerEvent.Button.LEFT)
+                return state.isOpen() ? InteractionResult.handled() : InteractionResult.ignored();
+            if (topHit != null) {
+                if (!menus.get(topHit.menuIndex()).enabled()) return InteractionResult.handled();
+                return change(state.isOpen() && state.openMenuIndex() == topHit.menuIndex()
+                    ? State.closed() : openState(topHit.menuIndex(), menus, rowCapacity));
+            }
+            if (!state.isOpen()) return InteractionResult.ignored();
+            if (owner == null) return change(State.closed());
+            if (owner.backBounds() != null && owner.backBounds().contains(point)) return change(owner.state().back());
+            Optional<Scrollbar.Press> press = owner.scrollbar() == null ? Optional.empty() : owner.scrollbar().press(point);
+            if (press.isPresent()) {
+                Scrollbar.Press captured = press.orElseThrow();
+                State level = owner.state();
+                return InteractionResult.<Action<C>>output(new StateChanged<>(new State(level.openMenuIndex(),
+                    level.selectedEntryIndex(), captured.offset(), captured.drag(), level.parents())))
+                    .withPointerCapture(captured.drag() == null ? PointerCaptureRequest.NONE : PointerCaptureRequest.ACQUIRE);
+            }
+            PreparedRow<C> row = owner.rowAt(point);
+            return row == null ? InteractionResult.handled() : activate(owner, row);
+        }
+
+        private Popup<C> popupAt(Point point) {
+            for (int index = popups.size() - 1; index >= 0; index--)
+                if (popups.get(index).bounds().contains(point)) return popups.get(index);
+            return null;
+        }
+
+        private InteractionResult<Action<C>> change(State next) {
+            return next.equals(state) ? InteractionResult.handled() : InteractionResult.output(new StateChanged<>(next));
         }
 
         private InteractionResult<Action<C>> handleKey(KeyStroke.Key key) {
             return switch (key) {
-                case ESCAPE -> InteractionResult.output(new StateChanged<>(State.closed()));
-                case ARROW_LEFT -> switchMenu(-1);
-                case ARROW_RIGHT -> switchMenu(1);
+                case ESCAPE -> change(state.back());
+                case TAB -> change(State.closed());
+                case ARROW_LEFT -> state.parents().isEmpty() ? switchMenu(-1) : change(state.back());
+                case ARROW_RIGHT -> {
+                    PreparedRow<C> row = popup == null ? null : popup.rowForEntry(state.selectedEntryIndex());
+                    if (row != null && row.entry() instanceof Submenu<?>) yield activate(popup, row);
+                    yield state.parents().isEmpty() ? switchMenu(1) : InteractionResult.handled();
+                }
                 case ARROW_UP -> move(-1);
                 case ARROW_DOWN -> move(1);
-                case ENTER -> invokeSelected();
+                case HOME -> seek(false, false);
+                case END -> seek(true, false);
+                case PAGE_UP -> seek(false, true);
+                case PAGE_DOWN -> seek(true, true);
+                case ENTER, SPACE -> invokeSelected();
                 default -> null;
             };
+        }
+
+        private InteractionResult<Action<C>> seek(boolean forward, boolean page) {
+            List<Entry<C>> entries = activeEntries(menus, state);
+            int target = page
+                ? Math.clamp((long) state.selectedEntryIndex() + (forward ? rowCapacity : -rowCapacity), 0, Math.max(0, entries.size() - 1))
+                : forward ? lastSelectable(entries) : firstSelectable(entries);
+            while (target >= 0 && target < entries.size() && !selectable(entries, target)) target += forward ? 1 : -1;
+            if (target < 0 || target >= entries.size()) target = forward ? lastSelectable(entries) : firstSelectable(entries);
+            return change(revealSelection(state.withSelection(target, state.firstVisibleEntryIndex()), menus, rowCapacity));
         }
 
         private InteractionResult<Action<C>> switchMenu(int delta) {
@@ -862,10 +1044,10 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
         }
 
         private InteractionResult<Action<C>> move(int delta) {
-            List<Entry<C>> entries = menus.get(state.openMenuIndex()).entries();
+            List<Entry<C>> entries = activeEntries(menus, state);
             int selected = moveSelection(entries, state.selectedEntryIndex(), delta);
             State next = revealSelection(
-                new State(state.openMenuIndex(), selected, state.firstVisibleEntryIndex()),
+                state.withSelection(selected, state.firstVisibleEntryIndex()),
                 menus,
                 rowCapacity
             );
@@ -883,15 +1065,11 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                 return next.equals(state) ? InteractionResult.handled()
                     : InteractionResult.output(new StateChanged<>(next));
             }
-            if (row == null || !(row.entry() instanceof Item<?> raw)) {
-                return InteractionResult.handled();
-            }
-            @SuppressWarnings("unchecked")
-            Item<C> item = (Item<C>) raw;
-            return activate(row, item);
+            return row == null ? InteractionResult.handled() : activate(popup, row);
         }
 
         private InteractionResult<Action<C>> handleMnemonic(String text) {
+            if (text.equals(" ")) return invokeSelected();
             TerminalText.Metrics input = TerminalText.metrics(text, TAB_WIDTH);
             if (input.graphemeCount() != 1) {
                 return null;
@@ -905,21 +1083,14 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                 return null;
             }
             for (PreparedRow<C> row : popup.rows()) {
-                if (!(row.entry() instanceof Item<?> raw) || row.label() == null
-                    || row.label().mnemonicText() == null) {
-                    continue;
-                }
-                @SuppressWarnings("unchecked")
-                Item<C> item = (Item<C>) raw;
-                if (row.readable() && mnemonicEquals(row.label().mnemonicText(), grapheme)) {
-                    return activate(row, item);
-                }
+                if (row.label() != null && row.label().mnemonicText() != null
+                    && row.readable() && mnemonicEquals(row.label().mnemonicText(), grapheme)) return activate(popup, row);
             }
             return null;
         }
 
         private InteractionResult<Action<C>> handleOrdinal(int ordinal) {
-            List<Entry<C>> entries = menus.get(state.openMenuIndex()).entries();
+            List<Entry<C>> entries = activeEntries(menus, state);
             int remaining = ordinal;
             int target = -1;
             for (int index = 0; index < entries.size(); index++) {
@@ -932,16 +1103,12 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                 return null;
             }
             PreparedRow<C> visible = popup == null ? null : popup.rowForEntry(target);
-            if (visible != null && visible.entry() instanceof Item<?> raw) {
-                @SuppressWarnings("unchecked")
-                Item<C> item = (Item<C>) raw;
-                return activate(visible, item);
-            }
+            if (visible != null) return activate(popup, visible);
             if (rowCapacity <= 0) {
                 return InteractionResult.handled();
             }
             State next = revealSelection(
-                new State(state.openMenuIndex(), target, state.firstVisibleEntryIndex()),
+                state.withSelection(target, state.firstVisibleEntryIndex()),
                 menus,
                 rowCapacity
             );
@@ -950,14 +1117,22 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                 : InteractionResult.output(new StateChanged<>(next));
         }
 
-        private InteractionResult<Action<C>> activate(PreparedRow<C> row, Item<C> item) {
+        private InteractionResult<Action<C>> activate(Popup<C> owner, PreparedRow<C> row) {
             if (!row.readable()) return InteractionResult.handled();
-            return item.enabled() ? invoke(item.value())
-                : InteractionResult.output(new Unavailable<>(item.value(), state));
+            State selected = owner.state().withSelection(row.entryIndex(), owner.state().firstVisibleEntryIndex());
+            if (row.entry() instanceof Submenu<C> submenu)
+                return submenu.enabled() ? openSubmenu(selected, submenu) : InteractionResult.handled();
+            if (row.entry() instanceof Item<C> item)
+                return item.enabled() ? InteractionResult.output(new Invoked<>(item.value(), item.keepOpen() ? selected : State.closed()))
+                    : InteractionResult.output(new Unavailable<>(item.value(), state));
+            return InteractionResult.handled();
         }
 
-        private InteractionResult<Action<C>> invoke(C value) {
-            return InteractionResult.output(new Invoked<>(value, State.closed()));
+        private InteractionResult<Action<C>> openSubmenu(State parent, Submenu<C> submenu) {
+            List<Parent> path = new ArrayList<>(parent.parents());
+            path.add(new Parent(submenu.key(), parent.selectedEntryIndex(), parent.firstVisibleEntryIndex()));
+            State child = new State(parent.openMenuIndex(), firstSelectable(submenu.entries()), 0, null, path);
+            return change(child);
         }
 
         private PreparedTop topAt(Point point) {
@@ -982,7 +1157,7 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
             int offset = row.label() != null && row.label().mnemonicVisual() >= 0
                 ? row.label().mnemonicVisual()
                 : 0;
-            Point point = new Point(popup.bounds().x() + 2 + offset, row.y());
+            Point point = new Point(popup.bounds().x() + popup.labelOffset() + offset, row.y());
             return popup.bounds().contains(point) && context.space().parentClip().contains(point)
                 ? Optional.of(point)
                 : Optional.empty();
@@ -1021,10 +1196,10 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
 
     private record PreparedRow<C>(int entryIndex, int y, Entry<C> entry, PreparedLabel label, PreparedLabel hint) {
         private boolean activatable() {
-            return entry instanceof Item<?> item && item.enabled() && readable();
+            return entry.enabled() && readable();
         }
         private boolean readable() {
-            return entry instanceof Item<?> item && label != null && label.text().equals(item.label());
+            return !(entry instanceof Separator<?>) && label != null && label.text().equals(entry.label());
         }
     }
 
@@ -1036,7 +1211,11 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
         Rect bounds,
         Rect contentBounds,
         List<PreparedRow<C>> rows,
-        Scrollbar scrollbar
+        Scrollbar scrollbar,
+        State state,
+        int rowCapacity,
+        int labelOffset,
+        Rect backBounds
     ) {
         private PreparedRow<C> rowAt(Point point) {
             if (!contentBounds.contains(point)) {

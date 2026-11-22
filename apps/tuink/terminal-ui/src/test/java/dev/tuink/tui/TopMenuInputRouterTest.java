@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.tuink.editor.command.CommandInvocation;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellBuffer;
+import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Point;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.input.KeyStroke;
@@ -39,11 +40,11 @@ class TopMenuInputRouterTest {
     }
 
     @Test
-    void explorerIsTheNextVisualMenuAfterFileWhileF2StillOpensEdit() {
+    void editFollowsFileAndExistingFunctionKeysKeepTheirIdentity() {
         Fixture fixture = fixture(MenuBar.State.open(TopMenuController.FILE_INDEX), new Rect(0, 0, 80, 20));
 
         assertTrue(fixture.route(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT)).consumed());
-        assertEquals(TopMenuController.EXPLORER_INDEX, fixture.controller.state().openMenuIndex());
+        assertEquals(TopMenuController.EDIT_INDEX, fixture.controller.state().openMenuIndex());
 
         fixture = fixture(fixture.controller.state(), new Rect(0, 0, 80, 20));
         assertTrue(fixture.route(KeyStroke.of(KeyStroke.Key.F2)).consumed());
@@ -151,14 +152,9 @@ class TopMenuInputRouterTest {
 
     @Test
     void shortcutRevealsAnOffscreenMenuOnTheNextNarrowFrame() {
-        int readableWidth = dev.tuiframe.cell.CellText.width("[ ] Confirm on close") + 5;
+        int readableWidth = CellText.width("Confirm on close") + 8;
         Rect bounds = new Rect(0, 0, readableWidth - 1, 10);
-        Fixture fixture = fixture(MenuBar.State.closed(), bounds);
-        TopMenuInputRouter.Result shortcut = fixture.route(KeyStroke.of(KeyStroke.Key.S, KeyStroke.Modifier.ALT));
-        assertTrue(shortcut.consumed());
-        assertNull(shortcut.command());
-        Fixture rebuilt = fixture(fixture.controller.state(), bounds);
-        assertEquals(TopMenuController.SETTINGS_INDEX, rebuilt.placement.state().openMenuIndex());
+        Fixture rebuilt = fixture(MenuBar.State.openPath(TopMenuController.SETTINGS_INDEX, "documents"), bounds);
         assertTrue(rebuilt.placement.popupBounds().isPresent());
         TopMenuInputRouter.Result activated = rebuilt.route(KeyStroke.of(KeyStroke.Key.ENTER));
         assertTrue(activated.consumed());

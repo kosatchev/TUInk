@@ -16,28 +16,19 @@ import termios
 import time
 import traceback
 
+import menus
+
 from terminal import Session
 from markdown_preview import preview_selected
 
 
 def activate_menu_item(session, menu_key, label, mnemonic):
-    """Use a visible command and its mnemonic instead of depending on popup row order."""
-    session.send(menu_key)
-    session.expect(lambda: label in session.screen.text, label + " menu item")
-    session.send(mnemonic)
+    """Navigate by visible labels; mnemonics can change when commands are regrouped."""
+    menus.activate(session, menu_key, *menus.menu_path(label))
 
 
 def diff_layout(session, name):
-    """Choose the global Diff preference from its visible View menu item."""
-    session.expect(lambda: " View " in session.screen.lines[0], "View menu header")
-    column = session.screen.lines[0].index(" View ") + 2
-    session.mouse(0, 0, column); session.mouse(0, 0, column, release=True)
-    label = "Diff layout: " + name
-    session.expect(lambda: label in session.screen.text, label + " in View")
-    row = next(i for i, text in enumerate(session.screen.lines) if label in text)
-    column = session.screen.lines[row].index(label) + 2
-    session.mouse(0, row, column); session.mouse(0, row, column, release=True)
-    session.expect(lambda: label not in session.screen.text, "closed View menu after choosing " + name)
+    menus.activate(session, menus.VIEW, "Diff layout", name)
 
 
 def git_tree_source(session, group, name):
@@ -264,10 +255,7 @@ class Regressions:
             session.send(b"\x13")
             session.expect(lambda: document.read_text(encoding="utf-8") == "draft external clean"
                            and "File changed on disk." not in session.screen.text, "confirmed save clears the warning")
-            session.send(b"\x1b[15~")
-            session.expect(lambda: "Auto reload unmodified files" in session.screen.text, "auto-reload setting")
-            row, line = next((row, line) for row, line in enumerate(session.screen.lines) if "Auto reload unmodified files" in line)
-            column = line.index("Auto reload unmodified files")
+            row, column, _ = menus.open_item(session, menus.SETTINGS, "Auto reload unmodified files")
             session.mouse(0, row, column); session.mouse(0, row, column, release=True)
             document.write_text("manual disk version", encoding="utf-8")
             session.expect(lambda: "File changed on disk." in session.screen.text, "clean file with auto-reload disabled")
@@ -293,10 +281,7 @@ class Regressions:
         original = "before ONE\nTWO after\ntail"
         document = self.fixture("selected-text-move", original)
         with self.session("selected-text-move", document, timeout=60) as session:
-            session.send(b"\x1b[15~")
-            session.expect(lambda: "Drag selected text" in session.screen.text, "selected-text drag setting")
-            row, line = next((row, line) for row, line in enumerate(session.screen.lines) if "Drag selected text" in line)
-            column = line.index("Drag selected text")
+            row, column, _ = menus.open_item(session, menus.SETTINGS, "Drag selected text")
             session.mouse(0, row, column); session.mouse(0, row, column, release=True)
 
             def location(text):
@@ -440,10 +425,8 @@ class Regressions:
             session.expect(lambda: not session.screen.cursor_visible, "search results focus without a caret")
             session.send(b"\x1b[D\x1b[C")
             session.expect(lambda: not session.screen.cursor_visible, "search disclosure keeps the caret hidden")
-            session.send(b"\x1b[15~")
-            session.expect(lambda: "Auto reload unmodified files" in session.screen.text,
-                           "Settings menu above the focused search list")
-            session.send(b"\x1b[27u")
+            menus.open_item(session, menus.SETTINGS, "Auto reload unmodified files")
+            menus.dismiss(session)
             session.expect(lambda: "Auto reload unmodified files" not in session.screen.text
                            and not session.screen.cursor_visible,
                            "closing the menu restores results focus instead of moving it to the query")
@@ -806,8 +789,8 @@ class Regressions:
                            "moved document")
             session.send(b"\x02")
             session.expect(lambda: session.screen.lines[2].strip() == str(moved), "Live Preview path after outside Move")
-            session.send(b"\x1bOR")
-            click("Document Path")
+            row, column, _ = menus.open_item(session, menus.VIEW, "Document Path")
+            menus.click(session, row, column)
             session.expect(lambda: str(moved) not in session.screen.lines[2], "View hiding the path row")
             session.snapshot("paths-and-dialogs")
             session.finish()
@@ -1843,10 +1826,9 @@ class Regressions:
         repaired = invalid_path.read_bytes()
         assert b"format=2\n" in repaired and b"ui.wrapLines=true\n" in repaired
         with self.session("settings-repaired-restart", document, home=invalid_home, options=()) as session:
-            session.send(b"\x1bOR")
-            session.expect(lambda: "[x] Wrap Lines" in session.screen.text, "saved preferences survive restart")
-            session.send(b"\x1b", 0.7)
-            session.expect(lambda: "Wrap Lines" not in session.screen.text, "the View menu has closed")
+            _, _, checked = menus.open_item(session, menus.VIEW, "Wrap Lines")
+            assert checked, "saved preferences survive restart"
+            menus.dismiss(session)
             session.finish()
         assert invalid_path.read_bytes() == repaired
         assert retained.read_bytes() == incompatible
@@ -2092,8 +2074,8 @@ class Regressions:
         document = self.fixture("linux-keys", original)
         with self.session("linux-keys", document, term="linux") as session:
             for suffix, menu_text in ((b"A", "Save As..."), (b"B", "Toggle Line Comment"),
-                                      (b"C", "Wrap Lines"), (b"D", "Previous Tab"),
-                                      (b"E", "Confirm on close")):
+                                      (b"C", "Line wrapping"), (b"D", "Previous tab"),
+                                      (b"E", "Documents")):
                 session.send(b"\x1b[[" + suffix)
                 session.expect(lambda: menu_text in session.screen.text, "Linux function-key menu " + str(suffix))
                 session.send(b"\x1b", 0.7)

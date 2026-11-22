@@ -18,12 +18,12 @@ import org.junit.jupiter.api.io.TempDir;
 class NotesMenuTest {
     @TempDir Path directory;
 
-    @Test void notesIsAlwaysTheEighthMenuAndExistingFunctionKeyCommandsKeepTheirIdentity() {
+    @Test void notesHasAStableSectionAndExistingFunctionKeyCommandsKeepTheirIdentity() {
         var ui = UiSessionState.from(AppSettings.defaults()); var router = new CommandRouter();
         var view = menu(ui, TestSurfaces.source(ui));
-        assertEquals(List.of(" File ", " Explorer ", " Edit ", " View ", " Tab ", " Settings ", " Help ", " Notes ", " Git "),
+        assertEquals(List.of(" File", " Edit", " View", " Tabs", " Explorer", " Git", " Notes", " Settings", " Help"),
             view.menus().stream().map(MenuBar.Menu::label).toList());
-        assertEquals(7, TopMenuController.NOTES_INDEX);
+        assertEquals(6, TopMenuController.NOTES_INDEX);
         List<TuinkCommand> oldCommands = List.of(MENU_FILE, MENU_EDIT, MENU_VIEW, MENU_TABS, MENU_SETTINGS, MENU_HELP, MENU_EXPLORER);
         List<KeyStroke.Key> oldKeys = List.of(KeyStroke.Key.F1, KeyStroke.Key.F2, KeyStroke.Key.F3, KeyStroke.Key.F4,
             KeyStroke.Key.F5, KeyStroke.Key.F6, KeyStroke.Key.F7);
@@ -93,13 +93,14 @@ class NotesMenuTest {
     @Test void sortingAndDateLabelsFollowOnlyTheNotesPresentationPreferences() {
         var ui = UiSessionState.from(AppSettings.defaults()); ui.notesAvailable = true; ui.sidebar.notesMode(true);
         var original = ui.sidebar.preferences();
-        assertEquals("[x] Sort by modified", item(menu(ui, TestSurfaces.source(ui)), NOTES_SORT_MODIFIED).label());
+        assertTrue(item(menu(ui, TestSurfaces.source(ui)), NOTES_SORT_MODIFIED).indicator().selected());
         ui.sidebar.notes.command(NotesPanel.Command.SORT_TITLE);
         ui.sidebar.notes.command(NotesPanel.Command.TOGGLE_DATES);
         var sorted = menu(ui, TestSurfaces.source(ui));
-        assertEquals("[x] Sort by title", item(sorted, NOTES_SORT_TITLE).label());
-        assertEquals("[ ] Descending order", item(sorted, NOTES_SORT_REVERSE).label());
-        assertEquals("[x] Show note dates", item(sorted, NOTES_TOGGLE_DATES).label());
+        assertEquals("Title", item(sorted, NOTES_SORT_TITLE).label());
+        assertTrue(item(sorted, NOTES_SORT_TITLE).indicator().selected());
+        assertFalse(item(sorted, NOTES_SORT_REVERSE).indicator().selected());
+        assertTrue(item(sorted, NOTES_TOGGLE_DATES).indicator().selected());
         assertEquals(original, ui.sidebar.preferences(), "Notes sorting must not change Files dock preferences");
     }
 
@@ -107,11 +108,12 @@ class NotesMenuTest {
         var ui = UiSessionState.from(AppSettings.defaults()); ui.project.open(directory); ui.notesAvailable = true;
         ui.notesAutomatic = true;
         var item = item(menu(ui, TestSurfaces.source(ui)), NOTES_TOGGLE_AUTOMATIC);
-        assertTrue(item.enabled()); assertEquals("[x] Expand Notes automatically", item.label());
+        assertTrue(item.enabled()); assertTrue(item.indicator().selected());
+        assertEquals("Expand Notes automatically", item.label());
         assertFalse(ui.sidebar.notesMode());
         ui.notesAutomatic = false;
         item = item(menu(ui, TestSurfaces.source(ui)), NOTES_TOGGLE_AUTOMATIC);
-        assertTrue(item.enabled()); assertEquals("[ ] Expand Notes automatically", item.label());
+        assertTrue(item.enabled()); assertFalse(item.indicator().selected());
         ui.notesAvailable = false;
         assertFalse(item(menu(ui, TestSurfaces.source(ui)), NOTES_TOGGLE_AUTOMATIC).enabled());
     }
@@ -131,8 +133,6 @@ class NotesMenuTest {
         return TopMenuView.build(ui, List.of(), -1, "Cyan", new CommandRouter(), MenuBar.State.open(TopMenuController.NOTES_INDEX), surface);
     }
     private static MenuBar.Item<?> item(TopMenuView view, TuinkCommand command) {
-        return view.menus().get(TopMenuController.NOTES_INDEX).entries().stream()
-            .filter(entry -> entry instanceof MenuBar.Item<?> item && ((CommandInvocation) item.value()).id().equals(command.id()))
-            .map(entry -> (MenuBar.Item<?>) entry).findFirst().orElseThrow();
+        return MenuTestSupport.item(view, TopMenuController.NOTES_INDEX, command);
     }
 }

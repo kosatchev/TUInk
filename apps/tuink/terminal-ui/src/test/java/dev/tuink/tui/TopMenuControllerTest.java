@@ -27,11 +27,11 @@ class TopMenuControllerTest {
         assertEquals(TopMenuController.SettingsPage.LOG_OPTIONS, controller.settingsPage());
         controller.openLogAutoThresholds();
         assertEquals(TopMenuController.SettingsPage.LOG_AUTO_THRESHOLDS, controller.settingsPage());
-        controller.adopt(new MenuBar.State(TopMenuController.SETTINGS_INDEX, 2, 0));
+        controller.adopt(controller.state().withSelection(2, 0));
         assertEquals(TopMenuController.SettingsPage.LOG_AUTO_THRESHOLDS, controller.settingsPage());
         controller.openLogRefreshIntervals();
         assertEquals(TopMenuController.SettingsPage.LOG_REFRESH_INTERVALS, controller.settingsPage());
-        assertEquals(MenuBar.State.open(TopMenuController.SETTINGS_INDEX), controller.state());
+        assertEquals(MenuBar.State.openPath(TopMenuController.SETTINGS_INDEX, TopMenuController.LOG_OPTIONS, TopMenuController.LOG_REFRESH_INTERVALS), controller.state());
         controller.openLogOptions();
         assertEquals(TopMenuController.SettingsPage.LOG_OPTIONS, controller.settingsPage());
         controller.openFor(CommandInvocation.of(MENU_SETTINGS.id()));
@@ -51,7 +51,7 @@ class TopMenuControllerTest {
         controller.openResourceModes();
         assertTrue(controller.resourceModesOpen());
         assertEquals(TopMenuController.SETTINGS_INDEX, controller.state().openMenuIndex());
-        controller.adopt(new MenuBar.State(TopMenuController.SETTINGS_INDEX, 2, 0));
+        controller.adopt(controller.state().withSelection(2, 0));
         assertTrue(controller.resourceModesOpen());
         controller.openFor(CommandInvocation.of(MENU_SETTINGS.id()));
         assertFalse(controller.resourceModesOpen(), "Back returns to the ordinary Settings page");
@@ -66,17 +66,8 @@ class TopMenuControllerTest {
     @Test
     void semanticMenuCommandsOpenAllNineVisualMenuIndices() {
         TopMenuController controller = new TopMenuController();
-        List<TuinkCommand> commands = List.of(
-            MENU_FILE,
-            MENU_EXPLORER,
-            MENU_EDIT,
-            MENU_VIEW,
-            MENU_TABS,
-            MENU_SETTINGS,
-            MENU_HELP,
-            MENU_NOTES,
-            TuinkCommand.MENU_GIT
-        );
+        List<TuinkCommand> commands = List.of(MENU_FILE, MENU_EDIT, MENU_VIEW, MENU_TABS,
+            MENU_EXPLORER, TuinkCommand.MENU_GIT, MENU_NOTES, MENU_SETTINGS, MENU_HELP);
 
         for (int index = 0; index < commands.size(); index++) {
             assertTrue(controller.openFor(CommandInvocation.of(commands.get(index).id())));

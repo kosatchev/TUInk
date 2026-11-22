@@ -20,7 +20,7 @@ class MonochromeMenuAvailabilityIntegrationTest {
     @ParameterizedTest
     @CsvSource({"VIEW_TOGGLE_SYNTAX,Syntax highlighting,MENU_VIEW",
         "VIEW_TOGGLE_RAINBOW_BRACKETS,Rainbow brackets,MENU_VIEW",
-        "SETTINGS_TOGGLE_MARKDOWN_CODE_SYNTAX,MD code syntax,MENU_SETTINGS"})
+        "SETTINGS_TOGGLE_MARKDOWN_CODE_SYNTAX,Code syntax highlighting,MENU_SETTINGS"})
     void mouseAndBoundCommandsRemainAvailableAndToggleOnlyTheirExplicitPreference(
         TuinkCommand command, String label, TuinkCommand menu) throws Exception {
         try (var window = monochromeWindow()) {
@@ -29,6 +29,7 @@ class MonochromeMenuAvailabilityIntegrationTest {
             assertTrue(window.controller.activeSurface().availability(command).enabled());
             assertEquals("", window.controller.activeSurface().availability(command).reason());
             window.command(menu);
+            window.selectMenuCommand(command);
             int row = row(window, label);
             int column = window.screenRow(row).indexOf(label) + 1;
             window.pointer(PointerEvent.Kind.PRESS, row, column);
@@ -80,6 +81,7 @@ class MonochromeMenuAvailabilityIntegrationTest {
             assertFalse(availability.enabled());
             assertEquals("Enable line wrapping before changing word wrapping", availability.reason());
             window.command(TuinkCommand.MENU_VIEW);
+            window.selectMenuCommand(TuinkCommand.VIEW_TOGGLE_LINE_WRAP);
             int row = row(window, "Wrap by words");
             int column = window.screenRow(row).indexOf("Wrap by words");
             window.pointer(PointerEvent.Kind.PRESS, row, column);

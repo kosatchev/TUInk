@@ -1,5 +1,7 @@
 """Contextual palettes and source-only Diff copying through the real terminal."""
 
+import menus
+
 import json
 import os
 from pathlib import Path
@@ -15,9 +17,7 @@ def _click(session, label, *, header=False):
 
 
 def _layout(session, name):
-    _click(session, " View ", header=True)
-    _click(session, "Diff layout: " + name)
-    session.expect(lambda: "Diff layout: " + name not in session.screen.text, "closed View menu")
+    menus.activate(session, menus.VIEW, "Diff layout", name)
 
 
 def _find(session, query):
@@ -61,8 +61,8 @@ def git_workspace(regressions):
     palettes = ("Notes", "Note Search", "Git Changes", "Git Branches & Tags", "History")
     with regressions.session("git-workspace", document, timeout=100) as session:
         session.resize(72, 140)
-        session.expect(lambda: session.screen.cursor_visible and "new + │" in session.screen.text,
-                       "background discovery retains Source focus")
+        session.expect(lambda: "new + │" in session.screen.text, "Source admitted before background discovery")
+        session.expect_document_focus("background discovery retains Source focus")
         assert not any(line.startswith(("▾ Files", "▸ Files", "▾ Git Changes")) for line in session.screen.lines)
         session.send(b"\x1bg")
         session.expect(lambda: "Staged (1)" in session.screen.text
@@ -93,9 +93,10 @@ def git_workspace(regressions):
                        "Unified layout removes parallel column headings")
         _find(session, "new + │")
         session.snapshot("unified-before-keyboard-selection")
-        session.send(b"\x1b[1;2H\x1b[1;2F")
+        # Shared Smart Home first reaches indentation; a second Home reaches column zero.
+        session.send(b"\x1b[H\x1b[H\x1b[1;2F")
         session.snapshot("unified-keyboard-selection")
-        session.send(b"\x03")  # Shift+Home, Shift+End, Copy
+        session.send(b"\x03")  # Copy the complete source line, including its leading tab.
         _paste_and_save(session, regressions.root / "copied-unified.txt", "\tnew + │ e\u0301界")
         session.snapshot("source-text-copy")
         session.finish()

@@ -1,5 +1,7 @@
 """Palette layouts, saved proportions and selection through the real terminal."""
 
+import menus
+
 import json
 
 
@@ -12,9 +14,7 @@ def _click(session, label, *, header=False):
 
 
 def _mode(session, name):
-    _click(session, " View ", header=True)
-    _click(session, "Palette layout: " + name)
-    session.expect(lambda: sum("Palette layout: " in row for row in session.screen.lines) <= 1, "closed layout menu")
+    menus.activate(session, menus.VIEW, "Palette layout", name)
 
 
 def _bodies(session):
@@ -47,8 +47,8 @@ def palette_layouts(regressions):
         session.resize(72, 120)
         session.expect(lambda: "▾ Notes" in session.screen.text, "workspace Notes available")
         session.send(b"\x0f\x0c" + str(document).encode() + b"\r")
-        session.expect(lambda: "SOURCE_SENTINEL" in session.screen.text and session.screen.cursor_visible,
-                       "Source opened beside contextual palettes")
+        session.expect(lambda: "SOURCE_SENTINEL" in session.screen.text, "Source opened beside contextual palettes")
+        session.expect_document_focus("Source owns navigation beside contextual palettes")
         session.send(b"\x1b[102;6u")
         session.expect(lambda: any("Find:" in row[:30] for row in session.screen.lines), "File Search expanded")
         session.send(b"needle\r")

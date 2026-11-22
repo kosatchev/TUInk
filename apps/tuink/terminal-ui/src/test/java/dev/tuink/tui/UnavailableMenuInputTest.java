@@ -31,7 +31,7 @@ class UnavailableMenuInputTest {
     @Test void ordinaryEnterStillInvokesTheSelectedEnabledCommandWithoutAnUnavailableAttempt() {
         var fixture = fixture();
         var selected = fixture.placement.state().selectedEntryIndex();
-        var expected = (MenuBar.Item<CommandInvocation>) fixture.view.menus().get(TopMenuController.VIEW_INDEX).entries().get(selected);
+        var expected = (MenuBar.Item<CommandInvocation>) MenuTestSupport.activeEntries(fixture.view, fixture.placement.state()).get(selected);
         assertTrue(expected.enabled());
         var result = TopMenuInputRouter.route(fixture.controller, fixture.placement, fixture.router,
             KeyStroke.of(KeyStroke.Key.ENTER));
@@ -44,7 +44,7 @@ class UnavailableMenuInputTest {
     @Test void clippedUnavailableItemDoesNotProduceEitherKindOfCommand() {
         var fixture = fixture();
         int entry = entry(fixture.view, TuinkCommand.VIEW_TOGGLE_WORD_WRAP);
-        var requested = new MenuBar.State(TopMenuController.VIEW_INDEX,
+        var requested = fixture.placement.state().withSelection(
             fixture.placement.state().selectedEntryIndex(), Math.max(0, entry - 1));
         var ui = new UiSessionState();
         var view = view(ui, fixture.router, requested);
@@ -70,7 +70,7 @@ class UnavailableMenuInputTest {
         ui.wrapLinesSetting = false;
         var router = new CommandRouter();
         var controller = new TopMenuController();
-        var state = MenuBar.State.open(TopMenuController.VIEW_INDEX);
+        var state = MenuBar.State.openPath(TopMenuController.VIEW_INDEX, "wrapping");
         controller.adopt(state);
         var view = view(ui, router, state);
         return new Fixture(router, controller, view, view.place(new Rect(0, 0, 120, 40)));
@@ -80,7 +80,7 @@ class UnavailableMenuInputTest {
             0, "Cyan", router, state, TestSurfaces.source(ui));
     }
     private static int entry(TopMenuView view, TuinkCommand command) {
-        var entries = view.menus().get(TopMenuController.VIEW_INDEX).entries();
+        var entries = MenuTestSupport.children(view, TopMenuController.VIEW_INDEX, "wrapping");
         for (int index = 0; index < entries.size(); index++)
             if (entries.get(index) instanceof MenuBar.Item<CommandInvocation> item && item.value().id().equals(command.id())) {
                 assertFalse(item.enabled()); return index;

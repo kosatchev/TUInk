@@ -1,5 +1,7 @@
 """Real Files/Notes result opening with public Preview preferences and exact paint evidence."""
 
+import menus
+
 import json
 import re
 import unicodedata
@@ -12,7 +14,7 @@ from vt import Screen
 
 
 ESCAPE = b"\x1b[27u"
-CURRENT_BACKGROUND = ("ansi", 14)  # Cyan's current match and Source selection: BRIGHT_CYAN.
+CURRENT_BACKGROUND = ("ansi", 11)  # Found matches use BRIGHT_YELLOW.
 HIDDEN_URL = "https://hidden.invalid/SECRET_TARGET"
 RAW = ('---\ntitle: "View fixture"\nopaque: "preserve exactly"\n---\n'
        '# Visible heading\nbefore needle after\n[visible link](' + HIDDEN_URL + ')\nEND\n')
@@ -32,6 +34,8 @@ class PaintScreen(Screen):
     def resize(self, rows, cols):
         super().resize(rows, cols)
         self.colors = [[None] * cols for _ in range(rows)]
+        self.backgrounds = [[None] * cols for _ in range(rows)]
+        self.inversions = [[False] * cols for _ in range(rows)]
 
     @staticmethod
     def _color(value):
@@ -46,17 +50,27 @@ class PaintScreen(Screen):
         if not unicodedata.combining(ch) and ch not in ("\ufe0e", "\ufe0f"):
             color = self._color(self.foreground if self.inverse else self.background)
             self.colors[row][col] = color
+            self.backgrounds[row][col] = self._color(self.background)
+            self.inversions[row][col] = self.inverse
             if col + 1 < self.cols and self.cells[row][col + 1] == "":
                 self.colors[row][col + 1] = color
+                self.backgrounds[row][col + 1] = self._color(self.background)
+                self.inversions[row][col + 1] = self.inverse
 
     def _scroll(self, count):
         height = self.bottom - self.top + 1
         amount = min(abs(count), height)
         region = self.colors[self.top:self.bottom + 1]
+        backgrounds = self.backgrounds[self.top:self.bottom + 1]
+        inversions = self.inversions[self.top:self.bottom + 1]
         blank = [[None] * self.cols for _ in range(amount)]
         super()._scroll(count)
         self.colors[self.top:self.bottom + 1] = (region[amount:] + blank if count > 0
                                                 else blank + region[:height - amount])
+        self.backgrounds[self.top:self.bottom + 1] = (backgrounds[amount:] + [[None] * self.cols for _ in range(amount)] if count > 0
+            else [[None] * self.cols for _ in range(amount)] + backgrounds[:height - amount])
+        self.inversions[self.top:self.bottom + 1] = (inversions[amount:] + [[False] * self.cols for _ in range(amount)] if count > 0
+            else [[False] * self.cols for _ in range(amount)] + inversions[:height - amount])
 
     def _csi(self, raw, intermediate, command):
         if command == "m":
@@ -93,14 +107,22 @@ class PaintScreen(Screen):
                     if command == "J" and (mode in (2, 3) or mode == 0 and (y, x) >= (row, col)
                                            or mode == 1 and (y, x) <= (row, col)):
                         self.colors[y][x] = None
+                        self.backgrounds[y][x] = None
+                        self.inversions[y][x] = False
                     elif command == "K" and y == row and (mode == 2 or mode == 0 and x >= col or mode == 1 and x <= col):
                         self.colors[y][x] = None
+                        self.backgrounds[y][x] = None
+                        self.inversions[y][x] = False
         elif command in "P@":
             count = min(values[0] or 1, self.cols - col)
             if command == "P":
                 self.colors[row][col:] = self.colors[row][col + count:] + [None] * count
+                self.backgrounds[row][col:] = self.backgrounds[row][col + count:] + [None] * count
+                self.inversions[row][col:] = self.inversions[row][col + count:] + [False] * count
             else:
                 self.colors[row][col:] = ([None] * count + self.colors[row][col:])[:self.cols - col]
+                self.backgrounds[row][col:] = ([None] * count + self.backgrounds[row][col:])[:self.cols - col]
+                self.inversions[row][col:] = ([False] * count + self.inversions[row][col:])[:self.cols - col]
 
 
 def painted_token_cells(screen, token, *, min_column=55, background=CURRENT_BACKGROUND):
@@ -109,7 +131,10 @@ def painted_token_cells(screen, token, *, min_column=55, background=CURRENT_BACK
     for row in range(2, screen.rows - 1):
         for column in range(min_column, screen.cols - len(token) + 1):
             if ("".join(screen.cells[row][column:column + len(token)]) == token
-                    and all(color == background for color in screen.colors[row][column:column + len(token)])):
+                    and sum(color != background for color in screen.colors[row][column:column + len(token)]) <= 1
+                    and all(screen.colors[row][x] == background
+                        or screen.inversions[row][x] and screen.backgrounds[row][x] == background
+                        for x in range(column, column + len(token)))):
                 result.append((row, column))
     return result
 
@@ -131,19 +156,14 @@ def _repaint(session, name, predicate):
 def _notes_setting(session, label, enabled):
     def item():
         _click(session, " Notes ", header=True)
-        session.expect(lambda: any(label in line for line in session.screen.lines), "Notes preference " + label)
-        return next((row, line) for row, line in enumerate(session.screen.lines) if label in line)
-    row, line = item()
-    if ("[x]" in line) != enabled:
-        column = line.index(label) + 2
-        session.mouse(0, row, column)
-        session.mouse(0, row, column, release=True)
-        session.expect(lambda: not any(label in line for line in session.screen.lines), "Notes preference accepted")
-        _, line = item()
-        assert ("[x]" in line) == enabled, line
-    session.send(ESCAPE)
-    session.expect(lambda: not any("[x] " + label in line or "[ ] " + label in line
-                                   for line in session.screen.lines), "Notes menu dismissed")
+        return menus.open_item(session, None, label, notes=True)
+    row, column, checked = item()
+    if checked != enabled:
+        menus.click(session, row, column)
+        session.expect(lambda: not menus.menu_open(session), "Notes preference accepted")
+        _, _, checked = item()
+        assert checked == enabled
+    menus.dismiss(session)
 
 
 def _search_and_open(session, mode, query):

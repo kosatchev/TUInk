@@ -24,6 +24,7 @@ class ExplorerGeometryIntegrationTest {
     @Test
     void dividerDragTracksSeveralFramesAndReleaseOutsideStopsResizingWithoutMovingSourceCursor() throws Exception {
         try (var window = new EditorWindowFixture(directory, false, List.of("source text"))) {
+            window.ui.project.open(directory);
             window.ui.sidebar.visible = true;
             window.frame();
             var explorer = window.ui.sidebar;
@@ -54,6 +55,7 @@ class ExplorerGeometryIntegrationTest {
     @Test
     void hidingOrNarrowingDuringDividerDragCancelsCaptureBeforeRemovingThePane() throws Exception {
         try (var window = new EditorWindowFixture(directory, false, List.of("source text"))) {
+            window.ui.project.open(directory);
             window.ui.sidebar.visible = true;
             window.frame();
             var explorer = window.ui.sidebar;
@@ -91,6 +93,7 @@ class ExplorerGeometryIntegrationTest {
     @Test
     void asynchronousTabNotificationKeepsTheCapturedDividerAndItsGesture() throws Exception {
         try (var window = new EditorWindowFixture(directory, false, List.of("source text"))) {
+            window.ui.project.open(directory);
             window.resize(3, 80);
             window.notification.clear();
             var explorer = window.ui.sidebar;
@@ -128,6 +131,7 @@ class ExplorerGeometryIntegrationTest {
     @Test
     void narrowTerminalRetainsDesiredWidthAndRestoresPaneWithoutStealingDocumentFocus() throws Exception {
         try (var window = new EditorWindowFixture(directory, false, List.of("source text"))) {
+            window.ui.project.open(directory);
             var explorer = window.ui.sidebar;
             explorer.preferredWidth = 38;
             window.command(TuinkCommand.EXPLORER_FOCUS);
@@ -159,6 +163,7 @@ class ExplorerGeometryIntegrationTest {
     @Test
     void previewHitAndCursorUseItsPaneOffsetBeforeAndAfterDividerResize() throws Exception {
         try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("alpha beta gamma"))) {
+            window.ui.project.open(directory);
             var sourceCursor = window.active().state().getCursor();
             var source = window.active();
             window.ui.sidebar.visible = true;
@@ -209,6 +214,7 @@ class ExplorerGeometryIntegrationTest {
     @Test
     void clickingSidebarBehindSaveAsDoesNotFocusOrSelectTheDocument() throws Exception {
         try (var window = new EditorWindowFixture(directory, false, List.of("source text"))) {
+            window.ui.project.open(directory);
             window.ui.sidebar.visible = true;
             window.frame();
             var before = window.active().state().getCursor();
@@ -227,6 +233,7 @@ class ExplorerGeometryIntegrationTest {
     @Test
     void showingSidebarRevealsActiveTabAfterTheTabStripWasScrolledAway() throws Exception {
         try (var window = new EditorWindowFixture(directory, false, List.of(""))) {
+            window.ui.project.open(directory);
             window.ui.showTabBarSetting = true;
             for (int index = 0; index < 8; index++) window.event(ctrl(KeyStroke.Key.N));
             window.command(TuinkCommand.DOCUMENT_SAVE_AS);

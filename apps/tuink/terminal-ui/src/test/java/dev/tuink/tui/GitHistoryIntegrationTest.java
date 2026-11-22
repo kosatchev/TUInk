@@ -73,10 +73,12 @@ class GitHistoryIntegrationTest {
             var history = openHistory(window);
             assertTrue(window.controller.activeSurface().capabilities().activate()); assertFalse(window.controller.activeSurface().capabilities().revealSource());
             window.event(KeyStroke.of(KeyStroke.Key.ENTER)); window.await(() -> history.rowLabel(0).startsWith("Commit:"));
-            window.event(KeyStroke.of(KeyStroke.Key.ENTER)); window.await(() -> window.selected() instanceof DiffTab);
-            var diff = (DiffTab) window.selected(); assertInstanceOf(RepositoryHistory.FileDiff.class, diff.subject);
-            assertTrue(diff.subject.rows().stream().anyMatch(row -> row.marker() == '+' && row.text().equals("committed value")));
-            window.command(TuinkCommand.TAB_CLOSE); assertSame(history, window.selected());
+            int presentations = window.context.presentations().size();
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            window.await(() -> history.diffFiles().diff(history.selectedIndex()) != null);
+            var diff = history.diffFiles().diff(history.selectedIndex());
+            assertTrue(diff.rows().stream().anyMatch(row -> row.marker() == '+' && row.text().equals("committed value")));
+            assertSame(history, window.selected()); assertEquals(presentations, window.context.presentations().size());
             window.event(new TextInput("v")); window.await(() -> window.selected() instanceof GitRevisionTab);
             var historical = (GitRevisionTab) window.selected(); assertEquals(head.strip(), historical.version.commitObject());
             assertNull(historical.editingViewId()); assertNull(TerminalEditorApp.documentId(historical)); assertEquals(1, window.context.tabs().size());
@@ -93,7 +95,7 @@ class GitHistoryIntegrationTest {
             assertEquals(revision, source.tabSession().model().revision()); assertTrue(source.state().isDirty());
             assertEquals(disk, Files.readString(window.document)); assertEquals(head, git("rev-parse", "HEAD"));
             assertArrayEquals(index, Files.readAllBytes(directory.resolve(".git/index")));
-            window.command(TuinkCommand.TAB_CLOSE); window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            window.command(TuinkCommand.TAB_CLOSE); window.event(KeyStroke.of(KeyStroke.Key.ESCAPE)); window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
             assertSame(history, window.selected()); assertTrue(history.rowLabel(0).startsWith("History:"));
             window.command(TuinkCommand.TAB_CLOSE); assertSame(source, window.selected());
             window.command(TuinkCommand.EDIT_UNDO); assertNotEquals(revision, source.tabSession().model().revision());
@@ -102,7 +104,7 @@ class GitHistoryIntegrationTest {
     @Test void selectedBranchHistoryRejectsMovedRefsAndRefreshPinsTheNewTip() throws Exception {
         try (var window = fixture()) {
             window.controller.openFolder(directory); window.command(TuinkCommand.GIT_BRANCHES);
-            window.await(() -> window.ui.sidebar.git.selectionStatus().contains("committed"));
+            window.await(() -> window.ui.sidebar.branches.selectionStatus().contains("committed"));
             window.event(new TextInput("topic")); window.event(KeyStroke.of(KeyStroke.Key.L, KeyStroke.Modifier.ALT));
             var history = paletteHistoryTab(window); assertEquals("topic", history.target().branch().name());
             assertTrue(history.status().contains(history.target().objectId()));
@@ -152,7 +154,7 @@ class GitHistoryIntegrationTest {
         return paletteHistoryTab(window);
     }
     private GitHistoryTab paletteHistoryTab(EditorWindowFixture window) throws Exception {
-        var browser = window.ui.sidebar.git.branches;
+        var browser = window.ui.sidebar.branches;
         window.await(() -> browser.tree.active() != null && browser.tree.loaded() > 0 && !browser.tree.reading());
         window.event(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT));
         window.event(KeyStroke.of(KeyStroke.Key.ENTER));

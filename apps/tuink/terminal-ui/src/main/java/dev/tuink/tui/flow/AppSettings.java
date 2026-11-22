@@ -46,9 +46,12 @@ public record AppSettings(
     boolean notesMarkdownOpenInPreview,
     boolean markdownReplaceTabOnToggle,
     boolean notesMarkdownReplaceTabOnToggle,
-    boolean showExplorerSizes
+    boolean showExplorerSizes,
+    DiffLayout diffLayout,
+    boolean localHistory
 ) {
     public AppSettings {
+        java.util.Objects.requireNonNull(diffLayout, "diffLayout");
         java.util.Objects.requireNonNull(projectSearch, "projectSearch");
         java.util.Objects.requireNonNull(palettes, "palettes");
         java.util.Objects.requireNonNull(resourceMode, "resourceMode");
@@ -81,7 +84,7 @@ public record AppSettings(
             gutterDiffMode, tabWidth, tabInsertMode, theme, rightClickClipboard, markdownVisualCopy,
             showFileHistoryNotifications, showDocumentPath, projectSearch, palettes, autoReloadUnmodifiedFiles,
             dragSelectedText, resourceMode, logAutoThresholdMiB, logRefreshIntervalMs, autoRefreshExplorer,
-            showHiddenExplorer, notesMarkdownOpenBothTabs, notesMarkdownOpenInPreview, markdownReplaceTabOnToggle, notesMarkdownReplaceTabOnToggle, false);
+            showHiddenExplorer, notesMarkdownOpenBothTabs, notesMarkdownOpenInPreview, markdownReplaceTabOnToggle, notesMarkdownReplaceTabOnToggle, false, dev.tuink.tui.flow.DiffLayout.UNIFIED, false);
     }
 
     public AppSettings(boolean showTabBar, boolean wrapLines, boolean wrapWords, boolean readingMode,

@@ -188,7 +188,7 @@ class MarkdownSearchResultOpeningIntegrationTest {
     private static void search(EditorWindowFixture window, String query) throws Exception {
         boolean notes = window.ui.sidebar.notesMode();
         var previous = window.ui.sidebar.search.finished;
-        window.command(TuinkCommand.PROJECT_SEARCH_OPEN);
+        window.command(notes ? TuinkCommand.NOTES_SEARCH : TuinkCommand.PROJECT_SEARCH_OPEN);
         window.event(KeyStroke.of(KeyStroke.Key.A, KeyStroke.Modifier.CTRL)); window.event(new TextInput(query));
         window.event(KeyStroke.of(KeyStroke.Key.ENTER));
         window.await(() -> notes ? window.ui.sidebar.notesSearch.completed()

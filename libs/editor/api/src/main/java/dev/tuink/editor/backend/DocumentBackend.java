@@ -41,6 +41,8 @@ public interface DocumentBackend extends DocumentSaveOperations {
     ViewSnapshot view(ViewId viewId);
     long viewRevision(ViewId viewId);
     DocumentSnapshot snapshot();
+    /** Optional session-only checkpoint capability shared by every view of this document. */
+    default dev.tuink.editor.storage.DocumentCheckpoints localHistory() { return null; }
     Status status();
     /** Publishes a host-confirmed location change without changing text, format or the savepoint. */
     boolean relocateResource(ResourceBinding expected, ResourceBinding replacement);

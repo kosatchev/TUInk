@@ -4,6 +4,7 @@ import dev.tuink.project.git.GitPath;
 import dev.tuink.project.git.RepositoryComparison;
 import dev.tuink.project.git.RepositoryBranches;
 import dev.tuink.project.git.RepositoryHistory;
+import dev.tuink.project.git.RepositoryFileHistory;
 import dev.tuink.project.git.RepositoryService;
 import dev.tuink.project.git.RepositorySnapshot.Location;
 import java.io.IOException;
@@ -25,6 +26,7 @@ public final class GitCliRepositoryService implements RepositoryService {
     private final GitProcess process;
     private final long timeoutNanos;
     private final int maximumEntries;
+    private final GitFileHistoryTraversal.Cache fileHistoryCache = new GitFileHistoryTraversal.Cache();
     public GitCliRepositoryService() { this("git", System.getenv(), Duration.ofSeconds(20), 4 * 1024 * 1024, 64 * 1024, 5000); }
     GitCliRepositoryService(String executable, Map<String, String> environment, Duration timeout,
         int stdoutLimit, int stderrLimit, int maximumEntries) {
@@ -109,6 +111,27 @@ public final class GitCliRepositoryService implements RepositoryService {
         return historyRead(request.file().files().request().target(), cancelled, reader -> new RepositoryHistory.VersionReady(reader.version(request)), failure -> failure, RepositoryHistory.Cancelled::new);
     }
     @FunctionalInterface private interface HistoryRead<R> { R read(GitHistoryReader reader) throws IOException, InterruptedException; }
+    @Override public RepositoryFileHistory.PageResult fileHistory(RepositoryFileHistory.PageRequest request, BooleanSupplier cancelled) {
+        return fileHistoryRead(request.target(), cancelled, reader -> new RepositoryFileHistory.PageReady(reader.page(request)), failure -> failure, RepositoryFileHistory.Cancelled::new);
+    }
+    @Override public RepositoryFileHistory.DiffResult fileHistoryDiff(RepositoryFileHistory.CompareRequest request, BooleanSupplier cancelled) {
+        return fileHistoryRead(request.selected().target(), cancelled, reader -> new RepositoryFileHistory.DiffReady(reader.diff(request)), failure -> failure, RepositoryFileHistory.Cancelled::new);
+    }
+    @Override public RepositoryFileHistory.ContentResult fileHistoryContent(RepositoryFileHistory.ContentRequest request, BooleanSupplier cancelled) {
+        return fileHistoryRead(request.selected().target(), cancelled, reader -> new RepositoryFileHistory.ContentReady(reader.content(request)), failure -> failure, RepositoryFileHistory.Cancelled::new);
+    }
+    @Override public boolean fileHistoryCurrent(RepositoryFileHistory.EntryRequest request, BooleanSupplier cancelled) {
+        return fileHistoryRead(request.target(), cancelled, reader -> reader.current(request), failure -> false, () -> false);
+    }
+    @FunctionalInterface private interface FileHistoryRead<R> { R read(GitFileHistoryReader reader) throws IOException, InterruptedException; }
+    private <R> R fileHistoryRead(RepositoryFileHistory.Target target, BooleanSupplier cancelled, FileHistoryRead<R> work,
+        java.util.function.Function<RepositoryFileHistory.Failure, R> failure, java.util.function.Supplier<R> cancellation) {
+        try { return work.read(new GitFileHistoryReader(new GitReadContext(process, timeoutNanos, target.context().location(), cancelled), fileHistoryCache)); }
+        catch (GitProcess.Failure failed) { return failure.apply(new RepositoryFileHistory.Failure(failed.problem, failed.getMessage())); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return cancellation.get(); }
+        catch (IllegalArgumentException malformed) { return failure.apply(new RepositoryFileHistory.Failure(Problem.INVALID_RESPONSE, "Unsupported file history response")); }
+        catch (IOException | SecurityException inaccessible) { return failure.apply(new RepositoryFileHistory.Failure(Problem.ACCESS, "Cannot read file history: " + safe(inaccessible.getMessage()))); }
+    }
     private <R> R historyRead(RepositoryHistory.Target target, BooleanSupplier cancelled, HistoryRead<R> work,
         java.util.function.Function<RepositoryHistory.Failure, R> failure, java.util.function.Supplier<R> cancellation) {
         try { return work.read(new GitHistoryReader(new GitReadContext(process, timeoutNanos, target.context().location(), cancelled), maximumEntries)); }

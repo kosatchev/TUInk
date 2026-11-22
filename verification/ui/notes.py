@@ -51,22 +51,13 @@ def _click(session, label, *, sidebar=False, header=False):
 
 
 def _ready(session, count):
-    # The generic Session directory barrier expects Files. Automatic Notes is
-    # positively acknowledged here after actual CLI/config/catalog admission.
-    session.expect(lambda: any(line.startswith("▾ Notes") for line in session.screen.lines)
-                   and f"All notes ({count})" in session.screen.text
-                   and "Notes: incomplete scan" not in session.screen.text,
-                   "canonical CLI vault automatically admitted to Notes", timeout=12)
-    # With wait_for_startup=False the child can still be installing its initial
-    # 80x24 ioctl. Resize only after admission, then acknowledge the new footer
-    # so the emulated Screen and the actual PTY have the same dimensions.
-    session.resize(38, 120)
-    session.expect(lambda: source_selected(session.screen.text),
-                   "the actual Source footer after the startup resize", timeout=5)
-    session.send(b"\x05")  # Ctrl+E is the Notes overview, not the ordinary file tree.
-    session.expect(lambda: not session.screen.cursor_visible
-                   and f"All notes ({count})" in session.screen.text,
-                   "Ctrl+E focusing the Notes overview")
+    session.expect(lambda: any("Notes" in line[:30] for line in session.screen.lines),
+                   "configured CLI vault exposes Notes", timeout=12)
+    session.resize(64, 120)
+    session.expect(lambda: source_selected(session.screen.text), "Source after startup resize", timeout=5)
+    _click(session, " Notes ", header=True); _click(session, "Focus notes overview")
+    session.expect(lambda: not session.screen.cursor_visible and f"All notes ({count})" in session.screen.text,
+                   "explicit Notes overview beside Files")
     session.snapshot("automatic-cli-notes")
 
 
@@ -78,9 +69,9 @@ def _wide_sidebar(session):
 
 
 def _search(session, query, kind):
-    session.send(CTRL_SHIFT_F)
+    _click(session, " Notes ", header=True); _click(session, "Find in notes...")
     session.expect(lambda: any(re.match(r"^\s*Find:\s", line[:54]) for line in session.screen.lines),
-                   "Ctrl+Shift+F opening Notes search")
+                   "opening Note Search")
     session.send(b"\x01" + query.encode("utf-8") + b"\r")
     session.expect(lambda: "1 match in 1 note" in session.screen.text
                    and any(("  " + kind + ": " + query) in line[:54]
@@ -234,21 +225,24 @@ def _create_exit(regressions, result):
         session.expect(lambda: draft.decode() in session.screen.text and "*" in session.screen.lines[0]
                        and "Created PTY.md" in session.screen.lines[0], "creation retaining the original dirty Source")
         _click(session, " Notes ", header=True)
-        _click(session, "Exit notes mode")
+        _click(session, "Focus files")
         session.expect(lambda: any(line.startswith("▾ Files") for line in session.screen.lines)
                        and any(line.startswith("▼ " + root.name + "/") for line in session.screen.lines)
                        and draft.decode() in session.screen.text and "*" in session.screen.lines[0],
-                       "Notes exit restoring ordinary Files at the same root with the live edit intact", timeout=8)
+                       "focusing Files retains Notes, its root and the live edit", timeout=8)
         assert occupied.read_bytes() == original
         session.snapshot("ordinary-files-retained-draft")
-        _saved(session, occupied, original + draft, "ordinary Save preserving the draft after exiting Notes")
-        assert _timestamp(occupied.read_bytes(), "modified") == MODIFIED
+        session.send(b"\x13")
+        session.expect(lambda: occupied.read_bytes().endswith(draft) and "*" not in session.screen.lines[0],
+                       "saving a note from Files retains Notes date preparation", timeout=8)
+        assert _timestamp(occupied.read_bytes(), "modified") != MODIFIED
         assert created.read_bytes() == new_bytes
         session.finish()
         result["exit"] = session.status
     assert ordinary.read_bytes() == b"ORDINARY_ROOT_SENTINEL\n"
     assert created.read_bytes() == new_bytes
-    assert occupied.read_bytes() == original + draft
+    assert occupied.read_bytes().endswith(draft)
+    assert _timestamp(occupied.read_bytes(), "modified") != MODIFIED
     result.update(after=_hashes(root, original_paths + [created]), oracles={"physical_ctrl_n": True,
         "exclusive_create_no_clobber": True, "created_equals_modified": True, "new_source_clean": True,
         "dirty_source_retained": True, "ordinary_files_same_root": True,

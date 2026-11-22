@@ -1,27 +1,90 @@
 # Tool palettes
 
-The left dock contains independent **Files** and **Search** palettes. Files is
-initially expanded and Search collapsed. Ctrl+E expands Files and focuses the
-tree; a distinct Ctrl+Shift+F expands Search and focuses its query. Both can stay
-open beside Source or Markdown Preview. Ctrl+B hides or restores the whole dock.
-Esc returns focus to the document; in an open palette menu the first Esc closes
-the menu.
+An explicitly opened working folder adds **Files** and **File Search** to the left dock.
+Files is initially expanded and File Search collapsed. Ctrl+E expands Files
+and focuses its tree; Ctrl+Shift+F expands File Search and focuses its query.
+Ctrl+B hides or restores the whole dock. Esc returns focus to the document;
+in an open palette menu the first Esc closes the menu.
+Without a working folder, Files and File Search are absent. Ctrl+E or
+Ctrl+Shift+F first opens the folder chooser, then focuses the requested palette.
+An ordinary standalone file therefore has no empty dock.
 
-In [Notes mode](notes.md), the same dock shows **Notes** and the same **Search**
-form/state/rendering/input implementation with title/body sources and a
-multi-select Scope in place of file Filters. Ctrl+E focuses the notes overview, Ctrl+Shift+F focuses
-its query, and Ctrl+N opens the new-note form. Ordinary Files/Search and
-Notes/Search keep separate layout and control state in the window. Persisted
-palette settings still describe the ordinary Files/Search layout; switching
-modes does not change the working folder or discard documents.
+A configured [Notes vault](notes.md) adds **Notes** and **Note Search**. A Git
+repository adds **Git Changes** and **Git Branches & Tags**. **History** is
+available when the active saved file has its own repository, or when optional
+**Settings → Local history (session)** has snapshots for the active document.
+The latter also applies to untitled documents and files outside Git; it does
+not enable the Git menu. Local snapshots are session-only and off by default.
+Their dotted stem represents save order; `↰ L…` marks known provenance from an
+earlier checkpoint after Undo and a new edit. Missing predecessors are explicit
+and cannot be opened as empty-file comparisons. Local and Git versions share
+the same Compare modes, A/B selection and Diff viewer.
+History's **View** dropdown selects Current branch (default), All local branches,
+or Latest per branch. All and Latest use only local heads; remote-tracking refs
+and tags are excluded. Latest labels shared commits with all relevant branches
+and reports branches without file history. Its separate **Compare** dropdown
+selects Diff to current or Diff to previous. The latter follows the real previous
+version, including one omitted from Latest. Local snapshots remain visible in
+every mode. Ref changes invalidate pending pages and comparisons until refresh.
+Both controls use TUIframe DropDown, including popup cancellation and Tab access.
+
+Git Changes shows saved status groups; Files is the only filesystem browser, with
+Git colors and badges. Git → Open repository in Files opens the repository root
+there on explicit request. Branches/tags has its own commit tree. All applicable palettes coexist. Git and Notes use the opened
+folder, including ancestor repositories and the nearest configured ancestor
+vault. Without a working folder they use the active saved document's directory.
+Switching to an external document keeps a working folder's Git and Notes;
+History follows the active file independently, including another repository.
+Background discovery changes availability without revealing a hidden dock or
+stealing document focus. Ctrl+B remains effective across context changes;
+closing a folder hides the dock. Explicit tool commands reveal their palette
+without maximizing it. Git Changes is initially expanded; branches, History
+and Note Search are initially collapsed. Notes overview uses the vault's
+automatic preference until the user explicitly expands or collapses it.
+Notes → Focus notes overview / Find in notes focuses Notes / Note Search.
+Ctrl+N creates a note when a Notes palette or a note document has focus.
+
+Each palette retains its own query, selection, scroll, expansion, height and
+hints in the window. Dock width is shared. Order, heights, expansion, hints and
+maximization are saved for all seven palettes, including temporarily unavailable
+ones. An unavailable saved maximum does not hide applicable palettes.
+Notes and File Search
+share their form/rendering/input implementation with separate controller state.
+Note Search uses title/body sources and multi-select Scope instead of file Filters.
+
+## Layout modes
+
+**View → Palette layout** offers three mutually exclusive choices, saved on exit:
+
+- **Single** displays one expanded palette. Expanding a different header or
+  using a tool command switches the body to that palette; other headers remain
+  available. Collapsing the selected palette can leave every body closed.
+- **Equal** divides the available body area equally among expanded palettes,
+  with at most one row of rounding difference. Height dividers and Taller/Shorter
+  are inactive in this mode.
+- **Custom** retains the proportions chosen by dragging height dividers or
+  using Taller/Shorter. It is the default.
+
+Single and Equal retain the custom proportions. Single also retains the
+multiple-palette expansion choices for returning to Equal or Custom. Queries,
+results and selections survive switching modes. The last Single palette is
+saved independently of keyboard focus; unavailable palettes use the usual
+context fallback. Choosing a layout restores a maximized palette to the dock.
+Dock width, palette order and hints remain independent of the layout mode.
+
+Custom heights are relative weights, equivalent to percentages. A divider drag
+updates the visible proportions while retaining other palettes' allocations;
+after adjustment the stored weights sum to 10000. Resizing the terminal scales
+those proportions. Collapsed or unavailable palettes retain their shares.
+Equal needs enough room for every open palette's controls; on a short terminal
+the active body receives the space and the other headers remain accessible.
 
 Click the header title or its arrow once to collapse or expand the palette. A collapsed
 palette occupies one header row. Collapsing retains its contents, selection,
-scroll position and query. The active mode's search continues collecting bounded results;
+scroll position and query. Each available search continues collecting bounded results;
 its collapsed header shows progress, completion, stale, stopped, limited or error
-state. Switching Files/Notes revokes the old mode's work while retaining its
-independent presentation state. Stop in Search is the
-explicit cancellation action.
+state. Changing directory revokes obsolete work while retaining independent presentation
+state. Stop in a search palette is its explicit cancellation action.
 
 Drag the vertical boundary beside the editor to resize the dock. When both
 palette bodies fit, drag their horizontal divider to resize their heights.
@@ -38,6 +101,11 @@ reordering while retaining its clicks, expansion, menus and resizing. There are
 no global Reorder palettes or Reorder tabs settings in TUInk.
 Release outside the dock to cancel a move. Hiding the dock, opening a modal or
 resizing the terminal cancels a captured gesture.
+
+Scrollbar thumb drags in every palette, including History and Git Branches &
+Tags, keep receiving pointer movement and release outside the palette. Escape,
+a new press, hiding/collapsing the palette and resizing end the captured gesture
+before its controls are removed.
 
 Files, Notes and their Search text, labels and counters share a fixed
 light-gray-on-black body. Headers use the theme's accent, with a separate focused
@@ -77,7 +145,7 @@ Tab and Shift+Tab move between headers and palette contents. From the tree,
 Tab reaches the next header and Shift+Tab its own header. Shift+Tab from the
 Search query reaches its header. With a header focused:
 
-- Up/Down selects the other header.
+- Up/Down selects the previous/next header.
 - Enter toggles expansion; Left collapses and Right expands or enters the body.
 - Space opens the operations menu; Up/Down selects, Enter activates, Esc closes.
 - Alt+Up/Down moves the palette when reordering is enabled.
@@ -102,15 +170,37 @@ settings are optional fields of the current settings format:
 | Property | Default | Accepted value |
 |---|---|---|
 | `palettes.width` | `30` | Canonical integer 16–10000 |
+| `palettes.layout` | `custom` | `single`, `equal`, `custom` |
+| `palettes.singlePalette` | `files` | One ID from `palettes.order`; the retained Single selection |
 | `palettes.filesHeight` | `6` | Relative body height, canonical integer 1–10000 |
 | `palettes.searchHeight` | `18` | Relative body height, canonical integer 1–10000 |
 | `palettes.filesExpanded` | `true` | `true` or `false` |
 | `palettes.searchExpanded` | `false` | `true` or `false` |
 | `palettes.searchFirst` | `false` | `true` or `false` |
-| `palettes.maximized` | `none` | `none`, `files`, `search`; temporarily overrides saved expansion |
+| `palettes.order` | See below | Every palette ID exactly once, comma-separated |
+| `palettes.maximized` | `none` | `none`, `files`, `search`, `notes`, `note_search`, `git`, `git_branches`, `history`; temporarily overrides saved expansion |
 | `palettes.filesHints` | `true` | `true` or `false`; contextual Files help |
 | `palettes.searchHints` | `true` | `true` or `false`; contextual Search help |
 | `palettes.visible` | `false` | `true` or `false`; explicitly opening a folder reveals the dock |
+
+The default order is `files,file_search,notes,note_search,git,git_branches,history`.
+If order is absent, `searchFirst=true` swaps its first two entries. When both
+fields are present their Files/File Search order must agree.
+
+Contextual palettes have optional `Height`, `Expanded` and `Hints` fields after
+their `palettes.` prefix:
+
+| Prefix | Height | Expanded | Hints |
+|---|---|---|---|
+| `notes` | `6` | Vault automatic preference until explicitly set | `true` |
+| `noteSearch` | `18` | `false` | `true` |
+| `gitChanges` | `14` | `true` | `true` |
+| `gitBranches` | `14` | `false` | `true` |
+| `history` | `14` | `false` | `true` |
+
+For example, `palettes.gitBranchesHeight=14`. Heights use canonical integers
+1–10000; expansions and hints use `true` or `false`. The writer omits
+`palettes.notesExpanded` until the user chooses its expansion explicitly.
 
 Missing optional fields use their defaults. Invalid values and unknown keys
 follow the ordinary unsupported-settings flow, preserving the original file.

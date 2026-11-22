@@ -265,16 +265,26 @@ the window status. Match highlighting and zero-width markers also work without c
 
 ### Git status, branches and history
 
-The **Git** menu (`F8`) becomes available after background repository detection
-for the opened working folder, including folders nested inside a repository.
-It is disabled without a readable repository. Changing or closing the folder
-revokes the previous availability; `Alt+R` refreshes repository state.
+The **Git** menu (`F8`) and Git palettes become available after background
+repository detection for the opened folder or active saved file's directory,
+including directories nested inside a repository. Opening a folder separately
+is unnecessary. **Git Changes**, **Git Branches & Tags**, and **History** have
+independent headers and state. They coexist with Files, File Search, Notes and
+Note Search when the directory contains both a repository and a Notes vault.
+Discovery keeps document focus and the saved dock visibility. With a working
+folder, Git and Notes remain attached to that folder when external documents
+are selected; without one they follow the active file. Closing a folder hides
+the dock but keeps
+Git available if the active document still belongs to a repository.
 
-Use **Git → Status** or `Alt+G` to add the Git
-palette. `Alt+R` or **Git → Refresh** refreshes it. The palette
-is available alongside Files/Search and Notes/Search; arrows and Page Up/Down
-select and scroll its rows, and Escape returns to the document. Enter or a
-double-click on a file opens its saved-data comparison.
+Use **Git → Changes** or `Alt+G` to focus **Git Changes**. It shows saved
+status groups; **Files** is the single file browser and already displays Git
+colors and index/worktree badges. **Git → Open repository in Files** opens the
+repository root there, including when starting from one file or a subfolder.
+Opening files uses the ordinary Source admission workflow. **Git → Branches & Tags**
+or `Alt+K` focuses **Git Branches & Tags**. `Alt+R` or **Git → Refresh** refreshes
+repository state. Arrows and Page Up/Down navigate; Escape returns to the document.
+Enter or a double-click on a status file opens its saved-data comparison.
 
 Git 2.31 or newer must be installed for repository features. The palette shows
 the repository root, branch or detached/unborn HEAD, locally known upstream
@@ -287,11 +297,41 @@ Missing Git, query failures and incomplete results have explicit states.
 Diff is an independent, read-only tab: staged rows compare **HEAD → Index**,
 unstaged rows compare **Index → Working tree**, and untracked files compare
 an empty index side with their saved contents. A renamed staged file retains
-its old path. Diff shows unified hunks and both line numbers. Arrows and Page
-Up/Down navigate rows, Left/Right scroll horizontally, `Alt+Up/Down` move between
+its old path. Every comparison uses the same file list with inline unified
+hunks and both line numbers. A single-file comparison opens with its file
+expanded. Enter on a file header or a click on its disclosure arrow expands
+or collapses that file; several files can remain open in one shared viewport.
+Right/Left expand/collapse a selected header and scroll horizontally on other
+rows. Arrows and Page Up/Down navigate rows, `Alt+Up/Down` move between loaded
 changes, and `Ctrl+F` opens Find. Enter in Find selects the next matching row;
-Escape closes Find. `Ctrl+C` copies the selected row and `Ctrl+A` selects all
-comparison rows for copying.
+Escape closes Find. Select code text with a mouse drag or Shift plus arrows,
+Home/End or Page Up/Down, then use `Ctrl+C`. `Ctrl+A` selects the displayed code
+of the active expanded file. Copy preserves source tabs, Unicode and literal
+symbols, omitting line numbers, change markers, headers and separators. Without
+a range, `Ctrl+C` copies the current code line; headers and an empty parallel
+side leave the clipboard unchanged. Unified copies the selected displayed code
+rows; Parallel copies only the side where selection began, within one file.
+Omitted unchanged sections are not read or inserted into copied text. Escape
+clears a text selection before collapsing its file.
+
+**View → Diff layout: Unified / Parallel** sets the layout for every comparison,
+including new tabs. The preference is saved on exit; Unified is the default.
+Parallel shows the old version on the left and the new one on the right.
+Replacements align by position within each changed block; an unmatched side
+stays blank. Both sides share scrolling, with fixed line-number gutters and a
+central divider. Find searches both sides, including horizontally hidden text;
+clicking a side chooses its Source coordinates.
+Below 41 content columns Parallel temporarily displays Unified with an
+explanation; widening the view restores Parallel.
+
+File headers show status and, once read, added/removed line counts. The summary
+labels partial totals while some files are unread. Additions are green, removals
+red and modified file markers yellow; changed rows have a subtle background,
+with muted line numbers and separators. Signs and emphasis remain readable in
+monochrome. Diffs load on expansion without changing focus or the selected row.
+The view retains at most 16 loaded files, 40,000 rows and 8 Mi characters;
+collapsed files may be evicted. If open files reach the limit, collapse some
+and press `R` on the refused file to retry.
 
 Enter on a mapped row or **View → Open source** opens the corresponding Source
 line. The transition rechecks HEAD, index and disk versions and preserves an
@@ -323,8 +363,10 @@ the selected commit. Each commit uses two rows: subject and available tag labels
 then author and a short hash. The full identity appears in the status row.
 
 `C` compares current HEAD with the selected branch tip; `B` compares its merge
-base with that tip. Enter on a changed file opens the shared Diff. Escape returns
-to the tree, retaining its selection and search. `Alt+G` opens working-tree status;
+base with that tip. Enter on a changed file opens the whole comparison in Diff
+with that file expanded; other files can then be expanded in the same tab.
+Escape in the palette returns to the tree, retaining its selection and search.
+`Alt+G` opens working-tree status;
 `Alt+R` refreshes branches, tags, history and status.
 
 Branch comparisons read pinned commit trees, independent of index, disk and
@@ -354,13 +396,17 @@ commits, 512 captured branch/tag refs and 12 simultaneous graph lanes; limits ar
 labelled explicitly. Recent history pages share a bounded cache; an evicted view
 reloads pages to restore its remembered selection and viewport.
 
-Enter on a changed file opens the shared Diff. **Version** or `V` opens its
+Enter on a changed file expands its Diff directly in the commit's file list.
+Expanding another file keeps the first open and creates no extra tab.
+**Version** or `V` opens the selected file's
 historical contents in a separate read-only tab; **Before** or `B` opens the
 parent's version. For a deleted file, Version opens the parent version.
+These actions also work from rows inside that file's expanded Diff.
 The tab shows commit, path and blob identity, with its own Find, Copy and
 viewport. `Ctrl+A`, `Ctrl+C` copy the historical text; Save, Undo and Source
 navigation are unavailable. Existing Source buffers and their Undo remain intact.
-Escape returns from commit files to the selected history row. **Refresh** or
+Escape first collapses the selected file, then returns from commit files to
+the selected history row. **Refresh** or
 `Alt+R` refreshes an active history tab and pins the new tip.
 
 Root commits compare against an empty tree; merge commits explicitly compare
@@ -369,7 +415,94 @@ objects have an explicit refusal state. Changed HEAD/ref or history boundaries
 require Refresh. Historical files use the same text limits as Diff; binary,
 non-UTF-8 and non-blob entries have summaries. Symlinks show their stored target.
 
-After Git is enabled, Files shows saved status badges: **`[XY]`**, where X is
+**View → History**, **Git → File history** or `Alt+Shift+L` opens a separate
+**History** palette for the active file. It also works for a file opened without
+a working folder, and follows the active tab into another repository. The
+palette uses the active file's repository independently of the working folder.
+With local history disabled, an untitled file or a file outside Git has no History palette. Files with no
+committed history show an empty state. Git's file history follows committed renames, loading 100 commits per
+page up to 5,000. Each commit shows its subject, author and short hash.
+History has two selectors. **View** offers **Current branch**, **All local
+branches**, and **Latest per branch**. The first is the default; the latter two
+use local branches only, excluding remote-tracking refs and tags. Latest shows
+the last file-changing commit in each branch, combines branch labels for the
+same commit, and keeps different commits with identical bytes separate. Branches
+without file history are listed explicitly. Rename following uses Git's rename
+detection in each branch. Comparisons remain available for versions outside the
+current branch. A moved, created or removed local ref revokes the captured view
+until refresh. Local session snapshots remain separate and independent of View.
+The second selector, **Compare**, retains **Diff to current** and **Diff to
+previous**; Previous uses the actual preceding file version even when hidden by
+Latest. Both controls use the shared keyboard/mouse dropdown.
+
+The compact graph draws direct parent links between loaded file commits;
+`⋮` marks ancestry omitted because it does not change this file or is not loaded.
+
+The **Compare** selector has two values:
+
+- **Diff to current** compares the selected commit's file with a captured copy
+  of the active Source buffer, including unsaved changes and its line endings.
+- **Diff to previous** compares the file before and after the selected commit.
+  This uses the actual first parent for merges, an empty file for an addition,
+  and the old name for a rename. Missing shallow parents are refused explicitly.
+
+Open a dropdown to choose its value, or press `M` in the list to switch Compare.
+Tab and Shift+Tab reach both controls, the commit list and the palette header.
+Enter or a double-click opens a read-only Diff. `R` or `Alt+R` refreshes file
+history. Changing files, HEAD or history boundaries revokes late results.
+Comparisons capture at most 1 MiB of text, 12,000 lines and 65,536 characters per
+line. They preserve the live buffer, its Undo, disk, index and HEAD.
+
+**Settings → Local history (session)** enables optional intermediate versions;
+it is **off by default**. Each document gets an opening snapshot (or its current
+text when enabling the option) and a new snapshot after every successful Save,
+including Save As. Failed or cancelled saves add nothing. The same **History**
+palette shows these above Git commits as amber `◆ [LOCAL] Opened/Saved` rows,
+with an `L…` identifier and time. It also works outside Git and for untitled
+documents. Source and its linked Preview share one document history; independent
+documents have separate histories. A retained Preview carries those versions
+with it and a successful Save captures its exact shown text.
+
+Both Compare modes apply to local snapshots: compare with a captured current
+buffer, or compare the preceding checkpoint with the selected one. An absent,
+pruned or failed predecessor is reported as unavailable; it is never replaced
+with an empty file. To choose an arbitrary pair, select a version and
+press **A**, select another and press **B**. Pairs may contain local snapshots,
+Git commits, or one of each. Unified/Parallel, Find, and copying original text
+work through the same read-only Diff viewer.
+
+Local save order and provenance are separate. After saving L1 and L2, Undo to
+L1 followed by an edit and Save creates L3: its previous checkpoint is L2, while
+its known source is L1. A dotted local stem shows save order; `↰ L1` identifies
+such a branch, and the status shows previous/source identifiers. Unknown sources
+remain unknown, including an old state whose provenance is no longer retained.
+Local versions are never attached to HEAD merely because that commit is current.
+
+Confirmed saves reuse the SHA-256 already computed while writing exact file
+bytes. Identical bytes can share retained text while keeping separate save
+events and format metadata. These fingerprints include BOM and line endings;
+they are distinct from Git object IDs. Capturing the current buffer when enabling
+history does not borrow the digest of older disk contents.
+
+History uses one version model, cancellable comparison worker and text Diff
+result for both providers. The local provider retains editor text roots; the
+Git provider reads and revalidates immutable blobs. Git file-history comparisons
+use the document decoder, detecting UTF-8/BOMs and using the active document's
+explicit legacy decoder when automatic detection is ambiguous. This preserves
+encoding and mixed endings without serializing local versions through Git.
+
+Snapshots retain the editor's immutable text roots and share unchanged blocks;
+they do not read the whole file, create Undo steps, or change savepoints. Undo
+trimming and a discarded Redo branch do not discard saved versions. Each
+document keeps at most 128 snapshots, pruning the oldest when estimated
+additional old text/structure exceeds 32 MiB; the latest shared baseline is
+excluded from that estimate. These are retention limits, not a process heap cap.
+Local comparison skips shared text ranges and retains the same bounded Diff
+limits above. Local versions live only in memory until the document closes or
+the option is disabled; only the preference survives a restart. No local
+history journal or Git commit is written.
+
+Inside a repository, Files and the Git working-tree browser show saved status badges: **`[XY]`**, where X is
 the index and Y is disk; a dot means unchanged on that side. `A/M/D/R/C/T` mean
 added, modified, deleted, renamed, copied and type changed. `[??]` marks an
 untracked file and `[!!]` a conflict. A star means multiple statuses on one side.
@@ -386,8 +519,10 @@ their own presentation. Text badges remain readable without color.
 
 [G1 repository browsing](docs/03-git-support-plan.md) includes the bounded history
 graph; Git write operations belong to later stages.
-Git palette layout is retained for the current window.
-Existing Files/Search preferences keep their current format.
+All palette order, sizes, expansion, hints and maximization are saved on exit.
+Git and Notes stay attached to the working folder while external files are
+selected; without a working folder they follow the active file's directory.
+Background discovery keeps document focus and respects a hidden dock.
 
 ### File safety
 
@@ -509,6 +644,7 @@ a long rescan. These cases do not have a constant-time responsiveness guarantee.
 | `Alt+G` | Show and focus Git status |
 | `Alt+K` | Show and focus Git branches |
 | `Alt+L` | Open current or selected-branch Git history |
+| `Alt+Shift+L` | Open History for the active file |
 | `Alt+R` | Refresh Git status |
 | `Ctrl+Shift+F` | Show project search and focus Find, when the terminal sends a distinct sequence |
 | `Ctrl+S` | Save the current file |
@@ -740,7 +876,15 @@ and scroll position while you switch tabs. Opening another root or choosing
 Use the header arrow to collapse, drag its title to reorder, or open **⋮** for
 Maximize/Restore and keyboard-accessible size and move operations. The preferred
 layout is saved on exit; see [Tool palettes](docs/tool-palettes.md).
-An empty panel offers an **Open folder...** action. With the tree focused:
+**View → Palette layout** selects **Single** (one expanded body, other headers
+available), **Equal** (equal heights), or **Custom** (saved proportions, the
+default). Switching modes retains queries and custom sizes. Custom divider
+adjustments keep the other palettes in place and scale with terminal height.
+Files and File Search are available only with a working folder. Without one,
+Ctrl+E or Ctrl+Shift+F first opens the folder chooser. A standalone document
+still exposes its applicable Git and Notes tools through their commands;
+discovery itself does not reveal the dock. Branches and History commands
+expand their palettes without automatically maximizing them. With the tree focused:
 
 - Up/Down, Page Up/Page Down and Home/End move the selection.
 - Right expands a folder or enters its first child; Left collapses it or selects its parent.

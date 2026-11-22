@@ -74,6 +74,8 @@ public final class EditorDocumentSession implements DocumentSaveSubject {
         return connect(CoreDocumentBackend.create(documentId, initialLines));
     }
 
+    @Override public dev.tuink.editor.storage.DocumentCheckpoints localHistory() { requireOwnerThread(); return backend.localHistory(); }
+
     public ViewId defaultViewId() { return defaultViewId; }
 
     /** True only for a currently attached view; retired IDs never become valid again. */

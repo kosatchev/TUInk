@@ -321,6 +321,19 @@ class AppSettingsStoreTest {
         Files.writeString(path, current + "ui.unknown=true\n");
         assertThrows(IOException.class, () -> AppSettingsStore.load(path));
     }
+    @Test void localHistoryIsAnOptionalStrictBooleanWithNoSavedVersions() throws IOException {
+        Path path = tempDir.resolve("tuink.properties");
+        AppSettingsStore.save(path, AppSettings.defaults());
+        String current = Files.readString(path); assertTrue(current.contains("ui.localHistory=false"));
+        String absent = current.replace("ui.localHistory=false\n", "");
+        Files.writeString(path, absent); assertFalse(AppSettingsStore.load(path).localHistory());
+        Files.writeString(path, absent + "ui.localHistory=true\n");
+        var enabled = AppSettingsStore.load(path); assertTrue(enabled.localHistory());
+        AppSettingsStore.save(path, enabled); assertEquals(enabled, AppSettingsStore.load(path));
+        String invalid = absent + "ui.localHistory=yes\n"; Files.writeString(path, invalid);
+        assertThrows(AppSettingsStore.UnsupportedSettingsException.class, () -> AppSettingsStore.load(path));
+        assertEquals(invalid, Files.readString(path));
+    }
 
     private static String classpathLocation(Class<?> type) throws Exception {
         return Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();

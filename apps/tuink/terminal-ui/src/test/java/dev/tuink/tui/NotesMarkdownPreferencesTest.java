@@ -50,7 +50,7 @@ class NotesMarkdownPreferencesTest {
         assertEquals(saved, session.preferences(runtime.settingsSnapshot(UiStyles.Theme.MONOCHROME)));
     }
 
-    @Test void notesOpeningItemsStayAvailableWithoutAVaultWhileOrdinaryItemsAreDisabledOnlyInNotesMode() {
+    @Test void notesAndOrdinaryOpeningItemsRemainIndependentlyAvailable() {
         var ui = UiSessionState.from(AppSettings.defaults());
         ui.markdownOpenBothTabsSetting = false; ui.markdownOpenInPreviewSetting = true;
         ui.notesMarkdownOpenBothTabsSetting = true; ui.notesMarkdownOpenInPreviewSetting = false;
@@ -66,9 +66,9 @@ class NotesMarkdownPreferencesTest {
             assertEquals("[ ] Open Markdown in Preview", item(noteMenu, NOTES_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW).label());
             assertEquals("[x] Replace Markdown tab on Ctrl+P", item(noteMenu, NOTES_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE).label());
             var ordinary = menu(ui, surface, TopMenuController.SETTINGS_INDEX);
-            assertEquals(!notes, item(ordinary, SETTINGS_TOGGLE_MARKDOWN_OPEN_BOTH_TABS).enabled());
-            assertEquals(!notes, item(ordinary, SETTINGS_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW).enabled());
-            assertEquals(!notes, item(ordinary, SETTINGS_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE).enabled());
+            assertEquals(true, item(ordinary, SETTINGS_TOGGLE_MARKDOWN_OPEN_BOTH_TABS).enabled());
+            assertEquals(true, item(ordinary, SETTINGS_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW).enabled());
+            assertEquals(true, item(ordinary, SETTINGS_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE).enabled());
             assertEquals("[ ] Open both Markdown tabs", item(ordinary, SETTINGS_TOGGLE_MARKDOWN_OPEN_BOTH_TABS).label());
             assertEquals("[x] Open Markdown in Preview", item(ordinary, SETTINGS_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW).label());
             assertEquals("[ ] Replace Markdown tab on Ctrl+P", item(ordinary, SETTINGS_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE).label());

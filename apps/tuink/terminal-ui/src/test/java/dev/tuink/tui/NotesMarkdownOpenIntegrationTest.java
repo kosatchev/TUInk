@@ -105,6 +105,7 @@ class NotesMarkdownOpenIntegrationTest {
         try (var window = new EditorWindowFixture(vault.root(), "keep.txt", false, List.of("original"))) {
             ordinaryPreferences(window, true, true);
             openVault(window, vault); notesPreferences(window, false, true);
+            window.command(TuinkCommand.NOTES_OVERVIEW);
             window.event(ctrl(KeyStroke.Key.N));
             window.await(() -> window.ui.notesDialog != null && window.ui.notesDialog.mode == NotesDialogs.Mode.NEW);
             window.event(new TextInput("Created source"));
@@ -137,7 +138,7 @@ class NotesMarkdownOpenIntegrationTest {
             var preview = assertInstanceOf(PreviewTab.class, window.selected());
             assertInstanceOf(PreviewTab.ClosedSnapshot.class, preview.source());
             assertEquals(1, window.tabs.size()); assertEquals(2, window.context.presentations().size());
-            assertTrue(window.ui.sidebar.notesMode());
+            assertTrue(window.ui.sidebar.notesMode(), "The opened vault remains the workspace context");
             assertFalse(window.ui.notesMarkdownOpenBothTabsSetting); assertFalse(window.ui.notesMarkdownOpenInPreviewSetting);
         }
     }
@@ -152,7 +153,7 @@ class NotesMarkdownOpenIntegrationTest {
             assertSame(source, window.selected()); assertEquals(1, window.context.presentations().size()); assertTrue(source.state().isDirty());
             window.command(TuinkCommand.SETTINGS_TOGGLE_MARKDOWN_OPEN_BOTH_TABS);
             window.command(TuinkCommand.SETTINGS_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW);
-            assertFalse(window.ui.markdownOpenBothTabsSetting); assertFalse(window.ui.markdownOpenInPreviewSetting);
+            assertTrue(window.ui.markdownOpenBothTabsSetting); assertTrue(window.ui.markdownOpenInPreviewSetting);
             selectOverviewNote(window, window.document); window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             assertSame(source, window.selected()); assertEquals(1, window.context.presentations().size());
 
@@ -194,14 +195,14 @@ class NotesMarkdownOpenIntegrationTest {
     }
     private static void selectOverviewNote(EditorWindowFixture window, Path path) throws Exception {
         window.await(() -> window.ui.sidebar.notes.rows().stream().anyMatch(row -> row.value().note() != null && row.value().note().path().equals(path)));
-        window.event(ctrl(KeyStroke.Key.E)); window.event(KeyStroke.of(KeyStroke.Key.HOME));
+        window.command(TuinkCommand.NOTES_OVERVIEW); window.event(KeyStroke.of(KeyStroke.Key.HOME));
         for (int step = 0; step <= window.ui.sidebar.notes.rows().size()
             && (window.ui.sidebar.notes.selectedNote() == null || !path.equals(window.ui.sidebar.notes.selectedNote().path())); step++)
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
         assertNotNull(window.ui.sidebar.notes.selectedNote()); assertEquals(path, window.ui.sidebar.notes.selectedNote().path());
     }
     private static void search(EditorWindowFixture window, String query) throws Exception {
-        window.event(KeyStroke.of(KeyStroke.Key.F, KeyStroke.Modifier.CTRL, KeyStroke.Modifier.SHIFT));
+        window.command(TuinkCommand.NOTES_SEARCH);
         window.event(ctrl(KeyStroke.Key.A)); window.event(new TextInput(query)); window.event(KeyStroke.of(KeyStroke.Key.ENTER));
         window.await(() -> window.ui.sidebar.notesSearch.completed()
             && window.ui.sidebar.notesSearch.searchStatus().state() == ProjectSearchPresentation.State.COMPLETE);

@@ -37,13 +37,15 @@ class ExplorerMenuTest {
     }
 
     @Test
-    void compactSizeCheckmarkIsAnIndependentFilesPreferenceAndIsDisabledForNotes() {
-        var ui = UiSessionState.from(AppSettings.defaults());
+    void compactSizeCheckmarkRemainsAnIndependentFilesPreferenceBesideNotes() {
+        var ui = UiSessionState.from(AppSettings.defaults()); ui.project.open(directory);
         assertEquals("[ ] Show compact sizes", item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).label());
         assertTrue(item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).enabled());
         ui.showExplorerSizesSetting = true;
         assertEquals("[x] Show compact sizes", item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).label());
         ui.sidebar.notesMode(true);
+        assertTrue(item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).enabled());
+        ui.sidebar.activate(SidebarState.Content.NOTES);
         assertFalse(item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).enabled());
     }
 

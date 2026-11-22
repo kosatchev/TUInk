@@ -358,9 +358,9 @@ final class EditorWindowFixture implements AutoCloseable {
     }
 
     void event(TuiInputEvent event) {
-        // The production runner synchronizes owner state before polling input.
-        bindActiveUi();
-        controller.prepareTurn();
+        // Match the production runner: collect owner updates and render their placements before polling.
+        // Otherwise an asynchronous model update leaves this event targeting the previous frame's epoch.
+        frame(false);
         controller.handlePoll(new TuiEventLoop.Poll<>(event, event instanceof ResizeEvent, false));
         bindActiveUi();
         frame();
@@ -383,11 +383,16 @@ final class EditorWindowFixture implements AutoCloseable {
     }
 
     void frame() {
+        frame(true);
+    }
+
+    private void frame(boolean force) {
         bindActiveUi();
         controller.prepareTurn();
         bindActiveUi();
-        loop.invalidate();
+        if (force) loop.invalidate();
         TuiEventLoop.FrameTicket ticket = loop.beginFrame();
+        if (!force && ticket == null) return;
         assertNotNull(ticket);
         boolean rendered = false;
         boolean completed = false;
@@ -528,12 +533,20 @@ final class EditorWindowFixture implements AutoCloseable {
 
     void await(BooleanSupplier ready) throws InterruptedException {
         long deadline = System.nanoTime() + 5_000_000_000L;
-        while (!ready.getAsBoolean() && System.nanoTime() < deadline) {
+        do {
             frame();
+            // A worker can complete after painting. Give its receipt an owner
+            // turn, then recheck instead of returning a revoked condition.
+            if (ready.getAsBoolean()) {
+                frame();
+                if (ready.getAsBoolean()) return;
+            }
             Thread.sleep(5L);
-        }
-        assertTrue(ready.getAsBoolean(), "asynchronous fixture did not become ready");
-        frame();
+        } while (System.nanoTime() < deadline);
+        assertTrue(ready.getAsBoolean(), () -> "asynchronous fixture did not become ready · selected=" + selected().captionPath()
+            + " · palette=" + ui.sidebar.content + " · focused=" + ui.sidebar.focused + " · header=" + ui.sidebar.headerFocused
+            + " · branches=" + ui.sidebar.branches.selectionStatus() + "\n"
+            + IntStream.range(0, height).mapToObj(this::screenRow).collect(java.util.stream.Collectors.joining("\n")));
     }
 
     @Override

@@ -92,6 +92,7 @@ public final class TuinkKeymap {
         bind(result, key(KeyStroke.Key.G, KeyStroke.Modifier.ALT), TuinkCommand.GIT_OPEN);
         bind(result, key(KeyStroke.Key.K, KeyStroke.Modifier.ALT), TuinkCommand.GIT_BRANCHES);
         bind(result, key(KeyStroke.Key.L, KeyStroke.Modifier.ALT), TuinkCommand.GIT_HISTORY);
+        bind(result, key(KeyStroke.Key.L, KeyStroke.Modifier.ALT, KeyStroke.Modifier.SHIFT), TuinkCommand.FILE_HISTORY);
         bind(result, key(KeyStroke.Key.R, KeyStroke.Modifier.ALT), TuinkCommand.GIT_REFRESH);
         bind(result, key(KeyStroke.Key.R, KeyStroke.Modifier.CTRL), SEARCH_REPLACE);
         bind(result, key(KeyStroke.Key.H, KeyStroke.Modifier.CTRL), FILE_BROWSER_TOGGLE_HIDDEN);

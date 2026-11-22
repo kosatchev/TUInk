@@ -311,7 +311,7 @@ public class EditorEngine {
             long afterId = history.nextDocumentStateId + 1;
             Deque<HistoryEntry> undo = copyHistory(history.undoStack);
             pushWithLimit(undo, new SnapshotHistoryEntry(before, after, history.currentDocumentStateId, afterId));
-            return new PreparedDocumentHistory(undo, new ArrayDeque<>(0), afterId, afterId);
+            return new PreparedDocumentHistory(undo, new ArrayDeque<>(0), afterId, afterId, false);
         }, changed -> {
             DocumentCommandResult.Applied result = prepareCommandResult(target, model.revision(), changed,
                 !originalView.equals(prepared.view), prepared.performed, prepared.count,
@@ -509,7 +509,7 @@ public class EditorEngine {
             pushWithLimit(undo, new FormatHistoryEntry(before, after, history.currentDocumentStateId, afterStateId));
             model.restoreFileMetadata(after);
             if (commandExecution != null) commandExecution.performed = true;
-            return new PreparedDocumentHistory(undo, new ArrayDeque<>(0), afterStateId, afterStateId);
+            return new PreparedDocumentHistory(undo, new ArrayDeque<>(0), afterStateId, afterStateId, false);
         }, result -> result, () -> new EditorDocument.PreparedChange(List.of()));
         plan.consumed = true;
         return changed;
@@ -1054,6 +1054,22 @@ public class EditorEngine {
         beginNewDocumentState();
         history.savedDocumentStateId = history.currentDocumentStateId;
         document.publishChange(views);
+        history.checkpoints.restart();
+        captureCheckpoint(dev.tuink.editor.storage.DocumentCheckpoints.Kind.OPENED, null);
+    }
+
+    private void setDocumentState(long id, boolean restored) {
+        history.checkpoints.transition(history.checkpointNamespace, history.currentDocumentStateId, id, restored);
+        history.currentDocumentStateId = id;
+    }
+
+    private void captureCheckpoint(dev.tuink.editor.storage.DocumentCheckpoints.Kind kind, dev.tuink.editor.document.ImmutableLineSource source) {
+        if (!history.checkpoints.enabled()) return;
+        try {
+            history.checkpoints.observeState(history.checkpointNamespace, history.currentDocumentStateId);
+            history.checkpoints.capture(source == null ? model.captureLineSource() : source,
+                model.fileMetadata(), resourceBinding(), kind);
+        } catch (OutOfMemoryError unavailable) { history.checkpoints.allocationFailure(); }
     }
 
     public void save() throws IOException {
@@ -1160,7 +1176,7 @@ public class EditorEngine {
             history.undoStack = plan.convertedHistory;
             history.redoStack.clear();
             history.nextDocumentStateId = plan.convertedStateId;
-            history.currentDocumentStateId = plan.convertedStateId;
+            setDocumentState(plan.convertedStateId, false);
         }
         prepared.completed = true;
         state.setCurrentResource(saved.resource());
@@ -1171,6 +1187,7 @@ public class EditorEngine {
         document.baselines.generation++;
         invalidateGutterDiff();
         history.savedDocumentStateId = history.currentDocumentStateId;
+        captureCheckpoint(dev.tuink.editor.storage.DocumentCheckpoints.Kind.SAVED, plan.request.source());
         gutterDiff.gutterDiffLastRebuildAtNanos = 0L;
         document.recoveryGeneration++;
         document.reflectFileMetadata();
@@ -1322,7 +1339,7 @@ public class EditorEngine {
             published = true;
             history.undoStack = undo;
             history.redoStack = redo;
-            history.currentDocumentStateId = afterId;
+            setDocumentState(afterId, false);
             if (replace) history.nextDocumentStateId = afterId;
             history.savedDocumentStateId = update || same ? afterId : -1L;
             state.setDirty(!update && !same);
@@ -1971,7 +1988,7 @@ public class EditorEngine {
         commandPublished();
         history.undoStack = nextUndo;
         history.nextDocumentStateId = afterStateId;
-        history.currentDocumentStateId = afterStateId;
+        setDocumentState(afterStateId, false);
         history.redoStack.clear();
         state.setCursor(after.cursor());
         state.setSelectionAnchor(after.selectionAnchor());
@@ -2656,7 +2673,7 @@ public class EditorEngine {
             Deque<HistoryEntry> undo = copyHistory(history.undoStack);
             pushWithLimit(undo, new SnapshotHistoryEntry(before, after,
                 history.currentDocumentStateId, afterStateId));
-            return new PreparedDocumentHistory(undo, new ArrayDeque<>(0), afterStateId, afterStateId);
+            return new PreparedDocumentHistory(undo, new ArrayDeque<>(0), afterStateId, afterStateId, false);
         }, prepareResult);
     }
 
@@ -2678,7 +2695,7 @@ public class EditorEngine {
             Deque<HistoryEntry> redo = copyHistory(history.redoStack);
             (undoing ? undo : redo).pop();
             pushWithLimit(undoing ? redo : undo, entry);
-            return new PreparedDocumentHistory(undo, redo, stateId, history.nextDocumentStateId);
+            return new PreparedDocumentHistory(undo, redo, stateId, history.nextDocumentStateId, true);
         }, prepareResult);
     }
 
@@ -2716,7 +2733,7 @@ public class EditorEngine {
             commandPublished();
             history.undoStack = prepared.undo();
             history.redoStack = prepared.redo();
-            history.currentDocumentStateId = prepared.stateId();
+            setDocumentState(prepared.stateId(), prepared.replay());
             history.nextDocumentStateId = prepared.nextStateId();
             state.setDirty(history.savedDocumentStateId < 0L
                 || prepared.stateId() != history.savedDocumentStateId);
@@ -2740,7 +2757,7 @@ public class EditorEngine {
     }
 
     private record PreparedDocumentHistory(Deque<HistoryEntry> undo, Deque<HistoryEntry> redo,
-        long stateId, long nextStateId) {}
+        long stateId, long nextStateId, boolean replay) {}
 
     /** Runs typing assists against a local overlay, then publishes prepared text, history and views. */
     private <T> T keyboardEdit(Supplier<T> action) {
@@ -2809,7 +2826,7 @@ public class EditorEngine {
         if (prepared.merged() == null) history.undoStack = prepared.undo();
         else prepared.merged().append(prepared.operations(), prepared.after(), prepared.stateId());
         history.nextDocumentStateId = prepared.stateId();
-        history.currentDocumentStateId = prepared.stateId();
+        setDocumentState(prepared.stateId(), false);
         history.redoStack.clear();
         state.setDirty(history.savedDocumentStateId < 0L || prepared.stateId() != history.savedDocumentStateId);
         history.lastEditKind = prepared.kind();
@@ -2870,7 +2887,7 @@ public class EditorEngine {
         commandPublished();
         history.undoStack = nextUndo;
         history.nextDocumentStateId = afterStateId;
-        history.currentDocumentStateId = afterStateId;
+        setDocumentState(afterStateId, false);
         history.redoStack.clear();
         state.setCursor(after.cursor());
         state.setSelectionAnchor(after.selectionAnchor());
@@ -3031,7 +3048,7 @@ public class EditorEngine {
     }
 
     private void beginNewDocumentState() {
-        history.currentDocumentStateId = nextDocumentStateId();
+        setDocumentState(nextDocumentStateId(), false);
     }
 
     private void markCurrentAsSaved() {

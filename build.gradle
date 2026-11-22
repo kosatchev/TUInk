@@ -85,7 +85,7 @@ def allowedProjectDependencies = [
     ':editor-search-text': [':editor-contract'] as Set,
     ':project-search': [':editor-search-text', ':editor-contract'] as Set,
     ':project-search-jvm': [':project-search', ':core', ':editor-storage-jvm', ':editor-contract'] as Set,
-    ':project-git': [] as Set,
+    ':project-git': [':editor-contract'] as Set,
     ':project-git-jvm': [':project-git', ':editor-diff-jgit'] as Set,
     ':notes': [':project-search'] as Set,
     ':notes-jvm': [':notes', ':core', ':editor-contract', ':editor-storage-jvm', ':file-operations-jvm'] as Set,
@@ -126,7 +126,7 @@ def externallyDependencyFreeProductionConfigurations = [
 ] as Set
 def projectsByPath = subprojects.collectEntries { [(it.path): it] }
 def portableRuntimeProjects = [
-    ':project-git': [':project-git'] as Set,
+    ':project-git': [':project-git', ':editor-contract'] as Set,
     ':notes': [':notes', ':project-search', ':editor-search-text', ':editor-contract'] as Set,
     ':markdown-preview': [':markdown-preview', ':editor-contract'] as Set,
     ':markdown-math': [':markdown-math', ':markdown-preview', ':editor-contract'] as Set,

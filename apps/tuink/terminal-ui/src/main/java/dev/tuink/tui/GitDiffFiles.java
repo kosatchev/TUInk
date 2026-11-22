@@ -1,0 +1,373 @@
+package dev.tuink.tui;
+
+import dev.tuink.editor.diff.TextComparison;
+
+import dev.tuink.project.git.*;
+import dev.tuiframe.cell.CellText;
+import dev.tuiframe.widget.WidgetStyleRole;
+import java.util.*;
+import java.util.function.Consumer;
+
+/** A bounded, window-local file accordion. Reads are queued for the repository worker. */
+final class GitDiffFiles {
+    static final int MAX_LOADED_FILES = 16, MAX_ROWS = 40000, MAX_CHARACTERS = 8 * 1024 * 1024;
+    sealed interface Input permits Commit, Branch, Direct, Captured {
+        GitPath path();
+        String label();
+        char marker();
+    }
+    record Commit(RepositoryHistory.FileRequest request) implements Input {
+        public GitPath path() { return request.change().path(); }
+        public String label() { return pathLabel(request.change()); }
+        public char marker() { return changeMarker(request.change().kind()); }
+    }
+    record Branch(RepositoryBranches.FileRequest request) implements Input {
+        public GitPath path() { return request.change().path(); }
+        public String label() { return pathLabel(request.change()); }
+        public char marker() { return changeMarker(request.change().kind()); }
+    }
+    record Direct(RepositoryDiff diff) implements Input {
+        public GitPath path() { return diff.path(); }
+        public String label() {
+            if (diff instanceof RepositoryFileHistory.Diff history && history.request().mode() == RepositoryFileHistory.CompareMode.PREVIOUS)
+                return pathLabel(history.request().selected().entry().change());
+            return path().label();
+        }
+        public char marker() {
+            if (diff instanceof RepositoryComparison.Snapshot saved) {
+                var entry = saved.request().entry();
+                var change = saved.request().kind() == RepositoryComparison.Kind.STAGED ? entry.index() : entry.workTree();
+                return change == RepositorySnapshot.Change.UNTRACKED ? 'A' : change == RepositorySnapshot.Change.NONE ? 'M' : change.name().charAt(0);
+            }
+            if (diff instanceof RepositoryFileHistory.Diff history && history.request().mode() == RepositoryFileHistory.CompareMode.PREVIOUS)
+                return changeMarker(history.request().selected().entry().change().kind());
+            return 'M';
+        }
+    }
+    record Captured(DiffContent content, GitPath path) implements Input {
+        public String label() { return path.label(); }
+        public char marker() { return 'M'; }
+    }
+    enum Kind { TITLE, SUMMARY, SEPARATOR, FILE, COLUMNS, DIFF, MESSAGE }
+    record Row(String key, Kind kind, int file, int sourceRow, int secondaryRow, String text, WidgetStyleRole style) {
+        Row(String key, Kind kind, int file, int sourceRow, String text, WidgetStyleRole style) {
+            this(key, kind, file, sourceRow, -1, text, style);
+        }
+    }
+    record Load(int file, long revision, Input input) {}
+    private static final class File {
+        final Input input;
+        boolean expanded, loading;
+        long revision, touched;
+        DiffContent diff;
+        int added = -1, removed = -1;
+        String error = "";
+        File(Input input) { this.input = input; }
+    }
+    private final List<String> titles;
+    private final List<File> files;
+    private List<Row> rows = List.of();
+    private Consumer<List<Row>> changed = ignored -> {};
+    private long clock;
+    private int width = 80;
+    private dev.tuink.tui.flow.DiffLayout mode = dev.tuink.tui.flow.DiffLayout.UNIFIED;
+    private boolean beforeSelected;
+    dev.tuink.tui.flow.DiffLayout mode() { return mode; }
+    void mode(dev.tuink.tui.flow.DiffLayout value) { if (mode != value) { mode = Objects.requireNonNull(value); rebuild(); } }
+    boolean parallel() { return mode == dev.tuink.tui.flow.DiffLayout.PARALLEL && width >= 41; }
+    int width() { return width; }
+    boolean beforeSelected() { return beforeSelected; }
+    void selectBefore(boolean before) { beforeSelected = before; }
+    DiffContent fileDiff(int file) { return file >= 0 && file < files.size() ? files.get(file).diff : null; }
+    boolean expanded(int file) { return file >= 0 && file < files.size() && files.get(file).expanded; }
+    int textSource(int index, boolean before) {
+        var value = row(index);
+        if (value == null || value.kind() != Kind.DIFF) return -1;
+        var primary = content(index);
+        if (primary == null || primary.marker() != '+' && primary.marker() != '-' && primary.marker() != ' ') return -1;
+        return !parallelRow(index) ? value.sourceRow() : before
+            ? primary.marker() == '+' ? value.secondaryRow() : value.sourceRow()
+            : primary.marker() == '-' ? value.secondaryRow() : value.sourceRow();
+    }
+
+    GitDiffFiles(List<String> titles, List<? extends Input> inputs) {
+        this.titles = List.copyOf(titles); files = inputs.stream().map(File::new).toList(); rebuild();
+    }
+    static GitDiffFiles commit(RepositoryHistory.CommitFiles value) {
+        var titles = new ArrayList<String>();
+        titles.add("Commit: " + value.request().commit().objectId());
+        titles.add(GitPath.display(value.request().commit().subject()));
+        titles.add(GitPath.display(value.request().commit().author()) + " · " + GitPath.display(value.request().commit().authoredAt()));
+        titles.add(value.parents().isEmpty() ? "Root commit → empty-tree comparison" : "Parent: " + value.baseObject());
+        if (value.parents().size() > 1) titles.add("Merge commit: comparison with first parent of " + value.parents().size());
+        if (value.truncated()) titles.add("File list limited");
+        return new GitDiffFiles(titles, value.changes().stream().map(change -> new Commit(new RepositoryHistory.FileRequest(value, change))).toList());
+    }
+    static GitDiffFiles branches(RepositoryBranches.Comparison value) {
+        var titles = new ArrayList<>(List.of(value.request().label(), "Base: " + value.baseObject() + " → " + value.targetObject()));
+        if (value.truncated()) titles.add("File list limited");
+        return new GitDiffFiles(titles, value.changes().stream().map(change -> new Branch(new RepositoryBranches.FileRequest(value, change))).toList());
+    }
+    static GitDiffFiles single(RepositoryDiff diff) {
+        return new GitDiffFiles(List.of(diff.label()), List.of(new Direct(diff)));
+    }
+    static GitDiffFiles captured(DiffContent content, GitPath path) {
+        var value = new GitDiffFiles(List.of(content.label()), List.of(new Captured(content, path)));
+        var file = value.files.getFirst(); file.expanded = file.loading = true;
+        value.acceptContent(new Load(0, file.revision, file.input), content);
+        return value;
+    }
+    void onChanged(Consumer<List<Row>> callback) { changed = callback; }
+    List<Row> rows() { return rows; }
+    int size() { return rows.size(); }
+    Row row(int index) { return index >= 0 && index < rows.size() ? rows.get(index) : null; }
+    int firstFile() { for (int i = 0; i < rows.size(); i++) if (rows.get(i).kind() == Kind.FILE) return i; return 0; }
+    int header(int file) { for (int i = 0; i < rows.size(); i++) if (rows.get(i).kind() == Kind.FILE && rows.get(i).file() == file) return i; return firstFile(); }
+    Input input(int row) { var value = row(row); return value == null || value.file() < 0 ? null : files.get(value.file()).input; }
+    DiffContent diff(int row) { var value = row(row); return value == null || value.file() < 0 ? null : files.get(value.file()).diff; }
+    TextComparison.Row content(int row) {
+        var value = row(row); var diff = diff(row);
+        return value == null || value.sourceRow() < 0 || diff == null ? null : diff.rows().get(value.sourceRow());
+    }
+    TextComparison.Row selectedContent(int index) {
+        if (!parallelRow(index)) return content(index);
+        var before = side(index, true); var after = side(index, false);
+        return beforeSelected ? before == null ? after : before : after == null ? before : after;
+    }
+    void pointerSide(int index, int column) { if (parallelRow(index)) beforeSelected = column < (width - 1) / 2; }
+    void searchSide(int index, String needle) {
+        if (!parallelRow(index)) return;
+        var before = side(index, true); var after = side(index, false);
+        beforeSelected = before != null && before.label().toLowerCase(Locale.ROOT).contains(needle)
+            && (after == null || !after.label().toLowerCase(Locale.ROOT).contains(needle));
+    }
+    private TextComparison.Row side(int index, boolean before) {
+        var row = rows.get(index); var primary = content(index);
+        int source = before ? primary.marker() == '+' ? row.secondaryRow() : row.sourceRow()
+            : primary.marker() == '-' ? row.secondaryRow() : row.sourceRow();
+        return source < 0 ? null : diff(index).rows().get(source);
+    }
+    boolean parallelRow(int index) {
+        var row = row(index);
+        if (!parallel() || row == null || row.kind() != Kind.DIFF) return false;
+        var value = content(index); return value != null && (value.marker() == ' ' || value.marker() == '+' || value.marker() == '-');
+    }
+    String display(int index, int left, int cells) {
+        var row = rows.get(index);
+        if (row.kind() == Kind.COLUMNS || parallelRow(index)) {
+            int split = (width - 1) / 2, right = width - split - 1;
+            String before = row.kind() == Kind.COLUMNS ? "Before" : pane(side(index, true), true, left, split);
+            String after = row.kind() == Kind.COLUMNS ? "After" : pane(side(index, false), false, left, right);
+            return CellText.clip(CellText.fit(before, split) + "│" + CellText.fit(after, right), 0, cells);
+        }
+        return CellText.clip(row.text(), left, cells);
+    }
+    private static String pane(TextComparison.Row value, boolean before, int left, int cells) {
+        if (value == null) return "";
+        int number = before ? value.before() : value.after();
+        String prefix = String.format("%5s %c ", number < 0 ? "" : number + 1, value.marker() == ' ' ? ' ' : before ? '-' : '+');
+        return prefix + CellText.clip(GitTextTab.safeText(value.text()), left, Math.max(0, cells - 8));
+    }
+    List<GitTextTab.StyleSpan> spans(int index) {
+        if (!parallelRow(index)) return List.of();
+        int split = (width - 1) / 2; var result = new ArrayList<GitTextTab.StyleSpan>();
+        var before = side(index, true); var after = side(index, false);
+        if (before != null && before.marker() == '-') result.add(new GitTextTab.StyleSpan(0, split, GitDiffStyles.DELETION));
+        if (after != null && after.marker() == '+') result.add(new GitTextTab.StyleSpan(split + 1, width - split - 1, GitDiffStyles.ADDITION));
+        return result;
+    }
+    WidgetStyleRole styleAt(int index, int column) {
+        for (var span : spans(index)) if (column >= span.column() && column < span.column() + span.width()) return span.role();
+        return rows.get(index).style();
+    }
+    boolean selectable(int row) { var value = row(row); return value != null && (value.kind() == Kind.FILE || value.kind() == Kind.DIFF || value.kind() == Kind.MESSAGE); }
+    String text(int row) { return rows.get(row).text(); }
+    String copyAll() {
+        var result = new ArrayList<String>(titles);
+        for (var file : files) {
+            result.add(file.input.marker() + " " + file.input.label());
+            if (file.expanded && file.diff != null) for (var row : file.diff.rows()) result.add(row.label());
+            else if (file.expanded && !file.error.isEmpty()) result.add(file.error);
+        }
+        return String.join("\n", result);
+    }
+    String status(int index) {
+        var row = row(index); if (row == null || row.file() < 0) return "Select a file";
+        var file = files.get(row.file());
+        return !file.error.isEmpty() ? file.error : file.loading ? "Reading Diff · " + file.input.label()
+            : file.input.label() + (parallelRow(index) ? beforeSelected ? " · Before side" : " · After side" : "")
+                + " · Enter expand/collapse · R retry · Alt+↑/↓ change";
+    }
+    int index(String key, int fallbackFile) {
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            if (row.key().equals(key) || row.secondaryRow() >= 0 && key.equals("file:" + row.file() + ":row:" + row.secondaryRow())) return i;
+        }
+        return fallbackFile < 0 ? firstFile() : header(fallbackFile);
+    }
+    void width(int value) { value = Math.max(0, Math.min(65536, value)); if (width != value) { width = value; rebuild(); } }
+    void toggle(int index, boolean current) {
+        var row = row(index); if (row == null || row.kind() != Kind.FILE) return;
+        var file = files.get(row.file()); file.expanded = !file.expanded; file.revision++; file.loading = false; file.error = "";
+        file.touched = ++clock;
+        if (file.expanded && file.diff == null && !current) file.error = "Repository context changed; reopen comparison";
+        rebuild();
+    }
+    boolean collapse(int index) {
+        var row = row(index); if (row == null || row.file() < 0 || !files.get(row.file()).expanded) return false;
+        toggle(header(row.file()), true); return true;
+    }
+    void expand(int index, boolean current) {
+        var row = row(index); if (row != null && row.kind() == Kind.FILE && !files.get(row.file()).expanded) toggle(index, current);
+    }
+    void retry(int index, boolean current) {
+        var row = row(index); if (row == null || row.file() < 0) return; var file = files.get(row.file());
+        if (!current) { file.error = "Repository context changed; reopen comparison"; rebuild(); return; }
+        file.expanded = true; file.loading = false; file.error = ""; file.revision++; rebuild();
+    }
+    boolean requested() { return files.stream().anyMatch(file -> file.expanded && file.diff == null && file.error.isEmpty() && !file.loading); }
+    Load takeRequest() {
+        for (int i = 0; i < files.size(); i++) {
+            var file = files.get(i);
+            if (file.expanded && file.diff == null && file.error.isEmpty() && !file.loading) {
+                file.loading = true; rebuild(); return new Load(i, file.revision, file.input);
+            }
+        }
+        return null;
+    }
+    boolean current(Load request) {
+        return request.file() >= 0 && request.file() < files.size() && files.get(request.file()).revision == request.revision()
+            && files.get(request.file()).expanded && files.get(request.file()).loading && files.get(request.file()).input == request.input();
+    }
+    void accept(Load request, RepositoryDiff diff) {
+        if (!current(request)) return;
+        var file = files.get(request.file());
+        if (!diff.path().equals(file.input.path())) { file.loading = false; file.error = "Diff file identity changed; reopen comparison"; rebuild(); return; }
+        acceptContent(request, DiffContent.of(diff));
+    }
+    void acceptCaptured(Load request, DiffContent diff) { acceptContent(request, diff); }
+    private void acceptContent(Load request, DiffContent diff) {
+        if (!current(request)) return;
+        var file = files.get(request.file()); file.loading = false;
+        long chars = characters(diff); int count = diff.rows().size();
+        while (true) {
+            int loaded = 0, rows = count; long total = chars; File oldest = null;
+            for (var other : files) if (other != file && other.diff != null) {
+                loaded++; rows += other.diff.rows().size(); total += characters(other.diff);
+                if (!other.expanded && (oldest == null || other.touched < oldest.touched)) oldest = other;
+            }
+            if (loaded < MAX_LOADED_FILES && rows <= MAX_ROWS && total <= MAX_CHARACTERS) break;
+            if (oldest == null) { file.error = "Diff view limit; collapse some files and press R to retry"; rebuild(); return; }
+            oldest.diff = null;
+        }
+        file.diff = diff; file.error = ""; file.touched = ++clock;
+        file.added = (int) diff.rows().stream().filter(row -> row.marker() == '+').count();
+        file.removed = (int) diff.rows().stream().filter(row -> row.marker() == '-').count();
+        rebuild();
+    }
+    void failure(Load request, String message) { if (current(request)) { var file = files.get(request.file()); file.loading = false; file.error = message; rebuild(); } }
+    void cancelled(Load request) { failure(request, "Read cancelled; press R to retry"); }
+    int initial(RepositoryDiff diff) {
+        for (int i = 0; i < files.size(); i++) {
+            var file = files.get(i);
+            if (file.input.path().equals(diff.path())) {
+                file.expanded = true; file.loading = true;
+                accept(new Load(i, file.revision, file.input), diff); return header(i);
+            }
+        }
+        throw new IllegalArgumentException("Initial Diff is outside this file list");
+    }
+    List<GitTextTab.DecorationCell> decorations(int index) {
+        var row = rows.get(index); var result = new ArrayList<GitTextTab.DecorationCell>();
+        if (parallelRow(index)) {
+            int split = (width - 1) / 2;
+            result.add(new GitTextTab.DecorationCell(split, "│", GitDiffStyles.MUTED));
+            for (int start : new int[] {0, split + 1}) {
+                var value = side(index, start == 0); if (value == null) continue;
+                int number = start == 0 ? value.before() : value.after();
+                String label = String.format("%5s", number < 0 ? "" : number + 1);
+                for (int x = 0; x < label.length(); x++) if (label.charAt(x) != ' ')
+                    result.add(new GitTextTab.DecorationCell(start + x, String.valueOf(label.charAt(x)), GitDiffStyles.MUTED));
+            }
+        } else if (row.kind() == Kind.FILE) {
+            var file = files.get(row.file()); String label = row.text();
+            result.add(new GitTextTab.DecorationCell(2, String.valueOf(file.input.marker()), GitDiffStyles.marker(file.input.marker())));
+            if (file.added >= 0) {
+                int start = label.lastIndexOf(" +" + file.added + " −" + file.removed);
+                if (start >= 0) {
+                    int plus = start + 1, minus = plus + String.valueOf(file.added).length() + 2;
+                    for (int x = plus; x < label.length(); x++) if (label.charAt(x) != ' ')
+                        result.add(new GitTextTab.DecorationCell(CellText.width(label.substring(0, x)), String.valueOf(label.charAt(x)),
+                            x < minus ? GitDiffStyles.ADDED : GitDiffStyles.REMOVED));
+                }
+            }
+        } else if (row.kind() == Kind.DIFF && row.sourceRow() >= 0) {
+            var value = content(index);
+            if (value.marker() == '+' || value.marker() == '-' || value.marker() == ' ')
+                for (int x = 0; x < Math.min(11, row.text().length()); x++) if (row.text().charAt(x) != ' ')
+                    result.add(new GitTextTab.DecorationCell(x, String.valueOf(row.text().charAt(x)), GitDiffStyles.MUTED));
+        }
+        return List.copyOf(result);
+    }
+    private void rebuild() {
+        var previous = rows; var next = new ArrayList<Row>();
+        String separator = "─".repeat(Math.max(0, width));
+        for (int i = 0; i < titles.size(); i++) next.add(new Row("title:" + i, Kind.TITLE, -1, -1, titles.get(i), i == 0 ? GitDiffStyles.TITLE : GitDiffStyles.MUTED));
+        int known = 0, added = 0, removed = 0;
+        for (var file : files) if (file.added >= 0) { known++; added += file.added; removed += file.removed; }
+        next.add(new Row("summary", Kind.SUMMARY, -1, -1, files.size() + " files"
+            + (known == 0 ? "" : " · " + (known < files.size() ? known + " loaded · " : "") + "+" + added + " −" + removed), GitDiffStyles.MUTED));
+        if (mode == dev.tuink.tui.flow.DiffLayout.PARALLEL && !parallel())
+            next.add(new Row("narrow", Kind.SUMMARY, -1, -1, "Parallel needs 41 columns · showing Unified", GitDiffStyles.MUTED));
+        for (int i = 0; i < files.size(); i++) {
+            var file = files.get(i); String key = "file:" + i;
+            next.add(new Row(key + ":separator", Kind.SEPARATOR, i, -1, separator, GitDiffStyles.MUTED));
+            String label = (file.expanded ? "▾ " : "▸ ") + file.input.marker() + " " + file.input.label();
+            String counts = file.added < 0 ? "" : " +" + file.added + " −" + file.removed;
+            if (!counts.isEmpty()) label += " ".repeat(Math.max(1, width - CellText.width(label) - counts.length())) + counts;
+            next.add(new Row(key, Kind.FILE, i, -1, label, GitDiffStyles.FILE));
+            if (!file.expanded) continue;
+            if (!file.error.isEmpty()) next.add(new Row(key + ":error", Kind.MESSAGE, i, -1, "  " + GitPath.display(file.error), GitDiffStyles.REMOVED));
+            else if (file.diff == null) next.add(new Row(key + ":loading", Kind.MESSAGE, i, -1, "  Reading Diff…", GitDiffStyles.MUTED));
+            else {
+                if (parallel() && file.diff.rows().stream().anyMatch(row -> row.marker() == '+' || row.marker() == '-' || row.marker() == ' '))
+                    next.add(new Row(key + ":columns", Kind.COLUMNS, i, -1, "Before │ After", GitDiffStyles.MUTED));
+                for (int r = 0; r < file.diff.rows().size(); r++) {
+                    var value = file.diff.rows().get(r);
+                    if (value.marker() == 'h' && (value.text().startsWith("--- ") || value.text().startsWith("+++ "))) continue;
+                    if (parallel() && (value.marker() == '-' || value.marker() == '+')) {
+                        var before = new ArrayList<Integer>(); var after = new ArrayList<Integer>(); int end = r;
+                        while (end < file.diff.rows().size()) {
+                            char marker = file.diff.rows().get(end).marker();
+                            if (marker == '-') before.add(end); else if (marker == '+') after.add(end); else break;
+                            end++;
+                        }
+                        for (int n = 0; n < Math.max(before.size(), after.size()); n++) {
+                            int old = n < before.size() ? before.get(n) : -1, fresh = n < after.size() ? after.get(n) : -1;
+                            int primary = fresh >= 0 ? fresh : old, secondary = fresh >= 0 ? old : -1;
+                            String text = (old < 0 ? "" : file.diff.rows().get(old).label()) + " │ "
+                                + (fresh < 0 ? "" : file.diff.rows().get(fresh).label());
+                            next.add(new Row(key + ":row:" + primary, Kind.DIFF, i, primary, secondary, text, null));
+                        }
+                        r = end - 1; continue;
+                    }
+                    WidgetStyleRole style = switch (value.marker()) {
+                        case '+' -> GitDiffStyles.ADDITION; case '-' -> GitDiffStyles.DELETION; case '@' -> GitDiffStyles.HUNK;
+                        case 'h' -> GitDiffStyles.MUTED; default -> null;
+                    };
+                    next.add(new Row(key + ":row:" + r, Kind.DIFF, i, r, value.label(), style));
+                }
+            }
+        }
+        if (files.isEmpty()) next.add(new Row("empty", Kind.MESSAGE, -1, -1, "No changed files", GitDiffStyles.MUTED));
+        rows = List.copyOf(next); changed.accept(previous);
+    }
+    private static long characters(DiffContent diff) {
+        long result = 0; for (var row : diff.rows()) result += row.text().length(); return result;
+    }
+    private static char changeMarker(RepositoryBranches.ChangeKind kind) { return kind.name().charAt(0); }
+    private static String pathLabel(RepositoryBranches.Change change) {
+        return change.beforePath() != null && change.afterPath() != null && !change.beforePath().equals(change.afterPath())
+            ? change.beforePath().label() + " → " + change.afterPath().label() : change.path().label();
+    }
+}

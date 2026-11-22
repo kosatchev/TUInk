@@ -34,11 +34,11 @@ class NotesWindowIntegrationTest {
         try (var window = window(vault, "existing.md", "Disk title", "body")) {
             var original = window.active();
             openVault(window, vault);
-            window.event(ctrl(KeyStroke.Key.E));
-            assertEquals(SidebarState.Content.FOLDERS, window.ui.sidebar.content);
+            window.command(TuinkCommand.NOTES_OVERVIEW);
+            assertEquals(SidebarState.Content.NOTES, window.ui.sidebar.content);
             assertTrue(window.ui.sidebar.focused);
             assertNotNull(window.ui.sidebar.placement.notes());
-            assertNull(window.ui.sidebar.placement.tree());
+            assertNotNull(window.ui.sidebar.tree);
 
             window.command(TuinkCommand.NOTES_PROPERTIES);
             window.await(() -> window.ui.notesDialog != null);
@@ -54,7 +54,7 @@ class NotesWindowIntegrationTest {
             assertEquals("Disk title", read(window.document).metadata().title());
 
             search(window, "Live title");
-            assertEquals(SidebarState.Content.SEARCH, window.ui.sidebar.content);
+            assertEquals(SidebarState.Content.NOTE_SEARCH, window.ui.sidebar.content);
             assertEquals(ProjectSearchPresentation.State.COMPLETE, window.ui.sidebar.notesSearch.searchStatus().state());
             assertEquals(1, window.ui.sidebar.notesSearch.groups.size());
             assertTrue(window.ui.sidebar.placement.notesSearch().rows().stream()
@@ -392,7 +392,7 @@ class NotesWindowIntegrationTest {
         window.command(TuinkCommand.CURSOR_DOCUMENT_END); window.event(new TextInput(value));
     }
     private static void search(EditorWindowFixture window, String query) throws Exception {
-        window.event(KeyStroke.of(KeyStroke.Key.F, KeyStroke.Modifier.CTRL, KeyStroke.Modifier.SHIFT));
+        window.command(TuinkCommand.NOTES_SEARCH);
         window.event(ctrl(KeyStroke.Key.A)); window.event(new TextInput(query));
         window.event(KeyStroke.of(KeyStroke.Key.ENTER));
         window.await(() -> window.ui.sidebar.notesSearch.completed()
@@ -409,7 +409,7 @@ class NotesWindowIntegrationTest {
     }
     private static void openOverviewNote(EditorWindowFixture window, Path target) throws Exception {
         window.await(() -> row(window, target) != null);
-        window.event(ctrl(KeyStroke.Key.E)); window.event(KeyStroke.of(KeyStroke.Key.HOME));
+        window.command(TuinkCommand.NOTES_OVERVIEW); window.event(KeyStroke.of(KeyStroke.Key.HOME));
         for (int index = 0; index <= window.ui.sidebar.notes.rows().size()
             && (window.ui.sidebar.notes.selectedNote() == null || !window.ui.sidebar.notes.selectedNote().path().equals(target)); index++)
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));

@@ -97,7 +97,7 @@ class PaletteReorderingIntegrationTest {
     }
 
     private void open(EditorWindowFixture window, boolean notes) throws Exception {
-        window.resize(40, 110);
+        window.resize(64, 110);
         window.controller.openFolder(directory);
         window.await(() -> !window.ui.sidebar.tree.loading() && window.ui.sidebar.notesMode() == notes);
         window.command(TuinkCommand.PROJECT_SEARCH_OPEN);

@@ -22,11 +22,12 @@ class GitPaletteHistoryIntegrationTest {
             var source = window.active(); window.event(new TextInput("draft "));
             long revision = source.tabSession().model().revision(); byte[] index = Files.readAllBytes(directory.resolve(".git/index"));
             window.controller.openFolder(directory); window.command(TuinkCommand.GIT_BRANCHES);
-            var browser = window.ui.sidebar.git.branches;
-            window.await(() -> browser.tree.catalog() != null);
+            var browser = window.ui.sidebar.branches;
+            window.await(() -> browser.tree.catalog() != null && !browser.loading() && !browser.catalogRequested());
             assertEquals(30, window.ui.sidebar.preferredWidth);
             select(window, row -> row.kind() == GitHistoryTree.Kind.SOURCE && row.source().group() == GitHistoryTree.Group.LOCAL && row.source().all());
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            assertEquals(browser.tree.selectedRow().source(), browser.tree.active(), screen(window));
             window.await(() -> browser.tree.loaded() == 2);
             assertTrue(subjects(browser).contains("LOCAL_ONLY")); assertFalse(subjects(browser).contains("REMOTE_ONLY"));
             select(window, row -> row.kind() == GitHistoryTree.Kind.COMMIT && row.commit().commit().subject().equals("LOCAL_ONLY"));
@@ -43,8 +44,9 @@ class GitPaletteHistoryIntegrationTest {
             select(window, row -> row.kind() == GitHistoryTree.Kind.SOURCE && row.source().group() == GitHistoryTree.Group.TAGS);
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             window.await(() -> subjects(browser).contains("TAG_ONLY"));
+            select(window, row -> row.kind() == GitHistoryTree.Kind.COMMIT && row.commit().commit().subject().equals("TAG_ONLY"));
             assertEquals(1, browser.tree.loaded()); assertTrue(screen(window).contains("[v1]"));
-            window.event(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT)); window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             window.await(() -> window.selected() instanceof GitHistoryTab);
             assertEquals(revision, source.tabSession().model().revision()); assertTrue(source.state().isDirty());
             assertArrayEquals(index, Files.readAllBytes(directory.resolve(".git/index"))); assertEquals(base, git("rev-parse", "HEAD").strip());
@@ -59,7 +61,7 @@ class GitPaletteHistoryIntegrationTest {
             String merge = git("commit-tree", tree, "-p", parents.get(0), "-p", parents.get(1), "-p", parents.get(2), "-m", "MERGE_THREE").strip();
             git("update-ref", "refs/heads/main", merge);
             window.controller.openFolder(directory); window.command(TuinkCommand.GIT_HISTORY);
-            var browser = window.ui.sidebar.git.branches;
+            var browser = window.ui.sidebar.branches;
             window.await(() -> subjects(browser).contains("MERGE_THREE"));
             assertEquals(6, textColumn(window, "MERGE_THREE")); assertEquals(30, window.ui.sidebar.preferredWidth);
             String four = git("commit-tree", tree, "-p", merge, "-p", parents.get(0), "-p", parents.get(1), "-p", parents.get(2), "-m", "MERGE_FOUR").strip();
@@ -97,16 +99,18 @@ class GitPaletteHistoryIntegrationTest {
         fail(screen(window)); return -1;
     }
     private static void select(EditorWindowFixture window, Predicate<GitHistoryTree.Row> predicate) {
-        var browser = window.ui.sidebar.git.branches;
+        var browser = window.ui.sidebar.branches;
         int target = java.util.stream.IntStream.range(0, browser.tree.rows().size()).filter(i -> predicate.test(browser.tree.rows().get(i))).findFirst().orElseThrow();
         window.event(KeyStroke.of(KeyStroke.Key.HOME, KeyStroke.Modifier.CTRL));
         for (int i = 0; browser.tree.selectedIndex() < target && i < browser.tree.rows().size(); i++) window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
         assertEquals(target, browser.tree.selectedIndex());
     }
     private static void click(EditorWindowFixture window, Predicate<GitHistoryTree.Row> predicate) {
-        var panel = window.ui.sidebar.git.branches;
+        var panel = window.ui.sidebar.branches;
         int index = java.util.stream.IntStream.range(0, panel.tree.rows().size()).filter(i -> predicate.test(panel.tree.rows().get(i))).findFirst().orElseThrow();
-        var bounds = window.ui.sidebar.placement.git().bounds();
+        panel.tree.position(panel.tree.selectedIndex(), index);
+        window.frame();
+        var bounds = window.ui.sidebar.placement.branches().bounds();
         int y = bounds.y() + 1 + (panel.placement.field == null ? 0 : 1) + index - panel.tree.firstVisible();
         assertTrue(y >= bounds.y() && y < bounds.bottomExclusive(), screen(window));
         int x = bounds.x() + (panel.tree.rows().get(index).kind() == GitHistoryTree.Kind.GROUP ? 0 : 2);

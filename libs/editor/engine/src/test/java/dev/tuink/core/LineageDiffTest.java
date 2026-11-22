@@ -1,5 +1,7 @@
 package dev.tuink.core;
 
+import dev.tuink.editor.diff.LineageDiff;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;

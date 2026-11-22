@@ -27,7 +27,7 @@ class GitPaletteIntegrationTest {
             window.controller.openFolder(directory);
             window.command(branches ? TuinkCommand.GIT_BRANCHES : TuinkCommand.GIT_OPEN);
             var sidebar = window.ui.sidebar;
-            if (branches) window.await(() -> sidebar.git.branches.selectionStatus().startsWith("main ·"));
+            if (branches) window.await(() -> sidebar.branches.selectionStatus().startsWith("main ·"));
             else window.await(() -> sidebar.git.rows().stream().anyMatch(row -> row.contains("document.txt")));
             window.await(() -> window.active().tabSession().model().snapshotLines().equals(List.of("disk change")));
             window.await(() -> sidebar.git.rows().stream().noneMatch(row -> row.startsWith("Refreshing")));
@@ -36,20 +36,20 @@ class GitPaletteIntegrationTest {
                 window.event(new TextInput("main"));
             }
             var rows = statusRows(sidebar.git.rows());
-            String selected = sidebar.git.selectionStatus();
-            String filter = sidebar.git.branches.filter.text();
+            String selected = branches ? sidebar.branches.selectionStatus() : sidebar.git.selectionStatus();
+            String filter = sidebar.branches.filter.text();
             var source = window.active().tabSession().model().snapshotLines();
 
             window.event(KeyStroke.of(KeyStroke.Key.F5));
             assertTrue(window.menu.isOpen());
             assertTrue(sidebar.focused, "The palette retains ownership for when the overlay closes");
             assertFalse(sidebar.placement.focused());
-            assertNotNull(sidebar.placement.git());
-            if (branches && sidebar.git.branches.placement.field != null) {
-                var field = sidebar.git.branches.placement.field.bounds();
+            assertNotNull(branches ? sidebar.placement.branches() : sidebar.placement.git());
+            if (branches && sidebar.branches.placement.field != null) {
+                var field = sidebar.branches.placement.field.bounds();
                 assertEquals(window.host.styles.windows().inputField(), window.screenStyle(field.y(), field.x() + 1));
             } else if (branches) {
-                var bounds = sidebar.placement.git().bounds();
+                var bounds = sidebar.placement.branches().bounds();
                 int row = java.util.stream.IntStream.range(bounds.y(), bounds.bottomExclusive())
                     .filter(index -> window.screenRow(index).contains("main ★")).findFirst().orElseThrow();
                 int column = window.screenRow(row).indexOf("main ★");
@@ -62,8 +62,8 @@ class GitPaletteIntegrationTest {
             }
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
             assertEquals(rows, statusRows(sidebar.git.rows()));
-            assertEquals(selected, sidebar.git.selectionStatus());
-            assertEquals(filter, sidebar.git.branches.filter.text());
+            assertEquals(selected, branches ? sidebar.branches.selectionStatus() : sidebar.git.selectionStatus());
+            assertEquals(filter, sidebar.branches.filter.text());
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
             assertFalse(window.menu.isOpen());
             assertTrue(sidebar.placement.focused());
@@ -72,14 +72,14 @@ class GitPaletteIntegrationTest {
             assertTrue(java.util.stream.IntStream.range(0, window.height)
                 .anyMatch(row -> window.screenRow(row).contains("Open File")));
             assertFalse(sidebar.placement.focused());
-            assertNotNull(sidebar.placement.git());
+            assertNotNull(branches ? sidebar.placement.branches() : sidebar.placement.git());
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
             assertFalse(java.util.stream.IntStream.range(0, window.height)
                 .anyMatch(row -> window.screenRow(row).contains("Open File")));
             assertEquals(rows, statusRows(sidebar.git.rows()));
-            assertEquals(selected, sidebar.git.selectionStatus());
-            assertEquals(filterFocused, sidebar.git.branches.filterFocused);
-            assertEquals(filter, sidebar.git.branches.filter.text());
+            assertEquals(selected, branches ? sidebar.branches.selectionStatus() : sidebar.git.selectionStatus());
+            assertEquals(filterFocused, sidebar.branches.filterFocused);
+            assertEquals(filter, sidebar.branches.filter.text());
             assertEquals(source, window.active().tabSession().model().snapshotLines());
         }
     }
@@ -96,8 +96,8 @@ class GitPaletteIntegrationTest {
             window.controller.openFolder(directory);
             var source = window.active();
             window.event(KeyStroke.of(KeyStroke.Key.G, KeyStroke.Modifier.ALT));
-            window.await(() -> window.ui.sidebar.git.rows().contains("Staged (1)") && window.ui.sidebar.git.rows().contains("Unstaged (1)"));
-            assertEquals(List.of(SidebarState.Content.FOLDERS, SidebarState.Content.SEARCH, SidebarState.Content.GIT), window.ui.sidebar.order());
+            window.await(() -> window.ui.sidebar.git.rows().contains("Staged (1)") && window.ui.sidebar.git.rows().contains("Unstaged (1)") && window.ui.fileHistoryAvailable);
+            assertEquals(List.of(SidebarState.Content.FOLDERS, SidebarState.Content.SEARCH, SidebarState.Content.GIT, SidebarState.Content.GIT_BRANCHES, SidebarState.Content.HISTORY), window.ui.sidebar.order());
             assertEquals(SidebarState.Content.GIT, window.ui.sidebar.content);
             assertNotNull(window.ui.sidebar.placement.git());
             assertTrue(window.ui.sidebar.git.rows().contains("Unsaved buffers: 1 · separate from disk"));
@@ -116,17 +116,21 @@ class GitPaletteIntegrationTest {
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE)); assertFalse(window.ui.sidebar.focused);
         }
     }
-    @Test void threePaletteHeadersHaveCompleteKeyboardOrderAndIndependentHeightDividers() throws Exception {
+    @Test void paletteHeadersHaveCompleteKeyboardOrderAndIndependentHeightDividers() throws Exception {
+        git(directory, "init", "-b", "main");
         try (var window = new EditorWindowFixture(directory, "document.txt", false, List.of("text"))) {
             window.controller.openFolder(directory); window.command(TuinkCommand.GIT_OPEN);
+            window.resize(60, 120);
+            window.await(() -> window.ui.gitAvailable && window.ui.fileHistoryAvailable && window.ui.sidebar.content == SidebarState.Content.GIT);
             var dock = window.ui.sidebar;
             dock.activate(SidebarState.Content.FOLDERS); dock.headerFocused = true; window.frame();
-            for (var expected : List.of(SidebarState.Content.SEARCH, SidebarState.Content.GIT, SidebarState.Content.FOLDERS)) {
+            for (var expected : List.of(SidebarState.Content.SEARCH, SidebarState.Content.GIT, SidebarState.Content.GIT_BRANCHES, SidebarState.Content.HISTORY, SidebarState.Content.FOLDERS)) {
                 window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN)); assertEquals(expected, dock.content);
             }
+            dock.activate(SidebarState.Content.GIT_BRANCHES); dock.activate(SidebarState.Content.HISTORY);
             dock.activate(SidebarState.Content.SEARCH); window.frame();
             assertTrue(dock.placement.header(SidebarState.Content.SEARCH).view() != null);
-            assertEquals(2, dock.placement.heights().size());
+            assertTrue(dock.placement.heights().size() >= 3);
             var dividerIds = dock.placement.heights().stream().map(SidebarState.HeightDivider::before).toList();
             for (var id : dividerIds) {
                 var divider = dock.placement.heights().stream().filter(value -> value.before() == id).findFirst().orElseThrow().view().bounds();

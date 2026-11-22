@@ -52,7 +52,7 @@ class NotesMenuTest {
 
     @Test void activeAndTrashSelectionsExposeOnlyTheirApplicableMutationsAndBusyIoDoesNotBlockOverview() {
         var ui = UiSessionState.from(AppSettings.defaults()); ui.notesAvailable = true;
-        ui.project.open(directory); ui.sidebar.notesMode(true); ui.sidebar.focused = true;
+        ui.project.open(directory); ui.sidebar.notesMode(true); ui.sidebar.activate(SidebarState.Content.NOTES);
         var active = note("active", false); var deleted = note("deleted", true);
         ui.sidebar.notes.update(List.of(active, deleted), true, "");
         select(ui.sidebar.notes, active);
@@ -107,11 +107,11 @@ class NotesMenuTest {
         var ui = UiSessionState.from(AppSettings.defaults()); ui.project.open(directory); ui.notesAvailable = true;
         ui.notesAutomatic = true;
         var item = item(menu(ui, TestSurfaces.source(ui)), NOTES_TOGGLE_AUTOMATIC);
-        assertTrue(item.enabled()); assertEquals("[x] Open this folder in Notes automatically", item.label());
+        assertTrue(item.enabled()); assertEquals("[x] Expand Notes automatically", item.label());
         assertFalse(ui.sidebar.notesMode());
         ui.notesAutomatic = false;
         item = item(menu(ui, TestSurfaces.source(ui)), NOTES_TOGGLE_AUTOMATIC);
-        assertTrue(item.enabled()); assertEquals("[ ] Open this folder in Notes automatically", item.label());
+        assertTrue(item.enabled()); assertEquals("[ ] Expand Notes automatically", item.label());
         ui.notesAvailable = false;
         assertFalse(item(menu(ui, TestSurfaces.source(ui)), NOTES_TOGGLE_AUTOMATIC).enabled());
     }

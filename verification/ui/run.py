@@ -27,6 +27,19 @@ def activate_menu_item(session, menu_key, label, mnemonic):
     session.send(mnemonic)
 
 
+def diff_layout(session, name):
+    """Choose the global Diff preference from its visible View menu item."""
+    session.expect(lambda: " View " in session.screen.lines[0], "View menu header")
+    column = session.screen.lines[0].index(" View ") + 2
+    session.mouse(0, 0, column); session.mouse(0, 0, column, release=True)
+    label = "Diff layout: " + name
+    session.expect(lambda: label in session.screen.text, label + " in View")
+    row = next(i for i, text in enumerate(session.screen.lines) if label in text)
+    column = session.screen.lines[row].index(label) + 2
+    session.mouse(0, row, column); session.mouse(0, row, column, release=True)
+    session.expect(lambda: label not in session.screen.text, "closed View menu after choosing " + name)
+
+
 def git_tree_source(session, group, name):
     """Open one source using the visible narrow palette's disclosure arrows."""
     def group_row():
@@ -51,6 +64,21 @@ def git_tree_source(session, group, name):
     row = source_row()
     column = 2 if session.screen.lines[row].startswith("  ▸ ") else 4
     session.mouse(0, row, column); session.mouse(0, row, column, release=True)
+
+
+def maximize_palette(session, title):
+    """Explicitly request full dock height for graph-focused scenarios."""
+    session.expect(lambda: any(row.startswith("▾ " + title) for row in session.screen.lines),
+                   "expanded " + title)
+    row = next(i for i, text in enumerate(session.screen.lines) if text.startswith("▾ " + title))
+    column = session.screen.lines[row].index("⋮")
+    session.mouse(0, row, column); session.mouse(0, row, column, release=True)
+    session.expect(lambda: "Maximize" in session.screen.text, "palette Maximize command")
+    row = next(i for i, text in enumerate(session.screen.lines) if "Maximize" in text)
+    column = session.screen.lines[row].index("Maximize") + 2
+    session.mouse(0, row, column); session.mouse(0, row, column, release=True)
+    session.expect(lambda: "Maximize" not in session.screen.text, "closed palette menu")
+    session.send(b"\t")  # Header actions retain header focus; enter the body explicitly.
 
 
 def status(session):
@@ -153,9 +181,12 @@ def format5_snapshot(home, document, original, text):
 class Regressions:
     def __init__(self, root, java, classpath):
         self.root, self.java, self.classpath = root, java, classpath
+        self.sessions = []
 
     def session(self, name, document=None, **kwargs):
-        return Session(self.root / name, self.java, self.classpath, document, **kwargs)
+        session = Session(self.root / name, self.java, self.classpath, document, **kwargs)
+        self.sessions.append(session)
+        return session
 
     def fixture(self, name, text):
         path = self.root / (name + ".txt")
@@ -315,7 +346,7 @@ class Regressions:
             session.expect(lambda: any("Find:" in line[:30] for line in session.screen.lines), "project query field")
             session.send(b"needle\r")
             session.expect(lambda: "2 matches in 2 files" in session.screen.text, "disk and hidden-file matches")
-            search_header = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▾ Search"))
+            search_header = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▾ File Search"))
             assert "ignored.txt" not in "\n".join(line[:30] for line in session.screen.lines[search_header + 1:])
             session.snapshot("closed-file-results")
             session.expect(lambda: any("note.txt (1)" in line[:30] for line in session.screen.lines), "note result group")
@@ -337,7 +368,7 @@ class Regressions:
             session.send(b"\x05")
             session.expect(lambda: session.screen.lines[2].startswith("▼ " + directory.name), "Files palette")
             click_label("Search", sidebar=True)
-            session.expect(lambda: "▸ Search" in session.screen.text and "Find: DRAFT" not in session.screen.text,
+            session.expect(lambda: "▸ File Search" in session.screen.text and "Find: DRAFT" not in session.screen.text,
                            "single title click collapsing Search")
             click_label("Search", sidebar=True)
             session.expect(lambda: "Find: DRAFT" in session.screen.text and "1 match in 1 file" in session.screen.text,
@@ -416,7 +447,7 @@ class Regressions:
                            "closing the menu restores results focus instead of moving it to the query")
             session.send(b"\x1b[102;6u")
             session.expect(lambda: session.screen.cursor_visible, "returning to the query restores its caret")
-            assert header("Files") < header("Search")
+            assert header("Files") < header("File Search")
             session.snapshot("both-palettes")
 
             def toggle_hints(name, operation):
@@ -434,29 +465,29 @@ class Regressions:
             toggle_hints("Files", "Hide hints")
             session.expect(lambda: "↑↓ Move" not in session.screen.text and "Strict: literal text" in session.screen.text,
                            "independently hidden Files help")
-            toggle_hints("Search", "Hide hints")
+            toggle_hints("File Search", "Hide hints")
             session.expect(lambda: "Strict: literal text" not in session.screen.text and "1 match in 1 file" in session.screen.text,
                            "hidden Search help with results retained")
-            toggle_hints("Search", "Show hints")
+            toggle_hints("File Search", "Show hints")
             session.expect(lambda: "Strict: literal text" in session.screen.text, "restored Search help")
-            toggle_hints("Search", "Hide hints")
+            toggle_hints("File Search", "Hide hints")
             session.snapshot("hidden-palette-hints")
-            row = header("Search")
+            row = header("File Search")
             session.mouse(0, row, 5); session.mouse(0, row, 5, release=True)
             session.expect(lambda: "Find: needle" not in session.screen.text
-                           and "▸ Search" in session.screen.text, "collapsed search with retained results")
-            row = header("Search")
+                           and "▸ File Search" in session.screen.text, "collapsed search with retained results")
+            row = header("File Search")
             session.mouse(0, row, 5); session.mouse(0, row, 5, release=True)
             session.expect(lambda: "Find: needle" in session.screen.text
                            and "1 match in 1 file" in session.screen.text, "restored search results")
 
-            target, source = header("Files"), header("Search")
+            target, source = header("Files"), header("File Search")
             session.mouse(0, source, 5)
             session.send(b"", 0.65)
             session.mouse(32, target, 5)
             session.expect(lambda: any(line.startswith("━") for line in session.screen.lines), "palette drop marker after the stationary hold")
             session.mouse(0, target, 5, release=True)
-            session.expect(lambda: header("Search") < header("Files"), "drag reordered palettes")
+            session.expect(lambda: header("File Search") < header("Files"), "drag reordered palettes")
 
             divider = header("Files") - 1
             assert session.screen.lines[divider].startswith("─" * 30)
@@ -464,13 +495,13 @@ class Regressions:
             session.mouse(32, divider - 2, 5)
             session.mouse(0, divider - 2, 5, release=True)
             session.expect(lambda: header("Files") == divider - 1, "palette height divider tracking the pointer")
-            row = header("Search") + 2
+            row = header("File Search") + 2
             session.mouse(0, row, 30)
             session.mouse(32, row, 34)
             session.mouse(0, row, 34, release=True)
-            session.expect(lambda: session.screen.lines[header("Search")][34] == "│", "resized palette dock")
+            session.expect(lambda: session.screen.lines[header("File Search")][34] == "│", "resized palette dock")
 
-            row = header("Search")
+            row = header("File Search")
             dots = session.screen.lines[row].index("⋮")
             session.mouse(0, row, dots); session.mouse(0, row, dots, release=True)
             session.expect(lambda: "Collapse" in session.screen.text and "Maximize" in session.screen.text,
@@ -480,12 +511,12 @@ class Regressions:
             assert 0 <= column <= dots
             assert session.screen.lines[row][dots] == "⋮", "the open menu covers its header"
             session.mouse(0, menu_row, column); session.mouse(0, menu_row, column, release=True)
-            session.expect(lambda: "Search [full]" in session.screen.text
+            session.expect(lambda: "File Search [full]" in session.screen.text
                            and not any(line.startswith(("▾ Files", "▸ Files")) for line in session.screen.lines),
                            "keyboard palette menu maximizing Search")
             session.snapshot("maximized-search")
             session.send(b" \x1b[B\r")
-            session.expect(lambda: "[full]" not in session.screen.text and header("Search") < header("Files"),
+            session.expect(lambda: "[full]" not in session.screen.text and header("File Search") < header("Files"),
                            "restored palette layout")
             click_arrow("Files")
             session.expect(lambda: "▸ Files" in session.screen.text, "collapsed Files palette")
@@ -500,20 +531,20 @@ class Regressions:
                 assert value in settings, (value, settings)
             assert b"Exception in thread" not in session.log
         assert document.read_text(encoding="utf-8") == original
-        with self.session("tool-palettes-reopened", document, home=home) as session:
-            session.expect(lambda: "▸ Files" in session.screen.text and "Open folder..." in session.screen.text,
-                           "saved expansion restored at startup")
-            search = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▾ Search"))
+        with self.session("tool-palettes-reopened", directory, home=home, wait_for_startup=False) as session:
+            session.expect(lambda: "▸ Files" in session.screen.text and "▾ File Search" in session.screen.text,
+                           "saved expansion restored with an applicable working folder", timeout=10)
+            search = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▾ File Search"))
             files = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▸ Files"))
             assert search < files
             assert session.screen.lines[search][34] == "│"
             session.send(b"\x02")
-            session.expect(lambda: not any(line.startswith(("▾ Search", "▸ Files")) for line in session.screen.lines),
+            session.expect(lambda: not any(line.startswith(("▾ File Search", "▸ Files")) for line in session.screen.lines),
                            "hiding the restored dock")
             session.finish()
         assert "palettes.visible=false" in config.read_text(encoding="ascii")
         with self.session("tool-palettes-hidden-reopened", document, home=home) as session:
-            assert not any(line.startswith(("▾ Search", "▸ Files")) for line in session.screen.lines)
+            assert not any(line.startswith(("▾ File Search", "▸ Files")) for line in session.screen.lines)
             session.finish()
         assert document.read_text(encoding="utf-8") == original
 
@@ -551,7 +582,7 @@ class Regressions:
             session.send(b"\x1b", 0.7)
             session.expect(lambda: "[Strict ▾]" in session.screen.text and "expressions" not in session.screen.text,
                            "Escape cancelling the mode picker")
-            search_row = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▾ Search"))
+            search_row = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▾ File Search"))
             session.mouse(0, search_row + 2, 30); session.mouse(32, search_row + 2, 60)
             session.mouse(0, search_row + 2, 60, release=True)
             session.expect(lambda: "[✓ Strict]" in session.screen.text and "[  Regex]" in session.screen.text,
@@ -581,7 +612,7 @@ class Regressions:
             query("missing-text")
             session.expect(lambda: "No matches" in session.screen.text, "distinct empty search state")
             session.snapshot("no-matches")
-            search_row = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▾ Search"))
+            search_row = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▾ File Search"))
             session.mouse(0, search_row + 2, 60); session.mouse(32, search_row + 2, 30)
             session.mouse(0, search_row + 2, 30, release=True)
             session.expect(lambda: "[Regex ▾]" in session.screen.text, "compact mode selector after narrowing")
@@ -2469,6 +2500,18 @@ class Regressions:
         assert document.read_text(encoding="utf-8") == original
 
 
+    def palette_layouts(self):
+        from palette_layouts import palette_layouts
+        palette_layouts(self)
+
+    def session_history(self):
+        from session_history import session_history
+        session_history(self)
+
+    def git_workspace(self):
+        from git_workspace import git_workspace
+        git_workspace(self)
+
     def git_menu(self):
         # A directory under the diagnostic output root could belong to TUInk's
         # enclosing repository even before it has its own .git directory.
@@ -2494,7 +2537,7 @@ class Regressions:
         saved = "GIT_MENU_SOURCE\n"
         document.write_text(saved, encoding="utf-8")
         with self.session("git-menu", repository, timeout=100) as session:
-            session.resize(40, 120)
+            session.resize(64, 120)
             session.send(b"\x05\x1b[C\r")
             session.expect(lambda: "GIT_MENU_SOURCE" in session.screen.text and session.screen.cursor_visible,
                            "Source in an ordinary folder")
@@ -2533,8 +2576,9 @@ class Regressions:
             column = session.screen.lines[row].index("Close folder") + 1
             session.mouse(0, row, column); session.mouse(0, row, column, release=True)
             session.send(b"\x1b[19~")
-            session.expect(lambda: "Refresh" not in session.screen.text and "Branches" not in session.screen.text,
-                           "closing the folder disables the Git menu")
+            session.expect(lambda: "Refresh" in session.screen.text and "Branches" in session.screen.text,
+                           "the saved document keeps Git available after closing the folder")
+            session.send(b"\x1b[27u")
             assert document.read_text(encoding="utf-8") == saved
             assert (repository / ".git/index").read_bytes() == index and git("rev-parse", "HEAD") == head
             session.finish()
@@ -2574,6 +2618,13 @@ class Regressions:
         with self.session("git-tree", repository, timeout=90) as session:
             session.resize(40, 120)
             session.send(b"\x05")
+            row = next(i for i, text in enumerate(session.screen.lines) if text.startswith("▾ Files"))
+            dots = session.screen.lines[row].index("⋮")
+            session.mouse(0, row, dots); session.mouse(0, row, dots, release=True)
+            session.expect(lambda: "Maximize" in session.screen.text, "Files operations menu")
+            row = next(i for i, text in enumerate(session.screen.lines) if "Maximize" in text)
+            column = session.screen.lines[row].index("Maximize") + 2
+            session.mouse(0, row, column); session.mouse(0, row, column, release=True)
             session.expect(lambda: any("a-clean.txt" in row[:30] for row in session.screen.lines[2:]), "the clean file in Files")
             row = next(i for i, text in enumerate(session.screen.lines[2:], 2) if "a-clean.txt" in text[:30])
             col = session.screen.lines[row].index("a-clean.txt") + 1
@@ -2657,11 +2708,12 @@ class Regressions:
         index = (repository / ".git/index").read_bytes()
         buffer = "unsaved prefix\n" + saved
         with self.session("git-history", repository, timeout=100) as session:
-            session.resize(40, 120)
+            session.resize(64, 120)
             session.send(b"\x05\x1b[C\r")
             session.expect(lambda: "committed" in session.screen.text and session.screen.cursor_visible, "Source before history")
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
             session.send(b"\x1bl")
+            maximize_palette(session, "Git Branches & Tags")
             session.expect(lambda: "Order: Topological" in session.screen.text
                            and any("●" in row[:30] and "page commit" in row[:30] for row in session.screen.lines),
                            "current history in the narrow palette")
@@ -2683,12 +2735,12 @@ class Regressions:
                            "selected commit's files in the document area")
             session.snapshot("commit-files")
             session.send(b"\r")
-            session.expect(lambda: "+++ Commit @" in session.screen.text and "committed" in session.screen.text,
-                           "commit file opens the shared Diff")
-            session.send(b"\x17v")
+            session.expect(lambda: "▾ M file.txt" in session.screen.text and "+ committed" in session.screen.text,
+                           "commit file expands its Diff in the same tab")
+            session.send(b"v")
             session.expect(lambda: "Historical file · read only" in session.screen.text and "Commit: " + changed in session.screen.text
                            and "Path: file.txt" in session.screen.text, "a distinct historical file tab")
-            session.send(b"\x1aIGNORED\x1b[200~IGNORED\x1b[201~")
+            session.send(b"\x1aQQQ\x1b[200~IGNORED\x1b[201~")
             assert "IGNORED" not in session.screen.text
             session.send(b"\x06committed\r\x1b", 0.7)
             session.resize(24, 80); session.resize(40, 120)
@@ -2696,8 +2748,8 @@ class Regressions:
             assert document.read_text(encoding="utf-8") == saved
             assert (repository / ".git/index").read_bytes() == index
             assert git("rev-parse", "HEAD") == parent
-            session.send(b"\x17\x1b", 0.7)
-            session.expect(lambda: "History: main" in session.screen.text or "changed subject" in session.screen.text,
+            session.send(b"\x17\x1b[27u\x1b[27u", 0.7)
+            session.expect(lambda: "History: main" in session.screen.text,
                            "Back retains the loaded history and selected commit")
             git("update-ref", "refs/heads/main", changed)
             session.send(b"\r")
@@ -2718,6 +2770,160 @@ class Regressions:
             session.send(b"topic\x1bl")
             session.expect(lambda: any("changed subject" in row[:30] for row in session.screen.lines)
                            and "▾ topic" in session.screen.text, "history of the selected branch in the palette")
+            session.finish()
+
+    def git_files_diff(self):
+        repository = self.root / "git-files-diff-project"
+        repository.mkdir()
+        home = self.root / "git-files-diff-home"
+        home.mkdir()
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        environment.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
+                           GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(home / "no-config"))
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                   "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + str(home / "no-hooks"), *args],
+                                  cwd=repository, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  check=True, timeout=15).stdout.decode().strip()
+
+        document = repository / "a.txt"
+        document.write_text("a old\n", encoding="utf-8")
+        (repository / "b.txt").write_text("b old\n", encoding="utf-8")
+        git("init", "-b", "main"); git("add", "."); git("commit", "-m", "BASE_FILES")
+        document.write_text("a new\n", encoding="utf-8")
+        (repository / "b.txt").write_text("b new\n", encoding="utf-8")
+        (repository / "new.txt").write_text("added\n", encoding="utf-8")
+        git("add", "."); git("commit", "-m", "INLINE_FILES")
+        head = git("rev-parse", "HEAD")
+        index = (repository / ".git/index").read_bytes()
+
+        def body(session):
+            return "\n".join(row[31:] for row in session.screen.lines[1:-1])
+
+        with self.session("git-files-diff", repository, timeout=90) as session:
+            session.resize(38, 120)
+            session.send(b"\x05\x1b[C\r")
+            session.expect(lambda: "a new" in session.screen.text and session.screen.cursor_visible, "Source before inline Diffs")
+            session.send(b"\x1b[200~draft \x1b[201~")
+            session.send(b"\x1bl")
+            session.expect(lambda: any("INLINE_FILES" in row[:30] for row in session.screen.lines), "commit in the Git palette")
+            session.send(b"\x1b[C\r")
+            session.expect(lambda: "Commit: " + head in body(session) and "▸ M a.txt" in body(session)
+                           and "▸ M b.txt" in body(session), "one comparison contains the commit's files")
+            session.send(b"\r")
+            session.expect(lambda: "▾ M a.txt" in body(session) and "+ a new" in body(session), "first file expands inline")
+            session.send(b"\x06b.txt\r\x1b", 0.7)
+            session.send(b"\r")
+            session.expect(lambda: "▾ M a.txt" in body(session) and "▾ M b.txt" in body(session)
+                           and "+ a new" in body(session) and "+ b new" in body(session), "two independent expanded files")
+            session.snapshot("two-expanded-files")
+            row = next(row for row, line in enumerate(session.screen.lines) if "▾ M a.txt" in line[31:])
+            column = session.screen.lines[row].index("▾ M a.txt", 31)
+            session.mouse(0, row, column); session.mouse(0, row, column, release=True)
+            session.expect(lambda: "▸ M a.txt" in body(session) and "+ a new" not in body(session)
+                           and "▾ M b.txt" in body(session) and "+ b new" in body(session), "disclosure collapses only its file")
+            session.send(b"\x1b[C")
+            session.expect(lambda: "▾ M a.txt" in body(session) and "+ a new" in body(session)
+                           and "+ b new" in body(session), "Right reopens the cached file")
+            session.resize(12, 46); session.resize(38, 120)
+            session.send(b"\x1b[1;5H")
+            session.expect(lambda: "▾ M a.txt" in body(session) and "▾ M b.txt" in body(session), "resize retains both expanded files")
+            diff_layout(session, "Parallel")
+            session.expect(lambda: "Before" in body(session) and "After" in body(session)
+                           and any("a old" in row[31:] and "a new" in row[31:] for row in session.screen.lines)
+                           and any("b old" in row[31:] and "b new" in row[31:] for row in session.screen.lines),
+                           "parallel mode aligns both expanded files in one view")
+            session.snapshot("parallel-expanded-files")
+            session.resize(12, 46); session.resize(38, 120)
+            session.send(b"\x1b[1;5H")
+            session.expect(lambda: "Before" in body(session)
+                           and "▾ M a.txt" in body(session) and "▾ M b.txt" in body(session),
+                           "the selected mode and expanded files survive narrow resize")
+            session.send(b"\x06b new\r\x1b", 0.7)
+            session.send(b"v")
+            session.expect(lambda: "Historical file · read only" in session.screen.text and "Path: b.txt" in session.screen.text
+                           and "b new" in body(session), "Version uses the file owning an inline row")
+            assert document.read_text(encoding="utf-8") == "a new\n"
+            assert (repository / ".git/index").read_bytes() == index and git("rev-parse", "HEAD") == head
+            session.send(b"\x17\x17")
+            session.expect(lambda: "draft a new" in session.screen.text and "*" in session.screen.lines[0]
+                           and session.screen.cursor_visible, "one close returns from the comparison to dirty Source")
+            session.send(b"\x1a")
+            session.save(document, "a new\n", "the exact original Source Undo survives all expanded Diffs")
+            session.finish()
+
+    def file_history(self):
+        repository = self.root / "file-history-project"
+        repository.mkdir()
+        home = self.root / "file-history-fixture-home"
+        home.mkdir()
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        environment.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
+                           GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(home / "no-config"))
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                   "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + str(home / "no-hooks"), *args],
+                                  cwd=repository, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  check=True, timeout=15).stdout.decode().strip()
+
+        old = repository / "old.txt"
+        old.write_text("base\n", encoding="utf-8")
+        git("init", "-b", "main"); git("add", "."); git("commit", "-m", "FILE_BASE")
+        old.write_text("current\n", encoding="utf-8"); git("add", "."); git("commit", "-m", "FILE_CHANGED")
+        git("mv", "old.txt", "active.txt"); git("commit", "-m", "FILE_RENAMED")
+        (repository / "other").write_text("unrelated\n", encoding="utf-8")
+        git("add", "."); git("commit", "-m", "EXCLUDED_OTHER")
+        document = repository / "active.txt"
+        index = (repository / ".git/index").read_bytes()
+        head = git("rev-parse", "HEAD")
+
+        def palette(session):
+            return "\n".join(row[:30] for row in session.screen.lines[1:-1])
+
+        def open_history(session):
+            activate_menu_item(session, b"\x1bv", "History", b"h")
+            session.expect(lambda: "Compare:" in palette(session) and "FILE_RENAMED" in palette(session),
+                           "active file History without an open working folder")
+
+        with self.session("file-history", document, max_heap_mb=128) as session:
+            session.resize(36, 120)
+            session.send(b"\x1b[200~draft \x1b[201~")
+            session.expect(lambda: "draft current" in session.screen.text, "unsaved buffer before History")
+            open_history(session)
+            assert "EXCLUDED_OTHER" not in palette(session)
+            session.snapshot("file-history-current")
+            session.send(b"\r")
+            session.expect(lambda: "Diff to current" in session.screen.text and "+ draft current" in session.screen.text
+                           and "- current" in session.screen.text, "selected file version compared with the unsaved buffer")
+            session.snapshot("file-history-diff-current")
+            open_history(session)
+            row = next(row for row, line in enumerate(session.screen.lines) if "FILE_CHANGED" in line[:30])
+            session.mouse(0, row, 8); session.mouse(0, row, 8, release=True)
+            session.send(b"m")
+            session.expect(lambda: "Diff to previous" in palette(session), "the only History setting changes mode")
+            session.send(b"\r")
+            session.expect(lambda: "Diff to previous" in session.screen.text and "- base" in session.screen.text
+                           and "+ current" in session.screen.text, "selected commit compared with its actual previous file version")
+            session.snapshot("file-history-diff-previous")
+            assert document.read_text(encoding="utf-8") == "current\n"
+            assert (repository / ".git/index").read_bytes() == index
+            assert git("rev-parse", "HEAD") == head
+            git("commit", "--allow-empty", "-m", "NEW_UNRELATED_HEAD")
+            open_history(session); session.send(b"\r")
+            session.expect(lambda: "HEAD changed" in session.screen.text, "stale file history refuses a moved HEAD")
+            session.send(b"r")
+            session.expect(lambda: "FILE_RENAMED" in palette(session) and "HEAD changed" not in session.screen.text,
+                           "file History refresh pins the new HEAD")
+            session.send(b"\x17\x17")
+            session.expect(lambda: "draft current" in session.screen.text and "*" in session.screen.lines[0],
+                           "Source survives both file comparisons")
+            session.send(b"\x1b", 0.7)
+            session.expect(lambda: re.search(r"Ln \d+/\d+, Col \d+/\d+", session.screen.lines[-1]) is not None,
+                           "Escape returns keyboard focus from History to Source")
+            session.send(b"\x1a")
+            session.save(document, "current\n", "one Undo retains the original buffer edit history")
             session.finish()
 
     def git_graph(self):
@@ -2760,13 +2966,14 @@ class Regressions:
         def palette(session):
             return "\n".join(row[:30] for row in session.screen.lines[1:-1])
         with self.session("git-graph", repository, timeout=110) as session:
-            session.resize(40, 120)
+            session.resize(64, 120)
             session.send(b"\x05\x1b[C\r")
             session.expect(lambda: "GRAPH_SOURCE" in session.screen.text and session.screen.cursor_visible,
                            "Source before the graph")
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
             session.expect(lambda: "unsaved GRAPH_SOURCE" in session.screen.text, "dirty Source before History")
             session.send(b"\x1bl")
+            maximize_palette(session, "Git Branches & Tags")
             session.expect(lambda: "Order: Topological" in palette(session) and "GRAPH_MERGE" in palette(session)
                            and "●" in palette(session) and "─" in palette(session) and "main ★" in palette(session),
                            "current branch graph in the narrow palette")
@@ -2814,6 +3021,7 @@ class Regressions:
             session.finish()
         with self.session("git-graph-mono", repository, mono=True, timeout=40) as session:
             session.resize(30, 100); session.send(b"\x1bl")
+            maximize_palette(session, "Git Branches & Tags")
             session.expect(lambda: "GRAPH_MERGE" in palette(session) and "●" in palette(session)
                            and "─" in palette(session), "graph without color")
             session.snapshot("graph-monochrome")
@@ -2849,11 +3057,12 @@ class Regressions:
         head = git("rev-parse", "HEAD")
         buffer = "unsaved prefix\n" + saved
         with self.session("git-branches", repository, timeout=100) as session:
-            session.resize(40, 120)
+            session.resize(64, 120)
             session.send(b"\x05\x1b[C\r")
             session.expect(lambda: "base value" in session.screen.text and session.screen.cursor_visible, "Source before branch comparison")
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
             session.send(b"\x1bk")
+            maximize_palette(session, "Git Branches & Tags")
             session.expect(lambda: "Order: Topological" in session.screen.text and "main commit" in session.screen.text
                            and "topic" in session.screen.text,
                            "local branches with commit metadata")
@@ -2868,10 +3077,10 @@ class Regressions:
                            and "main-only" not in session.screen.text, "merge-base comparison excludes current-only changes")
             session.snapshot("branch-merge-base-files")
             session.send(b"\r")
-            session.expect(lambda: "--- merge-base @" in session.screen.text and "topic value" in session.screen.text,
+            session.expect(lambda: "▾ M common.txt" in session.screen.text and "+ topic value" in session.screen.text,
                            "branch file uses the shared unified Diff")
             session.send(b"\x06topic value\r\x1b", 0.7)
-            session.send(b"\x1aIGNORED\x1b[200~IGNORED\x1b[201~\r")
+            session.send(b"\x1aQQQ\x1b[200~IGNORED\x1b[201~\r")
             assert "IGNORED" not in session.screen.text
             assert document.read_text(encoding="utf-8") == saved
             assert git("rev-parse", "HEAD") == head and git("symbolic-ref", "HEAD") == "refs/heads/main"
@@ -2888,7 +3097,8 @@ class Regressions:
             session.send(b"\r")
             session.expect(lambda: "Selected branch changed" in session.screen.text, "moved branch refuses stale file Diff")
             session.send(b"\x1br")
-            session.expect(lambda: "Order: Topological" in session.screen.text and "topic commit" not in session.screen.text, "Refresh rereads moved refs")
+            session.expect(lambda: "Order: Topological" in session.screen.text and "topic commit" not in session.screen.text
+                           and head[:12] in session.screen.lines[-1], "Refresh rereads moved refs")
             session.send(b"c")
             session.expect(lambda: "No changed files" in session.screen.text, "equal pinned trees are explicitly empty")
             session.send(b"\x1bg")
@@ -2918,21 +3128,25 @@ class Regressions:
         document.write_text(saved, encoding="utf-8")
         buffer = "unsaved prefix\n" + saved
         with self.session("git-diff", repository, timeout=90) as session:
-            session.resize(40, 120)
+            session.resize(64, 120)
             session.send(b"\x05\x1b[C\r")
-            session.expect(lambda: "staged" in session.screen.text and session.screen.cursor_visible,
-                           "the working file opened before Diff")
+            session.expect(lambda: "tracked.txt" in session.screen.lines[0] and any("staged" in row[31:] for row in session.screen.lines[2:-1])
+                           and session.screen.cursor_visible, "the working file opened before Diff")
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
             session.expect(lambda: "unsaved prefix" in session.screen.text and "*" in session.screen.lines[0], "dirty Source before Diff")
             session.send(b"\x1bg")
             session.expect(lambda: "Staged (1)" in session.screen.text and "Unstaged (1)" in session.screen.text, "both saved comparisons")
             session.send(b"\r")
-            session.expect(lambda: "HEAD → Index" in session.screen.lines[-1] and "--- HEAD:" in session.screen.text
+            session.expect(lambda: "HEAD → Index" in session.screen.lines[-1] and "▾ M tracked.txt" in session.screen.text
                            and "old" in session.screen.text and "staged" in session.screen.text, "staged unified Diff")
             session.snapshot("staged-diff")
-            session.send(b"\x1aIGNORED\x1b[200~IGNORED\x1b[201~")
+            diff_layout(session, "Parallel")
+            session.expect(lambda: "Before" in session.screen.text
+                           and any("old" in row[31:] and "staged" in row[31:] for row in session.screen.lines),
+                           "staged comparison supports parallel columns")
+            session.send(b"\x1aQQQ\x1b[200~IGNORED\x1b[201~")
             assert "IGNORED" not in session.screen.text, session.screen.text
-            session.send(b"\x06staged\r\x1b", 0.7)
+            session.send(b"\x06staged\r\x1b[27u", 0.7)
             session.expect(lambda: not any("Find: " in row[31:] for row in session.screen.lines), "closing Diff Find with its selected match")
             session.send(b"\r")
             session.expect(lambda: "Ln 4/" in session.screen.lines[-1] and "unsaved prefix" in session.screen.text,
@@ -2941,10 +3155,12 @@ class Regressions:
             session.save(document, buffer, "the exact Source buffer survives Diff input and navigation")
             session.send(b"\x1bg")
             session.expect(lambda: "Staged (1)" in session.screen.text and "Unstaged (1)" in session.screen.text, "refreshed Git groups")
-            session.send(b"\x1b[B\x1b[B\r")
-            session.expect(lambda: "Index → Working tree" in session.screen.lines[-1] and "+++ Working tree:" in session.screen.text,
+            session.expect(lambda: "Refreshing" not in session.screen.text, "completed status refresh")
+            session.send(b"\x1b[F\r")
+            session.expect(lambda: "Index → Working tree" in session.screen.lines[-1] and "+ unsaved prefix" in session.screen.text,
                            "the independent unstaged comparison")
             session.snapshot("unstaged-diff")
+            session.send(b"\x06unsaved prefix\r\x1b[27u", 0.7)
             document.write_text("external changed\n", encoding="utf-8")
             session.send(b"\r")
             session.expect(lambda: "Diff inputs changed" in session.screen.text and "Index → Working tree" in session.screen.lines[-1],
@@ -2978,7 +3194,7 @@ class Regressions:
         git("add", "tracked.txt")
         document.write_text("DISK_VALUE", encoding="utf-8")
         with self.session("git-status", repository, timeout=90) as session:
-            session.resize(40, 120)
+            session.resize(64, 120)
             session.send(b"\x05\x1b[C\r")
             session.expect(lambda: "DISK_VALUE" in session.screen.text and session.screen.cursor_visible,
                            "the tracked file opened from Files")
@@ -2995,7 +3211,9 @@ class Regressions:
                            "separate dirty-buffer state and escaped Git filename")
             session.snapshot("git-status-groups")
             assert document.read_text(encoding="utf-8") == "DISK_VALUE"
-            session.send(b"\x1aIGNORED\x1b", 0.7)
+            session.send(b"\x1aIGNORED\x1b[27u")
+            session.expect(lambda: session.screen.cursor_visible and session.screen.col >= 31,
+                           "Escape returns focus from Git Changes to Source")
             session.save(document, "STAGED_VALUE", "Git input isolation and saving the unchanged buffer")
             session.expect(lambda: "Unstaged (1)" not in session.screen.text and "Staged (1)" in session.screen.text
                            and "Unsaved buffers: 1" not in session.screen.text,
@@ -3011,8 +3229,8 @@ class Regressions:
             session.mouse(0, row, column)
             session.mouse(0, row, column, release=True)
             session.send(b"\x1bg")
-            session.expect(lambda: "Open a folder to view Git" in session.screen.text and "Branch: main" not in session.screen.text,
-                           "closed working folder revokes the repository result")
+            session.expect(lambda: "Branch: main" in session.screen.text and "Git Changes" in session.screen.text,
+                           "the active repository file retains Git after closing the folder")
             session.finish()
         assert document.read_text(encoding="utf-8") == "STAGED_VALUE"
         empty_path = self.root / "no-git-tools"
@@ -3023,11 +3241,12 @@ class Regressions:
                 (empty_path / command).symlink_to(source)
         with self.session("git-missing", repository, env_overrides={"PATH": str(empty_path)}) as session:
             session.send(b"\x1bg")
-            session.expect(lambda: "Cannot start Git" in session.screen.text, "missing Git is an explicit palette state")
+            session.expect(lambda: "Cannot start Git" in session.screen.text and "Git Changes" not in session.screen.text,
+                           "missing Git reports the error without adding a repository palette")
             session.finish()
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "literal-indentation", "field-memory", "document-caption", "save-name-suggestion", "replacement-memory", "paste-memory", "recovery-lock-cleanup", "xdg-profile", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-graph")
+SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-graph", "file-history", "git-files-diff", "session-history")
 
 
 def classpath_manifest(classpath):
@@ -3058,7 +3277,10 @@ def main():
     args.classpath = os.pathsep.join(str(Path(entry).resolve()) for entry in args.classpath.split(os.pathsep))
     before = classpath_manifest(args.classpath)
     args.output_root.mkdir(parents=True, exist_ok=True)
-    root = Path(tempfile.mkdtemp(prefix="run-", dir=args.output_root.resolve()))
+    report = Path(tempfile.mkdtemp(prefix="run-", dir=args.output_root.resolve()))
+    # Real discovery must not mistake ordinary fixtures for TUInk's parent Git
+    # repository. Keep fixtures outside the checkout and copy diagnostics back.
+    root = Path(tempfile.mkdtemp(prefix="tuink-ui-", dir="/tmp"))
     regression = Regressions(root, str(Path(java).resolve()), args.classpath)
     failed = []
     for name in args.scenarios or SCENARIOS:
@@ -3070,8 +3292,17 @@ def main():
             traceback.print_exc()
     if before != classpath_manifest(args.classpath):
         failed.append("classpath-changed-during-run")
-    (root / "result.json").write_text(json.dumps({"failed": failed, "scenarios": args.scenarios or SCENARIOS}, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"failed": failed, "logs": str(root)}), flush=True)
+    for session in regression.sessions:
+        for source in [*session.snapshots, session.root / "terminal.log", session.root / "terminal-attributes.json"]:
+            if source.is_file():
+                destination = report / source.relative_to(root)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, destination)
+    for source in root.glob("*-manifest.json"):
+        shutil.copyfile(source, report / source.name)
+    (report / "result.json").write_text(json.dumps({"failed": failed, "scenarios": args.scenarios or SCENARIOS,
+        "fixtures": str(root)}, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({"failed": failed, "logs": str(report), "fixtures": str(root)}), flush=True)
     return bool(failed)
 
 

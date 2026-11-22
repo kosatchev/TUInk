@@ -39,6 +39,10 @@ public record FileBaseline(Path target, String sha256, long byteSize) implements
         return new FileBaseline(target, HexFormat.of().formatHex(digest().digest(content)), content.length);
     }
 
+    @Override public dev.tuink.editor.storage.ContentFingerprint contentFingerprint() {
+        return byteSize < 0 ? null : new dev.tuink.editor.storage.ContentFingerprint(sha256, byteSize);
+    }
+
     @Override public ResourceId resourceId() {
         return JvmDocumentStorage.idOf(target);
     }

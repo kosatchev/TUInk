@@ -16,7 +16,12 @@ The scenarios protect the following user behavior:
 
 | Scenario | Invariant |
 |---|---|
+| `session-history` | Opt-in opening/save versions work outside Git; current/previous and marked pairs reuse Unified/Parallel; snapshots do not add Undo steps, branch provenance differs from save order, repeated equal-content Saves keep separate IDs, missing predecessors are refused, snapshots disappear on restart/disable, coexist with real Git commits, and local-to-Git comparison preserves disk/index/HEAD |
+| `palette-layouts` | View selects Single/Equal/Custom; Single switches bodies while retaining other headers, Equal shares height, Custom divider moves preserve the third body, and proportions plus Single selection survive resize, mode switches and restart without editing Source |
+| `git-workspace` | A standalone document retains Source focus and a hidden dock; an explicit Git command reveals five contextual palettes without empty Files/Search; View controls every Diff; parallel Select All and mouse selection plus unified keyboard selection paste exact source bytes, preserving tabs/Unicode/symbols and index/HEAD |
+| `git-files-diff` | Commit files expand independently in one tab; collapsing one retains the other's Diff, resize and historical versions keep selection, and dirty Source/Undo/disk/index/HEAD remain intact |
 | `git-graph` | The narrow Git tree has independent local/remote All histories and annotated tags; one graph, global sorting, Enter/return preserve selection, moved refs require Refresh, monochrome/resizing remain readable, and dirty Source/index/HEAD stay intact |
+| `file-history` | A standalone active file has its own History palette; renames retain earlier commits, the two Compare modes use unsaved Source or the actual previous version, moved HEAD requires Refresh, and buffer Undo/disk/index/HEAD remain independent |
 | `search-interface` | The compact picker and wide direct mode buttons preserve semantics; regex errors, empty matches and no results are visible; full result locations and explained file filters work after resizing |
 | `tool-palettes` | Files and Search stay open together; collapse preserves results; a held header drag reorders, divider drags resize immediately; the keyboard menu maximizes/restores; a fresh process restores saved layout |
 | `reordering` | Default Files/Search, Notes/Search and tab titles require the same stationary 500 ms hold before movement; early movement stays cancelled after returning and waiting; held drag/drop preserves expansion, the active document and exact file bytes |
@@ -30,7 +35,7 @@ The scenarios protect the following user behavior:
 | `tabs` | Save, Copy, and returning to a tab preserve its independent viewport |
 | `folder-explorer` | A CLI directory opens the left tree; Ctrl+E and Right/Enter open its child file, Ctrl+B and narrow resize preserve the expanded tree, and Escape returns to editing before Save writes the exact expected bytes |
 | `project-search` | The menu and Ctrl+Shift+F search closed files and live Source buffers, respect ignore rules, include hidden files, open the exact match, and preserve query/results across Folders and sidebar toggles; only an explicit Save changes the selected file |
-| `notes` | A configured CLI vault activates Notes; decoded-title and dirty-body hits navigate to full Source coordinates; live Preview Save preserves BOM, CRLF and unknown YAML; the modified date has separate Undo; exclusive Create skips an occupied filename with equal initial dates; Exit retains the original dirty Source and restores Files at the same root |
+| `notes` | A configured CLI vault adds Notes beside Files; decoded-title and dirty-body hits navigate to full Source coordinates; live Preview Save preserves BOM, CRLF and unknown YAML; the modified date has separate Undo; exclusive Create skips an occupied filename with equal initial dates; Focus files retains the original dirty Source and Notes at the same root |
 | `search-views` | Files and Notes search an initially closed Markdown file beside a separate `keep.txt`; public Preview-only/Both preferences determine the opened tabs; the current result is painted in the document, Ctrl+P restores the exact Source selection and returns its highlight, and a hidden link destination reports the limitation without highlighting the visible label; all source bytes remain unchanged |
 | `regex-search` | Strict/Wildcard/Regex use the common matcher; invalid regex leaves the document intact, and a zero-width anchor navigates to an empty line |
 | `picker-navigation` | After moving to the parent with `..`, single clicks select, disclosure clicks and Left/Right expand or collapse, and a label double-click or Enter makes the directory the root without editing any files |
@@ -104,9 +109,9 @@ python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-status
 ```
 
 It creates a private real repository, distinguishes index, disk and an unsaved
-buffer, opens the third palette with Alt+G, proves Git input cannot edit the
+buffer, focuses Git Changes with Alt+G, proves Git input cannot edit the
 document, and verifies refresh after Save and external staging. It also checks
-escaped filename labels, closing the folder and an explicit missing-Git state.
+escaped filename labels, repository discovery from the document after closing its folder, and an explicit missing-Git state.
 Git 2.31+ must be available to create the fixture; each editor still uses its
 isolated home. Backend tests cover worktrees, unborn/detached HEAD, conflicts,
 submodules, cancellation and output/time limits.
@@ -131,13 +136,28 @@ python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-branches
 ```
 
 `git-history` creates 104 real commits and exercises Alt+L, page loading,
-Find in loaded commits, commit files, the shared Diff, current/before historical
+Find in loaded commits, inline commit-file Diffs, current/before historical
 file tabs, resize, stale HEAD refusal and Refresh. It verifies unchanged
 index/HEAD during browsing, the exact dirty Source after Save and history of a
 selected branch:
 
 ```sh
 python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-history
+```
+
+`git-files-diff` opens two changed files inside a single commit view, collapses
+and reopens one while retaining the other, resizes, opens a historical version
+from an inline row, and checks the exact Source Undo plus unchanged Git inputs.
+Cell-level integration tests cover addition/deletion colors, changed-row
+backgrounds and monochrome; model tests cover bounded caches, late replies,
+viewport anchors and obsolete mouse placements.
+The global View layout choice also exercises aligned parallel columns, multiple expanded
+files, narrow-view fallback and retained mode. `git-diff` reveals the new-side
+line from Parallel into dirty Source; model/integration tests cover both-side
+coordinates, Unicode cells, fixed gutters, horizontal scrolling and Find.
+
+```sh
+python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-files-diff
 ```
 
 `git-tree` exercises saved index/disk pairs, real conflicts, deleted/renamed
@@ -207,3 +227,8 @@ Wait for a field's labelled row and expected visible content before taking its
 coordinates or checking a newly entered value. Text elsewhere on the screen can
 belong to the document or an earlier control. Keep intentional timing intervals
 in fragmented-key and stability checks tied to the behavior those scenarios test.
+
+Fixtures run under a fresh `/tmp/tuink-ui-*` directory so ordinary files do not
+inherit the checkout's Git context. Screenshots, terminal logs and manifests are
+copied to `--output-root` (by default `build/ui-regression/run-*`). The result
+records the retained fixture directory for inspecting published bytes.

@@ -26,22 +26,19 @@ final class GitPanel {
     private Set<String> dirtyBuffers = Set.of();
     private List<String> rows = List.of("Open a folder to view Git status");
     private ListView.State state = ListView.State.initial();
-    final GitBranchesPanel branches = new GitBranchesPanel();
-    private boolean browsing;
-    boolean browsing() { return browsing; }
-    void showBranches() { browsing = true; branches.requestCatalog(); }
-    void showStatus() { browsing = false; }
-    TextField focusedField() { return browsing ? branches.focusedField() : null; }
-    String selectionStatus() { return browsing ? branches.selectionStatus() : ""; }
     record Selection(RepositoryComparison.Request request, long generation) {}
     private Map<Integer, RepositoryComparison.Request> targets = Map.of();
     private Consumer<Selection> open = ignored -> {};
     private int pressed = -1;
     private long pressedAt;
+    String selectionStatus() {
+        var selected = targets.get(state.selectedIndex());
+        return selected == null ? "" : (selected.kind() == RepositoryComparison.Kind.STAGED ? "Staged" : "Unstaged")
+            + " · " + selected.entry().path().label();
+    }
     void onOpen(Consumer<Selection> open) { this.open = Objects.requireNonNull(open); }
     void adopt(RepositoryCoordinator.Observation value, Set<String> dirtyBuffers) {
         if (Objects.equals(observation, value) && this.dirtyBuffers.equals(dirtyBuffers)) return;
-        branches.context(value.generation());
         if (observation == null || observation.generation() != value.generation()) { state = ListView.State.initial(); pressed = -1; }
         var previous = targets.get(state.selectedIndex());
         observation = value; this.dirtyBuffers = Set.copyOf(dirtyBuffers);
@@ -103,26 +100,23 @@ final class GitPanel {
             case RENAMED -> 'R'; case COPIED -> 'C'; case TYPE_CHANGED -> 'T'; case UNMERGED -> 'U'; case UNTRACKED -> '?'; };
     }
     Placement place(Rect bounds, boolean focused, boolean enabled) {
-        if (browsing) return new Placement(branches.place(bounds, focused, enabled), focused, enabled);
         var view = new ListView(rows.size(), rows::get, state).layout(bounds);
-        state = view.state(); return new Placement(view, focused, enabled);
+        state = view.state();
+        return new Placement(view, focused, enabled);
     }
     final class Placement implements PlacedPointerCapture<ListView.Action> {
-        boolean browsing() { return browser != null; }
         private final ListView.Placement view;
-        private final GitBranchesPanel.Placement browser;
         private final boolean focused, enabled;
         private final Map<Integer, RepositoryComparison.Request> capturedTargets = targets;
         private final long generation = observation == null ? -1 : observation.generation();
-        Placement(ListView.Placement view, boolean focused, boolean enabled) { this.view = view; browser = null; this.focused = focused; this.enabled = enabled; }
-        Placement(GitBranchesPanel.Placement browser, boolean focused, boolean enabled) { this.browser = browser; view = null; this.focused = focused; this.enabled = enabled; }
-        @Override public Rect bounds() { return browser == null ? view.bounds() : browser.bounds(); }
+        Placement(ListView.Placement view, boolean focused, boolean enabled) {
+            this.view = view; this.focused = focused; this.enabled = enabled;
+        }
+        @Override public Rect bounds() { return view.bounds(); }
         @Override public void paint(Canvas canvas, Theme theme, WidgetState state) {
-            if (browser != null) browser.paint(canvas, theme, new WidgetState(focused, enabled));
-            else view.paint(canvas, theme, new WidgetState(focused, enabled));
+            view.paint(canvas, theme, new WidgetState(focused && enabled, enabled));
         }
         @Override public InteractionResult<ListView.Action> handle(TuiInputEvent event, FocusContext context) {
-            if (browser != null) return browser.handle(event, context);
             var result = view.handle(event, context);
             result.output().ifPresent(action -> {
                 if (action instanceof ListView.StateChanged changed) state = changed.state();
@@ -135,12 +129,9 @@ final class GitPanel {
             });
             return result;
         }
-        private void activate(int row) {
-            var target = capturedTargets.get(row); if (target != null) open.accept(new Selection(target, generation));
-        }
-        @Override public boolean pointerCaptureActive() { return browser == null ? view.pointerCaptureActive() : browser.pointerCaptureActive(); }
+        private void activate(int row) { var target = capturedTargets.get(row); if (target != null) open.accept(new Selection(target, generation)); }
+        @Override public boolean pointerCaptureActive() { return view.pointerCaptureActive(); }
         @Override public InteractionResult<ListView.Action> cancelPointerCapture(PointerCaptureCancellation reason) {
-            if (browser != null) return browser.cancelPointerCapture(reason);
             var result = view.cancelPointerCapture(reason);
             result.output().ifPresent(action -> { if (action instanceof ListView.StateChanged changed) state = changed.state(); });
             return result;

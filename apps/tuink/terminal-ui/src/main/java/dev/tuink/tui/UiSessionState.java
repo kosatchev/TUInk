@@ -30,7 +30,9 @@ final class UiSessionState {
     ProjectSearchSettingsDialog.State searchSettingsDialog;
     NotesDialogs.State notesDialog;
     boolean notesAvailable, notesAutomatic;
-    boolean gitAvailable;
+    boolean gitAvailable, fileHistoryAvailable;
+    boolean gitFileHistoryAvailable;
+    boolean localHistorySetting;
     boolean showTabBarSetting;
     boolean showDocumentPathSetting = true;
     boolean wrapLinesSetting;
@@ -43,6 +45,7 @@ final class UiSessionState {
     boolean dragSelectedTextSetting;
     boolean showHiddenExplorerSetting;
     boolean showExplorerSizesSetting;
+    dev.tuink.tui.flow.DiffLayout diffLayoutSetting = dev.tuink.tui.flow.DiffLayout.UNIFIED;
     ResourceMode resourceModeSetting = ResourceMode.AUTO;
     int logAutoThresholdMiBSetting;
     int logRefreshIntervalMsSetting = 250;
@@ -83,7 +86,7 @@ final class UiSessionState {
             logAutoThresholdMiBSetting, logRefreshIntervalMsSetting, autoRefreshExplorerSetting,
             showHiddenExplorerSetting,
             notesMarkdownOpenBothTabsSetting, notesMarkdownOpenInPreviewSetting,
-            markdownReplaceTabOnToggleSetting, notesMarkdownReplaceTabOnToggleSetting, showExplorerSizesSetting);
+            markdownReplaceTabOnToggleSetting, notesMarkdownReplaceTabOnToggleSetting, showExplorerSizesSetting, diffLayoutSetting, localHistorySetting);
     }
 
     static UiSessionState from(AppSettings settings) {
@@ -94,6 +97,7 @@ final class UiSessionState {
 
     void apply(AppSettings settings) {
         sidebar.defaults(settings.palettes());
+        if (notesAvailable) sidebar.notesAutomatic(notesAutomatic);
         searchPreferences = settings.projectSearch();
         sidebar.search.defaults(searchPreferences);
         sidebar.notesSearch.defaults(searchPreferences);
@@ -109,6 +113,8 @@ final class UiSessionState {
         dragSelectedTextSetting = settings.dragSelectedText();
         showHiddenExplorerSetting = settings.showHiddenExplorer();
         sidebar.showHiddenFiles(showHiddenExplorerSetting);
+        diffLayoutSetting = settings.diffLayout();
+        localHistorySetting = settings.localHistory();
         showExplorerSizesSetting = settings.showExplorerSizes();
         sidebar.showCompactSizes(showExplorerSizesSetting);
         resourceModeSetting = settings.resourceMode();

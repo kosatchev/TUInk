@@ -22,7 +22,7 @@ class EditorViewBoundaryArchitectureTest {
             .that().haveNameMatching("dev\\.tuink\\.render\\.EditorView(?:Coordinates|Navigation)(?:\\$.*)?")
             .should().onlyDependOnClassesThat()
             .haveNameMatching("(?:java\\..*|dev\\.tuink\\.core\\..*|"
-                + "dev\\.tuink\\.render\\.surface\\..*|"
+                + "dev\\.tuiframe\\.surface\\..*|"
                 + "dev\\.tuink\\.render\\.EditorView(?:Coordinates|Navigation)(?:\\$.*)?)")
             .check(PRODUCTION);
     }
@@ -30,12 +30,12 @@ class EditorViewBoundaryArchitectureTest {
     @Test
     void terminalLayoutCacheHasExplicitModelAdapters() {
         noClasses()
-            .that().resideInAPackage("dev.tuink..")
-            .and().haveNameNotMatching("(?:dev\\.tuink\\.render\\.TerminalEditorTextLayout|dev\\.tuink\\.render\\.markdown\\.MarkdownGeometry)(?:\\$.*)?")
+            .that().resideInAnyPackage("dev.tuink..", "dev.tuiframe.surface..")
+            .and().haveNameNotMatching("(?:dev\\.tuink\\.render\\.TerminalEditorTextLayout|dev\\.tuink\\.render\\.markdown\\.MarkdownGeometry|dev\\.tuiframe\\.surface\\.ReadOnlyTextSurface)(?:\\$.*)?")
             .should().dependOnClassesThat()
             // Refcounted metric leases are a consumer contract, not access to the cache.
             .haveNameMatching("dev\\.tuiframe\\.text\\.TerminalTextLayoutCache(?:\\$(?!MetricsHandle$).*)?")
-            .because("editor and immutable Markdown layouts each have one explicit terminal geometry adapter")
+            .because("editor, Markdown and immutable file projections each have one explicit terminal geometry adapter")
             .check(PRODUCTION);
     }
 

@@ -9,7 +9,7 @@ import dev.tuink.render.EditorViewCoordinates;
 import dev.tuink.render.EditorViewCoordinates.Geometry;
 import dev.tuink.render.EditorViewCoordinates.Top;
 import dev.tuink.render.EditorViewNavigation;
-import dev.tuink.render.surface.TextSurfaceInteraction;
+import dev.tuiframe.surface.TextSurfaceInteraction;
 
 /**
  * Tracks viewport interaction mode and applies cursor visibility policy.

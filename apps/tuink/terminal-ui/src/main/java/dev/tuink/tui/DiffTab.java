@@ -1,5 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.project.git.jvm.GitPaths;
+
 import dev.tuink.editor.diff.TextComparison;
 
 import dev.tuink.project.git.RepositoryComparison;
@@ -33,7 +35,7 @@ final class DiffTab extends GitTextTab {
     @Override public Path captionPath() {
         var input = files.input(selectedIndex());
         return input == null && subject.source() != null ? Path.of(URI.create(subject.source().uri()))
-            : (input == null ? subject.path() : input.path()).utf8().map(Path.of(URI.create(subject.location().workTree()))::resolve).orElse(null);
+            : GitPaths.resolveIfSupported(Path.of(URI.create(subject.location().workTree())), input == null ? subject.path() : input.path()).orElse(null);
     }
     @Override GitDiffFiles diffFiles() { return files; }
     @Override int rowCount() { return files.size(); }

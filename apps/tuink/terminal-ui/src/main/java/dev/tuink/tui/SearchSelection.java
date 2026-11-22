@@ -32,8 +32,12 @@ final class SearchSelection {
         if (range == null || range.length() < AUTO_HIGHLIGHT_MIN_CHARS || range.length() > AUTO_HIGHLIGHT_MAX_CHARS) {
             return null;
         }
-        String selected = model.getTextRange(range.start(), range.end());
-        return selected.isBlank() || selected.indexOf('\n') >= 0 ? null : selected;
+        return highlightQuery(model.getTextRange(range.start(), range.end()));
+    }
+
+    static String highlightQuery(String selected) {
+        return selected == null || selected.length() < AUTO_HIGHLIGHT_MIN_CHARS || selected.length() > AUTO_HIGHLIGHT_MAX_CHARS
+            || selected.isBlank() || selected.indexOf('\n') >= 0 || selected.indexOf('\r') >= 0 ? null : selected;
     }
 
     static boolean matchesQuery(TextModel model, EditorState state, String query, SearchOptions options) {

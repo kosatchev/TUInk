@@ -30,6 +30,14 @@ final class GitProcess {
         this.stdoutLimit = stdoutLimit; this.stderrLimit = stderrLimit;
     }
     Output run(Path directory, List<String> arguments, long deadline, BooleanSupplier cancelled) throws IOException, InterruptedException {
+        return run(directory, arguments, deadline, cancelled, null, stdoutLimit);
+    }
+    Output runTo(Path directory, List<String> arguments, long deadline, BooleanSupplier cancelled,
+                 java.io.OutputStream destination, long maximumBytes) throws IOException, InterruptedException {
+        return run(directory, arguments, deadline, cancelled, java.util.Objects.requireNonNull(destination), maximumBytes);
+    }
+    private Output run(Path directory, List<String> arguments, long deadline, BooleanSupplier cancelled,
+                       java.io.OutputStream destination, long maximumBytes) throws IOException, InterruptedException {
         check(deadline, cancelled);
         var command = new ArrayList<String>(); command.add(executable);
         command.addAll(List.of("--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false"));
@@ -41,8 +49,8 @@ final class GitProcess {
         Process process;
         try { process = builder.start(); }
         catch (IOException missing) { throw new Failure(Problem.MISSING_GIT, "Cannot start Git; install Git 2.31 or newer"); }
-        var stdout = reader(process.getInputStream(), stdoutLimit, "stdout");
-        var stderr = reader(process.getErrorStream(), stderrLimit, "stderr");
+        var stdout = reader(process.getInputStream(), maximumBytes, "stdout", destination);
+        var stderr = reader(process.getErrorStream(), stderrLimit, "stderr", null);
         boolean finished = false;
         try {
             process.getOutputStream().close();
@@ -64,15 +72,17 @@ final class GitProcess {
             close(process.getInputStream()); close(process.getErrorStream()); close(process.getOutputStream());
         }
     }
-    private static FutureTask<byte[]> reader(InputStream stream, int limit, String name) {
+    private static FutureTask<byte[]> reader(InputStream stream, long limit, String name, java.io.OutputStream destination) {
         var task = new FutureTask<byte[]>(() -> {
-            var bytes = new ByteArrayOutputStream(Math.min(limit, 8192));
+            var bytes = destination == null ? new ByteArrayOutputStream((int) Math.min(limit, 8192)) : null;
+            var output = destination == null ? bytes : destination;
+            long total = 0;
             byte[] buffer = new byte[8192];
             for (int count; (count = stream.read(buffer)) != -1;) {
-                if (count > limit - bytes.size()) throw new Failure(Problem.OUTPUT_LIMIT, "Git " + name + " exceeds the output limit");
-                bytes.write(buffer, 0, count);
+                if (count > limit - total) throw new Failure(Problem.OUTPUT_LIMIT, "Git " + name + " exceeds the output limit");
+                output.write(buffer, 0, count); total += count;
             }
-            return bytes.toByteArray();
+            return bytes == null ? new byte[0] : bytes.toByteArray();
         });
         var thread = new Thread(task, "tuink-git-" + name); thread.setDaemon(true); thread.start(); return task;
     }

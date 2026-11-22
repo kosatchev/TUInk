@@ -127,7 +127,7 @@ public class TerminalEditorApp {
     static final Object SEARCH_SCOPE_ID = new Object();
     static final Object OPEN_FILE_SCOPE_ID = new Object();
     private static final long NOTIFY_DURATION_NANOS = 3_000_000_000L;
-    static final long OPEN_DIALOG_DOUBLE_CLICK_NANOS = 450_000_000L;
+    static final long OPEN_DIALOG_DOUBLE_CLICK_NANOS = dev.tuiframe.input.ClickTracker.DOUBLE_CLICK_NANOS;
     private static final int PROFILE_LOG_EVERY_FRAMES = 30;
     final EditorClipboard clipboard = new EditorClipboard();
     final DialogAttention modalAttention = new DialogAttention();
@@ -1222,6 +1222,8 @@ public class TerminalEditorApp {
             if (WidgetThemeKeys.NOTICE_ERROR.equals(key)) return windows.notifyError();
             if (WidgetThemeKeys.BUTTON_PRIMARY.equals(key)) return windows.paletteHeader();
             if (WidgetThemeKeys.BUTTON_WARNING.equals(key)) return new CellStyle(windows.notifyWarning().bg(), body.bg(), true, false);
+            if (WidgetThemeKeys.TEXT_LINE_NUMBER_ACTIVE.equals(key)) return windows.renderGutterActive();
+            if (WidgetThemeKeys.TEXT_SELECTION.equals(key)) return EditorStyleAdapter.toCell(windows.renderSelection());
             if (WidgetThemeKeys.SEARCH_FILE.equals(key)) return new CellStyle(border.fg(), body.bg(), true, false);
             if (WidgetThemeKeys.SEARCH_MATCH.equals(key)) return colorEnabled ? EditorStyleAdapter.toCell(windows.renderSearchMatch())
                 : new CellStyle(body.fg(), body.bg(), true, false);
@@ -1451,21 +1453,8 @@ public class TerminalEditorApp {
 
     private record ResolvedCursor(ScreenCursor cursor, boolean contentOwned) {}
 
-    /** Terminals commonly derive the block cursor color from the cell's visible foreground. */
-    private ScreenCursor selectionCursor(CellBuffer cells, ResolvedCursor resolved, boolean selected, boolean colorEnabled) {
-        var cursor = resolved.cursor();
-        if (!selected || !resolved.contentOwned() || !cursor.visible()) return cursor;
-        int row = cursor.position().y(), column = cursor.position().x();
-        if (row < 0 || row >= cells.rows() || column < 0 || column >= cells.cols()) return cursor;
-        if (cells.get(row, column).continuation() && column > 0) column--;
-        var cell = cells.get(row, column);
-        var before = cell.style();
-        CellStyle light = !colorEnabled || theme == UiStyles.Theme.MONOCHROME
-            ? new CellStyle(CellColor.BRIGHT_WHITE, CellColor.BLACK, before.bold(), before.underline())
-            : before.inverse() ? new CellStyle(before.fg(), CellColor.BRIGHT_WHITE, before.bold(), before.underline(), true)
-            : new CellStyle(CellColor.BRIGHT_WHITE, before.bg(), before.bold(), before.underline());
-        if (!light.equals(before)) cells.set(row, column, cell.grapheme(), light);
-        return cursor;
+    private ScreenCursor textCursor(CellBuffer cells, ResolvedCursor resolved, boolean text) {
+        return text && resolved.contentOwned() ? dev.tuiframe.render.TextCursor.paint(cells, resolved.cursor()) : resolved.cursor();
     }
 
     private Frame renderPreviewFrame(PreviewFrameComposition composition, RenderFrameController services) {
@@ -1508,9 +1497,9 @@ public class TerminalEditorApp {
                 geometry.visualMetricsBuilds() + geometry.semanticMetricsBuilds(),
                 geometry.preparedRowsMisses(), geometry.preparedRowsHits(), geometry.retainedBytes());
         }
-        return services.present(current, selectionCursor(current, frameCursor(rows, cols, layers,
+        return services.present(current, textCursor(current, frameCursor(rows, cols, layers,
             composition.search(), composition.preview().focus() == MarkdownPreviewState.Placement.Focus.CONTENT,
-            contentCursor), composition.preview().selection().selected(), services.colorEnabled), viewport, layers, composition.fullRedraw());
+            contentCursor), composition.preview().contentFocused()), viewport, layers, composition.fullRedraw());
     }
 
     private Frame renderOpeningFrame(OpeningFrameComposition composition, RenderFrameController services) {
@@ -1545,8 +1534,8 @@ public class TerminalEditorApp {
                 surface.notification().text(), surface.notification().style()), styles, surface.textLayout());
         paintFrameOverlays(current, canvas, rows, cols, surface, layers, null, services.colorEnabled);
         if (profileEnabled) { frameProfiler.buildNanos = 0L; frameProfiler.rasterNanos = 0L; }
-        return services.present(current, selectionCursor(current,
-            frameCursor(rows, cols, layers, null, false, queryCursor), false, services.colorEnabled),
+        return services.present(current, textCursor(current,
+            frameCursor(rows, cols, layers, null, false, queryCursor), false),
             null, layers, composition.fullRedraw());
     }
 
@@ -1562,11 +1551,9 @@ public class TerminalEditorApp {
                 surface.inlinePrompt().style(), surface.notification().text(), surface.notification().style()), styles, surface.textLayout());
         paintFrameOverlays(cells, canvas, rows, cols, surface, layers, null, services.colorEnabled);
         ScreenCursor caret = ScreenCursor.hidden();
-        var search = composition.content().search;
-        if (search != null) caret = search.field().cursorPosition(new FocusContext(search.focused(), true,
-            FocusSpace.root(new Rect(0, 0, cols, rows)))).map(point -> new ScreenCursor(point, true)).orElseGet(ScreenCursor::hidden);
+        caret = composition.content().cursor().map(point -> new ScreenCursor(point, true)).orElseGet(ScreenCursor::hidden);
         if (profileEnabled) { frameProfiler.buildNanos = 0; frameProfiler.rasterNanos = 0; }
-        return services.present(cells, selectionCursor(cells, frameCursor(rows, cols, layers, null, false, caret), false, services.colorEnabled),
+        return services.present(cells, textCursor(cells, frameCursor(rows, cols, layers, null, false, caret), composition.content().textCursor()),
             null, layers, composition.fullRedraw());
     }
 
@@ -1591,8 +1578,8 @@ public class TerminalEditorApp {
                 surface.notification().text(), surface.notification().style()), styles, surface.textLayout());
         paintFrameOverlays(current, canvas, rows, cols, surface, layers, null, services.colorEnabled);
         if (profileEnabled) { frameProfiler.buildNanos = 0L; frameProfiler.rasterNanos = 0L; }
-        return services.present(current, selectionCursor(current,
-            frameCursor(rows, cols, layers, null, false, ScreenCursor.hidden()), false, services.colorEnabled),
+        return services.present(current, textCursor(current,
+            frameCursor(rows, cols, layers, null, false, ScreenCursor.hidden()), false),
             null, layers, composition.fullRedraw());
     }
 
@@ -1704,8 +1691,8 @@ public class TerminalEditorApp {
         ScreenCursor contentCursor = new ScreenCursor(new Point(editorCursor.col() - 1, editorCursor.row() - 1), plan.cursorInViewport());
         var dropCursor = editorView.textMoveCursor(model, state, renderPlanBuilder.textLayout(), plan);
         if (dropCursor.isPresent()) contentCursor = new ScreenCursor(dropCursor.get(), true);
-        ScreenCursor cursor = selectionCursor(current, frameCursor(rows, cols, layers, searchBarPlacement,
-            search.editorFocused(), contentCursor), state.hasSelection(), colorEnabled);
+        ScreenCursor cursor = textCursor(current, frameCursor(rows, cols, layers, searchBarPlacement,
+            search.editorFocused(), contentCursor), true);
 
         Rect body = plan.scrollLayout().contentBounds();
         long generation = (plan.wrapLines() ? 1L : 0L) | (plan.wrapByWords() ? 2L : 0L);

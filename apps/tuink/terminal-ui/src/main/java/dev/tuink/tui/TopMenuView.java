@@ -102,6 +102,7 @@ final class TopMenuView {
         CommandRouter commandRouter,
         MenuBar.State state,
         TopMenuController.SettingsPage settingsPage,
+        dev.tuink.tui.flow.TextViewPreferences.Feature textOptionsPage,
         ActiveSurface surface
     ) {
         Objects.requireNonNull(ui, "ui");
@@ -122,7 +123,7 @@ final class TopMenuView {
         MenuBar.State requiredState = Objects.requireNonNull(state, "state");
         int openMenuIndex = requiredState.isOpen() ? requiredState.openMenuIndex() : -1;
         this.menus = List.of(
-            menu(" File ", 2, openMenuIndex == TopMenuController.FILE_INDEX ? fileEntries(surface) : List.of()),
+            menu(" File ", 2, openMenuIndex == TopMenuController.FILE_INDEX ? fileEntries(ui, surface) : List.of()),
             menu(" Explorer ", 2, openMenuIndex == TopMenuController.EXPLORER_INDEX
                 ? explorerEntries(ui, surface) : List.of()),
             menu(" Edit ", 1, openMenuIndex == TopMenuController.EDIT_INDEX ? editEntries(surface) : List.of()),
@@ -130,7 +131,7 @@ final class TopMenuView {
                 " View ",
                 1,
                 openMenuIndex == TopMenuController.VIEW_INDEX
-                    ? viewEntries(ui, surface, normalizedTheme)
+                    ? viewEntries(ui, surface, normalizedTheme, textOptionsPage)
                     : List.of()
             ),
             menu(
@@ -157,14 +158,14 @@ final class TopMenuView {
     static TopMenuView build(UiSessionState ui, List<TabItem> tabs, int activeTabIndex,
         String themeLabel, CommandRouter commandRouter, MenuBar.State state, ActiveSurface surface) {
         return new TopMenuView(ui, tabs, activeTabIndex, themeLabel, commandRouter, state,
-            TopMenuController.SettingsPage.MAIN, surface);
+            TopMenuController.SettingsPage.MAIN, null, surface);
     }
 
     static TopMenuView buildForController(UiSessionState ui, List<TabItem> tabs, int activeTabIndex,
         String themeLabel, CommandRouter commandRouter, TopMenuController controller, ActiveSurface surface) {
         Objects.requireNonNull(controller, "controller");
         return new TopMenuView(ui, tabs, activeTabIndex, themeLabel, commandRouter,
-            controller.state(), controller.settingsPage(), surface);
+            controller.state(), controller.settingsPage(), controller.textOptionsPage(), surface);
     }
 
     Placement place(Rect fullLayerBounds) {
@@ -349,8 +350,8 @@ final class TopMenuView {
         );
     }
 
-    private static List<EntrySpec> fileEntries(ActiveSurface surface) {
-        return List.of(
+    private static List<EntrySpec> fileEntries(UiSessionState ui, ActiveSurface surface) {
+        var entries = new ArrayList<>(List.of(
             item(TAB_NEW, "New"),
             item(DOCUMENT_OPEN, "Open..."),
             item(TuinkCommand.DOCUMENT_OPEN_ENCODING, "Open with encoding..."),
@@ -364,7 +365,9 @@ final class TopMenuView {
             item(TuinkCommand.DOCUMENT_RECOVER_DRAFTS, "Recover drafts..."),
             separator(),
             item(APP_QUIT, "Quit")
-        );
+        ));
+        if (ui.deletedFileAvailable) entries.add(7, item(TuinkCommand.DOCUMENT_RESTORE_DELETED, "Restore deleted file", ui.deletedFileRestoreEnabled, 'r'));
+        return List.copyOf(entries);
     }
 
     private static List<EntrySpec> gitEntries(UiSessionState ui) {
@@ -442,7 +445,20 @@ final class TopMenuView {
         );
     }
 
-    private static List<EntrySpec> viewEntries(UiSessionState ui, ActiveSurface surface, String themeLabel) {
+    private static List<EntrySpec> viewEntries(UiSessionState ui, ActiveSurface surface, String themeLabel,
+        dev.tuink.tui.flow.TextViewPreferences.Feature page) {
+        if (page != null) {
+            var entries = new ArrayList<EntrySpec>();
+            entries.add(item(TuinkCommand.VIEW_TEXT_BACK, "[<] View: " + page.label()));
+            entries.add(separator());
+            for (var view : dev.tuink.tui.flow.TextViewPreferences.View.values()) {
+                var options = ui.textOptions(view);
+                entries.add(new EntrySpec(new CommandInvocation(TuinkCommand.VIEW_TEXT_TOGGLE.id(),
+                    java.util.Map.of("feature", page.name(), "view", view.name())),
+                    checked(options.enabled(page)) + " " + view.label(), options.available(page), false, 0));
+            }
+            return List.copyOf(entries);
+        }
         boolean wrapLines = ui.wrapLinesSetting;
         GutterDiffMode gutterDiff = ui.gutterDiffModeSetting == null
             ? GutterDiffMode.MYERS : ui.gutterDiffModeSetting;
@@ -465,11 +481,14 @@ final class TopMenuView {
             separator(),
             item(VIEW_TOGGLE_TAB_BAR, checked(ui.showTabBarSetting) + " Show Tab Bar"),
             item(VIEW_TOGGLE_DOCUMENT_PATH, checked(ui.showDocumentPathSetting) + " Document Path"),
-            item(VIEW_TOGGLE_ACTIVE_GUTTER, checked(ui.highlightActiveGutterSetting) + " Highlight current line number"),
+            textOptionsItem(dev.tuink.tui.flow.TextViewPreferences.Feature.BRACKET_PAIR),
+            textOptionsItem(dev.tuink.tui.flow.TextViewPreferences.Feature.SELECTION_MATCHES),
+            textOptionsItem(dev.tuink.tui.flow.TextViewPreferences.Feature.CURSOR_COLUMN),
+            textOptionsItem(dev.tuink.tui.flow.TextViewPreferences.Feature.ACTIVE_LINE_NUMBER),
+            textOptionsItem(dev.tuink.tui.flow.TextViewPreferences.Feature.LINE_NUMBERS),
             item(VIEW_TOGGLE_WHITESPACE, checked(ui.visibleWhitespaceSetting) + " Visible tabs/spaces"),
             item(VIEW_TOGGLE_SYNTAX, checked(ui.syntaxHighlightingSetting) + " Syntax highlighting"),
             item(VIEW_TOGGLE_RAINBOW_BRACKETS, checked(ui.rainbowBracketsSetting) + " Rainbow brackets"),
-            item(VIEW_TOGGLE_SELECTION_HIGHLIGHT, checked(ui.autoSelectionHighlightSetting) + " Auto highlight selection"),
             item(TuinkCommand.VIEW_DIFF_UNIFIED, checked(ui.diffLayoutSetting == dev.tuink.tui.flow.DiffLayout.UNIFIED) + " Diff layout: Unified"),
             item(TuinkCommand.VIEW_DIFF_PARALLEL, checked(ui.diffLayoutSetting == dev.tuink.tui.flow.DiffLayout.PARALLEL) + " Diff layout: Parallel"),
             item(VIEW_CYCLE_GUTTER_DIFF, "[>] Gutter diff: " + gutterDiff.label()),
@@ -488,8 +507,13 @@ final class TopMenuView {
         var selection = explorer.selectedEntry();
         boolean actionable = selection != null && (selection.kind() == dev.tuiframe.explorer.file.FileTreeModel.Kind.FILE
             || selection.kind() == dev.tuiframe.explorer.file.FileTreeModel.Kind.DIRECTORY);
-        boolean create = open && actionable && idle;
+        boolean create = open && actionable && !selection.virtual() && idle;
         boolean selectedChild = create && !explorer.selectedRoot();
+        if (selection != null && selection.virtual() && selection.kind() == dev.tuiframe.explorer.file.FileTreeModel.Kind.FILE) return List.of(
+            item(TuinkCommand.EXPLORER_OPEN_DELETED, "Open last saved version", idle),
+            item(TuinkCommand.EXPLORER_DIFF_DELETED, "Show deletion Diff", idle),
+            item(TuinkCommand.EXPLORER_RESTORE_DELETED, "Restore to working tree", idle),
+            separator(), item(TuinkCommand.EXPLORER_REFRESH, "Refresh", idle));
         String width = switch (explorer.preferredWidth) {
             case 24 -> "Narrow (24)";
             case 30 -> "Normal (30)";
@@ -653,6 +677,11 @@ final class TopMenuView {
             item(HELP_LICENSES, "Licenses"),
             item(HELP_AUTHOR, "About")
         );
+    }
+
+    private static EntrySpec textOptionsItem(dev.tuink.tui.flow.TextViewPreferences.Feature feature) {
+        return new EntrySpec(new CommandInvocation(TuinkCommand.VIEW_TEXT_OPTIONS.id(),
+            java.util.Map.of("feature", feature.name())), "[>] " + feature.label(), true, false, 0);
     }
 
     private static EntrySpec item(TuinkCommand command, String label) {

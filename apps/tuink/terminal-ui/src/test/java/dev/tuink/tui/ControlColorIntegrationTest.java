@@ -38,7 +38,7 @@ class ControlColorIntegrationTest {
             presenter.present(new Frame(inactive, ScreenCursor.hidden(), ScrollHint.none()));
             output.getBuffer().setLength(0);
             presenter.present(new Frame(active, ScreenCursor.hidden(), ScrollHint.none()));
-            assertTrue(output.toString().contains("\u001b[39;49;22;4;7m"),
+            assertTrue(output.toString().contains("\u001b[39;49;22;4;7;29m"),
                 "Focus must remain underlined when white and gray collapse to the same monochrome surface");
         }
     }

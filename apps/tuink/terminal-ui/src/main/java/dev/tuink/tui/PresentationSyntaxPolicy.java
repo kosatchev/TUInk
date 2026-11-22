@@ -12,8 +12,10 @@ final class PresentationSyntaxPolicy {
     private PresentationSyntaxPolicy() {}
 
     static Source source(UiSessionState preferences, UiStyles.Theme theme) {
-        return source(preferences.syntaxHighlightingSetting, preferences.markdownCodeHighlightingSetting,
+        var base = source(preferences.syntaxHighlightingSetting, preferences.markdownCodeHighlightingSetting,
             preferences.rainbowBracketsSetting, theme);
+        return new Source(base.available(), base.enabled(), base.codeLanguages(),
+            preferences.textOptions(dev.tuink.tui.flow.TextViewPreferences.View.EDITOR).bracketPair(), base.rainbowBrackets());
     }
 
     static Source source(boolean syntax, boolean codeLanguages, boolean rainbowBrackets, UiStyles.Theme theme) {

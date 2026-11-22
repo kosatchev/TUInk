@@ -50,6 +50,9 @@ public final class FileTreeModel implements AutoCloseable {
     private final boolean includeParentEntry;
     private final boolean includeRootEntry;
     private Map<Path, CachedDirectory> directoryCache = Map.of();
+    private Set<Path> virtualFiles = Set.of();
+    private Map<Path, List<ScannedEntry>> virtualChildren = Map.of();
+    private boolean virtualLimited;
 
     private Path root;
     private FileTreeWatcher watcher;
@@ -169,6 +172,7 @@ public final class FileTreeModel implements AutoCloseable {
         watcher = new FileTreeWatcher(this.root);
         if (!autoRefresh) watcher.close();
         watchPolled = false;
+        virtualFiles = Set.of(); virtualChildren = Map.of(); virtualLimited = false;
         expandedDirectories.clear();
         if (includeRootEntry) expandedDirectories.add(this.root);
         rebuildFresh();
@@ -210,6 +214,37 @@ public final class FileTreeModel implements AutoCloseable {
         rebuild();
         return true;
     }
+
+    /** Saved external entries enrich filesystem scans; creating them never writes to disk. */
+    public boolean setVirtualFiles(Set<Path> files) {
+        ensureOpen();
+        var normalized = new HashSet<Path>();
+        for (var file : files) {
+            Path path = file.toAbsolutePath().normalize();
+            if (path.startsWith(root) && !path.equals(root)) normalized.add(path);
+        }
+        if (virtualFiles.equals(normalized)) return false;
+        virtualFiles = Set.copyOf(normalized);
+        var entries = new HashMap<Path, Kind>();
+        var budget = new FileTreeLoadBudget(loadLimits);
+        virtualLimited = false;
+        try {
+            for (Path path : virtualFiles) {
+                if (!entries.containsKey(path)) { budget.reserveEntry(path); entries.put(path, Kind.FILE); }
+                for (Path parent = path.getParent(); parent != null && parent.startsWith(root) && !parent.equals(root); parent = parent.getParent()) {
+                    if (entries.containsKey(parent)) break;
+                    budget.reserveEntry(parent); entries.put(parent, Kind.DIRECTORY);
+                }
+            }
+        } catch (FileTreeLoadBudget.LimitReachedException limited) { virtualLimited = true; }
+        var children = new HashMap<Path, List<ScannedEntry>>();
+        entries.forEach((path, kind) -> children.computeIfAbsent(path.getParent(), ignored -> new ArrayList<>())
+            .add(new ScannedEntry(path, new VirtualAttributes(kind == Kind.DIRECTORY))));
+        children.replaceAll((path, values) -> List.copyOf(values));
+        virtualChildren = Map.copyOf(children);
+        rebuild(); return true;
+    }
+    public Set<Path> virtualFiles() { return virtualFiles; }
 
     public void setShowHiddenFiles(boolean enabled) {
         ensureOpen();
@@ -337,7 +372,7 @@ public final class FileTreeModel implements AutoCloseable {
             revision += MAX_METADATA_PUBLICATIONS + 2L;
             request = new LoadRequest(
                 root, Set.copyOf(expandedDirectories), showHiddenFiles, showSizeColumn(), showDateColumn, showCompactSizes, generation,
-                Map.copyOf(directoryCache), watcher,
+                Map.copyOf(directoryCache), virtualChildren, virtualLimited, watcher,
                 failureSnapshot(root, revision, "not enough memory to load directory", FailureKind.MEMORY),
                 failureSnapshot(root, revision, "directory listing failed", FailureKind.READ),
                 failureSnapshot(root, revision, "directory loading cancelled", FailureKind.CANCELLED)
@@ -456,6 +491,7 @@ public final class FileTreeModel implements AutoCloseable {
         ArrayDeque<DirectoryFrame> pending = new ArrayDeque<>();
         Path scanningDirectory = request.root();
         int scanningDepth = includeRootEntry ? 1 : 0;
+        if (request.virtualLimited()) state.failures.add(new DirectoryFailure(request.root(), "virtual entries exceed tree budget", FailureKind.LIMIT));
         if (includeRootEntry && !request.expanded().contains(request.root())) return;
         try {
             pending.push(scanFrame(scanningDirectory, scanningDepth, null, state, request));
@@ -475,8 +511,8 @@ public final class FileTreeModel implements AutoCloseable {
                 String name = kind == Kind.ERROR ? child.name() + " <not a regular file>" : child.name();
                 state.add(new Entry(
                     new EntryId(normalized, kind), name, kind, expanded, frame.depth,
-                    kind == Kind.ERROR || !request.showSizeColumn() || directoryEntry && request.showCompactSizes() ? "" : PENDING_META,
-                    kind == Kind.ERROR || !request.showDateColumn() ? "" : PENDING_META
+                    child.attributes() instanceof VirtualAttributes || kind == Kind.ERROR || !request.showSizeColumn() || directoryEntry && request.showCompactSizes() ? "" : PENDING_META,
+                    child.attributes() instanceof VirtualAttributes || kind == Kind.ERROR || !request.showDateColumn() ? "" : PENDING_META
                 ).withIdentity(child.attributes()), child.attributes());
                 if (expanded) {
                     scanningDirectory = normalized;
@@ -502,7 +538,9 @@ public final class FileTreeModel implements AutoCloseable {
                     children.add(child);
                 }
             } else {
-                directoryScanner.scan(directory, request.showHiddenFiles(), (path, attributes) -> {
+                boolean missingVirtualDirectory = request.virtualChildren().containsKey(directory)
+                    && Files.notExists(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+                if (!missingVirtualDirectory) directoryScanner.scan(directory, request.showHiddenFiles(), (path, attributes) -> {
                     checkCurrentGeneration(request.generation());
                     state.budget.reserveEntry(path);
                     children.add(new ScannedEntry(path, attributes));
@@ -527,6 +565,20 @@ public final class FileTreeModel implements AutoCloseable {
             addFailure(state, directory, depth, reason, FailureKind.READ);
             children.clear();
         }
+        var seen = new HashSet<Path>();
+        for (var child : children) seen.add(child.path());
+        for (var external : request.virtualChildren().getOrDefault(directory, List.of())) {
+            checkCurrentGeneration(request.generation());
+            String name = external.path().getFileName().toString();
+            if (seen.contains(external.path()) || !request.showHiddenFiles() && name.startsWith(".")) continue;
+            BasicFileAttributes attributes;
+            try { attributes = Files.readAttributes(external.path(), BasicFileAttributes.class); }
+            catch (java.nio.file.NoSuchFileException absent) { attributes = external.attributes(); }
+            catch (IOException inaccessible) { continue; }
+            state.budget.reserveEntry(external.path()); children.add(new ScannedEntry(external.path(), attributes));
+        }
+        if (!request.virtualChildren().getOrDefault(directory, List.of()).isEmpty()) children.sort(
+            Comparator.comparing((ScannedEntry entry) -> !entry.directory()).thenComparing(ScannedEntry::sortName).thenComparing(ScannedEntry::name));
         return new DirectoryFrame(children, depth);
     }
 
@@ -586,7 +638,7 @@ public final class FileTreeModel implements AutoCloseable {
         for (int index = 0; index < entries.size(); index++) {
             checkCurrentGeneration(request.generation());
             Entry entry = entries.get(index);
-            if (entry.kind() == Kind.PARENT || entry.kind() == Kind.ERROR || state.attributes.get(index) == null) {
+            if (entry.kind() == Kind.PARENT || entry.kind() == Kind.ERROR || entry.virtual() || state.attributes.get(index) == null) {
                 continue;
             }
             BasicFileAttributes entryAttributes = state.attributes.get(index);
@@ -740,6 +792,18 @@ public final class FileTreeModel implements AutoCloseable {
         void accept(Path path, BasicFileAttributes attributes);
     }
 
+    private record VirtualAttributes(boolean directory) implements BasicFileAttributes {
+        @Override public FileTime lastModifiedTime() { return FileTime.fromMillis(0); }
+        @Override public FileTime lastAccessTime() { return lastModifiedTime(); }
+        @Override public FileTime creationTime() { return lastModifiedTime(); }
+        @Override public boolean isRegularFile() { return !directory; }
+        @Override public boolean isDirectory() { return directory; }
+        @Override public boolean isSymbolicLink() { return false; }
+        @Override public boolean isOther() { return false; }
+        @Override public long size() { return 0; }
+        @Override public Object fileKey() { return null; }
+    }
+
     record ScannedEntry(Path path, BasicFileAttributes attributes, String name, String sortName) {
         ScannedEntry(Path path, BasicFileAttributes attributes) {
             this(path, attributes,
@@ -766,7 +830,7 @@ public final class FileTreeModel implements AutoCloseable {
     private record LoadRequest(
         Path root, Set<Path> expanded, boolean showHiddenFiles,
         boolean showSizeColumn, boolean showDateColumn, boolean showCompactSizes, long generation,
-        Map<Path, CachedDirectory> directories, FileTreeWatcher watcher,
+        Map<Path, CachedDirectory> directories, Map<Path, List<ScannedEntry>> virtualChildren, boolean virtualLimited, FileTreeWatcher watcher,
         Snapshot memoryFailure, Snapshot readFailure, Snapshot cancelled
     ) {
     }
@@ -942,8 +1006,9 @@ public final class FileTreeModel implements AutoCloseable {
         }
 
         /** Identity already observed by the scanner; no I/O is performed by this accessor. */
+        public boolean virtual() { return identity instanceof VirtualAttributes; }
         public ExplorerFileService.Target target() {
-            return identity == null ? null : new ExplorerFileService.Target(path(), identity.fileKey(),
+            return identity == null || virtual() ? null : new ExplorerFileService.Target(path(), identity.fileKey(),
                 identity.isDirectory(), identity.isSymbolicLink(), identity.size(), identity.lastModifiedTime());
         }
 

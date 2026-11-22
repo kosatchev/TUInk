@@ -3,7 +3,7 @@ package dev.tuink.tui;
 import dev.tuink.render.markdown.MarkdownGeometry;
 import dev.tuink.render.markdown.MarkdownLayout;
 import dev.tuink.render.markdown.MarkdownTextSurface;
-import dev.tuink.render.surface.TextSurfaceInteraction;
+import dev.tuiframe.surface.TextSurfaceInteraction;
 
 /** Visual caret plus semantic copy selection; decorative glyphs never enter copied text. */
 final class PreviewSelection {
@@ -28,6 +28,17 @@ final class PreviewSelection {
     private MarkdownGeometry geometry;
     private MarkdownLayout.Result visualResult;
     private VisualPosition visual;
+    private final dev.tuiframe.surface.WordSelection<Integer> words = new dev.tuiframe.surface.WordSelection<>(Integer::compare);
+    boolean wordGesture() { return words.active(); }
+    void finishWordGesture() { words.clear(); }
+    void selectWordAtColumn(MarkdownLayout.Result result, int row, int column, boolean extend) {
+        var surface = surface(result);
+        var hit = surface.normalize(new TextSurfaceInteraction.Visual(row, column));
+        var word = extend ? words.locate(surface.positionAt(hit), ignored -> surface.wordAt(hit)) : surface.wordAt(hit);
+        var range = extend ? words.extend(word) : words.begin(word);
+        anchor = range.anchor(); caret = range.caret(); preferredColumn = -1;
+        visual = presentation(surface.visualPosition(caret)); visualResult = result;
+    }
 
     Snapshot snapshot() { return new Snapshot(anchor, caret); }
     int caret() { return caret; }
@@ -35,7 +46,7 @@ final class PreviewSelection {
     int end() { return Math.max(anchor, caret); }
     /** Drops copy selection while retaining the caret's two-dimensional visual affinity and index. */
     void collapseSelection() { anchor = caret; }
-    void clear() { anchor = 0; caret = 0; preferredColumn = -1; visual = null; releaseIndex(); }
+    void clear() { words.clear(); anchor = 0; caret = 0; preferredColumn = -1; visual = null; releaseIndex(); }
     void releaseIndex() { geometry = null; visualResult = null; }
     void bindGeometry(MarkdownGeometry geometry) { this.geometry = geometry; }
 
@@ -73,6 +84,7 @@ final class PreviewSelection {
     }
 
     void selectAtColumn(MarkdownLayout.Result result, int row, int column, boolean extend) {
+        words.clear();
         VisualPosition before = visualPosition(result);
         visual = presentation(surface(result).normalize(new TextSurfaceInteraction.Visual(row, column))); visualResult = result;
         updateSemantic(result, extend, TextSurfaceInteraction.compare(common(visual), common(before)) >= 0);
@@ -111,6 +123,7 @@ final class PreviewSelection {
     }
 
     void move(MarkdownLayout.Result result, Move move, boolean extend, int pageRows) {
+        words.clear();
         if (result.lines().isEmpty()) return;
         String text = result.document().projection().text();
         anchor = Math.min(anchor, text.length()); caret = Math.min(caret, text.length());

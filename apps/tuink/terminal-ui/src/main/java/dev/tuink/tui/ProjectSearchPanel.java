@@ -47,8 +47,7 @@ class ProjectSearchPanel {
     long resultGeneration = -1;
     String error;
     String inputError;
-    private Row lastPressed;
-    private long lastPress;
+    private final dev.tuiframe.input.ClickTracker<Row> clicks = new dev.tuiframe.input.ClickTracker<>();
     private long adoptedResultEpoch = Long.MIN_VALUE, adoptedScopeReset;
     private int adoptedBatches, adoptedIssues;
 
@@ -108,7 +107,7 @@ class ProjectSearchPanel {
         finished = null; error = null; inputError = null; stale = false; scanned = 0; skipped = 0; showIssues = false;
         pending = false; dirty = false;
         resultGeneration = -1;
-        lastPressed = null;
+        clicks.cancel();
     }
     void accept(ProjectSearch.Event event) {
         if (event instanceof ProjectSearch.Matches batch) {
@@ -176,6 +175,7 @@ class ProjectSearchPanel {
     }
     static final class Activation { ProjectSearch.Match match; }
     Kind adoptList(ListView.Action action) { return adoptList(action, rows, new Activation()); }
+    void beforeInput(dev.tuiframe.input.TuiInputEvent event) { clicks.beforeInput(event); }
     Kind adoptList(ListView.Action action, List<Row> capturedRows, Activation activation) {
         boolean currentRows = rows == capturedRows;
         if (action instanceof ListView.StateChanged changed) { if (currentRows) listState = changed.state(); }
@@ -183,8 +183,7 @@ class ProjectSearchPanel {
             if (currentRows) listState = pressed.state();
             Row row = capturedRows.get(pressed.itemIndex());
             long now = System.nanoTime();
-            boolean twice = row.equals(lastPressed) && now - lastPress < TerminalEditorApp.OPEN_DIALOG_DOUBLE_CLICK_NANOS;
-            lastPressed = row; lastPress = now;
+            boolean twice = clicks.press(row, now);
             if (twice) {
                 if (row.match() != null) { activation.match = row.match(); return Kind.OPEN; }
                 if (currentRows) toggleSelected(null);

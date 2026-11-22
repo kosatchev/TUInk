@@ -1,5 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.project.git.jvm.GitPaths;
+
 import static dev.tuink.project.git.RepositoryHistory.MAX_COMMITS;
 import static dev.tuink.project.git.RepositoryHistory.MAX_REFS;
 import dev.tuink.project.git.*;
@@ -41,7 +43,7 @@ final class GitHistoryTab extends GitTextTab {
     void busy() { busy = true; error = ""; }
     void cancelled() { busy = false; }
     void failure(String text) { busy = false; error = text; }
-    void reset(Page first) { pages.clear(); pages.add(first); files = null; fileView = null; busy = false; error = ""; rebuild(null); }
+    void reset(Page first) { if (fileView != null) fileView.closeText(); pages.clear(); pages.add(first); files = null; fileView = null; busy = false; error = ""; rebuild(null); }
     void append(Page page) {
         if (!page.request().target().equals(target()) || page.request().offset() != loaded()
             || !page.traversalVersion().equals(pages.getFirst().traversalVersion())) { failure("History page changed; refresh history"); return; }
@@ -49,6 +51,7 @@ final class GitHistoryTab extends GitTextTab {
         commits.entrySet().stream().filter(entry -> entry.getValue().page() == page).mapToInt(Map.Entry::getKey).min().ifPresent(this::select);
     }
     void accept(CommitFiles files) {
+        if (fileView != null) fileView.closeText();
         this.files = files; busy = false; error = "";
         var view = GitDiffFiles.commit(files); fileView = view;
         view.mode(diffMode());
@@ -94,7 +97,7 @@ final class GitHistoryTab extends GitTextTab {
         if (clearTextSelection()) return true;
         if (files == null) return false;
         if (fileView.collapse(selectedIndex())) return true;
-        String selected = files.request().commit().objectId(); files = null; fileView = null; busy = false; error = ""; rebuild(selected); return true;
+        String selected = files.request().commit().objectId(); fileView.closeText(); files = null; fileView = null; busy = false; error = ""; rebuild(selected); return true;
     }
     @Override List<Tool> tools() {
         if (files != null) return List.of(new Tool("Back", this::escape), new Tool("Version", () -> openVersion(false)), new Tool("Before", () -> openVersion(true)));
@@ -182,7 +185,8 @@ final class GitHistoryTab extends GitTextTab {
         return index == moreRow || !graphRows.containsKey(index) || !graphRows.get(index).connector();
     }
     @Override String copyRow(int index) { return fileView == null ? rows.get(index) : fileView.text(index); }
-    @Override String searchRow(int index) { return copyRow(index); }
+    @Override String searchRow(int index) { return fileView == null ? copyRow(index) : super.searchRow(index); }
+    @Override boolean listSearchRow(int index) { return fileView == null ? selectableRow(index) : super.listSearchRow(index); }
     @Override String copyAll() {
         if (fileView != null) return fileView.copyAll();
         return String.join("\n", java.util.stream.IntStream.range(0, rowCount()).filter(this::selectableRow).mapToObj(this::copyRow).toList());
@@ -202,7 +206,7 @@ final class GitHistoryTab extends GitTextTab {
     @Override public String qualifier() { return files == null ? "History · " + target().label() : "Diff · " + files.label(); }
     @Override public java.nio.file.Path captionPath() {
         var input = fileView == null ? null : fileView.input(selectedIndex());
-        return input == null ? null : input.path().utf8().map(java.nio.file.Path.of(java.net.URI.create(target().context().location().workTree()))::resolve).orElse(null);
+        return input == null ? null : GitPaths.resolveIfSupported(java.nio.file.Path.of(java.net.URI.create(target().context().location().workTree())),input.path()).orElse(null);
     }
     @Override int rowCount() { return fileView == null ? rows.size() : fileView.size(); }
     @Override String rowLabel(int index) {
@@ -214,8 +218,8 @@ final class GitHistoryTab extends GitTextTab {
         if (!error.isEmpty()) return error;
         if (busy) return "Reading Git history…";
         if (!contextCurrent) return "Repository context changed · retained history · reopen to continue";
-        if (files != null) return files.label() + " · " + fileView.status(selectedIndex()) + " · V version · B before · Esc collapse/history · Shift+arrows select · Ctrl+C copy · Ctrl+F Find";
+        if (files != null) return files.label() + " · " + positionStatus() + " · " + fileView.status(selectedIndex()) + " · V version · B before · Esc collapse/history · Shift+arrows select · Ctrl+C copy · Ctrl+F Find";
         var commit = commits.get(selectedIndex());
-        return (commit == null ? "History · " + target().label() : commit.commit().objectId()) + " · Enter files · A all/selected · Ctrl+F Find loaded commits";
+        return (commit == null ? "History · " + target().label() : commit.commit().objectId()) + " · " + positionStatus() + " · Enter files · A all/selected · Ctrl+F Find loaded commits";
     }
 }

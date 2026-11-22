@@ -223,7 +223,7 @@ final class InputActionDispatcher {
                 );
             }
             case VIEW_TOGGLE_ACTIVE_GUTTER -> {
-                ui.highlightActiveGutterSetting = !ui.highlightActiveGutterSetting;
+                ui.toggleTextOption(dev.tuink.tui.flow.TextViewPreferences.View.EDITOR, dev.tuink.tui.flow.TextViewPreferences.Feature.ACTIVE_LINE_NUMBER);
                 statusMessage = ui.highlightActiveGutterSetting
                     ? "Current line number highlight enabled"
                     : "Current line number highlight disabled";
@@ -283,7 +283,7 @@ final class InputActionDispatcher {
                 return DispatchResult.handled(statusMessage);
             }
             case VIEW_TOGGLE_SELECTION_HIGHLIGHT -> {
-                ui.autoSelectionHighlightSetting = !ui.autoSelectionHighlightSetting;
+                ui.toggleTextOption(dev.tuink.tui.flow.TextViewPreferences.View.EDITOR, dev.tuink.tui.flow.TextViewPreferences.Feature.SELECTION_MATCHES);
                 statusMessage = ui.autoSelectionHighlightSetting
                     ? "Auto highlight selection enabled"
                     : "Auto highlight selection disabled";

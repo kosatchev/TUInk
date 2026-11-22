@@ -1,4 +1,4 @@
-package dev.tuink.render.surface;
+package dev.tuiframe.surface;
 
 /** Semantic boundary policy, independent of display rows and decorative glyphs. */
 @FunctionalInterface

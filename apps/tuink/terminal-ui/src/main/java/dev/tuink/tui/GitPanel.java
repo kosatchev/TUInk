@@ -29,8 +29,7 @@ final class GitPanel {
     record Selection(RepositoryComparison.Request request, long generation) {}
     private Map<Integer, RepositoryComparison.Request> targets = Map.of();
     private Consumer<Selection> open = ignored -> {};
-    private int pressed = -1;
-    private long pressedAt;
+    private final dev.tuiframe.input.ClickTracker<Integer> clicks = new dev.tuiframe.input.ClickTracker<>();
     String selectionStatus() {
         var selected = targets.get(state.selectedIndex());
         return selected == null ? "" : (selected.kind() == RepositoryComparison.Kind.STAGED ? "Staged" : "Unstaged")
@@ -39,7 +38,7 @@ final class GitPanel {
     void onOpen(Consumer<Selection> open) { this.open = Objects.requireNonNull(open); }
     void adopt(RepositoryCoordinator.Observation value, Set<String> dirtyBuffers) {
         if (Objects.equals(observation, value) && this.dirtyBuffers.equals(dirtyBuffers)) return;
-        if (observation == null || observation.generation() != value.generation()) { state = ListView.State.initial(); pressed = -1; }
+        if (observation == null || observation.generation() != value.generation()) { state = ListView.State.initial(); clicks.cancel(); }
         var previous = targets.get(state.selectedIndex());
         observation = value; this.dirtyBuffers = Set.copyOf(dirtyBuffers);
         var nextTargets = new HashMap<Integer, RepositoryComparison.Request>();
@@ -117,14 +116,14 @@ final class GitPanel {
             view.paint(canvas, theme, new WidgetState(focused && enabled, enabled));
         }
         @Override public InteractionResult<ListView.Action> handle(TuiInputEvent event, FocusContext context) {
+            clicks.beforeInput(event);
             var result = view.handle(event, context);
             result.output().ifPresent(action -> {
                 if (action instanceof ListView.StateChanged changed) state = changed.state();
                 else if (action instanceof ListView.Activated activated) activate(activated.itemIndex());
                 else if (action instanceof ListView.ItemPressed item) {
                     state = item.state(); long now = System.nanoTime();
-                    if (pressed == item.itemIndex() && now - pressedAt < 400_000_000L) { pressed = -1; activate(item.itemIndex()); }
-                    else { pressed = item.itemIndex(); pressedAt = now; }
+                    if (clicks.press(item.itemIndex(), now)) activate(item.itemIndex());
                 }
             });
             return result;

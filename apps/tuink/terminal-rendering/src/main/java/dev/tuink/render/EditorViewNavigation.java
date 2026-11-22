@@ -7,7 +7,7 @@ import dev.tuink.core.Position;
 import dev.tuink.core.TextModel;
 import dev.tuink.render.EditorViewCoordinates.Geometry;
 import dev.tuink.render.EditorViewCoordinates.Top;
-import dev.tuink.render.surface.TextSurfaceInteraction;
+import dev.tuiframe.surface.TextSurfaceInteraction;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 

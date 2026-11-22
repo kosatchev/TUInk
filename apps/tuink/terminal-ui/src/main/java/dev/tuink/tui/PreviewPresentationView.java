@@ -19,6 +19,7 @@ final class PreviewPresentationView {
     static PreviewFrameComposition prepare(Input input) {
         var window = input.window();
         var preview = input.tab().uiState().preview;
+        preview.textOptions(window.preferences().textOptions(dev.tuink.tui.flow.TextViewPreferences.View.MARKDOWN));
         var options = window.tab().searchUi;
         var searchBar = preview.searchVisible ? SearchBarView.buildReadOnly(preview.searchField,
             WindowChrome.documentPane(window).width(), options.caseSensitive(), options.matchMode(), options.wholeWord(), window.tab().searchModes) : null;

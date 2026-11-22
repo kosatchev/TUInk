@@ -14,8 +14,8 @@ import dev.tuink.render.markdown.MarkdownLayout;
 import dev.tuink.render.markdown.MarkdownVisualCopy;
 import dev.tuink.render.markdown.MarkdownGeometry;
 import dev.tuink.render.markdown.MarkdownTextSurface;
-import dev.tuink.render.surface.TextSurfaceInteraction;
-import dev.tuink.render.surface.TextSurfacePointer;
+import dev.tuiframe.surface.TextSurfaceInteraction;
+import dev.tuiframe.surface.TextSurfacePointer;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.input.PointerEvent;
@@ -92,6 +92,60 @@ final class MarkdownPreviewState implements AutoCloseable {
     }
 
     /** Content policy belongs to this presentation; a mode change cannot reuse an old projection or pending render. */
+    private dev.tuink.tui.flow.TextViewPreferences.Options textOptions = dev.tuink.tui.flow.TextViewPreferences.defaults(dev.tuink.tui.flow.TextViewPreferences.View.MARKDOWN);
+    private int lineNumberWidth;
+    private List<dev.tuink.core.SearchMatcher.Match> previousAutomatic = List.of();
+    private List<PreviewSelection.Range> automaticRanges = List.of();
+    private final SelectionMatches selectionMatches = new SelectionMatches();
+    private final dev.tuink.render.text.ReadOnlyBracketMatcher brackets = new dev.tuink.render.text.ReadOnlyBracketMatcher();
+
+    void textOptions(dev.tuink.tui.flow.TextViewPreferences.Options options) {
+        if (textOptions.equals(options)) return;
+        if (textOptions.lineNumbers() != options.lineNumbers()) cancelPointerInteraction();
+        textOptions = options;
+        if (options.lineNumbers() && result != null) {
+            int maximum = 1;
+            for (var line : result.lines()) if (line.source() != null) maximum = Math.max(maximum, line.source().end().line() + 1);
+            lineNumberWidth = Integer.toString(maximum).length() + 2;
+        }
+        if (!options.bracketPair()) brackets.close();
+    }
+    private int gutterWidth() { return textOptions.lineNumbers() ? Math.max(3, lineNumberWidth) : 0; }
+    private Rect textBounds() {
+        int gutter = Math.min(bounds.width(), gutterWidth());
+        return new Rect(bounds.x() + gutter, bounds.y(), bounds.width() - gutter, bounds.height());
+    }
+    record Decorations(dev.tuink.tui.flow.TextViewPreferences.Options options, int gutterWidth,
+                       List<PreviewSelection.Range> automatic, dev.tuink.core.Position bracket) {
+        static final Decorations DEFAULT = new Decorations(dev.tuink.tui.flow.TextViewPreferences.defaults(
+            dev.tuink.tui.flow.TextViewPreferences.View.MARKDOWN), 0, List.of(), null);
+    }
+    private Decorations decorations() {
+        if (!ready()) return new Decorations(textOptions, gutterWidth(), List.of(), null);
+        var snapshot = selection.snapshot();
+        String text = result.document().projection().text();
+        String query = textOptions.selectionMatches() && !searchVisible && !pointer.capturing() && snapshot.selected()
+            && snapshot.end() - snapshot.start() <= 128 ? text.substring(snapshot.start(), snapshot.end()) : null;
+        selectionMatches.query(query);
+        var matches = selectionMatches.matches(result, 0, text, 0, text.length(), true);
+        if (previousAutomatic != matches) {
+            previousAutomatic = matches;
+            automaticRanges = matches.stream().map(match -> new PreviewSelection.Range(match.startUtf16(), match.endUtf16())).toList();
+        }
+        dev.tuink.core.Position match = null;
+        var caret = resultCaret();
+        if (textOptions.bracketPair() && caret != null && !result.lines().isEmpty()) {
+            brackets.bind(result, 0, result.lines().size(), row -> result.lines().get(row).text());
+            int offset;
+            try (var handle = geometry == null ? null : geometry.acquire(caret.row())) {
+                var metrics = handle == null ? dev.tuiframe.text.TerminalText.streamingGeometry(result.lines().get(caret.row()).text(), 4) : handle.metrics();
+                offset = metrics.offsetForVisualColumn(caret.column(), dev.tuiframe.text.TerminalText.Bias.FLOOR);
+            }
+            match = brackets.partner(caret.row(), offset);
+        }
+        return new Decorations(textOptions, gutterWidth(), automaticRanges, match);
+    }
+
     void notesBodyOnly(boolean value) {
         if (closed || notesBodyOnly == value) return;
         captureAnchor(); cancel(); releaseResult();
@@ -131,10 +185,11 @@ final class MarkdownPreviewState implements AutoCloseable {
     private void refresh(FrozenDocumentSource input, long generation, Rect bounds, MarkdownPreviewService service, boolean immediate) {
         if (!this.bounds.equals(bounds)) cancelPointerInteraction();
         this.bounds = bounds;
+        lineNumberWidth = Integer.toString(Math.max(1, input.text().lineCount())).length() + 2;
         if (!active || closed || !initialize(input, generation, service)) return;
         if (resultTarget != null && !resultTarget.matches(input.text().documentId(), input.text().revision())) clearResult();
         collect(input.text().documentId(), input.text().revision());
-        int width = Math.max(1, Math.min(1024, bounds.width() - 1));
+        int width = Math.max(1, Math.min(1024, bounds.width() - gutterWidth() - 1));
         boolean sameText = input.text().documentId().equals(requestedId) && input.text().revision() == requestedRevision
             && requestedBodyOnly == notesBodyOnly;
         if (sameText && width == requestedWidth && pending == null && result == null && !error.isEmpty()) return;
@@ -299,10 +354,10 @@ final class MarkdownPreviewState implements AutoCloseable {
     private void applyViewport(TextSurfaceInteraction.Viewport viewport) { top = viewport.top(); left = viewport.left(); }
     private MarkdownTextSurface textSurface() { return new MarkdownTextSurface(result, geometry); }
 
-    PreviewScrollbars scrollbars() { return PreviewScrollbars.from(bounds, result, top, left); }
+    PreviewScrollbars scrollbars() { return PreviewScrollbars.from(textBounds(), result, top, left); }
     Rect contentBounds() { return scrollbars().layout().contentBounds(); }
     boolean pointerCaptureActive() { return pointer.capturing(); }
-    void cancelPointerInteraction() { pointer.cancel(); }
+    void cancelPointerInteraction() { pointer.cancel(); selection.finishWordGesture(); }
 
     private void scrollTo(int nextTop, int nextLeft) {
         var caret = selection.visualPosition(result);
@@ -330,10 +385,14 @@ final class MarkdownPreviewState implements AutoCloseable {
             case SCROLL -> scrollTo(gesture.viewport().top(), gesture.viewport().left());
             case BEGIN, EXTEND, WORD -> {
                 if (gesture.viewport().top() != top || gesture.viewport().left() != left) applyViewport(gesture.viewport());
-                selection.selectAtColumn(result, gesture.visual().row(), gesture.visual().column(),
+                if (gesture.action() == TextSurfacePointer.Action.WORD
+                    || gesture.action() == TextSurfacePointer.Action.EXTEND && selection.wordGesture())
+                    selection.selectWordAtColumn(result, gesture.visual().row(), gesture.visual().column(), gesture.action() == TextSurfacePointer.Action.EXTEND);
+                else selection.selectAtColumn(result, gesture.visual().row(), gesture.visual().column(),
                     gesture.action() == TextSurfacePointer.Action.EXTEND);
                 activeMatch = -1; revealCaret();
             }
+            case FINISH -> selection.finishWordGesture();
             default -> { }
         }
         return gesture.consumed();
@@ -565,13 +624,14 @@ final class MarkdownPreviewState implements AutoCloseable {
         return new Placement(bounds, ready() ? result : null, top, left, pending != null, error,
             selection.snapshot(), searchMatches, activeMatch, searchQuery, searchVisible,
             resultCaret(), searchVisible ? searchPlacement() : null,
-            ready() ? geometry : null, focus, searchFailure, ready() ? resultMatch : null);
+            ready() ? geometry : null, focus, searchFailure, ready() ? resultMatch : null, decorations());
     }
     record Placement(Rect bounds, MarkdownLayout.Result result, int top, int left, boolean loading, String error,
                      PreviewSelection.Snapshot selection, List<PreviewSelection.Range> searchMatches,
                      int activeMatch, String searchQuery, boolean searchVisible,
                      PreviewSelection.VisualPosition caret, TextField.Placement searchInput, MarkdownGeometry geometry,
-                     Focus focus, SearchFailure searchFailure, MarkdownPreviewActions.ResultProjection resultMatch) {
+                     Focus focus, SearchFailure searchFailure, MarkdownPreviewActions.ResultProjection resultMatch,
+                     Decorations decorations) {
         enum Focus { QUERY, CONTENT, NONE }
         Placement {
             searchMatches = List.copyOf(searchMatches);
@@ -585,13 +645,21 @@ final class MarkdownPreviewState implements AutoCloseable {
                   PreviewSelection.Snapshot selection, List<PreviewSelection.Range> searchMatches,
                   int activeMatch, String searchQuery, boolean searchVisible,
                   PreviewSelection.VisualPosition caret, TextField.Placement searchInput, MarkdownGeometry geometry,
+                  Focus focus, SearchFailure searchFailure, MarkdownPreviewActions.ResultProjection resultMatch) {
+            this(bounds, result, top, left, loading, error, selection, searchMatches, activeMatch, searchQuery,
+                searchVisible, caret, searchInput, geometry, focus, searchFailure, resultMatch, Decorations.DEFAULT);
+        }
+        Placement(Rect bounds, MarkdownLayout.Result result, int top, int left, boolean loading, String error,
+                  PreviewSelection.Snapshot selection, List<PreviewSelection.Range> searchMatches,
+                  int activeMatch, String searchQuery, boolean searchVisible,
+                  PreviewSelection.VisualPosition caret, TextField.Placement searchInput, MarkdownGeometry geometry,
                   Focus focus, SearchFailure searchFailure) {
             this(bounds, result, top, left, loading, error, selection, searchMatches, activeMatch, searchQuery,
                 searchVisible, caret, searchInput, geometry, focus, searchFailure, null);
         }
         Placement withFocus(Focus next) {
             return new Placement(bounds, result, top, left, loading, error, selection, searchMatches, activeMatch,
-                searchQuery, searchVisible, caret, searchInput, geometry, next, searchFailure, resultMatch);
+                searchQuery, searchVisible, caret, searchInput, geometry, next, searchFailure, resultMatch, decorations);
         }
         PreviewSelection.VisualPosition resultMarker() {
             return resultMatch != null && resultMatch.zeroWidth()
@@ -599,7 +667,22 @@ final class MarkdownPreviewState implements AutoCloseable {
         }
         boolean queryFocused() { return focus == Focus.QUERY; }
         boolean contentFocused() { return focus == Focus.CONTENT; }
-        PreviewScrollbars scrollbars() { return PreviewScrollbars.from(bounds, result, top, left); }
+        private Rect textBounds() {
+            int width = Math.min(bounds.width(), decorations.gutterWidth());
+            return new Rect(bounds.x() + width, bounds.y(), bounds.width() - width, bounds.height());
+        }
+        PreviewScrollbars scrollbars() { return PreviewScrollbars.from(textBounds(), result, top, left); }
+        int sourceLine(int row) {
+            if (result == null || row < 0 || row >= result.lines().size()) return 0;
+            var line = result.lines().get(row);
+            if (line.source() != null) for (var run : line.runs())
+                if (run.projectionStart() >= 0) return line.source().start().line() + 1;
+            return 0;
+        }
+        int lineNumber(int row) {
+            int number = sourceLine(row);
+            return number > 0 && number != sourceLine(row - 1) ? number : 0;
+        }
         Rect contentBounds() { return scrollbars().layout().contentBounds(); }
     }
     private void cancel() {
@@ -616,6 +699,7 @@ final class MarkdownPreviewState implements AutoCloseable {
     }
     private void releaseResult() {
         cancelPointerInteraction();
+        brackets.close(); selectionMatches.clear(); previousAutomatic = List.of(); automaticRanges = List.of();
         selection.releaseIndex();
         if (geometry != null) { geometry.close(); geometry = null; }
         result = null;

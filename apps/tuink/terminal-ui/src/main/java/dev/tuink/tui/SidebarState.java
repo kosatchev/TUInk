@@ -40,6 +40,8 @@ final class SidebarState implements AutoCloseable {
     Content content = Content.FOLDERS, maximized;
     boolean headerFocused;
     Explorer tree;
+    Explorer virtualTree;
+    java.util.Set<Path> virtualFiles = java.util.Set.of();
     boolean visible, focused, mutating;
     int preferredWidth = 30;
     int insertionRow = -1;
@@ -236,7 +238,7 @@ final class SidebarState implements AutoCloseable {
     void open() {
         Path root = java.util.Objects.requireNonNull(project.root(), "Open a project before attaching its Files palette");
         if (tree != null) tree.close();
-        gitTree.clear();
+        gitTree.clear(); virtualTree = null; virtualFiles = java.util.Set.of();
         tree = Explorer.sidebar(root, fileOperations.get());
         tree.setShowHiddenFiles(showHiddenFiles);
         tree.setShowCompactSizes(showCompactSizes);
@@ -423,7 +425,7 @@ final class SidebarState implements AutoCloseable {
     }
     @Override public void close() {
         if (tree != null) tree.close(); tree = null;
-        gitTree.clear();
+        gitTree.clear(); virtualTree = null; virtualFiles = java.util.Set.of();
         // Layout preferences survive disposal so normal-exit settings capture can persist them.
         focused = false; placement = null; capturePlacement = null;
         splitterState = Splitter.State.initial(); heightStates.clear(); insertionRow = -1;

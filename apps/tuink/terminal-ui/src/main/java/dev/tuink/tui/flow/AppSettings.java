@@ -48,9 +48,13 @@ public record AppSettings(
     boolean notesMarkdownReplaceTabOnToggle,
     boolean showExplorerSizes,
     DiffLayout diffLayout,
-    boolean localHistory
+    boolean localHistory,
+    TextViewPreferences textViews
 ) {
     public AppSettings {
+        textViews = java.util.Objects.requireNonNull(textViews, "textViews");
+        highlightActiveGutter = textViews.editor().activeLineNumber();
+        autoSelectionHighlight = textViews.editor().selectionMatches();
         java.util.Objects.requireNonNull(diffLayout, "diffLayout");
         java.util.Objects.requireNonNull(projectSearch, "projectSearch");
         java.util.Objects.requireNonNull(palettes, "palettes");
@@ -63,6 +67,62 @@ public record AppSettings(
             && logRefreshIntervalMs != 1000 && logRefreshIntervalMs != 2000) {
             throw new IllegalArgumentException("Unsupported Log mode refresh interval");
         }
+    }
+
+    public AppSettings(
+        boolean showTabBar,
+        boolean wrapLines,
+        boolean wrapWords,
+        boolean readingMode,
+        boolean confirmOnClose,
+        boolean mouseMode,
+        boolean highlightActiveGutter,
+        boolean smartHomeEnd,
+        boolean autoIndent,
+        boolean autoPairs,
+        boolean autoList,
+        boolean visibleWhitespace,
+        boolean syntaxHighlighting,
+        boolean rainbowBrackets,
+        boolean autoSelectionHighlight,
+        boolean markdownOpenBothTabs,
+        boolean markdownOpenInPreview,
+        boolean markdownCodeHighlighting,
+        GutterDiffMode gutterDiffMode,
+        int tabWidth,
+        TabInsertMode tabInsertMode,
+        UiStyles.Theme theme,
+        boolean rightClickClipboard,
+        boolean markdownVisualCopy,
+        boolean showFileHistoryNotifications,
+        boolean showDocumentPath,
+        SearchPreferences projectSearch,
+        PalettePreferences palettes,
+        boolean autoReloadUnmodifiedFiles,
+        boolean dragSelectedText,
+        ResourceMode resourceMode,
+        int logAutoThresholdMiB,
+        int logRefreshIntervalMs,
+        boolean autoRefreshExplorer,
+        boolean showHiddenExplorer,
+        boolean notesMarkdownOpenBothTabs,
+        boolean notesMarkdownOpenInPreview,
+        boolean markdownReplaceTabOnToggle,
+        boolean notesMarkdownReplaceTabOnToggle,
+        boolean showExplorerSizes,
+        DiffLayout diffLayout,
+        boolean localHistory
+    ) {
+        this(showTabBar, wrapLines, wrapWords, readingMode, confirmOnClose,
+            mouseMode, highlightActiveGutter, smartHomeEnd, autoIndent, autoPairs,
+            autoList, visibleWhitespace, syntaxHighlighting, rainbowBrackets, autoSelectionHighlight,
+            markdownOpenBothTabs, markdownOpenInPreview, markdownCodeHighlighting, gutterDiffMode, tabWidth,
+            tabInsertMode, theme, rightClickClipboard, markdownVisualCopy, showFileHistoryNotifications,
+            showDocumentPath, projectSearch, palettes, autoReloadUnmodifiedFiles, dragSelectedText,
+            resourceMode, logAutoThresholdMiB, logRefreshIntervalMs, autoRefreshExplorer, showHiddenExplorer,
+            notesMarkdownOpenBothTabs, notesMarkdownOpenInPreview, markdownReplaceTabOnToggle, notesMarkdownReplaceTabOnToggle, showExplorerSizes,
+            diffLayout, localHistory,
+            TextViewPreferences.fromLegacy(highlightActiveGutter, autoSelectionHighlight));
     }
 
     public AppSettings(boolean showTabBar, boolean wrapLines, boolean wrapWords, boolean readingMode,

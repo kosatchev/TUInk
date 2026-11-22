@@ -15,6 +15,36 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class SharedTextPointerAdapterTest {
+    @Test void doubleClickAndWholeWordDragAgreeInSourceAndRenderedMarkdown() {
+        String text = "one слово_42 three";
+        TextModel model = new TextModel(new SimpleLineBuffer()); model.replaceLines(List.of(text));
+        var state = new EditorState(); var layout = new TerminalEditorTextLayout(model);
+        var engine = new EditorEngine(model, state, layout);
+        var source = new EditorView(() -> 1_000_000_000L);
+        source.bindCommands(TuiSessionTestSupport.commands(new TabSession(model, state, layout, engine)));
+        var bounds = new Rect(3, 1, 30, 3);
+        var plan = new RenderPlan(List.of(), "", "", null, null, null, null, 0, 0, true,
+            false, false, 3, 0, 1, 0, 0, text.length(), 33, 3, 0,
+            new ScrollLayout(bounds, bounds, null, null, null));
+        try (var preview = new MarkdownPreviewState()) {
+            preview.active = true; preview.bounds = new Rect(5, 3, 30, 3);
+            preview.result = result(text, line(text, 0, text.length(), 0, text.length()));
+            preview.requestedId = ID; preview.requestedRevision = preview.result.document().revision(); preview.requestedWidth = preview.result.columns();
+            for (var kind : new PointerEvent.Kind[] {PointerEvent.Kind.PRESS, PointerEvent.Kind.RELEASE, PointerEvent.Kind.PRESS}) {
+                source.handlePointer(event(bounds, 5, kind, false), engine, plan, 5, 33, 3, 1, false);
+                preview.pointer(event(preview.bounds, 5, kind, false));
+            }
+            assertEquals("слово_42", model.getTextRange(state.getSelectionAnchor(), state.getCursor()));
+            assertEquals("слово_42", preview.selectedText());
+            for (int column : new int[] {16, 1}) {
+                source.handlePointer(event(bounds, column, PointerEvent.Kind.DRAG, false), engine, plan, 5, 33, 3, 1, false);
+                preview.pointer(event(preview.bounds, column, PointerEvent.Kind.DRAG, false));
+                assertEquals(column == 16 ? "слово_42 three" : "one слово_42", preview.selectedText());
+                assertEquals(model.getTextRange(state.getSelectionAnchor(), state.getCursor()), preview.selectedText());
+            }
+            assertEquals(text, model.getLine(0)); assertFalse(engine.undo());
+        }
+    }
     @Test void realSourceAndPreviewAdaptersSharePressDragReleaseAndShiftSelection() {
         String text = "alpha beta";
         TextModel model = new TextModel(new SimpleLineBuffer()); model.replaceLines(List.of(text));

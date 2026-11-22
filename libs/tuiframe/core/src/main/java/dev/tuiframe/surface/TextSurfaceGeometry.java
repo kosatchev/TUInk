@@ -1,4 +1,4 @@
-package dev.tuink.render.surface;
+package dev.tuiframe.surface;
 
 /**
  * Geometry for one accepted terminal text projection. Semantic positions are

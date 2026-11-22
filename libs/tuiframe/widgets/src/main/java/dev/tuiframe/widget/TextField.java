@@ -8,6 +8,9 @@ import dev.tuiframe.geometry.Size;
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PasteEvent;
 import dev.tuiframe.input.PointerEvent;
+import dev.tuiframe.input.ClickTracker;
+import dev.tuiframe.surface.WordSelection;
+import dev.tuiframe.surface.TextSurfaceGeometry.Atom;
 import dev.tuiframe.input.TextInput;
 import dev.tuiframe.input.TuiInputEvent;
 import dev.tuiframe.style.CellStyle;
@@ -67,6 +70,8 @@ public final class TextField implements InteractiveWidget<TextField.Action> {
     private int cursor;
     private int selectionAnchor = -1;
     private boolean mouseSelecting;
+    private final ClickTracker<Integer> clicks = new ClickTracker<>((first, second) -> Math.abs((long) first - second) <= 1);
+    private final WordSelection<Integer> wordSelection = new WordSelection<>(Integer::compare);
     private Rect mouseViewportBounds;
     private int mouseViewportLeft;
     private TerminalText.Metrics cachedMetrics = EMPTY_METRICS;
@@ -204,6 +209,7 @@ public final class TextField implements InteractiveWidget<TextField.Action> {
     /** Cancels pointer capture without moving the caret, selection or visible text window. */
     public void cancelMouseSelection() {
         mouseSelecting = false;
+        clicks.cancel(); wordSelection.clear();
     }
 
     /** Captured pointer events must reach the field before ordinary hit testing. */
@@ -537,8 +543,12 @@ public final class TextField implements InteractiveWidget<TextField.Action> {
     }
 
     private int wordClass(int offset) {
-        int point = Character.codePointAt(value, offset);
-        return Character.isWhitespace(point) ? 0 : Character.isLetterOrDigit(point) || point == '_' ? 1 : 2;
+        return TerminalText.wordGroup(value, offset, metrics().nextBoundary(offset));
+    }
+
+    private Atom<Integer> wordAt(int offset) {
+        var word = TerminalText.wordAt(metrics(), offset);
+        return new Atom<>(word.start(), word.end());
     }
 
     private EditResult deleteWord(boolean backwards) {
@@ -788,6 +798,7 @@ public final class TextField implements InteractiveWidget<TextField.Action> {
             PointerEvent pointer,
             FocusContext context
         ) {
+            owner.clicks.beforeInput(pointer);
             if (captures(pointer)) {
                 if (!context.focused()) {
                     owner.cancelMouseSelection();
@@ -795,11 +806,17 @@ public final class TextField implements InteractiveWidget<TextField.Action> {
                 }
                 if (pointer.kind() == PointerEvent.Kind.RELEASE) {
                     owner.mouseSelecting = false;
+                    owner.wordSelection.clear();
                 } else {
                     // Capture keeps terminal coordinates usable beyond the parent's clip.
                     long column = (long) pointer.column() - context.space().terminalOrigin().x() - bounds.x();
                     long target = (long) viewportLeft + column;
                     owner.moveToVisualColumn((int) Math.clamp(target, 0L, Integer.MAX_VALUE), true);
+                    owner.clicks.cancel();
+                    if (owner.wordSelection.active()) {
+                        var range = owner.wordSelection.extend(owner.wordSelection.locate(owner.cursor, owner::wordAt));
+                        owner.updateCursor(range.caret(), range.anchor());
+                    }
                     int cursorVisual = owner.cursorCellColumn();
                     int left = viewportLeft;
                     if (cursorVisual < left) {
@@ -827,6 +844,12 @@ public final class TextField implements InteractiveWidget<TextField.Action> {
             long targetVisual = (long) viewportLeft + localColumn;
             owner.moveToVisualColumn((int) Math.min(Integer.MAX_VALUE, targetVisual),
                 pointer.modifiers().contains(KeyStroke.Modifier.SHIFT));
+            if (pointer.modifiers().contains(KeyStroke.Modifier.SHIFT)) {
+                owner.clicks.cancel(); owner.wordSelection.clear();
+            } else if (owner.clicks.press(owner.cursor, System.nanoTime())) {
+                var range = owner.wordSelection.begin(owner.wordAt(owner.cursor));
+                owner.updateCursor(range.caret(), range.anchor());
+            } else owner.wordSelection.clear();
             owner.mouseSelecting = true;
             owner.mouseViewportBounds = bounds;
             owner.mouseViewportLeft = viewportLeft;

@@ -24,8 +24,9 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
-/** Reads immutable Git objects and bounded regular disk files; no filters, patches or repository writes. */
+/** Bounded saved-data comparisons and explicit file restoration; Git metadata remains read only. */
 final class GitComparison {
+    static final long MAX_RESTORE_BYTES = 256L * 1024 * 1024;
     static final int MAX_BYTES = 1024 * 1024, MAX_LINES = 12000, MAX_LINE = 65536;
     private final GitProcess process;
     private final long deadline;
@@ -69,6 +70,76 @@ final class GitComparison {
         if (!current(version)) throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Saved inputs changed while reading Diff; refresh Git status");
         return result;
     }
+    dev.tuink.project.git.RepositoryDeletedFile.Content deletedFile() throws IOException, InterruptedException {
+        location(); String head = head();
+        if (request.entry().conflict() || request.entry().submodule().present())
+            throw unsupported("Opening a deleted version requires a resolved ordinary file");
+        ObjectEntry indexed = index();
+        Disk disk = disk();
+        if (disk != null) throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "The file exists again; refresh Files and open its working version");
+        var source = indexed.oid().isEmpty() ? dev.tuink.project.git.RepositoryDeletedFile.Source.HEAD
+            : dev.tuink.project.git.RepositoryDeletedFile.Source.INDEX;
+        ObjectEntry object = indexed.oid().isEmpty()
+            ? head.isEmpty() ? new ObjectEntry("", "", "") : tree(head, request.entry().path()) : indexed;
+        if (object.oid().isEmpty()) throw unsupported("No saved Index or HEAD version is available for this file");
+        List<String> lines;
+        String notice = "";
+        try {
+            lines = lines(blob(object));
+            if (lines == null) notice = "Binary or non-UTF-8 version: text is unavailable; the original bytes can still be restored";
+        } catch (GitProcess.Failure limited) {
+            if (limited.problem != Problem.OUTPUT_LIMIT) throw limited;
+            lines = List.of(); notice = "Text preview limit reached; the saved file can still be restored";
+        }
+        var version = version(head, indexed, null);
+        if (!current(version)) throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Saved file version changed; refresh Git status");
+        return new dev.tuink.project.git.RepositoryDeletedFile.Content(request, version, source, object.oid(), object.mode(),
+            lines == null ? List.of() : lines, notice);
+    }
+
+    dev.tuink.project.git.RepositoryDeletedFile.Restored restoreDeletedFile(dev.tuink.project.git.RepositoryDeletedFile.Content expected)
+            throws IOException, InterruptedException {
+        var actual = deletedFile();
+        if (!actual.version().equals(expected.version()) || actual.source() != expected.source()
+            || !actual.objectId().equals(expected.objectId()) || !actual.mode().equals(expected.mode()))
+            throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Saved file version changed; reopen it before restoring");
+        String name = name(request.entry().path());
+        Path destination = root.resolve(name).normalize();
+        if (!destination.startsWith(root) || destination.equals(root)) throw unsupported("Git path escapes the repository");
+        Path parent = root;
+        for (Path part : root.relativize(destination.getParent())) {
+            check(); parent = parent.resolve(part);
+            if (Files.isSymbolicLink(parent)) throw unsupported("Restore does not follow symbolic-link directories");
+            try { Files.createDirectory(parent); } catch (java.nio.file.FileAlreadyExistsException present) {
+                if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) throw unsupported("Restore parent is not a directory");
+            }
+        }
+        if (!destination.getParent().toRealPath().equals(destination.getParent())) throw unsupported("Restore parent was retargeted");
+        Path staged = destination.getParent().resolve(".tuink-restore-" + java.util.UUID.randomUUID() + ".tmp");
+        try {
+            try (var output = Files.newOutputStream(staged, java.nio.file.StandardOpenOption.CREATE_NEW,
+                java.nio.file.StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+                // Stream Git's checkout conversion; .gitattributes, filters and core.autocrlf stay authoritative.
+                var converted = process.runTo(root, arguments(true, "cat-file", "--filters", "--path=" + name, expected.objectId()),
+                    deadline, cancelled, output, MAX_RESTORE_BYTES);
+                if (converted.exitCode() != 0) throw new GitProcess.Failure(Problem.COMMAND_FAILED, "Cannot read saved Git content");
+            }
+            if (expected.mode().equals("100755") && Files.getFileStore(staged).supportsFileAttributeView("posix")) {
+                var permissions = Files.getPosixFilePermissions(staged);
+                permissions.add(java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE);
+                if (permissions.contains(java.nio.file.attribute.PosixFilePermission.GROUP_READ)) permissions.add(java.nio.file.attribute.PosixFilePermission.GROUP_EXECUTE);
+                if (permissions.contains(java.nio.file.attribute.PosixFilePermission.OTHERS_READ)) permissions.add(java.nio.file.attribute.PosixFilePermission.OTHERS_EXECUTE);
+                Files.setPosixFilePermissions(staged, permissions);
+            }
+            if (!current(expected.version()) || !destination.getParent().toRealPath().equals(destination.getParent()))
+                throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Restore inputs changed; refresh Files");
+            check();
+            // A hard link publishes the complete file atomically and fails if the target appeared.
+            Files.createLink(destination, staged);
+            return new dev.tuink.project.git.RepositoryDeletedFile.Restored(destination.toUri().toString());
+        } finally { Files.deleteIfExists(staged); }
+    }
+
     boolean current(Version version) throws IOException, InterruptedException {
         location();
         return version.equals(version(head(), index(), disk()));
@@ -174,9 +245,12 @@ final class GitComparison {
         return output.stdout();
     }
     private GitProcess.Output run(boolean pinned, String... arguments) throws IOException, InterruptedException {
-        check(); var args = new ArrayList<String>(); args.add("--literal-pathspecs");
+        check(); return process.run(root, arguments(pinned, arguments), deadline, cancelled);
+    }
+    private List<String> arguments(boolean pinned, String... arguments) {
+        var args = new ArrayList<String>(); args.add("--literal-pathspecs");
         if (pinned) args.addAll(List.of("--git-dir=" + gitDirectory, "--work-tree=" + root));
-        args.addAll(List.of(arguments)); return process.run(root, args, deadline, cancelled);
+        args.addAll(List.of(arguments)); return args;
     }
     private static String name(GitPath path) throws IOException {
         return path.utf8().orElseThrow(() -> unsupported("This platform cannot open a Git path with non-UTF-8 bytes"));

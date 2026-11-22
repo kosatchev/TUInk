@@ -50,9 +50,8 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
     private Rect allocation;
     private Rect interactionClip;
     private Gesture gesture;
-    private FileTreeModel.EntryId lastClick;
-    private long lastClickAt;
-    private long doubleClickNanos = 450_000_000L;
+    private final dev.tuiframe.input.ClickTracker<FileTreeModel.EntryId> clicks = new dev.tuiframe.input.ClickTracker<>();
+    private long doubleClickNanos = dev.tuiframe.input.ClickTracker.DOUBLE_CLICK_NANOS;
     private Path hoveredFolder;
     private long hoveredSince;
     private long nextScrollAt;
@@ -109,6 +108,14 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
     public boolean autoRefresh() { return model.autoRefresh(); }
     public void setAutoRefresh(boolean enabled) { model.setAutoRefresh(enabled); }
     /** External cached row badges/styles, independent of filesystem operations and opaque entry identities. */
+    public void setVirtualFiles(java.util.Set<Path> files) {
+        if (model.setVirtualFiles(files)) {
+            cancelPointerInteraction(PointerCaptureCancellation.SURFACE_CHANGED);
+            invalidatePresentation();
+        }
+    }
+    public java.util.Set<Path> virtualFiles() { return model.virtualFiles(); }
+
     public void setDecorations(Map<Path, TreeView.Decoration> decorations) {
         if (this.decorations == decorations) return;
         var copy = Map.copyOf(Objects.requireNonNull(decorations));
@@ -245,6 +252,7 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
 
     /** Routes both ordinary and captured events through the same explorer gesture owner. */
     public InteractionResult<FileTreeView.Action> handle(TuiInputEvent event, long nowNanos, long doubleClickWindowNanos) {
+        clicks.beforeInput(event);
         Objects.requireNonNull(event);
         if (doubleClickWindowNanos < 0) throw new IllegalArgumentException("negative double-click interval");
         doubleClickNanos = doubleClickWindowNanos;
@@ -284,7 +292,7 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
             || !pointer.modifiers().isEmpty() || result.output().orElse(null) instanceof FileTreeView.ToggleRequested)
             return result;
         var entry = entryAt(pointer.row(), pointer.column());
-        if (entry == null || entry.kind() == FileTreeModel.Kind.ERROR || state.widgetState().drag() != null) return result;
+        if (entry == null || entry.virtual() || entry.kind() == FileTreeModel.Kind.ERROR || state.widgetState().drag() != null) return result;
         gesture = new Gesture(entry, pointer.row(), pointer.column(), nowNanos);
         // FileTreeView's press tracker is deliberately replaced by completed short clicks.
         state = state.resetClickTracking();
@@ -301,15 +309,14 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
         gesture = null; hoveredFolder = null; nextScrollAt = 0L;
         state = state.cancelPointerInteraction();
         if (completed.dragging) {
-            lastClick = null;
+            clicks.cancel();
             if (destination != null) return InteractionResult.<FileTreeView.Action>output(new FileTreeView.MoveRequested(
                 completed.source.path(), destination.path(), completed.source.target(), state))
                 .withPointerCapture(PointerCaptureRequest.RELEASE);
             return changed(PointerCaptureRequest.RELEASE);
         }
         if (clicked != null && clicked.id().equals(completed.source.id()) && !completed.hold.cancelled() && !completed.hold.armed()) {
-            boolean twice = clicked.id().equals(lastClick) && now - lastClickAt >= 0L && now - lastClickAt <= doubleClickNanos;
-            lastClick = twice ? null : clicked.id(); lastClickAt = now;
+            boolean twice = clicks.press(clicked.id(), now, doubleClickNanos);
             FileTreeView.Action action = new FileTreeView.StateChanged(state);
             if (twice) {
                 if (clicked.kind() == FileTreeModel.Kind.FILE) action = new FileTreeView.FileRequested(clicked.path(), state);
@@ -318,7 +325,7 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
             }
             return InteractionResult.output(action).withPointerCapture(PointerCaptureRequest.RELEASE);
         }
-        lastClick = null;
+        clicks.cancel();
         return changed(PointerCaptureRequest.RELEASE);
     }
 
@@ -376,7 +383,7 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
 
     public void cancelPointerInteraction(PointerCaptureCancellation reason) {
         Objects.requireNonNull(reason);
-        gesture = null; hoveredFolder = null; nextScrollAt = 0L; lastClick = null;
+        gesture = null; hoveredFolder = null; nextScrollAt = 0L; clicks.cancel();
         state = state.cancelPointerInteraction();
     }
 
@@ -420,7 +427,7 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
         return result;
     }
 
-    private FileTreeModel.Entry entryAt(int row, int column) {
+    public FileTreeModel.Entry entryAt(int row, int column) {
         if (rawPlacement == null || !rawPlacement.contentBounds().contains(column, row)) return null;
         int index = state.widgetState().firstVisibleIndex() + row - rawPlacement.contentBounds().y();
         var entries = model.snapshot().entries();

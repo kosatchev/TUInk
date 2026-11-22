@@ -158,6 +158,13 @@ final class CommandRouter {
                     ),
                     (request, context) -> new ActivateTab(requiredTabIndex(request))
                 );
+            } else if (command == TuinkCommand.VIEW_TEXT_OPTIONS || command == TuinkCommand.VIEW_TEXT_TOGGLE) {
+                var arguments = new java.util.ArrayList<CommandArgumentDescriptor>();
+                arguments.add(new CommandArgumentDescriptor("feature", CommandArgumentType.STRING, true));
+                if (command == TuinkCommand.VIEW_TEXT_TOGGLE)
+                    arguments.add(new CommandArgumentDescriptor("view", CommandArgumentType.STRING, true));
+                registry.register(new CommandDescriptor(command.id(), command.title(), "", arguments),
+                    (request, context) -> new RoutedAction(command));
             } else if (command == TuinkCommand.TAB_CLOSE) {
                 registry.register(new CommandDescriptor(command.id(), command.title(), "",
                     List.of(new CommandArgumentDescriptor("index", CommandArgumentType.INTEGER, false, 0, null))),

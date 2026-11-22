@@ -177,7 +177,8 @@ final class WindowChrome {
         var statusSurface = document.child(new Rect(0, input.rows() - 1 - document.bounds().y(), document.bounds().width(), 1));
         var textLayout = new WindowTextPainter.Layout(statusSurface, promptSurface, noticeSurface);
         var documentId = TerminalEditorApp.documentId(input.context().activePresentation());
-        var deletedBanner = input.surface().logMode() ? null : host.deletedNotices.banner(documentId);
+        var gitDeleted = input.context().activePresentation() instanceof DeletedGitFileTab missing ? missing : null;
+        var deletedBanner = input.surface().logMode() ? null : gitDeleted == null ? host.deletedNotices.banner(documentId) : gitDeleted.banner();
         var externalBanner = input.surface().logMode() ? null : host.externalNoticeBanner(documentId);
         NoticeBanner.Placement deletedNotice = null;
         NoticeBanner.Placement externalNotice = null;
@@ -188,8 +189,8 @@ final class WindowChrome {
             int height = Math.min(deletedBanner.preferredHeight(documentPane.width()), bannerRows);
             var bannerSurface = document.child(new Rect(0,
                 bannerBottom - height - document.bounds().y(), documentPane.width(), height));
-            deletedNotice = deletedBanner.place(host.deletedNotices.scopeId(documentId), bannerSurface.bounds(),
-                bannerSurface.clip(), bannerEnabled);
+            deletedNotice = deletedBanner.place(gitDeleted == null ? host.deletedNotices.scopeId(documentId) : gitDeleted.noticeScope, bannerSurface.bounds(),
+                bannerSurface.clip(), bannerEnabled && (gitDeleted == null || !gitDeleted.restoring && gitDeleted.contextCurrent));
             bannerRows -= height;
             bannerBottom -= height;
         }

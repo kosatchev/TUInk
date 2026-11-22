@@ -60,6 +60,15 @@ final class GitDiffFiles {
         boolean expanded, loading;
         long revision, touched;
         DiffContent diff;
+        GitTextContent unified, before, after;
+        int[] sourceToView;
+        int beforeDigits = 5, afterDigits = 5;
+        void closeText() {
+            if (unified != null) unified.close();
+            if (before != null) before.close();
+            if (after != null) after.close();
+            unified = before = after = null;
+        }
         int added = -1, removed = -1;
         String error = "";
         File(Input input) { this.input = input; }
@@ -72,14 +81,32 @@ final class GitDiffFiles {
     private int width = 80;
     private dev.tuink.tui.flow.DiffLayout mode = dev.tuink.tui.flow.DiffLayout.UNIFIED;
     private boolean beforeSelected;
+    private boolean lineNumbers = true;
+    void lineNumbers(boolean value) { if (lineNumbers != value) { lineNumbers = value; rebuild(); } }
     dev.tuink.tui.flow.DiffLayout mode() { return mode; }
-    void mode(dev.tuink.tui.flow.DiffLayout value) { if (mode != value) { mode = Objects.requireNonNull(value); rebuild(); } }
+    void mode(dev.tuink.tui.flow.DiffLayout value) {
+        if (mode != value) { closeText(); mode = Objects.requireNonNull(value); rebuild(); }
+    }
     boolean parallel() { return mode == dev.tuink.tui.flow.DiffLayout.PARALLEL && width >= 41; }
     int width() { return width; }
     boolean beforeSelected() { return beforeSelected; }
     void selectBefore(boolean before) { beforeSelected = before; }
     DiffContent fileDiff(int file) { return file >= 0 && file < files.size() ? files.get(file).diff : null; }
     boolean expanded(int file) { return file >= 0 && file < files.size() && files.get(file).expanded; }
+    GitTextContent textContent(int row, boolean before, dev.tuiframe.memory.RenderMemoryBudget budget) {
+        var value = row(row);
+        if (value == null || value.file() < 0 || textSource(row, before) < 0) return null;
+        var file = files.get(value.file());
+        GitTextContent content = !parallel() ? file.unified : before ? file.before : file.after;
+        if (content == null) {
+            content = new GitTextContent(file.diff, value.file(), parallel(), before, budget);
+            if (!parallel()) file.unified = content;
+            else if (before) file.before = content;
+            else file.after = content;
+        }
+        return content;
+    }
+    void closeText() { for (var file : files) file.closeText(); }
     int textSource(int index, boolean before) {
         var value = row(index);
         if (value == null || value.kind() != Kind.DIFF) return -1;
@@ -135,12 +162,6 @@ final class GitDiffFiles {
         return beforeSelected ? before == null ? after : before : after == null ? before : after;
     }
     void pointerSide(int index, int column) { if (parallelRow(index)) beforeSelected = column < (width - 1) / 2; }
-    void searchSide(int index, String needle) {
-        if (!parallelRow(index)) return;
-        var before = side(index, true); var after = side(index, false);
-        beforeSelected = before != null && before.label().toLowerCase(Locale.ROOT).contains(needle)
-            && (after == null || !after.label().toLowerCase(Locale.ROOT).contains(needle));
-    }
     private TextComparison.Row side(int index, boolean before) {
         var row = rows.get(index); var primary = content(index);
         int source = before ? primary.marker() == '+' ? row.secondaryRow() : row.sourceRow()
@@ -152,21 +173,42 @@ final class GitDiffFiles {
         if (!parallel() || row == null || row.kind() != Kind.DIFF) return false;
         var value = content(index); return value != null && (value.marker() == ' ' || value.marker() == '+' || value.marker() == '-');
     }
-    String display(int index, int left, int cells) {
-        var row = rows.get(index);
-        if (row.kind() == Kind.COLUMNS || parallelRow(index)) {
+    String gutter(int index) {
+        var file = files.get(rows.get(index).file());
+        if (parallelRow(index)) {
             int split = (width - 1) / 2, right = width - split - 1;
-            String before = row.kind() == Kind.COLUMNS ? "Before" : pane(side(index, true), true, left, split);
-            String after = row.kind() == Kind.COLUMNS ? "After" : pane(side(index, false), false, left, right);
-            return CellText.clip(CellText.fit(before, split) + "│" + CellText.fit(after, right), 0, cells);
+            return CellText.fit(panePrefix(side(index, true), true, file.beforeDigits), split) + "│"
+                + CellText.fit(panePrefix(side(index, false), false, file.afterDigits), right);
+        }
+        var value = content(index);
+        return value == null ? "" : prefix(value, file);
+    }
+    dev.tuiframe.geometry.Rect textPane(int fileIndex, boolean before) {
+        var file = files.get(fileIndex);
+        int split = (width - 1) / 2;
+        int start = parallel() ? (before ? 0 : split + 1) + (lineNumbers ? (before ? file.beforeDigits : file.afterDigits) + 3 : 2)
+            : lineNumbers ? file.beforeDigits + file.afterDigits + 4 : 2;
+        int end = parallel() && before ? split : width;
+        return new dev.tuiframe.geometry.Rect(start, 0, Math.max(0, end - start), 1);
+    }
+    private String prefix(TextComparison.Row value, File file) {
+        if (!lineNumbers) return value.marker() + " ";
+        return String.format("%" + file.beforeDigits + "s %" + file.afterDigits + "s %c ",
+            value.before() < 0 ? "" : value.before() + 1, value.after() < 0 ? "" : value.after() + 1, value.marker());
+    }
+    private String panePrefix(TextComparison.Row value, boolean before, int digits) {
+        if (value == null) return "";
+        if (!lineNumbers) return (value.marker() == ' ' ? ' ' : before ? '-' : '+') + " ";
+        int number = before ? value.before() : value.after();
+        return String.format("%" + digits + "s %c ", number < 0 ? "" : number + 1, value.marker() == ' ' ? ' ' : before ? '-' : '+');
+    }
+    String displayChrome(int index, int left, int cells) {
+        var row = rows.get(index);
+        if (row.kind() == Kind.COLUMNS) {
+            int split = (width - 1) / 2, right = width - split - 1;
+            return CellText.clip(CellText.fit("Before", split) + "│" + CellText.fit("After", right), 0, cells);
         }
         return CellText.clip(row.text(), left, cells);
-    }
-    private static String pane(TextComparison.Row value, boolean before, int left, int cells) {
-        if (value == null) return "";
-        int number = before ? value.before() : value.after();
-        String prefix = String.format("%5s %c ", number < 0 ? "" : number + 1, value.marker() == ' ' ? ' ' : before ? '-' : '+');
-        return prefix + CellText.clip(GitTextTab.safeText(value.text()), left, Math.max(0, cells - 8));
     }
     List<GitTextTab.StyleSpan> spans(int index) {
         if (!parallelRow(index)) return List.of();
@@ -181,7 +223,14 @@ final class GitDiffFiles {
         return rows.get(index).style();
     }
     boolean selectable(int row) { var value = row(row); return value != null && (value.kind() == Kind.FILE || value.kind() == Kind.DIFF || value.kind() == Kind.MESSAGE); }
-    String text(int row) { return rows.get(row).text(); }
+    String text(int row) {
+        if (parallelRow(row)) {
+            var before = side(row, true); var after = side(row, false);
+            return (before == null ? "" : before.label()) + " │ " + (after == null ? "" : after.label());
+        }
+        var value = content(row);
+        return value == null ? rows.get(row).text() : value.label();
+    }
     String copyAll() {
         var result = new ArrayList<String>(titles);
         for (var file : files) {
@@ -205,10 +254,22 @@ final class GitDiffFiles {
         }
         return fallbackFile < 0 ? firstFile() : header(fallbackFile);
     }
-    void width(int value) { value = Math.max(0, Math.min(65536, value)); if (width != value) { width = value; rebuild(); } }
+    int sourceIndex(int file, int source) {
+        var indices = files.get(file).sourceToView;
+        return indices == null || source < 0 || source >= indices.length || indices[source] < 0 ? header(file) : indices[source];
+    }
+    void width(int value) {
+        value = Math.max(0, Math.min(65536, value));
+        if (width != value) {
+            boolean previous = parallel(); width = value;
+            if (previous != parallel()) closeText();
+            rebuild();
+        }
+    }
     void toggle(int index, boolean current) {
         var row = row(index); if (row == null || row.kind() != Kind.FILE) return;
         var file = files.get(row.file()); file.expanded = !file.expanded; file.revision++; file.loading = false; file.error = "";
+        if (!file.expanded) file.closeText();
         file.touched = ++clock;
         if (file.expanded && file.diff == null && !current) file.error = "Repository context changed; reopen comparison";
         rebuild();
@@ -258,9 +319,14 @@ final class GitDiffFiles {
             }
             if (loaded < MAX_LOADED_FILES && rows <= MAX_ROWS && total <= MAX_CHARACTERS) break;
             if (oldest == null) { file.error = "Diff view limit; collapse some files and press R to retry"; rebuild(); return; }
-            oldest.diff = null;
+            oldest.closeText(); oldest.diff = null;
         }
-        file.diff = diff; file.error = ""; file.touched = ++clock;
+        file.closeText(); file.diff = diff; file.error = ""; file.touched = ++clock;
+        file.beforeDigits = file.afterDigits = 5;
+        for (var row : diff.rows()) {
+            if (row.before() >= 0) file.beforeDigits = Math.max(file.beforeDigits, Long.toString((long) row.before() + 1).length());
+            if (row.after() >= 0) file.afterDigits = Math.max(file.afterDigits, Long.toString((long) row.after() + 1).length());
+        }
         file.added = (int) diff.rows().stream().filter(row -> row.marker() == '+').count();
         file.removed = (int) diff.rows().stream().filter(row -> row.marker() == '-').count();
         rebuild();
@@ -282,10 +348,11 @@ final class GitDiffFiles {
         if (parallelRow(index)) {
             int split = (width - 1) / 2;
             result.add(new GitTextTab.DecorationCell(split, "│", GitDiffStyles.MUTED));
-            for (int start : new int[] {0, split + 1}) {
+            if (lineNumbers) for (int start : new int[] {0, split + 1}) {
                 var value = side(index, start == 0); if (value == null) continue;
                 int number = start == 0 ? value.before() : value.after();
-                String label = String.format("%5s", number < 0 ? "" : number + 1);
+                var file = files.get(row.file());
+                String label = String.format("%" + (start == 0 ? file.beforeDigits : file.afterDigits) + "s", number < 0 ? "" : number + 1);
                 for (int x = 0; x < label.length(); x++) if (label.charAt(x) != ' ')
                     result.add(new GitTextTab.DecorationCell(start + x, String.valueOf(label.charAt(x)), GitDiffStyles.MUTED));
             }
@@ -301,14 +368,31 @@ final class GitDiffFiles {
                             x < minus ? GitDiffStyles.ADDED : GitDiffStyles.REMOVED));
                 }
             }
-        } else if (row.kind() == Kind.DIFF && row.sourceRow() >= 0) {
+        } else if (lineNumbers && row.kind() == Kind.DIFF && row.sourceRow() >= 0) {
             var value = content(index);
             if (value.marker() == '+' || value.marker() == '-' || value.marker() == ' ')
-                for (int x = 0; x < Math.min(11, row.text().length()); x++) if (row.text().charAt(x) != ' ')
-                    result.add(new GitTextTab.DecorationCell(x, String.valueOf(row.text().charAt(x)), GitDiffStyles.MUTED));
+                for (int x = 0; x < Math.min(files.get(row.file()).beforeDigits + files.get(row.file()).afterDigits + 1, gutter(index).length()); x++) if (gutter(index).charAt(x) != ' ')
+                    result.add(new GitTextTab.DecorationCell(x, String.valueOf(gutter(index).charAt(x)), GitDiffStyles.MUTED));
         }
         return List.copyOf(result);
     }
+    List<dev.tuiframe.geometry.Rect> numberRanges(int index) {
+        if (!lineNumbers || content(index) == null) return List.of();
+        var file = files.get(rows.get(index).file());
+        var result = new ArrayList<dev.tuiframe.geometry.Rect>();
+        if (parallelRow(index)) {
+            int split = (width - 1) / 2;
+            if (side(index, true) != null && side(index, true).before() >= 0)
+                result.add(new dev.tuiframe.geometry.Rect(0, 0, file.beforeDigits, 1));
+            if (side(index, false) != null && side(index, false).after() >= 0)
+                result.add(new dev.tuiframe.geometry.Rect(split + 1, 0, file.afterDigits, 1));
+        } else {
+            if (content(index).before() >= 0) result.add(new dev.tuiframe.geometry.Rect(0, 0, file.beforeDigits, 1));
+            if (content(index).after() >= 0) result.add(new dev.tuiframe.geometry.Rect(file.beforeDigits + 1, 0, file.afterDigits, 1));
+        }
+        return List.copyOf(result);
+    }
+
     private void rebuild() {
         var previous = rows; var next = new ArrayList<Row>();
         String separator = "─".repeat(Math.max(0, width));
@@ -345,9 +429,7 @@ final class GitDiffFiles {
                         for (int n = 0; n < Math.max(before.size(), after.size()); n++) {
                             int old = n < before.size() ? before.get(n) : -1, fresh = n < after.size() ? after.get(n) : -1;
                             int primary = fresh >= 0 ? fresh : old, secondary = fresh >= 0 ? old : -1;
-                            String text = (old < 0 ? "" : file.diff.rows().get(old).label()) + " │ "
-                                + (fresh < 0 ? "" : file.diff.rows().get(fresh).label());
-                            next.add(new Row(key + ":row:" + primary, Kind.DIFF, i, primary, secondary, text, null));
+                            next.add(new Row(key + ":row:" + primary, Kind.DIFF, i, primary, secondary, "", null));
                         }
                         r = end - 1; continue;
                     }
@@ -355,11 +437,24 @@ final class GitDiffFiles {
                         case '+' -> GitDiffStyles.ADDITION; case '-' -> GitDiffStyles.DELETION; case '@' -> GitDiffStyles.HUNK;
                         case 'h' -> GitDiffStyles.MUTED; default -> null;
                     };
-                    next.add(new Row(key + ":row:" + r, Kind.DIFF, i, r, value.label(), style));
+                    String rowLabel = value.marker() == '+' || value.marker() == '-' || value.marker() == ' '
+                        ? prefix(value, file) : value.text();
+                    next.add(new Row(key + ":row:" + r, Kind.DIFF, i, r, rowLabel, style));
                 }
             }
         }
         if (files.isEmpty()) next.add(new Row("empty", Kind.MESSAGE, -1, -1, "No changed files", GitDiffStyles.MUTED));
+        for (var file : files) {
+            file.sourceToView = file.diff == null || !file.expanded ? null : new int[file.diff.rows().size()];
+            if (file.sourceToView != null) Arrays.fill(file.sourceToView, -1);
+        }
+        for (int index = 0; index < next.size(); index++) {
+            var row = next.get(index);
+            if (row.file() < 0 || row.sourceRow() < 0) continue;
+            var indices = files.get(row.file()).sourceToView;
+            indices[row.sourceRow()] = index;
+            if (row.secondaryRow() >= 0) indices[row.secondaryRow()] = index;
+        }
         rows = List.copyOf(next); changed.accept(previous);
     }
     private static long characters(DiffContent diff) {

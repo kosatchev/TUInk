@@ -21,13 +21,17 @@ final class GitTreeDecorations {
     private RepositoryCoordinator.Observation observation;
     private Map<Path, TreeView.Decoration> rows = Map.of();
     private Map<Path, Mark> marks = Map.of();
+    private Map<Path, RepositorySnapshot.Entry> deleted = Map.of();
+    private java.util.Set<Path> virtualFiles = java.util.Set.of();
+    java.util.Set<Path> virtualFiles() { return virtualFiles; }
+    RepositorySnapshot.Entry deleted(Path path) { return deleted.get(path); }
     private boolean limited;
     private String header = "", notice = "";
     GitTreeDecorations() { this(MAX_PATHS); }
     GitTreeDecorations(int maximumPaths) {
         if (maximumPaths < 1) throw new IllegalArgumentException("Invalid decoration limit"); this.maximumPaths = maximumPaths;
     }
-    void clear() { observation = null; rows = Map.of(); marks = Map.of(); limited = false; header = notice = ""; }
+    void clear() { observation = null; rows = Map.of(); marks = Map.of(); deleted = Map.of(); virtualFiles = java.util.Set.of(); limited = false; header = notice = ""; }
 
     Map<Path, TreeView.Decoration> rows() { return rows; }
     String header() { return header; }
@@ -38,7 +42,7 @@ final class GitTreeDecorations {
             || !Objects.equals(observation.workingFolder(), value.workingFolder()) || observation.result() != value.result();
         observation = value;
         if (rebuild) {
-            rows = Map.of(); marks = Map.of(); limited = false;
+            rows = Map.of(); marks = Map.of(); deleted = Map.of(); virtualFiles = java.util.Set.of(); limited = false;
             if (value.workingFolder() != null && value.result() instanceof RepositoryService.Ready ready) build(ready.snapshot(), Path.of(URI.create(value.workingFolder())));
         }
         header = notice = "";
@@ -58,15 +62,17 @@ final class GitTreeDecorations {
             || entry.kind() == FileTreeModel.Kind.PARENT || entry.kind() == FileTreeModel.Kind.ERROR) return "";
         if (!notice.isEmpty()) return notice;
         if (!(observation.result() instanceof RepositoryService.Ready)) return "";
+        if (entry.virtual() && entry.kind() == FileTreeModel.Kind.FILE)
+            return "Git deleted file · Enter: last saved version · Explorer: Diff / Restore";
         var mark = marks.get(entry.path());
         if (mark == null) return "Git: no saved changes reported · unsaved buffers are separate";
-        return mark.directory() ? "Git descendants: " + names(mark.all()) + " · deleted paths: Alt+G"
+        return mark.directory() ? "Git descendants: " + names(mark.all()) + " · deleted paths are shown in Files"
             : "Git " + mark.badge() + " · index: " + names(mark.index()) + " · disk: " + names(mark.disk()) + " · Alt+G details";
     }
     private void build(RepositorySnapshot snapshot, Path viewRoot) {
         Path repository = Path.of(URI.create(snapshot.location().workTree()));
         Path physicalRoot = Path.of(URI.create(snapshot.physicalWorkingFolder()));
-        var built = new HashMap<Path, Mark>(); limited = snapshot.truncated();
+        var built = new HashMap<Path, Mark>(); var missing = new HashMap<Path, RepositorySnapshot.Entry>(); limited = snapshot.truncated();
         built.put(viewRoot, new Mark(0, 0, 0, true, false));
         if (!physicalRoot.startsWith(repository)) limited = true;
         String prefix = snapshot.location().workTree(); if (!prefix.endsWith("/")) prefix += "/";
@@ -78,6 +84,8 @@ final class GitTreeDecorations {
                     Path visible = viewRoot.resolve(physicalRoot.relativize(physical));
                     merge(built, viewRoot, new Mark(0, 0, mark.all(), true, false));
                     merge(built, visible, mark);
+                    if (!entry.submodule().present() && (entry.index() == Change.DELETED || entry.workTree() == Change.DELETED)
+                        && missing.size() < maximumPaths) missing.put(visible, entry);
                     parents(built, visible.getParent(), viewRoot, mark.all());
                 }
                 if (entry.originalPath() != null) {
@@ -91,7 +99,7 @@ final class GitTreeDecorations {
         }
         if (limited) merge(built, viewRoot, new Mark(0, 0, 0, true, true));
         built.entrySet().removeIf(entry -> entry.getValue().all() == 0 && !entry.getValue().partial());
-        marks = Map.copyOf(built);
+        marks = Map.copyOf(built); deleted = Map.copyOf(missing); virtualFiles = java.util.Set.copyOf(missing.keySet());
         var decorations = new HashMap<Path, TreeView.Decoration>();
         built.forEach((path, mark) -> decorations.put(path, new TreeView.Decoration(mark.badge(), style(mark.all()))));
         rows = Map.copyOf(decorations);

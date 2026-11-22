@@ -59,7 +59,8 @@ class LexicalOutputBudgetTest {
         assertEquals(2, calls.get(), "A permanent lexical stop is cached until the document changes");
         model.insertText(new Position(1, 0), ")");
         RenderPlan complete = builder.build(model, new EditorState(), 6, 40, "", "");
-        assertTrue(complete.lines().getFirst().spans().stream().anyMatch(span -> span.style().equals(MATCH)));
+        assertTrue(complete.lines().getFirst().spans().stream().noneMatch(span -> span.style().equals(MATCH)));
+        assertTrue(complete.lines().get(1).spans().stream().anyMatch(span -> span.style().equals(MATCH)));
     }
 
     @Test

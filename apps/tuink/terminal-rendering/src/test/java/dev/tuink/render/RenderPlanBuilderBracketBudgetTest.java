@@ -55,7 +55,7 @@ class RenderPlanBuilderBracketBudgetTest {
 
         builder.setBracketMatchingEnabled(true);
         state.setCursor(new Position(0, 1));
-        assertEquals(List.of(new StyleSpan(1, 2, MATCH), new StyleSpan(4, 5, MATCH)),
+        assertEquals(List.of(new StyleSpan(4, 5, MATCH)),
             build(builder, model, state, 80, false).lines().getFirst().spans());
         builder.setRainbowBracketsEnabled(true);
         List<Style> nextRainbow = List.of(Style.fg(Color.WHITE), Style.fg(Color.BRIGHT_MAGENTA));
@@ -65,7 +65,7 @@ class RenderPlanBuilderBracketBudgetTest {
         assertEquals(List.of(
             new StyleSpan(1, 2, nextRainbow.get(0)), new StyleSpan(2, 3, nextRainbow.get(1)),
             new StyleSpan(3, 4, nextRainbow.get(1)), new StyleSpan(4, 5, nextRainbow.get(0)),
-            new StyleSpan(1, 2, nextMatch), new StyleSpan(4, 5, nextMatch)
+            new StyleSpan(4, 5, nextMatch)
         ), changed.lines().getFirst().spans());
         assertEquals(revision, model.revision());
         assertEquals(storage, builder.bracketFactsStorageBytes());

@@ -5,6 +5,9 @@ import dev.tuink.editor.diff.TextComparison;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.project.git.*;
 import dev.tuink.tui.flow.DiffLayout;
+import dev.tuiframe.surface.ReadOnlyTextSurface;
+import dev.tuiframe.surface.TextSurfaceInteraction;
+import dev.tuiframe.memory.RenderMemoryBudget;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.input.*;
 import dev.tuiframe.widget.*;
@@ -46,7 +49,7 @@ class GitDiffSelectionTest {
         tab.commands().copy().execute(PresentationCommands.CopyAction.SELECT_ALL);
         assertEquals(CONTEXT + "\n\told\\literal\ntail", tab.copiedText());
     }
-    @Test void keyboardSelectionRespectsEscapedTabsAndWholeUnicodeGraphemes() {
+    @Test void keyboardSelectionRespectsTabStopsAndWholeUnicodeGraphemes() {
         var tab = tab(); var bounds = new Rect(0, 0, 80, 20); var view = tab.diffFiles();
         int row = find(view, CONTEXT); tab.select(row);
         var placed = tab.prepare(bounds, true);
@@ -55,10 +58,12 @@ class GitDiffSelectionTest {
         assertEquals("\t", tab.copiedText());
         placed.handle(KeyStroke.of(KeyStroke.Key.END, KeyStroke.Modifier.SHIFT), focus);
         assertEquals(CONTEXT, tab.copiedText());
-        assertEquals(0, GitDiffSelection.offsetAt("e\u0301界", 0));
-        assertEquals(2, GitDiffSelection.offsetAt("e\u0301界", 1));
-        assertEquals(2, GitDiffSelection.offsetAt("e\u0301界", 2));
-        assertEquals(3, GitDiffSelection.offsetAt("e\u0301界", 3));
+        try (var surface = new ReadOnlyTextSurface(1, ignored -> "e\u0301界", RenderMemoryBudget.bounded(1 << 20))) {
+            assertEquals(0, surface.positionAt(new TextSurfaceInteraction.Visual(0, 0)).offset());
+            assertEquals(2, surface.positionAt(new TextSurfaceInteraction.Visual(0, 1)).offset());
+            assertEquals(2, surface.positionAt(new TextSurfaceInteraction.Visual(0, 2)).offset());
+            assertEquals(3, surface.positionAt(new TextSurfaceInteraction.Visual(0, 3)).offset());
+        }
     }
     @Test void mouseDragCopiesTheExactSubstringWithoutPrefixesAndReleasesCapture() {
         var copied = new AtomicReference<String>();
@@ -68,8 +73,8 @@ class GitDiffSelectionTest {
         int row = find(tab.diffFiles(), CONTEXT), y = placed.list.contentBounds().y() + row - placed.list.state().firstVisibleIndex();
         var first = placed.handle(new PointerEvent(y, 14, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT, Set.of()), focus);
         assertEquals(PointerCaptureRequest.ACQUIRE, first.pointerCaptureRequest());
-        placed.handle(new PointerEvent(y, 21, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT, Set.of()), focus);
-        var last = placed.handle(new PointerEvent(y, 21, PointerEvent.Kind.RELEASE, PointerEvent.Button.LEFT, Set.of()), focus);
+        placed.handle(new PointerEvent(y, 23, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT, Set.of()), focus);
+        var last = placed.handle(new PointerEvent(y, 23, PointerEvent.Kind.RELEASE, PointerEvent.Button.LEFT, Set.of()), focus);
         assertEquals(PointerCaptureRequest.RELEASE, last.pointerCaptureRequest()); assertFalse(placed.pointerCaptureActive());
         tab.commands().copy().execute(PresentationCommands.CopyAction.COPY);
         assertEquals("\talpha", copied.get());

@@ -12,6 +12,21 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class PreviewSelectionTest {
+    @Test void wordsCrossVisualWrapsAndExcludeDecorativePrefixes() {
+        var layout = result("foobar tail", line("│foo", 1, 4, 0, 3), line("│bar tail", 1, 9, 3, 11));
+        var selection = new PreviewSelection();
+        selection.selectWordAtColumn(layout, 1, 2, false);
+        assertEquals("foobar", selection.selectedText("foobar tail"));
+    }
+    @Test void doubleClickOnAnyRowOfAFormulaSelectsTheOriginalSemanticAtom() {
+        String text = "\\frac{a}{b}";
+        var runs = List.of(new MarkdownLayout.Run(0, 3, MarkdownLayout.Role.MATH, SOURCE, 0, text.length()));
+        var layout = result(text, new MarkdownLayout.Line(" a ", runs, "", SOURCE, "math"),
+            new MarkdownLayout.Line("───", runs, "", SOURCE, "math"), new MarkdownLayout.Line(" b ", runs, "", SOURCE, "math"));
+        var selection = new PreviewSelection();
+        selection.selectWordAtColumn(layout, 1, 1, false);
+        assertEquals(text, selection.selectedText(text));
+    }
     static final DocumentId ID = new DocumentId("preview-selection");
     static final TextRange SOURCE = new TextRange(new TextPosition(0, 0), new TextPosition(0, 1));
 

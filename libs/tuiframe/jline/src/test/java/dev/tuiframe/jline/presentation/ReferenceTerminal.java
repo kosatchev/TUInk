@@ -26,6 +26,7 @@ final class ReferenceTerminal {
     private boolean bold;
     private boolean underline;
     private boolean inverse;
+    private boolean strikethrough;
 
     ReferenceTerminal(int rows, int cols) {
         if (rows <= 0 || cols <= 0) {
@@ -153,6 +154,8 @@ final class ReferenceTerminal {
                 case 24 -> underline = false;
                 case 7 -> inverse = true;
                 case 27 -> inverse = false;
+                case 9 -> strikethrough = true;
+                case 29 -> strikethrough = false;
                 case 30, 31, 32, 33, 34, 35, 36, 37,
                      39, 90, 91, 92, 93, 94, 95, 96, 97 -> foreground = foreground(code);
                 case 38, 48 -> {
@@ -276,7 +279,7 @@ final class ReferenceTerminal {
     }
 
     private CellStyle activeStyle() {
-        return new CellStyle(foreground, background, bold, underline, inverse);
+        return new CellStyle(foreground, background, bold, underline, inverse, strikethrough);
     }
 
     private void resetStyle() {
@@ -285,6 +288,7 @@ final class ReferenceTerminal {
         bold = false;
         underline = false;
         inverse = false;
+        strikethrough = false;
     }
 
     private static int count(String parameters) {

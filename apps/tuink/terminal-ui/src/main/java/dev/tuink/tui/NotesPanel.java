@@ -69,8 +69,7 @@ final class NotesPanel {
     private Sort sort = Sort.MODIFIED;
     private boolean descending = true, dates, complete = true;
     private String warning = "";
-    private String lastPressed;
-    private long lastPress;
+    private final dev.tuiframe.input.ClickTracker<String> clicks = new dev.tuiframe.input.ClickTracker<>();
     private Note menuNote;
     private Scope menuScope;
     private List<Command> menuCommands = List.of();
@@ -222,9 +221,7 @@ final class NotesPanel {
         }
         if (action instanceof TreeView.ItemPressed<Row> pressed) {
             Action selected = select(pressed.state());
-            boolean twice = Objects.equals(lastPressed, pressed.value().key())
-                && now - lastPress < TerminalEditorApp.OPEN_DIALOG_DOUBLE_CLICK_NANOS;
-            lastPressed = pressed.value().key(); lastPress = now;
+            boolean twice = clicks.press(pressed.value().key(), now);
             if (twice) return activate(pressed.value());
             return selected;
         }
@@ -270,6 +267,7 @@ final class NotesPanel {
             if (menu != null) menu.paint(canvas, theme, new WidgetState(enabled, enabled));
         }
         @Override public InteractionResult<Action> handle(TuiInputEvent event, FocusContext context) {
+            panel.clicks.beforeInput(event);
             if (!enabled || !context.enabled()) return InteractionResult.ignored();
             if (menu != null) {
                 if (event instanceof KeyStroke key && key.key() == KeyStroke.Key.ESCAPE) {

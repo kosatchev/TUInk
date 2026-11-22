@@ -76,6 +76,13 @@ public record EditorLayout(
         int tabWidth,
         Rect editorSurface
     ) {
+        return resolve(model, textLayout, state, rows, cols, contentTopRow, overlayRows, wrapLines, wrapByWords,
+            tabWidth, editorSurface, true);
+    }
+
+    public static EditorLayout resolve(TextModel model, EditorTextLayout textLayout, EditorState state,
+        int rows, int cols, int contentTopRow, int overlayRows, boolean wrapLines, boolean wrapByWords,
+        int tabWidth, Rect editorSurface, boolean lineNumbers) {
         if (textLayout == null || textLayout.model() != model) {
             throw new IllegalArgumentException("textLayout must be bound to model");
         }
@@ -86,7 +93,7 @@ public record EditorLayout(
         int availableRows = Math.max(0, safeRows - top - 1 - overlays);
         Rect editor = Objects.requireNonNull(editorSurface, "editorSurface")
             .intersection(new Rect(0, top, safeCols, availableRows));
-        int gutter = gutterWidth(model.lineCount());
+        int gutter = lineNumbers ? gutterWidth(model.lineCount()) : 1;
         int visibleGutter = Math.min(gutter, editor.width());
         Rect viewport = new Rect(editor.x() + visibleGutter, editor.y(),
             Math.max(0, editor.width() - gutter), editor.height());

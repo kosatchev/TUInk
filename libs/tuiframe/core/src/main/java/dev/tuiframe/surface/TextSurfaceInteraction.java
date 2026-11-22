@@ -1,4 +1,4 @@
-package dev.tuink.render.surface;
+package dev.tuiframe.surface;
 
 import java.util.Objects;
 import dev.tuiframe.scroll.ScrollInteraction;

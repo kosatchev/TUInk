@@ -44,6 +44,8 @@ public class RenderRasterizer implements AutoCloseable {
     private boolean colorEnabled = true;
     private final int contentTopRow;
     private boolean highlightActiveGutter = true;
+    private boolean highlightCursorColumn;
+    public void setHighlightCursorColumn(boolean enabled) { highlightCursorColumn = enabled; }
     private boolean visibleWhitespace = true;
     private int tabWidth = 4;
     private final RenderMemoryBudget.Tracked memory;
@@ -171,6 +173,8 @@ public class RenderRasterizer implements AutoCloseable {
             }
         } finally { endPreparedLineFrame(); }
 
+        if (highlightCursorColumn && plan.cursorInViewport()) dev.tuiframe.render.TextColumn.paint(buffer,
+            new Rect(textLeft, topRow, Math.max(0, contentRight - textLeft), visibleLineCount), plan.cursorCol());
         drawScrollbars(canvas, plan, rows, cols, topRow);
         WindowTextPainter.paint(canvas, rows, cols,
             new WindowTextPainter.Text(plan.topBarText(), plan.bottomBarText(),

@@ -19,9 +19,17 @@ final class GitBranchesPanel {
     final GitHistoryTree tree = new GitHistoryTree();
     private Comparison comparison;
     private ListView.State fileState = ListView.State.initial();
+    private TreeView.State treeState = TreeView.State.initial();
+    private TreeView<GitHistoryTree.Row> preparedTree;
+    private List<GitHistoryTree.Row> preparedRows;
+    private int preparedWidth = -1;
     private String unavailable = "Reading repository…", error = "";
     private boolean catalogRequested, loading, busy;
     boolean filterFocused;
+    private boolean orderFocused;
+    private final DropDown<RepositoryHistory.Order> orders = new DropDown<>(List.of(
+        new DropDown.Option<>(RepositoryHistory.Order.TOPOLOGICAL, "Topological"),
+        new DropDown.Option<>(RepositoryHistory.Order.CHRONOLOGICAL, "Chronological")), RepositoryHistory.Order.TOPOLOGICAL);
     private long generation = Long.MIN_VALUE, epoch;
     private int pressed = -1;
     private long pressedAt;
@@ -42,10 +50,11 @@ final class GitBranchesPanel {
     void accept(RepositoryHistory.Page page) { tree.accept(page); epoch++; pressed = -1; }
     void historyFailure(String text) { tree.failure(text); epoch++; }
     void historyCancelled(long captured) { if (tree.historyEpoch() == captured) { tree.cancelled(); epoch++; } }
-    void showHistory() { comparison = null; filterFocused = false; tree.showSelection(); epoch++; }
+    void showHistory() { comparison = null; filterFocused = orderFocused = false; dismissPopup(); tree.showSelection(); epoch++; }
     void context(long value) {
         if (generation == value) return;
-        generation = value; epoch++; tree.clear(); comparison = null; filter.set(""); filterFocused = false;
+        generation = value; epoch++; tree.clear(); comparison = null; filter.set(""); filterFocused = orderFocused = false; dismissPopup();
+        treeState = TreeView.State.initial(); preparedTree = null; preparedRows = null;
         fileState = ListView.State.initial(); unavailable = "Reading repository…"; error = "";
         loading = busy = false; pressed = -1; catalogRequested = true;
     }
@@ -54,15 +63,28 @@ final class GitBranchesPanel {
     void unavailable(String text) { catalogRequested = loading = busy = false; unavailable = text; error = ""; }
     void accept(Catalog catalog) { tree.accept(catalog); loading = busy = false; error = unavailable = ""; epoch++; }
     void accept(Comparison value) {
-        comparison = value; filterFocused = false; loading = busy = false; error = "";
+        comparison = value; filterFocused = orderFocused = false; dismissPopup(); loading = busy = false; error = "";
         fileState = new ListView.State(value.changes().isEmpty() ? -1 : 0, 0); epoch++; pressed = -1;
     }
     void failure(String text) { loading = busy = false; catalogRequested = false; error = text; epoch++; }
     void busy() { busy = true; error = ""; }
     void cancelled() { loading = busy = false; }
-    void focusFilter() { if (comparison != null) escape(); filterFocused = true; filter.selectAll(); epoch++; }
+    void focusFilter() { if (comparison != null) escape(); filterFocused = true; orderFocused = false; dismissPopup(); filter.selectAll(); epoch++; }
+    void dismissPopup() { orders.dismissPopup(); }
+    void focusControls() { orderFocused = comparison == null; filterFocused = false; }
+    boolean moveFocus(boolean reverse) {
+        dismissPopup();
+        if (comparison != null) return false;
+        if (orderFocused) { if (reverse) return false; orderFocused = false; filterFocused = true; }
+        else if (filterFocused) { filterFocused = false; orderFocused = reverse; }
+        else if (reverse) filterFocused = true;
+        else return false;
+        epoch++; return true;
+    }
     TextField focusedField() { return filterFocused && placement != null && placement.field != null ? filter : null; }
     boolean escape() {
+        if (orders.popupOpen()) { dismissPopup(); return true; }
+        if (orderFocused) { orderFocused = false; epoch++; return true; }
         if (filterFocused) { filterFocused = false; epoch++; return true; }
         if (comparison != null) { comparison = null; epoch++; return true; }
         if (tree.active() != null) { tree.collapse(); epoch++; return true; }
@@ -116,26 +138,6 @@ final class GitBranchesPanel {
         if (row.kind() != Kind.COMMIT) epoch++;
         pressed = -1;
     }
-    private void right() {
-        var row = tree.selectedRow(); if (row == null) return;
-        if (row.kind() == Kind.GROUP && tree.expanded(row.group()) || row.kind() == Kind.SOURCE && row.source().equals(tree.active())) {
-            int at = tree.selectedIndex() + 1;
-            while (at < tree.rows().size() && !tree.rows().get(at).selectable()) at++;
-            if (at < tree.rows().size()) {
-                var next = tree.rows().get(at);
-                if (row.kind() == Kind.GROUP && next.group() == row.group() && next.kind() != Kind.GROUP
-                    || row.kind() == Kind.SOURCE && row.source().equals(next.source())) tree.position(at, Math.max(0, at - 2));
-            }
-        } else activate(tree.selectedIndex());
-    }
-    private void left() {
-        var row = tree.selectedRow(); if (row == null) return;
-        if (row.kind() == Kind.COMMIT || row.kind() == Kind.MORE || row.kind() == Kind.SOURCE && row.source().equals(tree.active())) tree.collapse();
-        else if (row.kind() == Kind.SOURCE || row.kind() == Kind.GROUP && tree.expanded(row.group())) {
-            if (tree.expanded(row.group())) tree.toggle(row.group());
-        }
-        epoch++; pressed = -1;
-    }
     private static String fitEnd(String text, int width) {
         return width <= 0 ? "" : CellText.width(text) <= width ? text : width == 1 ? "…" : CellText.clip(text, 0, width - 1) + "…";
     }
@@ -154,7 +156,25 @@ final class GitBranchesPanel {
             ? change.beforePath().label() + " → " + change.afterPath().label() : change.path().label();
         return change.kind().name().charAt(0) + " " + path;
     }
-    Placement place(Rect bounds, boolean focused, boolean enabled) {
+    private TreeView<GitHistoryTree.Row> descriptors(List<GitHistoryTree.Row> rows, int width) {
+        if (preparedTree != null && preparedRows == rows && preparedWidth == width) return preparedTree;
+        var items = new ArrayList<TreeView.Item<GitHistoryTree.Row>>(rows.size());
+        for (var row : rows) {
+            boolean group = row.kind() == Kind.GROUP, source = row.kind() == Kind.SOURCE;
+            int depth = group ? 0 : source || row.kind() == Kind.SEPARATOR ? 1 : 2;
+            var kind = group ? tree.expanded(row.group()) ? TreeView.Kind.EXPANDED : TreeView.Kind.COLLAPSED
+                : source ? row.source().equals(tree.active()) ? TreeView.Kind.EXPANDED : TreeView.Kind.COLLAPSED : TreeView.Kind.PLAIN;
+            var selection = row.selectable() ? TreeView.Selection.SELECTABLE
+                : row.kind() == Kind.METADATA ? TreeView.Selection.CONTINUATION : TreeView.Selection.INFORMATION;
+            items.add(new TreeView.Item<>(row, rowText(row, group ? width - 2 : source ? width - 4 : width), depth, kind,
+                "", LabelPolicy.DEFAULT, TreeView.Decoration.NONE,
+                new TreeView.RowPolicy(selection, group || source || row.kind() == Kind.SEPARATOR ? -1 : 0)));
+        }
+        preparedRows = rows; preparedWidth = width;
+        return preparedTree = new TreeView<>(items, TreeView.State.initial());
+    }
+    Placement place(Rect bounds, boolean focused, boolean enabled) { return place(bounds, bounds, focused, enabled); }
+    Placement place(Rect bounds, Rect viewport, boolean focused, boolean enabled) {
         boolean compact = bounds.width() < 14 || bounds.height() < 3;
         var headers = new ArrayList<String>();
         if (compact) headers.add("Git tree");
@@ -167,97 +187,134 @@ final class GitBranchesPanel {
         }
         boolean searching = !compact && comparison == null && (filterFocused || filter.length() > 0);
         int controls = compact ? 0 : comparison == null ? 1 + (searching ? 1 : 0) : 0;
-        var order = controls == 0 ? null : new Button(tree.order() == RepositoryHistory.Order.TOPOLOGICAL ? "Order: Topological" : "Order: By date")
-            .layout(new Rect(bounds.x(), bounds.y(), bounds.width(), 1));
+        orders.setValue(tree.order());
+        if (controls == 0) dismissPopup();
+        var order = controls == 0 ? null : orders.layout(
+            new Rect(bounds.x() + 7, bounds.y(), Math.max(0, bounds.width() - 7), 1), viewport);
         var field = searching ? filter.layout(new Rect(bounds.x() + 6, bounds.y() + 1, Math.max(0, bounds.width() - 6), 1)) : null;
         int countHeaders = Math.min(headers.size(), Math.max(0, bounds.height() - controls - 1));
         Rect body = new Rect(bounds.x(), bounds.y() + controls + countHeaders, bounds.width(), Math.max(0, bounds.height() - controls - countHeaders));
         var capturedRows = tree.rows();
         int count = compact ? 0 : comparison == null ? capturedRows.size() : comparison.changes().size();
         int contentWidth = Math.max(0, body.width() - 1);
-        var state = comparison == null ? new ListView.State(tree.selectedIndex(), tree.firstVisible()) : fileState;
-        var list = new ListView(count, index -> comparison == null ? rowText(capturedRows.get(index), contentWidth) : fileRow(index), state).layout(body);
-        if (comparison == null) tree.position(list.state().selectedIndex(), list.state().firstVisibleIndex()); else fileState = list.state();
-        placement = new Placement(bounds, list, field, order, List.copyOf(headers.subList(0, countHeaders)), controls, focused, enabled, compact, epoch, capturedRows);
+        TreeView.Placement<GitHistoryTree.Row> nodes = null;
+        ListView.Placement list = null;
+        if (comparison == null) {
+            nodes = descriptors(compact ? List.of() : capturedRows, contentWidth).layout(body,
+                new TreeView.State(tree.selectedIndex(), tree.firstVisible(), treeState.horizontalOffset(), treeState.drag()));
+            treeState = nodes.state(); tree.position(treeState.selectedIndex(), treeState.firstVisibleIndex());
+        } else {
+            list = new ListView(count, this::fileRow, fileState).layout(body); fileState = list.state();
+        }
+        placement = new Placement(bounds, list, nodes, field, order, List.copyOf(headers.subList(0, countHeaders)), controls, focused, enabled, compact, epoch, capturedRows, contentWidth);
         return placement;
     }
-    final class Placement implements PlacedPointerCapture<ListView.Action> {
+    final class Placement implements PlacedPointerCapture<ListView.Action>, PlacedPopup<ListView.Action> {
         private final Rect bounds;
         private final ListView.Placement list;
+        private final TreeView.Placement<GitHistoryTree.Row> nodes;
         final TextField.Placement field;
-        private final PlacedInteractiveWidget<Button.Action> order;
+        private final DropDown<RepositoryHistory.Order>.Placement order;
         private final List<String> headers;
-        private final int controls;
+        private final int controls, rowWidth;
         private final boolean focused, enabled, compact;
         private final long capturedEpoch;
         private final List<GitHistoryTree.Row> capturedRows;
-        Placement(Rect bounds, ListView.Placement list, TextField.Placement field, PlacedInteractiveWidget<Button.Action> order,
-            List<String> headers, int controls, boolean focused, boolean enabled, boolean compact, long capturedEpoch, List<GitHistoryTree.Row> rows) {
-            this.bounds = bounds; this.list = list; this.field = field; this.order = order; this.headers = headers;
-            this.controls = controls; this.focused = focused; this.enabled = enabled; this.compact = compact; this.capturedEpoch = capturedEpoch; capturedRows = rows;
+        Placement(Rect bounds, ListView.Placement list, TreeView.Placement<GitHistoryTree.Row> nodes, TextField.Placement field, DropDown<RepositoryHistory.Order>.Placement order,
+            List<String> headers, int controls, boolean focused, boolean enabled, boolean compact, long capturedEpoch, List<GitHistoryTree.Row> rows, int rowWidth) {
+            this.bounds = bounds; this.list = list; this.nodes = nodes; this.field = field; this.order = order; this.headers = headers;
+            this.controls = controls; this.rowWidth = rowWidth; this.focused = focused; this.enabled = enabled; this.compact = compact; this.capturedEpoch = capturedEpoch; capturedRows = rows;
         }
         @Override public Rect bounds() { return bounds; }
+        @Override public boolean popupOpen() { return order != null && order.popupOpen(); }
+        @Override public Rect popupBounds() { return order == null ? bounds : order.popupBounds(); }
+        @Override public void dismissPopup() { GitBranchesPanel.this.dismissPopup(); }
+        @Override public void paintPopup(Canvas canvas, Theme theme, WidgetState state) {
+            if (order != null && capturedEpoch == epoch && focused && enabled)
+                order.paintPopup(canvas, theme, new WidgetState(orderFocused, true));
+        }
         @Override public void paint(Canvas canvas, Theme theme, WidgetState widget) {
             if (capturedEpoch != epoch) return;
             var normal = theme.resolveStyle(WidgetThemeKeys.LIST_ITEM, theme.resolveStyle(WidgetThemeKeys.MODAL_BODY));
-            if (order != null) order.paint(canvas, theme, new WidgetState(false, enabled));
+            if (order != null) {
+                CellText.drawClipped(canvas, bounds.x(), bounds.y(), "Order:", normal, 7);
+                order.paint(canvas, theme, new WidgetState(focused && orderFocused && enabled, enabled));
+            }
             if (field != null) {
                 CellText.drawClipped(canvas, bounds.x(), bounds.y() + 1, "Find:", normal, 6);
                 field.paint(canvas, theme, new WidgetState(focused && filterFocused && enabled, enabled));
             }
             for (int i = 0; i < headers.size(); i++) CellText.drawClipped(canvas, bounds.x(), bounds.y() + controls + i, headers.get(i), normal, bounds.width());
-            var selectedStyle = ControlStyles.listSelection(theme, new WidgetState(focused && !filterFocused && enabled, enabled));
-            list.paint(canvas, theme, new WidgetState(focused && !filterFocused && enabled, enabled));
+            var selectedStyle = ControlStyles.listSelection(theme, new WidgetState(focused && !filterFocused && !orderFocused && enabled, enabled));
+            var bodyState = new WidgetState(focused && !filterFocused && !orderFocused && enabled, enabled);
+            if (nodes != null) nodes.paint(canvas, theme, bodyState); else list.paint(canvas, theme, bodyState);
             if (comparison != null || compact) return;
-            int selected = list.state().selectedIndex();
+            int selected = nodes.state().selectedIndex();
             RepositoryHistory.CommitRequest chosen = selected >= 0 && selected < capturedRows.size() ? capturedRows.get(selected).commit() : null;
-            Rect content = list.contentBounds();
-            for (int y = 0; y < content.height() && list.state().firstVisibleIndex() + y < capturedRows.size(); y++) {
-                int index = list.state().firstVisibleIndex() + y; var row = capturedRows.get(index);
+            Rect content = nodes.contentBounds();
+            for (int y = 0; y < content.height() && nodes.state().firstVisibleIndex() + y < capturedRows.size(); y++) {
+                int index = nodes.state().firstVisibleIndex() + y; var row = capturedRows.get(index);
                 boolean selectedCommit = chosen != null && chosen.equals(row.commit());
                 if (selectedCommit && index != selected) {
                     canvas.fill(new Rect(content.x(), content.y() + y, content.width(), 1), selectedStyle);
-                    CellText.drawClipped(canvas, content.x(), content.y() + y, rowText(row, content.width()), selectedStyle, content.width());
+                    CellText.drawClipped(canvas, content.x(), content.y() + y, CellText.clip(rowText(row, rowWidth), nodes.state().horizontalOffset(), content.width()), selectedStyle, content.width());
                 }
                 if (row.ink() == null || selectedCommit || index == selected) continue;
                 var ink = row.ink();
-                for (int x = 0; x < ink.text().length() && x < content.width(); x++) if (ink.text().charAt(x) != ' ') {
+                int hidden = nodes.state().horizontalOffset();
+                for (int x = hidden; x < ink.text().length() && x - hidden < content.width(); x++) if (ink.text().charAt(x) != ' ') {
                     var accent = theme.resolveStyle(GitGraphStyles.LANES.get(Math.floorMod(ink.colors().get(x), GitGraphStyles.LANES.size())));
                     var fg = accent.fg() == CellColor.DEFAULT ? normal.fg() : accent.fg();
-                    canvas.put(content.x() + x, content.y() + y, String.valueOf(ink.text().charAt(x)),
+                    canvas.put(content.x() + x - hidden, content.y() + y, String.valueOf(ink.text().charAt(x)),
                         new CellStyle(fg, normal.bg(), accent.bold(), accent.underline(), normal.inverse()));
                 }
             }
         }
-        private ListView.State selectable(ListView.State requested, int direction) {
-            if (comparison != null) return requested;
-            int at = requested.selectedIndex();
-            if (at < 0 || at >= capturedRows.size() || capturedRows.get(at).selectable()) return requested;
-            int step = direction > 0 ? 1 : -1, original = at;
-            while (at >= 0 && at < capturedRows.size() && !capturedRows.get(at).selectable()) at += step;
-            if (at < 0 || at >= capturedRows.size()) {
-                at = original; while (at >= 0 && at < capturedRows.size() && !capturedRows.get(at).selectable()) at -= step;
-            }
-            if (at < 0 || at >= capturedRows.size()) return requested;
-            int first = requested.firstVisibleIndex(), height = list.contentBounds().height();
-            if (height > 0) first = Math.max(0, at < first ? at : at >= first + height ? at - height + 1 : first);
-            return new ListView.State(at, first, requested.drag());
+        private void adopt(TreeView.State state) {
+            treeState = state; tree.position(state.selectedIndex(), state.firstVisibleIndex());
         }
-        private void adopt(ListView.State state, int direction) {
-            var next = selectable(state, direction);
-            if (comparison == null) tree.position(next.selectedIndex(), next.firstVisibleIndex()); else fileState = next;
+        private void pressed(int selected) {
+            long now = System.nanoTime();
+            if (pressed == selected && now - pressedAt < 400_000_000L) { pressed = -1; activate(selected); }
+            else { pressed = selected; pressedAt = now; }
+        }
+        private InteractionResult<ListView.Action> treeResult(InteractionResult<TreeView.Action<GitHistoryTree.Row>> result) {
+            if (capturedEpoch != epoch) {
+                if (result.pointerCaptureRequest() == PointerCaptureRequest.RELEASE)
+                    treeState = new TreeView.State(treeState.selectedIndex(), treeState.firstVisibleIndex(), treeState.horizontalOffset());
+                return result.mapOutput(ignored -> new ListView.StateChanged(ListView.State.initial()));
+            }
+            result.output().ifPresent(action -> {
+                if (action instanceof TreeView.StateChanged<GitHistoryTree.Row> changed) adopt(changed.state());
+                else if (action instanceof TreeView.ItemPressed<GitHistoryTree.Row> item) { adopt(item.state()); pressed(item.itemIndex()); }
+                else if (action instanceof TreeView.ExpansionRequested<GitHistoryTree.Row> item) { adopt(item.state()); activate(item.itemIndex()); }
+                else if (action instanceof TreeView.Activated<GitHistoryTree.Row> item) activate(item.itemIndex());
+            });
+            return result.mapOutput(ignored -> new ListView.StateChanged(new ListView.State(treeState.selectedIndex(), treeState.firstVisibleIndex(), treeState.drag())));
+        }
+        private InteractionResult<ListView.Action> orderInput(TuiInputEvent event, FocusContext context) {
+            var result = order.handle(event, new FocusContext(focused && orderFocused && enabled, enabled, context.space()));
+            if (result.output().orElse(null) == DropDown.Action.VALUE_CHANGED && orders.value() != tree.order()) {
+                tree.toggleOrder(); epoch++; pressed = -1;
+            }
+            return result.mapOutput(ignored -> new ListView.StateChanged(new ListView.State(tree.selectedIndex(), tree.firstVisible())));
         }
         @Override public InteractionResult<ListView.Action> handle(TuiInputEvent event, FocusContext context) {
             if (!enabled || compact || capturedEpoch != epoch) return InteractionResult.handled();
+            if (popupOpen()) return orderInput(event, context);
             if (event instanceof PointerEvent pointer && pointer.kind() == PointerEvent.Kind.PRESS) {
-                if (field != null && field.bounds().contains(pointer.column(), pointer.row())) filterFocused = true;
-                else if (list.bounds().contains(pointer.column(), pointer.row())) filterFocused = false;
+                if (order != null && order.bounds().contains(pointer.column(), pointer.row())) { orderFocused = true; filterFocused = false; }
+                else if (field != null && field.bounds().contains(pointer.column(), pointer.row())) { filterFocused = true; orderFocused = false; }
+                else if ((nodes == null ? list.bounds() : nodes.bounds()).contains(pointer.column(), pointer.row())) filterFocused = orderFocused = false;
             }
-            if (order != null && event instanceof PointerEvent) {
-                var result = order.handle(event, context);
-                if (result.output().isPresent()) { tree.toggleOrder(); epoch++; return InteractionResult.handled(); }
+            if (order != null && orderFocused) {
+                var result = orderInput(event, context);
+                if (result.consumed()) return result;
+                if (!(event instanceof PointerEvent || event instanceof TextInput || event instanceof PasteEvent)
+                    && !(event instanceof KeyStroke key && (key.key() == KeyStroke.Key.ESCAPE || key.key() == KeyStroke.Key.TAB)))
+                    return InteractionResult.handled();
             }
-            if (comparison == null && event instanceof TextInput text && !filterFocused && tree.catalog() != null) {
+            if (comparison == null && event instanceof TextInput text && !filterFocused && !orderFocused && tree.catalog() != null) {
                 if (text.text().equalsIgnoreCase("s")) { tree.toggleOrder(); epoch++; return InteractionResult.handled(); }
                 if (text.text().equalsIgnoreCase("c") || text.text().equalsIgnoreCase("b")) {
                     compare(text.text().equalsIgnoreCase("b") ? Mode.MERGE_BASE : Mode.TIPS); return InteractionResult.handled();
@@ -268,43 +325,40 @@ final class GitBranchesPanel {
                 String text = event instanceof TextInput value ? value.text() : ((PasteEvent)event).text();
                 if (text.length() + filter.length() <= 4096 && (!(event instanceof PasteEvent paste) || !paste.truncated())) {
                     if (event instanceof PasteEvent) filter.paste(text); else filter.insert(text);
-                    filterFocused = true; changed();
+                    filterFocused = true; orderFocused = false; changed();
                 }
                 return InteractionResult.handled();
             }
             if (event instanceof KeyStroke key && key.key() == KeyStroke.Key.ESCAPE && escape()) return InteractionResult.handled();
-            if (event instanceof KeyStroke key && key.key() == KeyStroke.Key.TAB && comparison == null) { filterFocused = !filterFocused; epoch++; return InteractionResult.handled(); }
+            if (event instanceof KeyStroke key && key.key() == KeyStroke.Key.TAB && comparison == null) { moveFocus(key.has(KeyStroke.Modifier.SHIFT)); return InteractionResult.handled(); }
             if (event instanceof KeyStroke key && key.key() == KeyStroke.Key.ENTER && filterFocused) { filterFocused = false; epoch++; return InteractionResult.handled(); }
             if (field != null && filterFocused) {
                 String before = filter.text(); var result = field.handle(event, context);
                 if (!before.equals(filter.text())) changed();
                 if (result.consumed()) return new InteractionResult<>(true, result.focusRequest(), Optional.empty(), result.pointerCaptureRequest());
             }
-            if (comparison == null && event instanceof KeyStroke key) {
-                if (key.key() == KeyStroke.Key.ARROW_LEFT) { left(); return InteractionResult.handled(); }
-                if (key.key() == KeyStroke.Key.ARROW_RIGHT) { right(); return InteractionResult.handled(); }
-            }
             TuiInputEvent listEvent = event;
             if (event instanceof KeyStroke key && key.has(KeyStroke.Modifier.CTRL) && (key.key() == KeyStroke.Key.HOME || key.key() == KeyStroke.Key.END))
                 listEvent = KeyStroke.of(key.key());
+            if (nodes != null) return treeResult(nodes.handle(listEvent, context));
             var result = list.handle(listEvent, context);
             result.output().ifPresent(action -> {
-                if (action instanceof ListView.StateChanged changed) adopt(changed.state(), Integer.compare(changed.state().selectedIndex(), list.state().selectedIndex()));
-                else if (action instanceof ListView.ItemPressed item) {
-                    adopt(item.state(), -1); long now = System.nanoTime(); int selected = comparison == null ? tree.selectedIndex() : fileState.selectedIndex();
-                    boolean disclosure = comparison == null && selected >= 0 && event instanceof PointerEvent pointer
-                        && (capturedRows.get(selected).kind() == Kind.GROUP && pointer.column() < list.bounds().x() + 2
-                            || capturedRows.get(selected).kind() == Kind.SOURCE && pointer.column() >= list.bounds().x() + 2 && pointer.column() < list.bounds().x() + 4);
-                    if (disclosure || pressed == selected && now - pressedAt < 400_000_000L) { pressed = -1; activate(selected); }
-                    else { pressed = selected; pressedAt = now; }
-                } else if (action instanceof ListView.Activated item) activate(item.itemIndex());
+                if (action instanceof ListView.StateChanged changed) fileState = changed.state();
+                else if (action instanceof ListView.ItemPressed item) { fileState = item.state(); pressed(item.itemIndex()); }
+                else if (action instanceof ListView.Activated item) activate(item.itemIndex());
             });
             return result;
         }
-        @Override public boolean pointerCaptureActive() { return list.pointerCaptureActive() || field != null && field.pointerCaptureActive(); }
+        @Override public boolean pointerCaptureActive() {
+            return (nodes == null ? list.pointerCaptureActive() : nodes.pointerCaptureActive()) || field != null && field.pointerCaptureActive();
+        }
         @Override public InteractionResult<ListView.Action> cancelPointerCapture(PointerCaptureCancellation reason) {
-            var result = list.cancelPointerCapture(reason);
-            if (capturedEpoch == epoch) result.output().ifPresent(action -> { if (action instanceof ListView.StateChanged changed) adopt(changed.state(), 0); });
+            InteractionResult<ListView.Action> result;
+            if (nodes != null) result = treeResult(nodes.cancelPointerCapture(reason));
+            else {
+                result = list.cancelPointerCapture(reason);
+                if (capturedEpoch == epoch) result.output().ifPresent(action -> { if (action instanceof ListView.StateChanged changed) fileState = changed.state(); });
+            }
             if (field != null) field.cancelPointerCapture(reason); return result;
         }
     }

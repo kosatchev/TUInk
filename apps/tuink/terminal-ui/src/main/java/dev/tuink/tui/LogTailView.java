@@ -3,6 +3,9 @@ package dev.tuink.tui;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Rect;
+import dev.tuiframe.geometry.Point;
+import dev.tuiframe.scroll.Scrollbar;
+import dev.tuiframe.scroll.ScrollStyle;
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.style.CellStyle;
@@ -32,7 +35,7 @@ final class LogTailView {
     }
     record Row(int line, String text, VisibleLine visible) {}
     record Frame(LogFrame snapshot, Rect body, Rect scrollbar, Rect disable, Rect content,
-                 int first, int left, int thumbRow, int gutterWidth, List<Row> rows,
+                 int first, int left, int thumbRow, Scrollbar bar, int gutterWidth, List<Row> rows,
                  TextPosition selectionStart, TextPosition selectionEnd, boolean searchSelection) {
         Frame { rows = List.copyOf(rows); }
     }
@@ -42,7 +45,7 @@ final class LogTailView {
     private LogFrame displayed;
     private boolean following = true;
     private boolean selecting;
-    private boolean draggingScrollbar;
+    private Scrollbar.Drag scrollbarDrag;
     private int first;
     private int left;
     private Frame frame;
@@ -69,8 +72,8 @@ final class LogTailView {
     LogFrame latest() { return latest; }
     boolean following() { return following; }
     boolean atStart() { return first == 0; }
-    boolean dragging() { return selecting || draggingScrollbar; }
-    void cancelDrag() { selecting = false; draggingScrollbar = false; }
+    boolean dragging() { return selecting || scrollbarDrag != null; }
+    void cancelDrag() { selecting = false; scrollbarDrag = null; }
     void pause() { following = false; }
 
     void resumeFollowing() {
@@ -141,8 +144,8 @@ final class LogTailView {
         first = following ? maximum : Math.max(0, Math.min(first, maximum));
         int gutterWidth = Math.min(body.width(), Integer.toString(Math.max(1, count())).length() + 3);
         Rect content = new Rect(body.x() + gutterWidth, body.y(), body.width() - gutterWidth, body.height());
-        int thumb = scrollbar.isEmpty() ? bounds.y() : scrollbar.y()
-            + (maximum == 0 ? 0 : (int) ((long) first * (scrollbar.height() - 1) / maximum));
+        Scrollbar bar = Scrollbar.vertical(scrollbar.isEmpty() ? new Rect(bounds.x(), bounds.y(), 1, 0) : scrollbar, count(), first);
+        int thumb = scrollbar.isEmpty() ? bounds.y() : scrollbar.y() + bar.thumbOffset();
         Rect disable = showDisable && notification.width() >= CellText.width(DISABLE) && notification.height() > 0
             ? new Rect(notification.rightExclusive() - CellText.width(DISABLE) + 1,
                 notification.y(), CellText.width(DISABLE) - 1, notification.height()) : EMPTY;
@@ -150,7 +153,7 @@ final class LogTailView {
         for (int i = first; i < count() && i - first < body.height(); i++)
             rows.add(new Row(i, line(i), metrics(i).visible(left, content.width())));
         TextPosition start = selectionStart(), finish = selectionEnd();
-        frame = new Frame(displayed, body, scrollbar, disable, content, first, left, thumb,
+        frame = new Frame(displayed, body, scrollbar, disable, content, first, left, thumb, bar,
             gutterWidth, rows, start, finish, searchSelection);
         return frame;
     }
@@ -229,15 +232,19 @@ final class LogTailView {
     boolean pointer(PointerEvent event) {
         if (frame == null) return false;
         if (event.kind() == PointerEvent.Kind.RELEASE && dragging()) { cancelDrag(); return true; }
-        boolean onBar = frame.scrollbar().contains(event.column(), event.row());
-        if (onBar && event.kind() == PointerEvent.Kind.PRESS && event.button() == PointerEvent.Button.LEFT
-            || draggingScrollbar && (event.kind() == PointerEvent.Kind.DRAG || event.kind() == PointerEvent.Kind.MOVE)) {
-            pause();
-            draggingScrollbar = true;
-            int extent = frame.scrollbar().height() - 1;
-            int at = Math.max(0, Math.min(extent, event.row() - frame.scrollbar().y()));
-            first = extent <= 0 ? 0 : (int) ((long) at * maximum() / extent);
+        Point point = new Point(event.column(), event.row());
+        if (Scrollbar.captures(event, scrollbarDrag)) {
+            first = frame.bar().drag(point, scrollbarDrag);
             return true;
+        }
+        if (event.kind() == PointerEvent.Kind.PRESS && event.button() == PointerEvent.Button.LEFT) {
+            var press = frame.bar().press(point);
+            if (press.isPresent()) {
+                pause();
+                first = press.get().offset();
+                scrollbarDrag = press.get().drag();
+                return true;
+            }
         }
         if (selecting && (event.kind() == PointerEvent.Kind.DRAG || event.kind() == PointerEvent.Kind.MOVE)) {
             if (event.row() < frame.body().y()) first = Math.max(0, first - 1);
@@ -395,8 +402,7 @@ final class LogTailView {
         }
         if (!frame.scrollbar().isEmpty()) {
             canvas.fill(frame.scrollbar(), gutter);
-            for (int y = frame.scrollbar().y(); y < frame.scrollbar().bottomExclusive(); y++)
-                canvas.put(frame.scrollbar().x(), y, y == frame.thumbRow() ? "█" : "│", gutter);
+            frame.bar().draw(canvas, new ScrollStyle(gutter, gutter));
         }
     }
 

@@ -132,3 +132,13 @@ revision/range, renders a separate insertion cursor and cancels stale captures.
 The editor engine composes original text ranges and separators without publishing
 to the clipboard, committing one undoable command. Dropping inside that range,
 outside content, or after cancellation leaves the document unchanged.
+
+`TreeView.Item.rowPolicy` separates navigation depth from visual indentation.
+Selectable nodes, continuation details and informational rows share the same
+arrows, paging and scrollbar lifecycle. Keyboard navigation skips details and
+notices; clicking a continuation selects its preceding node at the same depth.
+Informational rows are inert. An indentation override lets a graph grow to the
+left of a node's usual hierarchy level without changing its parent navigation.
+Git Branches & Tags uses this shared tree, retaining its application-owned
+history pages, single expanded source and colored graph. Prepared descriptors
+are reused while only selection, scroll position or pointer capture changes.

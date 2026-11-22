@@ -232,3 +232,9 @@ Fixtures run under a fresh `/tmp/tuink-ui-*` directory so ordinary files do not
 inherit the checkout's Git context. Screenshots, terminal logs and manifests are
 copied to `--output-root` (by default `build/ui-regression/run-*`). The result
 records the retained fixture directory for inspecting published bytes.
+
+`palette-scrollbars` exercises overflow dragging outside and release, Escape and
+resize for all seven palettes in a combined Git/Notes workspace. It checks that
+file bytes, Git index and HEAD remain unchanged. `history-views` switches the
+three local branch views and both comparison modes through the shared dropdowns,
+then compares a Latest item with its real, filtered-out predecessor.

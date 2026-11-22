@@ -3,6 +3,8 @@ package dev.tuink.tui;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Rect;
+import dev.tuiframe.scroll.Scrollbar;
+import dev.tuiframe.scroll.ScrollStyle;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.text.TerminalText;
@@ -24,7 +26,7 @@ final class OpeningPreviewView implements AutoCloseable {
     }
 
     record Frame(DocumentOpenPreview preview, Rect body, Rect scrollbar, Rect cancel,
-                 int first, int left, int thumbRow, int gutterWidth, AvailableText available, List<DisplayRow> rows, Selection selection) {}
+                 int first, int left, int thumbRow, Scrollbar bar, int gutterWidth, AvailableText available, List<DisplayRow> rows, Selection selection) {}
     record DisplayRow(int index, CharSequence text, LogTailView.VisibleLine visible,
                       List<dev.tuink.core.SearchMatcher.Match> matches, int currentStart, int currentEnd, boolean clipped) {}
     /** Captured immutable range; read it only on a detached clipboard worker. */
@@ -152,7 +154,7 @@ final class OpeningPreviewView implements AutoCloseable {
     private boolean following;
     private int first;
     private int left;
-    private boolean dragging;
+    private Scrollbar.Drag scrollbarDrag;
     private boolean selecting;
     private Point caret = new Point(0, 0), anchor;
     private AvailableText selectionText;
@@ -260,8 +262,8 @@ final class OpeningPreviewView implements AutoCloseable {
         first = anchor.tail() ? Math.max(0, available.count() + anchor.offset()) : anchor.offset();
     }
     DocumentOpenPreview preview() { return preview; }
-    boolean dragging() { return dragging || selecting; }
-    void cancelDrag() { dragging = false; selecting = false; applyDeferred(); }
+    boolean dragging() { return scrollbarDrag != null || selecting; }
+    void cancelDrag() { scrollbarDrag = null; selecting = false; applyDeferred(); }
 
     private boolean selectionPinsRanges(dev.tuink.editor.storage.DocumentReadyRange next) {
         if (anchor == null || selectionText == null) return false;
@@ -357,9 +359,6 @@ final class OpeningPreviewView implements AutoCloseable {
         Rect body = new Rect(bounds.x(), bounds.y(), Math.max(0, bounds.width() - scrollbar.width()), bounds.height());
         int maximumFirst = Math.max(0, total() - Math.max(1, body.height()));
         first = following ? maximumFirst : Math.max(0, Math.min(first, maximumFirst));
-        int thumb = bounds.y() + RangeScrollbar.position(first, headCount(), tailCount(), body.height(),
-            bounds.height(), available);
-        thumb = Math.max(bounds.y(), Math.min(bounds.bottomExclusive() - 1, thumb));
         int digits = Integer.toString(Math.max(headCount(), tailCount())).length();
         Rect cancel = showCancel && notification.width() >= 9
             ? new Rect(notification.rightExclusive() - 8, notification.y(), 8, notification.height()) : new Rect(0, 0, 0, 0);
@@ -406,7 +405,10 @@ final class OpeningPreviewView implements AutoCloseable {
         // Decoration scanners retain their source sequence. Keep only this
         // viewport, so paging cannot pin a second cache of old long lines.
         decorations.keySet().retainAll(visibleDecorations);
-        return frame = new Frame(preview, body, scrollbar, cancel, first, left, thumb,
+        Scrollbar bar = RangeScrollbar.bar(scrollbar.isEmpty() ? new Rect(bounds.x(), bounds.y(), 1, 0) : scrollbar,
+            first, headCount(), tailCount(), body.height(), available);
+        int thumb = scrollbar.isEmpty() ? bounds.y() : scrollbar.y() + bar.thumbOffset();
+        return frame = new Frame(preview, body, scrollbar, cancel, first, left, thumb, bar,
             Math.min(body.width(), digits + 3), available, List.copyOf(rows), anchor == null ? null : selection());
     }
 
@@ -532,15 +534,19 @@ final class OpeningPreviewView implements AutoCloseable {
             if (selecting) { Point next = point(event); if (next != null) caret = next; }
             cancelDrag(); return true;
         }
-        boolean onBar = frame.scrollbar().contains(event.column(), event.row());
-        if ((onBar && event.kind() == PointerEvent.Kind.PRESS && event.button() == PointerEvent.Button.LEFT)
-            || dragging && (event.kind() == PointerEvent.Kind.DRAG || event.kind() == PointerEvent.Kind.MOVE)) {
-            dragging = true;
-            int height = frame.scrollbar().height();
-            int at = Math.max(0, Math.min(height - 1, event.row() - frame.scrollbar().y()));
-            first = RangeScrollbar.first(at, headCount(), tailCount(), height(), height, frame.available(), first);
-            first = Math.min(first, maximum()); following = false; manualNavigation();
+        var point = new dev.tuiframe.geometry.Point(event.column(), event.row());
+        if (Scrollbar.captures(event, scrollbarDrag)) {
+            first = frame.bar().drag(point, scrollbarDrag);
+            following = false; manualNavigation();
             return true;
+        }
+        if (event.kind() == PointerEvent.Kind.PRESS && event.button() == PointerEvent.Button.LEFT) {
+            var press = frame.bar().press(point);
+            if (press.isPresent()) {
+                first = press.get().offset(); scrollbarDrag = press.get().drag();
+                following = false; manualNavigation();
+                return true;
+            }
         }
         if (selecting && (event.kind() == PointerEvent.Kind.DRAG || event.kind() == PointerEvent.Kind.MOVE)) {
             Point next = point(event); if (next != null) caret = next;
@@ -634,9 +640,11 @@ final class OpeningPreviewView implements AutoCloseable {
         }
         if (!frame.scrollbar().isEmpty()) {
             canvas.fill(frame.scrollbar(), gutter);
-            for (int y = frame.scrollbar().y(); y < frame.scrollbar().bottomExclusive(); y++)
-                canvas.put(frame.scrollbar().x(), y, y == frame.thumbRow() ? "█"
-                    : frame.available().gap && RangeScrollbar.unavailable(y - frame.scrollbar().y(), frame.scrollbar().height(), frame.available()) ? "▒" : "│", gutter);
+            frame.bar().draw(canvas, new ScrollStyle(gutter, gutter));
+            for (int at = 0; at < frame.scrollbar().height(); at++)
+                if (frame.available().gap && at != frame.bar().thumbOffset()
+                    && RangeScrollbar.unavailable(at, frame.scrollbar().height(), frame.available()))
+                    canvas.put(frame.scrollbar().x(), frame.scrollbar().y() + at, "▒", gutter);
         }
     }
     @Override public void close() {

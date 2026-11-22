@@ -205,7 +205,8 @@ class OpeningPreviewWindowIntegrationTest {
             var loading = window.active();
             List<Integer> track = scrollbarRows(window);
             int bottom = track.getLast();
-            window.pointer(PointerEvent.Kind.PRESS, bottom, window.width - 1);
+            window.pointer(PointerEvent.Kind.PRESS, track.getFirst(), window.width - 1);
+            window.pointer(PointerEvent.Kind.DRAG, bottom, window.width - 1);
             assertTrue(screen(window).contains("ROW0999|"));
             int anchor = firstTailLine(window);
             opening.finish();
@@ -232,7 +233,8 @@ class OpeningPreviewWindowIntegrationTest {
             window.frame();
             List<Integer> track = scrollbarRows(window);
             int bottom = track.getLast();
-            window.pointer(PointerEvent.Kind.PRESS, bottom, window.width - 1);
+            window.pointer(PointerEvent.Kind.PRESS, track.getFirst(), window.width - 1);
+            window.pointer(PointerEvent.Kind.DRAG, bottom, window.width - 1);
             assertTrue(screen(window).contains("ROW0999|"));
             opening.finish();
             window.frame();

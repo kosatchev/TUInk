@@ -849,3 +849,11 @@ its candidate budget is 32 MiB and 65536 events, under the existing 20-second
 and 4-MiB-per-command Git limits. An exceeded limit reports an explicit error;
 it does not silently substitute the current branch. The last immutable traversal
 is cached for paging and is revalidated before reuse.
+
+The shared scrollbar API accepts an immutable per-frame projection for partial
+ranges. Its four-argument constructor retains ordinary linear geometry; the
+record also exposes the projection component. No settings format changes.
+
+TreeView item descriptors expose a row policy in addition to decoration. Default
+constructors retain ordinary selectable rows and depth-based indentation. This
+is an in-memory public API shape change; no persisted data is affected.

@@ -8,6 +8,7 @@ import dev.tuiframe.cell.Cell;
 import dev.tuiframe.cell.CellBuffer;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.geometry.Rect;
+import dev.tuiframe.geometry.Point;
 import dev.tuiframe.style.CellColor;
 import dev.tuiframe.style.CellStyle;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,34 @@ import org.junit.jupiter.api.Test;
 class ScrollbarTest {
     private static final CellStyle TRACK = CellStyle.fg(CellColor.BRIGHT_BLACK);
     private static final CellStyle THUMB = CellStyle.fg(CellColor.BRIGHT_WHITE);
+
+    @Test
+    void projectedRangesShareThumbCapturePagingClampingAndPainting() {
+        var projection = new Scrollbar.Projection() {
+            @Override public int thumbSize() { return 1; }
+            @Override public int thumbOffset() { return 2; }
+            @Override public int scrollFromThumbStart(int position) { return position == 4 ? 20 : position * 10; }
+            @Override public boolean trackEnabled(int position) { return position != 4; }
+        };
+        var bar = new Scrollbar(Scrollbar.Axis.VERTICAL, new Rect(1, 1, 1, 8), 100, 20, projection);
+        var drag = bar.press(new Point(1, 3)).orElseThrow().drag();
+        assertTrue(drag != null);
+        assertEquals(20, bar.drag(new Point(1, 3), drag), "stationary thumb keeps its exact offset");
+        assertEquals(20, bar.drag(new Point(1, 5), drag), "unavailable middle keeps its offset");
+        assertEquals(0, bar.drag(new Point(99, -20), drag));
+        assertEquals(92, bar.drag(new Point(-99, 30), drag));
+        assertEquals(new Scrollbar.Press(20, null), bar.press(new Point(1, 5)).orElseThrow());
+        assertEquals(new Scrollbar.Press(27, null), bar.press(new Point(1, 8)).orElseThrow(), "track presses page without capture");
+        var cells = new CellBuffer(10, 3);
+        var canvas = new Canvas(cells);
+        assertTrue(canvas.clip(new Rect(1, 2, 1, 4)));
+        bar.draw(canvas, new ScrollStyle(TRACK, THUMB));
+        assertEquals("█", cells.get(3, 1).grapheme());
+        assertEquals("│", cells.get(4, 1).grapheme());
+        assertTrue(canvas.put(1, 2, "x", TRACK), "drawing restores the caller clip");
+        assertEquals(Scrollbar.vertical(new Rect(1, 1, 1, 8), 100, 20),
+            Scrollbar.vertical(new Rect(1, 1, 1, 8), 100, 20));
+    }
 
     @Test
     void horizontalPainterUsesSharedThumbGeometry() {

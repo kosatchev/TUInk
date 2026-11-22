@@ -212,3 +212,24 @@ geometry from application-owned preferences. Neither has filesystem or editor
 dependencies. TUInk owns Files/Search state, focus, settings and worker lifetimes.
 The operations menu uses the containing palette's popup roles; dropdowns invert
 their immediate container. See [shared controls](controls.md).
+
+Git tree sorting uses the shared dropdown (`Topological` or `Chronological`).
+Tab moves through its order control, filter and tree; Shift+Tab reverses the
+order. Enter or Down opens the dropdown, arrows choose, Enter applies and
+Escape closes it. Popups stay within the dock, including a small palette body.
+Log and partial-file Preview use the shared scrollbar press/drag/release rules:
+thumb presses preserve the grab position, track presses page without capture,
+and dragging continues outside the viewport until release or cancellation.
+Preview retains its shaded unavailable range, which does not seek into missing
+text. The application supplies that range geometry to the shared scrollbar.
+
+Git Branches & Tags uses standard tree disclosure and arrow navigation. Right
+expands a source or enters its first selectable child; Left selects the parent
+or collapses an expanded node. Commit metadata belongs to its commit for mouse
+selection and is skipped by the keyboard. Separator and status rows do not
+activate anything. The graph keeps its left-growing alignment independently of
+hierarchy depth; each source still owns its own history bookmark.
+
+Scrolling History with its thumb or mouse wheel preserves the selected commit
+without pulling it back into view. Keyboard selection navigation makes the new
+selection visible again, matching the shared list and tree controls.

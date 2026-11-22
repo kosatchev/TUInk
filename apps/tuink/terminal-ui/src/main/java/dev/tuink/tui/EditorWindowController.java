@@ -4477,8 +4477,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             deliverFileHistoryInput(event); return true;
         }
         if (!gitFocused() || !modalState().isNone() || ui().openFileMode || topMenu.isOpen() || event instanceof PointerEvent) return false;
-        if (uiSessionState.sidebar.content == SidebarState.Content.GIT_BRANCHES && !uiSessionState.sidebar.headerFocused
-            && event instanceof KeyStroke key && key.key() == KeyStroke.Key.TAB && key.modifiers().isEmpty()) { deliverGitInput(event); return true; }
         if (routeSidebarHeader(event, binding)) return true;
         if (binding != null) return false;
         deliverGitInput(event); return true;
@@ -4639,6 +4637,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             result.output().ifPresent(change -> applyPaletteAction(menu.id(), change));
             return true;
         }
+        if (placement.branches() != null && placement.branches().popupOpen()) {
+            if (openingChromeCommand(binding)) { sidebar.branches.dismissPopup(); return false; }
+            deliverGitInput(event); return true;
+        }
         if (placement.history() != null && placement.history().popupOpen()) {
             if (openingChromeCommand(binding)) { sidebar.history.dismissPopups(); return false; }
             deliverFileHistoryInput(event); return true;
@@ -4739,6 +4741,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 if (!reverse && slot != null && !slot.body().isEmpty()) {
                     sidebar.headerFocused = false;
                     if (sidebar.content == SidebarState.Content.HISTORY) sidebar.history.focusControls();
+                    if (sidebar.content == SidebarState.Content.GIT_BRANCHES) sidebar.branches.focusControls();
                     if (sidebar.content == SidebarState.Content.SEARCH || sidebar.content == SidebarState.Content.NOTE_SEARCH) focusSidebarQuery();
                 } else focusPaletteHeader(sidebar.adjacent(sidebar.content, reverse ? -1 : 1));
                 eventLoop.invalidate(); return true;
@@ -4750,8 +4753,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 focusPaletteHeader(reverse ? sidebar.content : sidebar.adjacent(sidebar.content, 1)); return true;
             }
             if (sidebar.content == SidebarState.Content.GIT_BRANCHES) {
-                if (!reverse) { deliverGitInput(event); return true; }
-                focusPaletteHeader(reverse ? sidebar.content : sidebar.adjacent(sidebar.content, 1)); return true;
+                if (!sidebar.branches.moveFocus(reverse)) focusPaletteHeader(reverse ? sidebar.content : sidebar.adjacent(sidebar.content, 1));
+                eventLoop.invalidate(); return true;
             }
             if (sidebar.content == SidebarState.Content.HISTORY) {
                 if (!sidebar.history.moveFocus(reverse)) focusPaletteHeader(reverse ? SidebarState.Content.HISTORY : sidebar.adjacent(sidebar.content, 1));

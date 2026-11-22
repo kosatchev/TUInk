@@ -44,25 +44,25 @@ def git_tree_source(session, group, name):
     """Open one source using the visible narrow palette's disclosure arrows."""
     def group_row():
         return next((i for i, row in enumerate(session.screen.lines)
-                     if row[:30].strip() in ("▸ " + group, "▾ " + group)), None)
+                     if row[:30].strip() in ("▶ " + group, "▼ " + group)), None)
     session.expect(lambda: group_row() is not None, group + " category")
     row = group_row()
-    if session.screen.lines[row].startswith("▸"):
+    if session.screen.lines[row].startswith("▶"):
         session.mouse(0, row, 0); session.mouse(0, row, 0, release=True)
-        session.expect(lambda: any(text[:30].strip() == "▾ " + group for text in session.screen.lines),
+        session.expect(lambda: any(text[:30].strip() == "▼ " + group for text in session.screen.lines),
                        "expanded " + group)
     def source_row():
         current = None
         for i, text in enumerate(session.screen.lines):
             text = text[:30].rstrip()
-            if text.startswith(("▸ ", "▾ ")) and text[2:] in ("Local", "Remote", "Tags"):
+            if text.startswith(("▶ ", "▼ ")) and text[2:] in ("Local", "Remote", "Tags"):
                 current = text[2:]
-            if current == group and text.startswith(("  ▸ ", "  ▾ ")) and text[4:].removesuffix(" ★") == name:
+            if current == group and text.startswith(("  ▶ ", "  ▼ ")) and text[4:].removesuffix(" ★") == name:
                 return i
         return None
     session.expect(lambda: source_row() is not None, group + "/" + name)
     row = source_row()
-    column = 2 if session.screen.lines[row].startswith("  ▸ ") else 4
+    column = 2 if session.screen.lines[row].startswith("  ▶ ") else 4
     session.mouse(0, row, column); session.mouse(0, row, column, release=True)
 
 
@@ -79,6 +79,8 @@ def maximize_palette(session, title):
     session.mouse(0, row, column); session.mouse(0, row, column, release=True)
     session.expect(lambda: "Maximize" not in session.screen.text, "closed palette menu")
     session.send(b"\t")  # Header actions retain header focus; enter the body explicitly.
+    if title in ("Git Branches & Tags", "History"):
+        session.send(b"\t\t")  # Pass the two shared controls to reach the tree/list.
 
 
 def status(session):
@@ -2504,6 +2506,14 @@ class Regressions:
         from palette_layouts import palette_layouts
         palette_layouts(self)
 
+    def palette_scrollbars(self):
+        from git_palette_controls import palette_scrollbars
+        palette_scrollbars(self)
+
+    def history_views(self):
+        from git_palette_controls import history_views
+        history_views(self)
+
     def session_history(self):
         from session_history import session_history
         session_history(self)
@@ -2555,20 +2565,20 @@ class Regressions:
                            and "Refresh" in session.screen.text, "dedicated Git menu while status owns focus")
             session.snapshot("git-menu-status-overlay")
             session.send(b"b")
-            session.expect(lambda: "Order: Topological" in session.screen.text and "main ★" in session.screen.text, "Git menu opens the repository tree")
+            session.expect(lambda: "Topological ▾" in session.screen.text and "main ★" in session.screen.text, "Git menu opens the repository tree")
             session.send(b"\x06main")
             session.expect(lambda: "Find:main" in session.screen.text.replace(" ", ""), "focused repository search")
             session.send(b"\x1b[19~")
             session.expect(lambda: "Branches" in session.screen.text and "Refresh" in session.screen.text,
                            "Git menu safely borrows the branch filter's focus")
             session.send(b"\x1b[27u")
-            session.expect(lambda: "Find:main" in session.screen.text.replace(" ", "") and "Refresh" not in session.screen.text,
+            session.expect(lambda: "Find:main" in session.screen.text.replace(" ", "") and "Open repository in Files" not in session.screen.text,
                            "closing Git menu preserves the branch query")
             session.send(b"\x0f")
             session.expect(lambda: "Open File" in session.screen.text, "file picker over focused Git branches")
             session.snapshot("git-menu-file-dialog")
             session.send(b"\x1b[27u\x1bk")
-            session.expect(lambda: "Order: Topological" in session.screen.text
+            session.expect(lambda: "Topological ▾" in session.screen.text
                            and "Find:main" in session.screen.text.replace(" ", ""), "repository search survives the file picker")
             session.send(b"\x1b[18~")
             session.expect(lambda: "Close folder" in session.screen.text, "Explorer menu before closing the root")
@@ -2714,7 +2724,7 @@ class Regressions:
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
             session.send(b"\x1bl")
             maximize_palette(session, "Git Branches & Tags")
-            session.expect(lambda: "Order: Topological" in session.screen.text
+            session.expect(lambda: "Topological ▾" in session.screen.text
                            and any("●" in row[:30] and "page commit" in row[:30] for row in session.screen.lines),
                            "current history in the narrow palette")
             session.send(b"\x1b[C\r")
@@ -2766,10 +2776,10 @@ class Regressions:
             session.expect(lambda: "unsaved prefix" in session.screen.text and "*" in session.screen.lines[0], "Source and its unsaved text survive history")
             session.save(document, buffer, "the exact dirty Source survives all history views")
             session.send(b"\x1bk")
-            session.expect(lambda: "Order: Topological" in session.screen.text and "topic" in session.screen.text, "branches before selected history")
+            session.expect(lambda: "Topological ▾" in session.screen.text and "topic" in session.screen.text, "branches before selected history")
             session.send(b"topic\x1bl")
             session.expect(lambda: any("changed subject" in row[:30] for row in session.screen.lines)
-                           and "▾ topic" in session.screen.text, "history of the selected branch in the palette")
+                           and "▼ topic" in session.screen.text, "history of the selected branch in the palette")
             session.finish()
 
     def git_files_diff(self):
@@ -2974,7 +2984,7 @@ class Regressions:
             session.expect(lambda: "unsaved GRAPH_SOURCE" in session.screen.text, "dirty Source before History")
             session.send(b"\x1bl")
             maximize_palette(session, "Git Branches & Tags")
-            session.expect(lambda: "Order: Topological" in palette(session) and "GRAPH_MERGE" in palette(session)
+            session.expect(lambda: "Topological ▾" in palette(session) and "GRAPH_MERGE" in palette(session)
                            and "●" in palette(session) and "─" in palette(session) and "main ★" in palette(session),
                            "current branch graph in the narrow palette")
             assert "GRAPH_UNMERGED" not in palette(session)
@@ -2991,7 +3001,7 @@ class Regressions:
             session.expect(lambda: "GRAPH_MERGE" in palette(session) and "[v0.20]" in palette(session)
                            and "GRAPH_REMOTE" not in palette(session), "annotated tag opens its marked commit")
             session.send(b"s")
-            session.expect(lambda: "Order: By date" in palette(session) and "GRAPH_MERGE" in palette(session), "global chronological order")
+            session.expect(lambda: "Chronological ▾" in palette(session) and "GRAPH_MERGE" in palette(session), "global chronological order")
             session.snapshot("graph-tag-date")
             git_tree_source(session, "Local", "work/unmerged")
             session.expect(lambda: "GRAPH_UNMERGED" in palette(session), "one graph after changing the source")
@@ -3063,7 +3073,7 @@ class Regressions:
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
             session.send(b"\x1bk")
             maximize_palette(session, "Git Branches & Tags")
-            session.expect(lambda: "Order: Topological" in session.screen.text and "main commit" in session.screen.text
+            session.expect(lambda: "Topological ▾" in session.screen.text and "main commit" in session.screen.text
                            and "topic" in session.screen.text,
                            "local branches with commit metadata")
             session.send(b"topic\rc")
@@ -3090,14 +3100,14 @@ class Regressions:
             session.expect(lambda: "unsaved prefix" in session.screen.text and "*" in session.screen.lines[0], "dirty Source survives branch Diff")
             session.save(document, buffer, "the exact unsaved Source survives branch comparisons")
             session.send(b"\x1bk")
-            session.expect(lambda: "Order: Topological" in session.screen.text and "topic commit" in session.screen.text, "reopened branch catalog")
+            session.expect(lambda: "Topological ▾" in session.screen.text and "topic commit" in session.screen.text, "reopened branch catalog")
             session.send(b"c")
             session.expect(lambda: "Base:" in session.screen.text and "common.txt" in session.screen.text, "selected topic retains its filter")
             git("update-ref", "refs/heads/topic", head)
             session.send(b"\r")
             session.expect(lambda: "Selected branch changed" in session.screen.text, "moved branch refuses stale file Diff")
             session.send(b"\x1br")
-            session.expect(lambda: "Order: Topological" in session.screen.text and "topic commit" not in session.screen.text
+            session.expect(lambda: "Topological ▾" in session.screen.text and "topic commit" not in session.screen.text
                            and head[:12] in session.screen.lines[-1], "Refresh rereads moved refs")
             session.send(b"c")
             session.expect(lambda: "No changed files" in session.screen.text, "equal pinned trees are explicitly empty")
@@ -3246,7 +3256,7 @@ class Regressions:
             session.finish()
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-graph", "file-history", "git-files-diff", "session-history")
+SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-graph", "file-history", "git-files-diff", "session-history", "palette-scrollbars", "history-views")
 
 
 def classpath_manifest(classpath):

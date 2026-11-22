@@ -210,7 +210,7 @@ final class SidebarState implements AutoCloseable {
         if (id == Content.NOTE_SEARCH) notesSearch.requestedFocus = NotesSearchPanel.Target.QUERY;
     }
     void closeMenus() {
-        history.dismissPopups();
+        history.dismissPopups(); branches.dismissPopup();
         search.dismissPopups();
         notes.closeMenu(); notesSearch.dismissPopups();
         for (var id : PaletteModel.Id.values()) if (palettes.palette(id).header.menuOpen()) palettes.palette(id).header = ToolPalette.State.initial();
@@ -286,7 +286,7 @@ final class SidebarState implements AutoCloseable {
         var gitView = gitBody.contentBounds().isEmpty() ? null
             : git.place(gitBody.contentBounds(), focused && content == Content.GIT && !headerFocused && interactive, true);
         var branchView = branchBody.contentBounds().isEmpty() ? null
-            : branches.place(branchBody.contentBounds(), focused && content == Content.GIT_BRANCHES && !headerFocused && interactive, true);
+            : branches.place(branchBody.contentBounds(), left.intersection(clip), focused && content == Content.GIT_BRANCHES && !headerFocused && interactive, true);
         var historyView = historyBody.contentBounds().isEmpty() ? null
             : history.place(historyBody.contentBounds(), left.intersection(clip), focused && content == Content.HISTORY && !headerFocused && interactive, true);
         if (focused && !headerFocused && switch (content) {
@@ -504,6 +504,7 @@ final class SidebarState implements AutoCloseable {
             divider.paint(canvas, theme, new WidgetState(focused, true));
         }
         void paintMenus(Canvas canvas, Theme theme) {
+            if (branches != null) branches.paintPopup(canvas, theme, new WidgetState(focused && content == Content.GIT_BRANCHES, true));
             if (history != null) history.paintPopup(canvas, theme, new WidgetState(focused && content == Content.HISTORY, true));
             for (var header : headers) header.view().paintMenu(canvas, theme);
         }

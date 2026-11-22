@@ -86,7 +86,7 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
         ScrollLayout geometry = ScrollLayout.calculate(requiredBounds, items.size(), horizontalExtent, trailingExtent);
         State normalized = normalize(
             requiredState,
-            items.size(),
+            items,
             geometry.contentBounds().height(),
             geometry.leadingBounds().width(),
             horizontalExtent
@@ -119,13 +119,16 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
     }
 
     private static int leadingWidth(Item<?> item) {
-        long prefix = (long) item.depth() * INDENT_WIDTH + disclosureWidth(item.kind());
+        long prefix = indentation(item) + disclosureWidth(item.kind());
         long total = prefix + item.decoration().leadingWidth() + CellText.width(item.label());
         return (int) Math.min(Integer.MAX_VALUE, total);
     }
 
     /** Flat presentation descriptor. The opaque value remains consumer-owned. */
-    public record Item<V>(V value, String label, int depth, Kind kind, String trailingText, LabelPolicy labelPolicy, Decoration decoration) {
+    public record Item<V>(V value, String label, int depth, Kind kind, String trailingText, LabelPolicy labelPolicy, Decoration decoration, RowPolicy rowPolicy) {
+        public Item(V value, String label, int depth, Kind kind, String trailingText, LabelPolicy labelPolicy, Decoration decoration) {
+            this(value, label, depth, kind, trailingText, labelPolicy, decoration, RowPolicy.DEFAULT);
+        }
         public Item(V value, String label, int depth, Kind kind, String trailingText, LabelPolicy labelPolicy) {
             this(value, label, depth, kind, trailingText, labelPolicy, Decoration.NONE);
         }
@@ -143,10 +146,29 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
             Objects.requireNonNull(trailingText, "trailingText");
             Objects.requireNonNull(labelPolicy, "labelPolicy");
             Objects.requireNonNull(decoration, "decoration");
+            Objects.requireNonNull(rowPolicy, "rowPolicy");
         }
 
         public Item(V value, String label, int depth, Kind kind) {
             this(value, label, depth, kind, "");
+        }
+    }
+
+    /** Navigation is independent of visual indentation, for graphs and multiline nodes. */
+    public enum Selection {
+        SELECTABLE,
+        /** A detail row: keyboard skips it; a pointer selects its preceding peer node. */
+        CONTINUATION,
+        /** Informational rows do not select or activate a node. */
+        INFORMATION
+    }
+
+    /** Indentation is an absolute cell offset; -1 uses the ordinary two cells per depth level. */
+    public record RowPolicy(Selection selection, int indentation) {
+        public static final RowPolicy DEFAULT = new RowPolicy(Selection.SELECTABLE, -1);
+        public RowPolicy {
+            Objects.requireNonNull(selection, "selection");
+            if (indentation < -1) throw new IllegalArgumentException("indentation must be -1 or nonnegative");
         }
     }
 
@@ -344,7 +366,7 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
             }
             PreparedItem<V> prepared = items.get(selectedIndex);
             Item<V> selected = prepared.item();
-            long markerColumn = (long) selected.depth() * INDENT_WIDTH;
+            long markerColumn = indentation(selected);
             long markerX = (long) leadingBounds.x() + markerColumn - state.horizontalOffset();
             long labelX = markerX + disclosureWidth(selected.kind()) + selected.decoration().leadingWidth();
             long contentEndX = (long) leadingBounds.x()
@@ -421,7 +443,7 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
                 return;
             }
             Item<V> item = prepared.item();
-            long markerColumn = (long) item.depth() * INDENT_WIDTH;
+            long markerColumn = indentation(item);
             long markerX = (long) leadingBounds.x() + markerColumn - state.horizontalOffset();
             if (hasDisclosure(item.kind())
                 && markerX >= leadingBounds.x()
@@ -552,7 +574,7 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
             }
             int depth = selected.item().depth();
             for (int index = state.selectedIndex() - 1; index >= 0; index--) {
-                if (items.get(index).item().depth() < depth) {
+                if (items.get(index).item().depth() < depth && selectable(items.get(index).item())) {
                     return stateChange(select(index));
                 }
             }
@@ -567,10 +589,11 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
             if (selected.item().kind() == Kind.COLLAPSED) {
                 return InteractionResult.output(expansion(selected, state.selectedIndex(), true, state));
             }
-            int childIndex = state.selectedIndex() + 1;
-            if (selected.item().kind() == Kind.EXPANDED && childIndex < items.size()
-                && items.get(childIndex).item().depth() > selected.item().depth()) {
-                return stateChange(select(childIndex));
+            if (selected.item().kind() == Kind.EXPANDED) {
+                for (int childIndex = state.selectedIndex() + 1; childIndex < items.size()
+                    && items.get(childIndex).item().depth() > selected.item().depth(); childIndex++) {
+                    if (selectable(items.get(childIndex).item())) return stateChange(select(childIndex));
+                }
             }
             return InteractionResult.handled();
         }
@@ -650,8 +673,15 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
                 return InteractionResult.focus(FocusRequest.SELF);
             }
             PreparedItem<V> item = items.get(itemIndex);
+            boolean disclosure = disclosureHit(item.item(), point);
+            if (item.item().rowPolicy().selection() == Selection.CONTINUATION) {
+                int owner = continuationOwner(items, itemIndex);
+                if (owner < 0) return InteractionResult.focus(FocusRequest.SELF);
+                itemIndex = owner; item = items.get(owner);
+                disclosure = false;
+            } else if (!selectable(item.item())) return InteractionResult.focus(FocusRequest.SELF);
             State pressedState = new State(itemIndex, state.firstVisibleIndex(), state.horizontalOffset());
-            if (disclosureHit(item.item(), point)) {
+            if (disclosure) {
                 boolean expand = item.item().kind() == Kind.COLLAPSED;
                 return withSelf(expansion(item, itemIndex, expand, pressedState));
             }
@@ -663,7 +693,7 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
                 return false;
             }
             long disclosureX = (long) leadingBounds.x()
-                + (long) item.depth() * INDENT_WIDTH
+                + indentation(item)
                 - state.horizontalOffset();
             return disclosureX == point.x();
         }
@@ -684,7 +714,7 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
                 return state;
             }
             long candidate = (long) state.selectedIndex() + delta;
-            int selected = (int) Math.max(0L, Math.min((long) items.size() - 1, candidate));
+            int selected = selectableIndex(items, (int) Math.max(0L, Math.min((long) items.size() - 1, candidate)), delta < 0 ? -1 : 1);
             return ensureVisible(new State(selected, state.firstVisibleIndex(), state.horizontalOffset()));
         }
 
@@ -692,13 +722,14 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
             if (items.isEmpty()) {
                 return state;
             }
-            int selected = clamp(itemIndex, 0, items.size() - 1);
+            int selected = selectableIndex(items, clamp(itemIndex, 0, items.size() - 1), itemIndex == items.size() - 1 ? -1 : 1);
             return ensureVisible(new State(selected, state.firstVisibleIndex(), state.horizontalOffset()));
         }
 
         private State ensureVisible(State next) {
             int rows = Math.max(1, contentBounds.height());
             int first = next.firstVisibleIndex();
+            if (next.selectedIndex() < 0) return new State(-1, first, next.horizontalOffset());
             if (next.selectedIndex() < first) {
                 first = next.selectedIndex();
             } else if (next.selectedIndex() >= first + rows) {
@@ -765,21 +796,43 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
 
     private static State normalize(
         State state,
-        int itemCount,
+        List<? extends PreparedItem<?>> items,
         int visibleRows,
         int visibleColumns,
         int horizontalExtent
     ) {
-        if (itemCount == 0) {
-            return State.initial();
-        }
-        int selected = clamp(state.selectedIndex(), 0, itemCount - 1);
+        int itemCount = items.size();
+        if (itemCount == 0) return State.initial();
+        int selected = selectableIndex(items, clamp(state.selectedIndex(), 0, itemCount - 1), 1);
         int rows = Math.max(1, visibleRows);
         int first = clamp(state.firstVisibleIndex(), 0, maxScroll(itemCount, rows));
         int horizontal = visibleColumns <= 0
             ? 0
             : clamp(state.horizontalOffset(), 0, Math.max(0, horizontalExtent - visibleColumns));
         return new State(selected, first, horizontal, state.drag());
+    }
+
+    private static boolean selectable(Item<?> item) {
+        return item.rowPolicy().selection() == Selection.SELECTABLE;
+    }
+
+    private static int selectableIndex(List<? extends PreparedItem<?>> items, int requested, int direction) {
+        for (int i = requested; i >= 0 && i < items.size(); i += direction)
+            if (selectable(items.get(i).item())) return i;
+        for (int i = requested - direction; i >= 0 && i < items.size(); i -= direction)
+            if (selectable(items.get(i).item())) return i;
+        return -1;
+    }
+
+    private static int continuationOwner(List<? extends PreparedItem<?>> items, int index) {
+        int depth = items.get(index).item().depth();
+        for (int i = index - 1; i >= 0 && items.get(i).item().depth() >= depth; i--)
+            if (items.get(i).item().depth() == depth && selectable(items.get(i).item())) return i;
+        return -1;
+    }
+
+    private static long indentation(Item<?> item) {
+        return item.rowPolicy().indentation() < 0 ? (long) item.depth() * INDENT_WIDTH : item.rowPolicy().indentation();
     }
 
     private static int maxScroll(int itemCount, int visibleRows) {

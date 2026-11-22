@@ -1,5 +1,8 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.geometry.Rect;
+import dev.tuiframe.scroll.Scrollbar;
+
 /** Shared geometry of available head, unavailable middle and available tail. */
 final class RangeScrollbar {
     private RangeScrollbar() {}
@@ -11,6 +14,25 @@ final class RangeScrollbar {
         int middle = gap ? Math.min(maximumGap, Math.max(1, (int) Math.ceil(maximumGap * missing))) : 0;
         int head = Math.max(1, (height - middle) / 2);
         return new Layout(head, head + middle);
+    }
+    static Scrollbar bar(Rect track, int first, int head, int tail, int rows, AvailableText text) {
+        if (!text.gap) return Scrollbar.vertical(track, head + tail, first);
+        return new Scrollbar(Scrollbar.Axis.VERTICAL, track, head + 1 + tail, first,
+            new Partial(head, tail, rows, track.height(), first,
+                layout(track.height(), true, text.observedBytes, text.coveredBytes)));
+    }
+    private record Partial(int head, int tail, int rows, int height, int previous, Layout layout)
+        implements Scrollbar.Projection {
+        @Override public int thumbSize() { return height == 0 ? 0 : 1; }
+        @Override public int thumbOffset() {
+            return position(previous, head, tail, rows, height, true, layout);
+        }
+        @Override public int scrollFromThumbStart(int position) {
+            return first(position, head, tail, rows, height, true, previous, layout);
+        }
+        @Override public boolean trackEnabled(int position) {
+            return position < layout.head || position >= layout.bottom;
+        }
     }
     static int position(int first, int head, int tail, int rows, int height, AvailableText text) {
         var track = layout(height, text.gap, text.observedBytes, text.coveredBytes);

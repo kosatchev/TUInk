@@ -37,11 +37,22 @@ class PaletteScrollbarCaptureIntegrationTest {
             for (int boundary = 0; boundary < 5; boundary++) {
                 window.command(content == SidebarState.Content.HISTORY ? TuinkCommand.FILE_HISTORY : TuinkCommand.GIT_BRANCHES);
                 window.ui.sidebar.maximized = content; window.frame();
-                window.await(() -> scrollbar(window, content) != null);
+                window.await(() -> scrollbar(window, content) != null && (content == SidebarState.Content.GIT_BRANCHES
+                    ? !window.ui.sidebar.branches.loading() && !window.ui.sidebar.branches.catalogRequested()
+                    : !window.ui.sidebar.history.reading() && window.ui.sidebar.history.loaded() == 24));
+                window.event(KeyStroke.of(KeyStroke.Key.HOME, KeyStroke.Modifier.CTRL));
+                int before = content == SidebarState.Content.GIT_BRANCHES ? window.ui.sidebar.branches.tree.firstVisible() : 0;
                 Point thumb = scrollbar(window, content);
                 window.pointer(PointerEvent.Kind.PRESS, thumb.y(), thumb.x());
+                if (content == SidebarState.Content.GIT_BRANCHES)
+                    assertTrue(window.ui.sidebar.placement.branches().pointerCaptureActive(), "thumb capture boundary=" + boundary + " thumb=" + thumb);
                 // Captured drags must keep reaching the palette beyond its clip.
                 window.pointer(PointerEvent.Kind.DRAG, window.height - 2, window.width - 2);
+                Point moved = scrollbar(window, content);
+                assertNotNull(moved);
+                assertTrue(moved.y() > thumb.y(), "drag must move the thumb: " + content + " boundary=" + boundary);
+                if (content == SidebarState.Content.GIT_BRANCHES)
+                    assertTrue(window.ui.sidebar.branches.tree.firstVisible() > before, "captured drag boundary=" + boundary + " before=" + before + " after=" + window.ui.sidebar.branches.tree.firstVisible() + " active=" + window.ui.sidebar.placement.branches().pointerCaptureActive());
                 switch (boundary) {
                     case 0 -> window.pointer(PointerEvent.Kind.RELEASE, 0, window.width - 1);
                     case 1 -> window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));

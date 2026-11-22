@@ -304,6 +304,11 @@ final class FileHistoryPanel {
             return result.mapOutput(ignored -> new ListView.StateChanged(state));
         }
         private void adopt(ListView.State next, int direction) {
+            // Wheel and thumb scrolling may leave the selected commit offscreen.
+            // Only skipping a nonselectable detail row needs visibility adjustment.
+            if (next.selectedIndex() >= 0 && next.selectedIndex() < captured.size() && captured.get(next.selectedIndex()).selectable()) {
+                state = next; return;
+            }
             int at = next.selectedIndex(), step = direction > 0 ? 1 : -1, original = at;
             while (at >= 0 && at < captured.size() && !captured.get(at).selectable()) at += step;
             if (at < 0 || at >= captured.size()) {

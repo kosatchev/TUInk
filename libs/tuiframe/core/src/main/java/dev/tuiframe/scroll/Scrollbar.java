@@ -8,8 +8,32 @@ import java.util.Objects;
 import java.util.Optional;
 
 /** Exact-frame scrollbar shared by painters and pointer handlers. */
-public record Scrollbar(Axis axis, Rect track, int totalItems, int offset) {
+public record Scrollbar(Axis axis, Rect track, int totalItems, int offset, Projection projection) {
     public enum Axis { VERTICAL, HORIZONTAL }
+
+    /**
+     * Immutable geometry for one frame. A partial viewport can reserve track
+     * cells for unavailable ranges while retaining the common pointer lifecycle.
+     * Coordinates are relative to the track; offsets are content item indices.
+     */
+    public interface Projection {
+        int thumbSize();
+        int thumbOffset();
+        int scrollFromThumbStart(int position);
+        default boolean trackEnabled(int position) { return true; }
+    }
+
+    private record Linear(int visible, int total, int offset) implements Projection {
+        @Override public int thumbSize() { return ScrollInteraction.thumbSize(visible, total); }
+        @Override public int thumbOffset() { return ScrollInteraction.thumbOffset(visible, total, offset); }
+        @Override public int scrollFromThumbStart(int position) {
+            return ScrollInteraction.scrollFromThumbStart(position, visible, total);
+        }
+    }
+
+    public Scrollbar(Axis axis, Rect track, int totalItems, int offset) {
+        this(axis, track, totalItems, offset, null);
+    }
 
     public Scrollbar {
         Objects.requireNonNull(axis, "axis");
@@ -22,6 +46,11 @@ public record Scrollbar(Axis axis, Rect track, int totalItems, int offset) {
         }
         int visible = axis == Axis.VERTICAL ? track.height() : track.width();
         offset = ScrollInteraction.clampOffset(offset, visible, totalItems);
+        if (projection == null) projection = new Linear(visible, totalItems, offset);
+        if (projection.thumbSize() < (visible == 0 ? 0 : 1) || projection.thumbSize() > visible
+            || projection.thumbOffset() < 0 || projection.thumbOffset() > visible - projection.thumbSize()) {
+            throw new IllegalArgumentException("projected thumb must fit its track");
+        }
     }
 
     public static Scrollbar vertical(Rect track, int totalItems, int offset) {
@@ -43,6 +72,9 @@ public record Scrollbar(Axis axis, Rect track, int totalItems, int offset) {
         return axis == Axis.VERTICAL ? track.height() : track.width();
     }
 
+    public int thumbOffset() { return projection.thumbOffset(); }
+    public int thumbSize() { return projection.thumbSize(); }
+
     private int start() {
         return axis == Axis.VERTICAL ? track.y() : track.x();
     }
@@ -53,16 +85,17 @@ public record Scrollbar(Axis axis, Rect track, int totalItems, int offset) {
 
     public ScrollInteraction.Hit hit(Point point) {
         Objects.requireNonNull(point, "point");
-        return track.contains(point)
-            ? ScrollInteraction.hit(coordinate(point), start(), visibleItems(), totalItems, offset)
-            : ScrollInteraction.Hit.NONE;
+        if (!track.contains(point)) return ScrollInteraction.Hit.NONE;
+        int at = coordinate(point) - start();
+        return at >= thumbOffset() && at < thumbOffset() + thumbSize()
+            ? ScrollInteraction.Hit.THUMB : ScrollInteraction.Hit.TRACK;
     }
 
     public Optional<Drag> grab(Point point) {
         if (visibleItems() < 2 || hit(point) != ScrollInteraction.Hit.THUMB) {
             return Optional.empty();
         }
-        int thumbStart = start() + ScrollInteraction.thumbOffset(visibleItems(), totalItems, offset);
+        int thumbStart = start() + thumbOffset();
         return Optional.of(new Drag(axis, coordinate(point) - thumbStart));
     }
 
@@ -75,10 +108,11 @@ public record Scrollbar(Axis axis, Rect track, int totalItems, int offset) {
         if (hit == ScrollInteraction.Hit.THUMB) {
             return Optional.of(new Press(offset, grab(point).orElse(null)));
         }
-        return Optional.of(new Press(
-            ScrollInteraction.pageScrollFromTrackClick(offset, coordinate(point), start(), visibleItems(), totalItems),
-            null
-        ));
+        int at = coordinate(point) - start();
+        int next = projection.trackEnabled(at)
+            ? ScrollInteraction.scrollBy(offset, at < thumbOffset() ? -Math.max(1, visibleItems() - 1)
+                : Math.max(1, visibleItems() - 1), visibleItems(), totalItems) : offset;
+        return Optional.of(new Press(next, null));
     }
 
     /** Captured dragging also accepts points outside the track. */
@@ -92,22 +126,31 @@ public record Scrollbar(Axis axis, Rect track, int totalItems, int offset) {
             return offset;
         }
         long requestedStart = (long) coordinate(point) - start() - drag.grabOffset();
-        int currentStart = ScrollInteraction.thumbOffset(visibleItems(), totalItems, offset);
+        int currentStart = thumbOffset();
         // Several offsets can map to one terminal cell. A stationary pointer
         // must not quantize the viewport to a different offset on first drag.
         if (requestedStart == currentStart) {
             return offset;
         }
         int boundedStart = (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, requestedStart));
-        return ScrollInteraction.scrollFromThumbStart(boundedStart, visibleItems(), totalItems);
+        return ScrollInteraction.clampOffset(projection.scrollFromThumbStart(boundedStart), visibleItems(), totalItems);
     }
 
     public void draw(Canvas canvas, ScrollStyle style) {
+        Objects.requireNonNull(canvas, "canvas");
         Objects.requireNonNull(style, "style");
-        if (axis == Axis.VERTICAL) {
-            VerticalScrollbar.draw(canvas, track, totalItems, offset, "│", style.track(), "█", style.thumb());
-        } else {
-            HorizontalScrollbar.draw(canvas, track, totalItems, offset, "─", style.track(), "█", style.thumb());
+        if (visibleItems() == 0 || totalItems == 0) return;
+        int mark = canvas.save();
+        try {
+            if (!canvas.clip(track)) return;
+            for (int i = 0; i < visibleItems(); i++) {
+                boolean thumb = i >= thumbOffset() && i < thumbOffset() + thumbSize();
+                canvas.put(axis == Axis.VERTICAL ? track.x() : track.x() + i,
+                    axis == Axis.VERTICAL ? track.y() + i : track.y(),
+                    thumb ? "█" : axis == Axis.VERTICAL ? "│" : "─", thumb ? style.thumb() : style.track());
+            }
+        } finally {
+            canvas.restore(mark);
         }
     }
 

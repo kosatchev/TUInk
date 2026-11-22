@@ -253,16 +253,20 @@ class LogTailViewTest {
         assertFalse(view.pointer(pointer(1, 1, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
         var frame = view.prepare(BOUNDS, NOTIFICATION, true);
         int bar = frame.scrollbar().x();
-        assertTrue(view.pointer(pointer(1, bar, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
+        assertTrue(view.pointer(pointer(frame.thumbRow(), bar, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
         assertTrue(view.dragging());
         assertFalse(view.following());
+        assertEquals(16, view.prepare(BOUNDS, NOTIFICATION, true).first(), "grabbing does not jump");
+        assertTrue(view.pointer(pointer(1, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
         assertEquals(0, view.prepare(BOUNDS, NOTIFICATION, true).first());
-        assertTrue(view.pointer(pointer(4, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
-        assertEquals(16, view.prepare(BOUNDS, NOTIFICATION, true).first());
         assertTrue(view.pointer(pointer(30, 70, PointerEvent.Kind.RELEASE, PointerEvent.Button.LEFT)));
         assertFalse(view.dragging());
         assertFalse(view.pointer(pointer(30, 70, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
-        assertTrue(view.pointer(pointer(1, bar, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
+        assertTrue(view.pointer(pointer(4, bar, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
+        assertFalse(view.dragging(), "track clicks page without acquiring capture");
+        assertEquals(3, view.prepare(BOUNDS, NOTIFICATION, true).first());
+        frame = view.prepare(BOUNDS, NOTIFICATION, true);
+        assertTrue(view.pointer(pointer(frame.thumbRow(), bar, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
         view.cancelDrag();
         assertFalse(view.dragging());
     }

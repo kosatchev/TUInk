@@ -37,6 +37,10 @@ class GitBranchesPanelTest {
         var panel = new GitBranchesPanel(); var catalog = catalog(); panel.context(1); panel.accept(catalog);
         var request = new AtomicReference<ComparisonRequest>(); panel.onCompare(request::set);
         panel.place(BOUNDS, true, true).handle(press(0, 10), FOCUS);
+        assertTrue(panel.placement.popupOpen());
+        panel.place(BOUNDS, true, true).handle(KeyStroke.of(KeyStroke.Key.ARROW_DOWN), FOCUS);
+        panel.place(BOUNDS, true, true).handle(KeyStroke.of(KeyStroke.Key.ENTER), FOCUS);
+        assertFalse(panel.placement.popupOpen());
         assertEquals(dev.tuink.project.git.RepositoryHistory.Order.CHRONOLOGICAL, panel.tree.order());
         panel.place(BOUNDS, true, true).handle(new TextInput("topic"), FOCUS);
         panel.place(BOUNDS, true, true).handle(KeyStroke.of(KeyStroke.Key.ENTER), FOCUS);
@@ -47,6 +51,26 @@ class GitBranchesPanelTest {
         assertEquals(Mode.MERGE_BASE, request.get().mode()); assertEquals(catalog.refs().get(1), request.get().selected());
         var comparison = new Comparison(request.get(), "a".repeat(40), "b".repeat(40), List.of(), false);
         panel.accept(comparison); assertTrue(panel.escape()); assertTrue(panel.selectionStatus().startsWith("origin/topic ·"));
+    }
+    @Test void sortDropdownUsesKeyboardEscapeAndTheDockViewport() {
+        var panel = new GitBranchesPanel(); panel.context(1); panel.accept(catalog()); panel.focusControls();
+        Rect narrow = new Rect(2, 3, 22, 6), dock = new Rect(0, 0, 30, 15);
+        int selected = panel.tree.selectedIndex();
+        panel.place(narrow, dock, true, true).handle(KeyStroke.of(KeyStroke.Key.ARROW_LEFT), FOCUS);
+        assertEquals(selected, panel.tree.selectedIndex(), "control focus must not navigate the tree");
+        panel.place(narrow, dock, true, true).handle(KeyStroke.of(KeyStroke.Key.ARROW_DOWN), FOCUS);
+        var open = panel.place(narrow, dock, true, true);
+        assertTrue(open.popupOpen());
+        assertTrue(dock.contains(open.popupBounds()));
+        open.handle(KeyStroke.of(KeyStroke.Key.ESCAPE), FOCUS);
+        assertFalse(panel.place(narrow, dock, true, true).popupOpen());
+        assertEquals(dev.tuink.project.git.RepositoryHistory.Order.TOPOLOGICAL, panel.tree.order());
+        assertFalse(panel.moveFocus(true), "Shift+Tab from order returns to the header");
+        assertTrue(panel.moveFocus(false));
+        assertTrue(panel.filterFocused);
+        assertTrue(panel.moveFocus(false));
+        assertFalse(panel.filterFocused);
+        assertFalse(panel.moveFocus(false), "Tab from the tree advances to the next header");
     }
     @Test void retainedPlacementsCannotActivateAReplacedCatalogOrFilter() {
         var panel = new GitBranchesPanel(); panel.context(1); panel.accept(catalog());

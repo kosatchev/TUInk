@@ -220,12 +220,12 @@ final class GitHistoryTree {
         if (catalog == null) { rows = List.of(); return; }
         var result = new ArrayList<Row>();
         for (Group group : Group.values()) {
-            result.add(new Row(Kind.GROUP, group.key(), (expanded.contains(group) ? "▾ " : "▸ ") + group.label, "", group, null, null, null));
+            result.add(new Row(Kind.GROUP, group.key(), group.label, "", group, null, null, null));
             if (!expanded.contains(group)) continue;
             if (group != Group.TAGS) {
                 var all = new Source(group, "");
                 if (query.isEmpty() || all.equals(active) && show(all, "")) sourceRow(result, all, "All");
-                result.add(new Row(Kind.SEPARATOR, group.key() + ":separator", "  ────────────────────────", "", group, null, null, null));
+                result.add(new Row(Kind.SEPARATOR, group.key() + ":separator", "────────────────────────", "", group, null, null, null));
                 var current = currentSource();
                 if (group == Group.LOCAL && current != null && current.fullName().equals("HEAD") && show(current, catalog.request().head().label()))
                     sourceRow(result, current, GitPath.display(catalog.request().head().label()) + " ★");
@@ -250,7 +250,7 @@ final class GitHistoryTree {
         }
     }
     private void sourceRow(ArrayList<Row> result, Source source, String label) {
-        result.add(new Row(Kind.SOURCE, source.key(), "  " + (source.equals(active) ? "▾ " : "▸ ") + label, "", source.group(), source, null, null));
+        result.add(new Row(Kind.SOURCE, source.key(), label, "", source.group(), source, null, null));
         if (!source.equals(active)) return;
         if (!error.isEmpty()) message(result, error);
         if (pages.isEmpty()) { message(result, reading() ? "Reading commits…" : "No commits"); return; }

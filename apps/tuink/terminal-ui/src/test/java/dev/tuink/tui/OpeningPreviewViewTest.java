@@ -73,18 +73,39 @@ class OpeningPreviewViewTest {
         assertTrue(view.pointer(pointer(bounds.y(), bar, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
         assertTrue(view.dragging());
         assertEquals(new OpeningPreviewView.Anchor(false, 0), view.anchor());
+        view.prepare(bounds, new Rect(4, 13, 48, 1), true);
         assertTrue(view.pointer(pointer(bounds.y() + 2, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
         assertEquals(new OpeningPreviewView.Anchor(false, 190), view.anchor());
         assertTrue(view.status().contains("начало"));
+        view.prepare(bounds, new Rect(4, 13, 48, 1), true);
         assertTrue(view.pointer(pointer(bounds.y() + 4, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
         assertEquals(new OpeningPreviewView.Anchor(false, 190), view.anchor(), "Unavailable middle keeps the loaded position");
+        view.prepare(bounds, new Rect(4, 13, 48, 1), true);
         assertTrue(view.pointer(pointer(bounds.y() + 7, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
         assertEquals(new OpeningPreviewView.Anchor(true, -200), view.anchor());
         assertTrue(view.status().contains("конец"));
+        view.prepare(bounds, new Rect(4, 13, 48, 1), true);
         assertTrue(view.pointer(pointer(bounds.bottomExclusive() - 1, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
         assertEquals(new OpeningPreviewView.Anchor(true, -10), view.anchor());
+        view.prepare(bounds, new Rect(4, 13, 48, 1), true);
         assertTrue(view.pointer(pointer(99, 0, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
         assertEquals(new OpeningPreviewView.Anchor(true, -10), view.anchor());
+    }
+
+    @Test void partialTrackPagesAvailableRangesAndIgnoresTheUnavailableMiddleWithoutCapture() {
+        var view = view(200, 200);
+        Rect bounds = new Rect(4, 3, 48, 10), notification = new Rect(4, 13, 48, 1);
+        var frame = view.prepare(bounds, notification, true);
+        int bar = frame.scrollbar().x();
+        assertTrue(view.pointer(pointer(bounds.y() + 4, bar, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
+        assertFalse(view.dragging());
+        assertEquals(new OpeningPreviewView.Anchor(false, 0), view.anchor());
+        view.prepare(bounds, notification, true);
+        assertTrue(view.pointer(pointer(bounds.y() + 2, bar, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
+        assertFalse(view.dragging());
+        assertEquals(new OpeningPreviewView.Anchor(false, 9), view.anchor());
+        view.prepare(bounds, notification, true);
+        assertFalse(view.pointer(pointer(99, 0, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
     }
 
     @Test void horizontalClippingKeepsUnicodeGraphemesAndTheGapExplainsTruncatedFragments() {

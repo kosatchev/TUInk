@@ -73,6 +73,55 @@ class TreeViewTest {
     };
 
     @Test
+    void multilineNodesShareNavigationWithoutForcingTheGraphToTheirSemanticDepth() {
+        var rows = List.of(
+            item("root", "Local", 0, TreeView.Kind.EXPANDED),
+            projected("separator", "────", 1, TreeView.Selection.INFORMATION, -1),
+            item("branch", "main", 1, TreeView.Kind.EXPANDED),
+            projected("commit", "● title", 2, TreeView.Selection.SELECTABLE, 0),
+            projected("details", "│ author · hash", 2, TreeView.Selection.CONTINUATION, 0),
+            projected("older", "● older", 2, TreeView.Selection.SELECTABLE, 0),
+            projected("notice", "end", 0, TreeView.Selection.INFORMATION, 0));
+        var tree = new TreeView<>(rows, TreeView.State.initial());
+        Rect bounds = new Rect(2, 2, 24, 7);
+        var root = tree.layout(bounds);
+        assertEquals(2, stateFrom(root.handle(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT), FOCUSED)).selectedIndex());
+        var branch = tree.layout(bounds, new TreeView.State(2, 0, 0));
+        assertEquals(3, stateFrom(branch.handle(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT), FOCUSED)).selectedIndex());
+        assertFalse(expansionFrom(branch.handle(KeyStroke.of(KeyStroke.Key.ARROW_LEFT), FOCUSED)).expand());
+        var commit = tree.layout(bounds, new TreeView.State(3, 0, 0));
+        assertEquals(5, stateFrom(commit.handle(KeyStroke.of(KeyStroke.Key.ARROW_DOWN), FOCUSED)).selectedIndex());
+        assertEquals(5, stateFrom(commit.handle(KeyStroke.of(KeyStroke.Key.END), FOCUSED)).selectedIndex());
+        assertEquals(2, stateFrom(commit.handle(KeyStroke.of(KeyStroke.Key.ARROW_LEFT), FOCUSED)).selectedIndex());
+        var metadata = assertInstanceOf(TreeView.ItemPressed.class, commit.handle(press(6, 3), FOCUSED).output().orElseThrow());
+        assertEquals("commit", metadata.value());
+        assertEquals(3, metadata.itemIndex());
+        assertTrue(commit.handle(press(3, 4), FOCUSED).output().isEmpty(), "separator is inert");
+        var cells = filled(10, 30);
+        commit.paint(new Canvas(cells), THEME, new WidgetState(true, true));
+        assertEquals("● title", cellText(cells, 5, 2, 7));
+        assertEquals("▼", cells.get(2, 2).grapheme());
+        assertEquals("▼", cells.get(4, 4).grapheme());
+        assertEquals(new Point(2, 5), commit.cursorPosition(FOCUSED).orElseThrow());
+        assertEquals(5, tree.layout(bounds, new TreeView.State(4, 0, 0)).state().selectedIndex(),
+            "normalization skips a continuation toward the next selectable node");
+    }
+
+    @Test
+    void anInformationalOnlyTreeHasNoActivatableSelection() {
+        var tree = new TreeView<>(List.of(projected("notice", "No commits", 0, TreeView.Selection.INFORMATION, 0)), TreeView.State.initial());
+        var placed = tree.layout(new Rect(0, 0, 20, 2));
+        assertEquals(-1, placed.state().selectedIndex());
+        assertTrue(placed.handle(KeyStroke.of(KeyStroke.Key.ENTER), FOCUSED).output().isEmpty());
+        assertTrue(placed.handle(press(0, 0), FOCUSED).output().isEmpty());
+    }
+
+    private static TreeView.Item<String> projected(String id, String text, int depth, TreeView.Selection selection, int indentation) {
+        return new TreeView.Item<>(id, text, depth, TreeView.Kind.PLAIN, "", LabelPolicy.DEFAULT,
+            TreeView.Decoration.NONE, new TreeView.RowPolicy(selection, indentation));
+    }
+
+    @Test
     void snapshotsDescriptorsAndStateOnlyLayoutReusesPreparedProjection() {
         List<TreeView.Item<String>> backing = new ArrayList<>(List.of(
             item("old-root", "root", 0, TreeView.Kind.COLLAPSED),

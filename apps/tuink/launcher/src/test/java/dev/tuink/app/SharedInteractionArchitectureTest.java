@@ -16,10 +16,10 @@ import org.junit.jupiter.api.Test;
 
 /** Guards the shared mechanism and removal of alternate routes; behavioral tests exercise event ownership. */
 class SharedInteractionArchitectureTest {
-    private static final String INTERACTION = "dev.tuink.render.surface.TextSurfaceInteraction";
-    private static final String POINTER = "dev.tuink.render.surface.TextSurfacePointer";
-    private static final String GEOMETRY = "dev.tuink.render.surface.TextSurfaceGeometry";
-    private static final String CONTENT = "dev.tuink.render.surface.TextSurfaceContent";
+    private static final String INTERACTION = "dev.tuiframe.surface.TextSurfaceInteraction";
+    private static final String POINTER = "dev.tuiframe.surface.TextSurfacePointer";
+    private static final String GEOMETRY = "dev.tuiframe.surface.TextSurfaceGeometry";
+    private static final String CONTENT = "dev.tuiframe.surface.TextSurfaceContent";
     private static final String CLOSE = "dev.tuink.editor.session.application.ApplicationCloseWorkflow";
     private static final String COMMAND = "dev.tuink.tui.WindowInput$Command";
     private static final String WINDOW_TEXT = "dev.tuink.tui.render.WindowTextPainter";
@@ -41,6 +41,10 @@ class SharedInteractionArchitectureTest {
                 "dev.tuink.tui.ui.ViewportController",
                 "dev.tuink.tui.PreviewSelection",
                 "dev.tuink.tui.MarkdownPreviewState",
+                "dev.tuiframe.surface.ReadOnlyTextSurface",
+                "dev.tuink.tui.GitTextTab",
+                "dev.tuink.tui.GitTextSelection",
+                "dev.tuink.tui.GitTextSearch",
                 "dev.tuink.tui.EditorWindowController"}) {
             assertNotNull(PRODUCTION.get(name), name);
         }
@@ -49,13 +53,14 @@ class SharedInteractionArchitectureTest {
     @Test
     void sharedTextInteractionRemainsIndependentOfDocumentsAndFrontendState() {
         classes()
-            .that().resideInAPackage("dev.tuink.render.surface..")
+            .that().resideInAPackage("dev.tuiframe.surface..")
             .should().onlyDependOnClassesThat().resideInAnyPackage(
                 "java..",
-                "dev.tuink.render.surface..",
+                "dev.tuiframe.surface..",
                 "dev.tuiframe.geometry..",
                 "dev.tuiframe.input..",
                 "dev.tuiframe.scroll..",
+                "dev.tuiframe.cell..", "dev.tuiframe.style..", "dev.tuiframe.memory..", "dev.tuiframe.render..",
                 "dev.tuiframe.text..")
             .because("content and geometry adapters supply positions; the common controller owns no editor or Markdown state")
             .check(PRODUCTION);
@@ -72,6 +77,22 @@ class SharedInteractionArchitectureTest {
         requireDependency("dev.tuink.render.EditorViewCoordinates", GEOMETRY);
         requireDependency("dev.tuink.render.markdown.MarkdownTextSurface", GEOMETRY);
         requireDependency("dev.tuink.render.markdown.MarkdownTextSurface", CONTENT);
+    }
+
+    @Test
+    void readOnlyComparisonsUseTheSharedTextSearchAndRasterMechanisms() {
+        requireCall("dev.tuink.tui.GitTextSelection", INTERACTION);
+        requireCall("dev.tuink.tui.GitTextTab", INTERACTION);
+        requireCall("dev.tuink.tui.GitTextTab", POINTER);
+        requireDependency("dev.tuiframe.surface.ReadOnlyTextSurface", GEOMETRY);
+        requireDependency("dev.tuiframe.surface.ReadOnlyTextSurface", CONTENT);
+        requireCall("dev.tuiframe.surface.ReadOnlyTextSurface", "dev.tuiframe.render.PreparedRowPainter");
+        requireCall("dev.tuink.tui.GitTextSearch", "dev.tuink.core.SearchMatcher");
+        requireCall("dev.tuink.tui.GitTextTab$Placement", "dev.tuink.tui.SearchInputRouter");
+        noClasses().that().haveNameMatching("dev\\.tuink\\.tui\\.GitText(?:Content|Selection|Search|Tab)(?:\\$.*)?")
+            .should().dependOnClassesThat().haveNameMatching("dev\\.tuink\\.core\\.(?:EditorEngine|EditorState|TextModel)(?:\\$.*)?")
+            .because("immutable comparisons and historical files cannot acquire an editing owner")
+            .check(PRODUCTION);
     }
 
     @Test

@@ -264,7 +264,7 @@ public final class UiStyles {
             cellStyle(CellColor.BRIGHT_BLACK, CellColor.BLACK, false, false), // renderGutterDeletedHistorical
             new Style(Color.BLACK, Color.BRIGHT_CYAN, false, false), // renderSelection
             new Style(Color.BLACK, Color.BRIGHT_YELLOW, false, false), // renderSearchMatch
-            new Style(Color.BLACK, Color.BRIGHT_CYAN, false, false), // renderCurrentSearchMatch
+            new Style(Color.BLACK, Color.BRIGHT_YELLOW, true, true), // renderCurrentSearchMatch
             cellStyle(CellColor.BRIGHT_WHITE, CellColor.CYAN, true, false),              // renderTopbar
             cellStyle(CellColor.BLACK, CellColor.BRIGHT_WHITE),             // renderStatus
             cellStyle(CellColor.BLACK, CellColor.BRIGHT_YELLOW),            // renderInteractive
@@ -312,7 +312,7 @@ public final class UiStyles {
             cellStyle(CellColor.BRIGHT_BLACK, CellColor.BLACK, false, false), // renderGutterDeletedHistorical
             new Style(Color.BLACK, Color.BRIGHT_BLUE, false, false), // renderSelection
             new Style(Color.BLACK, Color.BRIGHT_YELLOW, false, false), // renderSearchMatch
-            new Style(Color.BLACK, Color.BRIGHT_BLUE, false, false), // renderCurrentSearchMatch
+            new Style(Color.BLACK, Color.BRIGHT_YELLOW, true, true), // renderCurrentSearchMatch
             cellStyle(CellColor.BRIGHT_WHITE, CellColor.BLUE, true, false),              // renderTopbar
             cellStyle(CellColor.BLACK, CellColor.BRIGHT_WHITE),             // renderStatus
             cellStyle(CellColor.BLACK, CellColor.BRIGHT_YELLOW),            // renderInteractive

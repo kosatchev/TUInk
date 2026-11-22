@@ -1513,7 +1513,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (sessionContext.presentations().size() == 1) sessionContext.addAll(List.of(host.newEditorTab()));
             cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
             sessionContext.removePresentation(selected.presentationId());
-            selected.uiState().close();
+            if (selected instanceof GitTextTab git) git.close(); else selected.uiState().close();
             eventLoop.invalidate();
             return;
         }
@@ -1761,6 +1761,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             viewportController = null; navigation = null; plan = null;
             syntaxRetryAtNanos = Long.MIN_VALUE;
             prepareWindowChrome();
+            if (sessionContext.activePresentation() instanceof GitTextTab git && modalState().isNone()
+                && !ui().openFileMode && !topMenu.isOpen() && !uiSessionState.sidebar.focused
+                && git.repeatIfDue(System.nanoTime())) eventLoop.invalidate();
             return;
         }
         if (state != sessionContext.state()) {
@@ -1943,7 +1946,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             host.frameProfiler.beginFrame(sessionContext.activePresentation() instanceof PreviewTab ? "preview" : "source");
         }
         if (sessionContext.activePresentation() instanceof GitTextTab diff) {
+            diff.configure(uiSessionState.tabWidthSetting, SearchController.toSearchOptions(ui().searchUi),
+                markdownPreview.renderMemoryBudget(), options -> ui().searchUi = new SearchController.SearchUiOptions(
+                    !options.caseInsensitive(), options.matchMode(), ui().searchUi.allTabs(), options.wholeWord()));
             diff.diffLayout(uiSessionState.diffLayoutSetting);
+            diff.textOptions(uiSessionState.textOptions(dev.tuink.tui.flow.TextViewPreferences.View.DIFF));
             var prepared = WindowChrome.prepare(chromeInput(), null);
             Rect bounds = prepared.contentBounds(true);
             var content = diff.prepare(bounds, modalState().isNone() && !ui().openFileMode && !topMenu.isOpen() && !uiSessionState.sidebar.focused);
@@ -2113,7 +2120,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         else if (modal.isNone() && presentation instanceof PreviewTab && ui().preview.searchVisible && !ui().searchEditorFocused)
             focus = previewQueryFocused() ? ActiveSurface.Focus.EDITABLE_TEXT : ActiveSurface.Focus.CONTROL;
         else if (modal.isNone() && presentation instanceof GitTextTab diff && diff.searchOpen() && diff.queryFocused)
-            focus = ActiveSurface.Focus.EDITABLE_TEXT;
+            focus = diff.queryFieldFocused() ? ActiveSurface.Focus.EDITABLE_TEXT : ActiveSurface.Focus.CONTROL;
         else if (modal.isNone() && kind == ActiveSurface.Kind.SOURCE && ui().searchMode && !ui().searchEditorFocused)
             focus = SearchController.isSearchFieldFocus(host.currentSearchFocus())
                 ? ActiveSurface.Focus.EDITABLE_TEXT : ActiveSurface.Focus.CONTROL;
@@ -2225,7 +2232,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 uiSessionState.wrapLinesSetting,
                 uiSessionState.wrapWordsSetting,
                 uiSessionState.tabWidthSetting,
-                chromePreparation.contentBounds(true)
+                chromePreparation.contentBounds(true), uiSessionState.textOptions(dev.tuink.tui.flow.TextViewPreferences.View.EDITOR).lineNumbers()
             );
             int topBefore = state.getTopLine();
             int segmentBefore = state.getTopWrapSegment();
@@ -2255,7 +2262,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             uiSessionState.wrapLinesSetting,
             uiSessionState.wrapWordsSetting,
             uiSessionState.tabWidthSetting,
-            chromePreparation.contentBounds(true)
+            chromePreparation.contentBounds(true), uiSessionState.textOptions(dev.tuink.tui.flow.TextViewPreferences.View.EDITOR).lineNumbers()
         );
         contentRows = editorLayout.contentRows();
         contentCols = editorLayout.contentColumns();
@@ -2268,6 +2275,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         renderer.setPalette(host.styles);
         renderer.setHighlightActiveGutter(uiSessionState.highlightActiveGutterSetting);
+        renderer.setHighlightCursorColumn(uiSessionState.textOptions(dev.tuink.tui.flow.TextViewPreferences.View.EDITOR).cursorColumn());
         renderer.setVisibleWhitespace(uiSessionState.visibleWhitespaceSetting);
         renderer.setTabWidth(uiSessionState.tabWidthSetting);
         var decorations = sourceSyntax();
@@ -2361,6 +2369,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (!(sessionContext.activePresentation() instanceof TerminalEditorApp.EditorTab)) {
             long next = TerminalEditorApp.earlierDeadline(notice().nanosUntilExpire(nowNanos),
                 host.modalAttention().nanosUntilChange(nowNanos));
+            if (sessionContext.activePresentation() instanceof GitTextTab git)
+                next = TerminalEditorApp.earlierDeadline(next, git.nanosUntilRepeat(nowNanos));
             boolean pending = ui().preview.pending != null || documentIo.busy()
                 || ui().openFileTree != null && ui().openFileTree.loading();
             return TerminalEditorApp.earlierDeadline(next, pending ? SYNTAX_RETRY_DELAY_NANOS : -1L);
@@ -3259,7 +3269,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             var dismissal = deletedNoticePlacement.handle(pointer, new FocusContext(false, true,
                 FocusSpace.root(new Rect(0, 0, cols, rows))));
             if (dismissal.output().isPresent()) {
-                host.deletedNotices.dismiss(TerminalEditorApp.documentId(sessionContext.activePresentation()));
+                if (dismissal.output().orElseThrow().equals(DeletedGitFileTab.RESTORE)
+                    && sessionContext.activePresentation() instanceof DeletedGitFileTab deleted) restoreDeletedFile(deleted);
+                else host.deletedNotices.dismiss(TerminalEditorApp.documentId(sessionContext.activePresentation()));
                 eventLoop.invalidate();
                 return WindowInput.Consumed.INSTANCE;
             }
@@ -3699,8 +3711,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (!documentPointerHit(pointer)) return false;
         if (ui().preview.active) {
             var preview = ui().preview;
-            if (!preview.ready() || !PreviewScrollbars.from(preview.bounds, preview.result,
-                preview.top, preview.left).layout().contentBounds().contains(pointer.column(), pointer.row())) return false;
+            if (!preview.ready() || !preview.scrollbars().layout().contentBounds().contains(pointer.column(), pointer.row())) return false;
             focusDocument();
             return pointerClipboardAction(preview.selection.snapshot().selected(), preview.selection::collapseSelection);
         }
@@ -3870,13 +3881,27 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         sidebar.branches.context(repository.observation().generation());
         if (sidebar.gitEnabled()) sidebar.gitTree.adopt(repository.observation());
         else sidebar.gitTree.clear();
-        if (sidebar.tree != null) sidebar.tree.setDecorations(sidebar.gitTree.rows());
+        if (sidebar.tree != null) {
+            var files = sidebar.gitTree.virtualFiles();
+            if (sidebar.virtualTree != sidebar.tree || sidebar.virtualFiles != files) {
+                if (!sidebar.tree.virtualFiles().equals(files)) {
+                    cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+                    sidebar.tree.setVirtualFiles(files);
+                }
+                sidebar.virtualTree = sidebar.tree; sidebar.virtualFiles = files;
+            }
+            sidebar.tree.setDecorations(sidebar.gitTree.rows());
+        }
         for (var presentation : sessionContext.presentations()) if (presentation instanceof GitTextTab diff) {
             diff.diffLayout(uiSessionState.diffLayoutSetting);
+            diff.textOptions(uiSessionState.textOptions(dev.tuink.tui.flow.TextViewPreferences.View.DIFF));
             if (diff instanceof FileHistoryDiffTab) continue;
             diff.contextCurrent = diff.repositoryGeneration == (diff instanceof DiffTab fileDiff && fileDiff.subject instanceof dev.tuink.project.git.RepositoryFileHistory.Diff
                 ? fileHistoryRepository.observation().generation() : repository.observation().generation());
         }
+        uiSessionState.deletedFileAvailable = sessionContext.activePresentation() instanceof DeletedGitFileTab deleted && !deleted.restored;
+        uiSessionState.deletedFileRestoreEnabled = sessionContext.activePresentation() instanceof DeletedGitFileTab deleted
+            && !deleted.restoring && !deleted.restored && deleted.contextCurrent;
         if (pendingGitQuery != null) {
             var pending = pendingGitQuery;
             if (!pending.current().getAsBoolean()) { cancelGitQuery(); }
@@ -4198,6 +4223,68 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             eventLoop.invalidate(); return;
         }
     }
+    private dev.tuink.project.git.RepositoryComparison.Request deletedFileRequest(Path file) {
+        var entry = uiSessionState.sidebar.gitTree.deleted(file);
+        if (entry == null || !(repository.observation().result() instanceof dev.tuink.project.git.RepositoryService.Ready ready)) {
+            notice().warning("Deleted file information is unavailable; refresh Git status"); return null;
+        }
+        var kind = entry.index() == dev.tuink.project.git.RepositorySnapshot.Change.DELETED
+            ? dev.tuink.project.git.RepositoryComparison.Kind.STAGED : dev.tuink.project.git.RepositoryComparison.Kind.UNSTAGED;
+        return new dev.tuink.project.git.RepositoryComparison.Request(ready.snapshot().location(), ready.snapshot().head(), entry, kind);
+    }
+
+    private void openDeletedFile(Path file, boolean restore) {
+        var request = deletedFileRequest(file); if (request == null) return;
+        for (var presentation : sessionContext.presentations()) if (presentation instanceof DeletedGitFileTab existing
+            && existing.contextCurrent && !existing.restored && existing.saved.request().equals(request)) {
+            activatePresentation(sessionContext.presentations().indexOf(existing)); focusDocument();
+            if (restore) restoreDeletedFile(existing); return;
+        }
+        focusDocument(); cancelGitQuery();
+        long generation = repository.observation().generation();
+        pendingGitQuery = new PendingGitQuery(repository.deletedFile(request), gitHistoryIntent(null), reply -> {
+            if (reply instanceof dev.tuink.workbench.git.RepositoryCoordinator.DeletedFileReply deleted) {
+                if (deleted.result() instanceof dev.tuink.project.git.RepositoryDeletedFile.Ready ready) {
+                    var tab = new DeletedGitFileTab(ready.content(), generation, this::copyGitText);
+                    tab.repositoryDirectory = repositoryDirectory(repository);
+                    sessionContext.addProjection(tab); activatePresentation(sessionContext.presentations().indexOf(tab)); focusDocument();
+                    if (restore) restoreDeletedFile(tab);
+                } else if (deleted.result() instanceof dev.tuink.project.git.RepositoryDeletedFile.Failure failed) notice().warning(failed.message());
+            }
+            eventLoop.invalidate();
+        }, () -> {});
+        notice().info("Reading last saved file version…"); eventLoop.invalidate();
+    }
+
+    private void restoreDeletedFile(DeletedGitFileTab tab) {
+        if (tab.closed() || tab.restored || tab.restoring) return;
+        if (!tab.contextCurrent) { notice().warning("Repository context changed; reopen the deleted file from Files"); return; }
+        cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED); cancelGitQuery();
+        tab.restoring = true;
+        long generation = repository.observation().generation(), project = uiSessionState.project.generation(), intent = inputIntentRevision;
+        var recipient = UiRecipient.presentation(tab, UiRecipient.Flow.LOCAL);
+        pendingGitQuery = new PendingGitQuery(repository.restoreDeletedFile(tab.saved),
+            () -> !disposed && !tab.closed() && sessionContext.presentations().contains(tab)
+                && repository.observation().generation() == generation && uiSessionState.project.generation() == project,
+            reply -> {
+                tab.restoring = false;
+                if (reply instanceof dev.tuink.workbench.git.RepositoryCoordinator.DeletedFileReply deleted) {
+                    if (deleted.result() instanceof dev.tuink.project.git.RepositoryDeletedFile.Restored restored) {
+                        cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED); tab.restored = true;
+                        var tree = uiSessionState.sidebar.tree; if (tree != null) tree.refresh(); repository.refresh();
+                        notice(recipient).info("File restored to the working tree; index unchanged");
+                        if (sessionContext.activePresentation() == tab && inputIntentRevision == intent && modalState().isNone() && !ui().openFileMode) {
+                            var result = FilePickerOpenWorkflow.apply(new OpenFileInputRouter.OpenFile(Path.of(java.net.URI.create(restored.uri()))), tree,
+                                host.toTabSessions(tabs), sessionContext.activeTabIndex(), () -> TuiDocumentSession.create(host.clipboard));
+                            applyExplorerOpenResult(currentRecipient(), result, -1);
+                        }
+                    } else if (deleted.result() instanceof dev.tuink.project.git.RepositoryDeletedFile.Failure failed) notice(recipient).warning(failed.message());
+                }
+                eventLoop.invalidate();
+            }, () -> { tab.restoring = false; eventLoop.invalidate(); });
+        eventLoop.invalidate();
+    }
+
     private void openGitRevision(GitHistoryTab tab, dev.tuink.project.git.RepositoryHistory.VersionRequest request) {
         cancelGitQuery(); tab.busy();
         pendingGitQuery = new PendingGitQuery(repository.historicalFile(request), gitHistoryIntent(tab), reply -> {
@@ -4334,13 +4421,17 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             else tab.escape();
             return true;
         }
-        if (tab.searchOpen() && tab.queryFocused) {
-            if (command == TuinkCommand.EDIT_INSERT_NEWLINE) { tab.find(false); tab.queryFocused = false; return true; }
-            var editing = FieldInputDispatcher.command(command, tab.query, host.clipboard, 4096);
-            if (editing instanceof FieldInputDispatcher.Applied) return true;
+        if (tab.searchOpen() && tab.queryFocused && tab.placement != null && tab.placement.search != null) {
+            boolean queryField = tab.queryFieldFocused();
+            var result = SearchInputRouter.routeCommand(tab.searchFocus, tab.placement.search, command, host.clipboard);
+            tab.applySearchAction(result.action());
+            if (result.consumed()) {
+                if (queryField && command == TuinkCommand.EDIT_INSERT_NEWLINE) tab.queryFocused = false;
+                return true;
+            }
         }
         if (command == TuinkCommand.EDIT_INSERT_TAB || command == TuinkCommand.SEARCH_FOCUS_NEXT) {
-            if (tab.searchOpen()) tab.queryFocused = !tab.queryFocused; return true;
+            if (tab.searchOpen()) tab.queryFocused = true; return true;
         }
         if (tab.commands().dispatch(command)) return true;
         if (command.name().startsWith("CURSOR_") || ControlCommandRouter.unsupportedLocally(command)) {
@@ -5098,6 +5189,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 if (selected == null || explorer.mutating || documentIo.busy()) {
                     notice().info("Select an entry and wait for file operations to finish"); return true;
                 }
+                if (selected.virtual()) { notice().warning("Restore the deleted file before applying filesystem operations"); return true; }
                 if ((command == TuinkCommand.EXPLORER_MOVE || command == TuinkCommand.EXPLORER_DELETE
                     || command == TuinkCommand.EXPLORER_RENAME || command == TuinkCommand.EXPLORER_TRASH) && explorer.selectedRoot()) {
                     notice().info("The open root folder cannot be renamed, moved or deleted"); return true;
@@ -5350,6 +5442,15 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 handleExplorerCommand(TuinkCommand.FOLDER_OPEN);
             return;
         }
+        if (event instanceof PointerEvent pointer && pointer.kind() == PointerEvent.Kind.PRESS
+            && pointer.button() == PointerEvent.Button.RIGHT && pointer.modifiers().isEmpty() && explorer.tree != null) {
+            var entry = explorer.tree.entryAt(pointer.row(), pointer.column());
+            if (entry != null && entry.virtual() && entry.kind() == FileTreeModel.Kind.FILE) {
+                cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+                explorer.tree.select(entry.path()); explorer.focused = true;
+                topMenu.openFor(CommandInvocation.of(TuinkCommand.MENU_EXPLORER.id())); eventLoop.invalidate(); return;
+            }
+        }
         var result = explorer.placement.tree().handle(event, System.nanoTime(), TerminalEditorApp.OPEN_DIALOG_DOUBLE_CLICK_NANOS);
         pointerCapture.observe(this, explorer.placement.treeScope(), "tree", result);
         result.output().ifPresent(this::applyExplorerAction);
@@ -5370,6 +5471,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (action instanceof FileTreeView.ToggleRequested toggle) explorer.tree.requestExpansion(toggle.id(), toggle.expand());
         if (action instanceof FileTreeView.FileRequested open) {
+            var entry = explorer.selectedEntry();
+            if (entry != null && entry.virtual() && entry.kind() == FileTreeModel.Kind.FILE) {
+                openDeletedFile(open.file(), false); return;
+            }
             if (documentIo.busy()) { notice().info("A file operation is already in progress"); return; }
             explorer.focused = false;
             var result = FilePickerOpenWorkflow.apply(new OpenFileInputRouter.OpenFile(open.file()), explorer.tree,
@@ -5611,10 +5716,38 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (surface.focus() != ActiveSurface.Focus.CONTENT && ControlCommandRouter.unsupportedLocally(availability)) return;
         var access = surface.availability(availability);
         if (!access.enabled()) { notice().warning(access.reason()); return; }
+        if (availability == TuinkCommand.VIEW_TEXT_OPTIONS || availability == TuinkCommand.VIEW_TEXT_TOGGLE
+            || availability == TuinkCommand.VIEW_TEXT_BACK) {
+            if (availability == TuinkCommand.VIEW_TEXT_BACK) {
+                topMenu.openFor(CommandInvocation.of(TuinkCommand.MENU_VIEW.id()));
+            } else {
+                try {
+                    var featureName = key.invocation().argument("feature").orElse(null);
+                    if (featureName == null) { notice().warning("Choose a text display option in View"); return; }
+                    var feature = dev.tuink.tui.flow.TextViewPreferences.Feature.valueOf(featureName);
+                    if (availability == TuinkCommand.VIEW_TEXT_TOGGLE) {
+                        var viewName = key.invocation().argument("view").orElse(null);
+                        if (viewName == null) return;
+                        cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+                        cancelDocumentPointerInteraction();
+                        var view = dev.tuink.tui.flow.TextViewPreferences.View.valueOf(viewName);
+                        uiSessionState.toggleTextOption(view, feature);
+                        reportTemporaryPreferencesChange();
+                    }
+                    topMenu.openTextOptions(feature);
+                    if (availability == TuinkCommand.VIEW_TEXT_TOGGLE) topMenu.adopt(new dev.tuiframe.widget.MenuBar.State(
+                        TopMenuController.VIEW_INDEX,
+                        dev.tuink.tui.flow.TextViewPreferences.View.valueOf(key.invocation().argument("view").orElseThrow()).ordinal() + 2, 0));
+                } catch (IllegalArgumentException invalid) {
+                    notice().warning("Unknown text display option or view; choose it from View");
+                }
+            }
+            eventLoop.invalidate(); return;
+        }
         if (availability == TuinkCommand.VIEW_REVEAL_SOURCE) { executeCommonContentCommand(availability); return; }
         if (sessionContext.activePresentation() instanceof GitTextTab diff && modalState().isNone() && !ui().openFileMode
             && !uiSessionState.sidebar.focused) {
-            if (readSystemClipboard && availability == TuinkCommand.EDIT_PASTE && diff.searchOpen() && diff.queryFocused) {
+            if (readSystemClipboard && availability == TuinkCommand.EDIT_PASTE && diff.queryFieldFocused()) {
                 systemClipboard.paste(clipboardTarget(key, surface), () -> executeResolvedCommand(key, false)); return;
             }
             if (handleGitTextCommand(diff, availability)) return;
@@ -6361,7 +6494,16 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             var newlyOpened = sessionContext.source(result.openedDocument().viewId());
             applyMarkdownOpenPolicy(newlyOpened, !documentPromptActive && publishToOpenedView);
         }
-        if (context.fromExplorer() && openedView != null) focusDocument();
+        if (context.fromExplorer() && openedView != null) {
+            focusDocument();
+            var original = sessionContext.presentation(recipient.presentationId());
+            var opened = sessionContext.source(openedView);
+            if (publishToOpenedView && original instanceof DeletedGitFileTab deleted && deleted.restored && opened != null
+                && deleted.captionPath().equals(JvmDocumentStorage.boundPhysicalPath(opened.documentSession().document().binding()))) {
+                cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+                sessionContext.removePresentation(deleted.presentationId()); deleted.close();
+            }
+        }
         if (context.search() != null && openedView != null && context.intentRevision() == inputIntentRevision)
             navigateProjectSearchResult(openedView, context.search());
         if (context.notes() != null && openedView != null && context.intentRevision() == inputIntentRevision) {
@@ -6909,6 +7051,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         for (TabUiState owner : knownUiStates) owner.close();
         for (WindowTab tab : sessionContext.presentations()) {
             if (tab instanceof PreviewTab preview) preview.close();
+            else if (tab instanceof GitTextTab git) git.close();
             else tab.uiState().close();
         }
         globalUi.close();
@@ -7074,6 +7217,25 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private boolean handleApplicationCommand(TuinkCommand command) {
+        if (command == TuinkCommand.DOCUMENT_RESTORE_DELETED) {
+            topMenu.close();
+            if (sessionContext.activePresentation() instanceof DeletedGitFileTab deleted) restoreDeletedFile(deleted);
+            else notice().warning("The active tab is not a deleted file version");
+            return true;
+        }
+        if (command == TuinkCommand.EXPLORER_OPEN_DELETED || command == TuinkCommand.EXPLORER_DIFF_DELETED
+            || command == TuinkCommand.EXPLORER_RESTORE_DELETED) {
+            topMenu.close();
+            var entry = uiSessionState.sidebar.selectedEntry();
+            if (entry == null || !entry.virtual() || entry.kind() != FileTreeModel.Kind.FILE) {
+                notice().warning("Select a deleted file in Files"); return true;
+            }
+            if (command == TuinkCommand.EXPLORER_DIFF_DELETED) {
+                var request = deletedFileRequest(entry.path());
+                if (request != null) { focusDocument(); openGitDiff(new GitPanel.Selection(request, repository.observation().generation())); }
+            } else openDeletedFile(entry.path(), command == TuinkCommand.EXPLORER_RESTORE_DELETED);
+            return true;
+        }
         if (command == TuinkCommand.VIEW_PALETTES_SINGLE || command == TuinkCommand.VIEW_PALETTES_EQUAL
             || command == TuinkCommand.VIEW_PALETTES_CUSTOM) {
             cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);

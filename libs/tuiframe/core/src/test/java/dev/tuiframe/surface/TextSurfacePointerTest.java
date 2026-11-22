@@ -1,4 +1,4 @@
-package dev.tuink.render.surface;
+package dev.tuiframe.surface;
 
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuiframe.geometry.Rect;

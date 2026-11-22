@@ -610,7 +610,7 @@ public class RenderPlanBuilder {
             tabWidth
         ) + 1;
         int totalColumns = Math.max(textLayout.maxVisualLineWidth(tabWidth), cursorExtent);
-        BracketPair bracketPair = bracketMatchingEnabled ? bracketPairForCursor(model, state) : null;
+        BracketPair bracketPair = bracketMatchingEnabled ? bracketPairForCursor(model, state.getCursor()) : null;
         if (bracketMatchingEnabled || rainbowBracketsEnabled) {
             ensureBracketDecorationCache(model);
         }
@@ -1071,11 +1071,11 @@ public class RenderPlanBuilder {
 
     private static String lineNumberGutter(int lineNumber, int gutterWidth, GutterDiffFlag diff) {
         char marker = markerChar(diff);
-        return marker + String.format("%" + (gutterWidth - 2) + "d ", lineNumber);
+        return gutterWidth < 3 ? String.valueOf(marker) : marker + String.format("%" + (gutterWidth - 2) + "d ", lineNumber);
     }
 
     private static String tildeGutter(int gutterWidth) {
-        return " " + String.format("%" + (gutterWidth - 2) + "s ", "~");
+        return gutterWidth < 3 ? " " : " " + String.format("%" + (gutterWidth - 2) + "s ", "~");
     }
 
     private static char markerChar(GutterDiffFlag diff) {
@@ -1103,7 +1103,7 @@ public class RenderPlanBuilder {
         List<StyleSpan> spans = new ArrayList<>(2);
         Style style = pair.match() == null ? unmatchedBracketStyle
             : pair.kind() == MatchKind.QUOTE ? quoteMatchStyle : bracketMatchStyle;
-        addBracketSpan(spans, pair.primary(), lineIndex, leftColumn, visibleLength, style);
+        if (pair.match() == null || pair.kind() == MatchKind.QUOTE) addBracketSpan(spans, pair.primary(), lineIndex, leftColumn, visibleLength, style);
         addBracketSpan(spans, pair.match(), lineIndex, leftColumn, visibleLength, style);
         return spans;
     }
@@ -1237,8 +1237,15 @@ public class RenderPlanBuilder {
         return new StyleSpan(visStart, visEnd, currentSearchMatchStyle);
     }
 
-    private BracketPair bracketPairForCursor(TextModel model, EditorState state) {
-        Position cursor = model.clamp(state.getCursor());
+    /** Reuses the same lexical limits and cache for non-editable text projections. */
+    public Position matchingBracket(TextModel model, Position cursor) {
+        ensureQuoteMaskCache(model);
+        var pair = bracketPairForCursor(model, cursor);
+        return pair == null ? null : pair.match();
+    }
+
+    private BracketPair bracketPairForCursor(TextModel model, Position requestedCursor) {
+        Position cursor = model.clamp(requestedCursor);
         long revision = model.revision();
         if (bracketCacheRevision == revision
             && cursor.equals(bracketCacheCursor)) {

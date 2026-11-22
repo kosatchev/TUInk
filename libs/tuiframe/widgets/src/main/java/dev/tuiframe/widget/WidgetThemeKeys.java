@@ -16,6 +16,8 @@ public final class WidgetThemeKeys {
     public static final WidgetStyleRole TEXT_FIELD_FOCUSED = new WidgetStyleRole("widget.text-field.focused");
     public static final WidgetStyleRole TEXT_FIELD_DISABLED = new WidgetStyleRole("widget.text-field.disabled");
     public static final WidgetStyleRole TEXT_FIELD_SELECTION = new WidgetStyleRole("widget.text-field.selection");
+    public static final WidgetStyleRole TEXT_LINE_NUMBER_ACTIVE = new WidgetStyleRole("widget.text.line-number-active");
+    public static final WidgetStyleRole TEXT_SELECTION = new WidgetStyleRole("widget.text.selection");
     public static final WidgetStyleRole TEXT_FIELD_PLACEHOLDER = new WidgetStyleRole("widget.text-field.placeholder");
     public static final WidgetStyleRole TEXT_FIELD_PLACEHOLDER_FOCUSED = new WidgetStyleRole("widget.text-field.placeholder.focused");
     public static final WidgetStyleRole TEXT_FIELD_PLACEHOLDER_DISABLED = new WidgetStyleRole("widget.text-field.placeholder.disabled");

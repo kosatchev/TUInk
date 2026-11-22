@@ -48,6 +48,16 @@ class GitHistoryTabTest {
         requested.set(null); tab.activate(tab.rowCount() - 1); assertNull(requested.get());
         assertTrue(tab.tools().stream().noneMatch(tool -> tool.label().equals("More")));
     }
+    @Test void commitRowsRetainBoundedHorizontalKeyboardAndWheelScrolling() {
+        try (var tab = new GitHistoryTab(page(0, 1, false), 1, ignored -> {})) {
+            var bounds = new Rect(0, 0, 20, 8); tab.prepare(bounds, true);
+            tab.scroll(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT)); assertTrue(tab.horizontalOffset() > 0);
+            tab.scroll(KeyStroke.of(KeyStroke.Key.ARROW_LEFT)); assertEquals(0, tab.horizontalOffset());
+            tab.scroll(new dev.tuiframe.input.PointerEvent(3, 5, dev.tuiframe.input.PointerEvent.Kind.SCROLL_RIGHT,
+                dev.tuiframe.input.PointerEvent.Button.NONE, Set.of()));
+            assertTrue(tab.horizontalOffset() > 0);
+        }
+    }
     @Test void retainedPlacementCannotActivateACommitAfterTheDatasetChangesAndBadPagesKeepTheOldList() {
         var first = page(0, 2, true); var tab = new GitHistoryTab(first, 1, ignored -> {});
         var chosen = new AtomicReference<CommitRequest>(); tab.onCommit(chosen::set);

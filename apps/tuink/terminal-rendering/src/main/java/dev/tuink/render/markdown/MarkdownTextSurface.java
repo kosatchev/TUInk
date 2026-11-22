@@ -2,9 +2,9 @@ package dev.tuink.render.markdown;
 
 import dev.tuiframe.text.TerminalText;
 import dev.tuiframe.text.TerminalTextLayoutCache.MetricsHandle;
-import dev.tuink.render.surface.TextSurfaceContent;
-import dev.tuink.render.surface.TextSurfaceGeometry;
-import dev.tuink.render.surface.TextSurfaceInteraction;
+import dev.tuiframe.surface.TextSurfaceContent;
+import dev.tuiframe.surface.TextSurfaceGeometry;
+import dev.tuiframe.surface.TextSurfaceInteraction;
 import java.util.Objects;
 
 /** Borrowed immutable Markdown projection and metrics, with no editor or selection state. */
@@ -90,6 +90,21 @@ public final class MarkdownTextSurface implements TextSurfaceGeometry<Integer>, 
         int bounded = Math.clamp(offset, 0, text.length());
         if (hasGeometry()) return ceil ? geometry.projectionCeil(bounded) : geometry.projectionFloor(bounded);
         return semanticBoundary(text, bounded, ceil);
+    }
+    public Atom<Integer> wordAt(TextSurfaceInteraction.Visual visual) {
+        var atom = selectionAtom(visual);
+        if (atom != null) return atom;
+        int offset = positionAt(visual);
+        if (hasGeometry()) {
+            var word = geometry.projectionWord(offset);
+            return new Atom<>(word.start(), word.end());
+        }
+        String text = result.document().projection().text();
+        int start = text.lastIndexOf('\n', Math.max(-1, offset - 1)) + 1;
+        int end = text.indexOf('\n', offset); if (end < 0) end = text.length();
+        var metrics = TerminalText.streamingGeometry(TerminalText.slice(text, start, end), 4);
+        var word = TerminalText.wordAt(metrics, offset - start);
+        return new Atom<>(start + word.start(), start + word.end());
     }
     public static int semanticBoundary(String text, int offset, boolean ceil) {
         int safe = Math.clamp(offset, 0, text.length());

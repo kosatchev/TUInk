@@ -28,6 +28,7 @@ final class TopMenuController {
 
     enum SettingsPage { MAIN, RESOURCE_MODES, LOG_OPTIONS, LOG_AUTO_THRESHOLDS, LOG_REFRESH_INTERVALS }
 
+    private dev.tuink.tui.flow.TextViewPreferences.Feature textOptionsPage;
     private MenuBar.State state = MenuBar.State.closed();
     private SettingsPage settingsPage = SettingsPage.MAIN;
 
@@ -41,12 +42,22 @@ final class TopMenuController {
 
     void adopt(MenuBar.State nextState) {
         state = Objects.requireNonNull(nextState, "nextState");
+        if (!state.isOpen() || state.openMenuIndex() != VIEW_INDEX) textOptionsPage = null;
         if (!state.isOpen() || state.openMenuIndex() != SETTINGS_INDEX) settingsPage = SettingsPage.MAIN;
     }
 
     void close() {
+        textOptionsPage = null;
         state = MenuBar.State.closed();
         settingsPage = SettingsPage.MAIN;
+    }
+
+    dev.tuink.tui.flow.TextViewPreferences.Feature textOptionsPage() { return textOptionsPage; }
+
+    void openTextOptions(dev.tuink.tui.flow.TextViewPreferences.Feature feature) {
+        textOptionsPage = feature;
+        settingsPage = SettingsPage.MAIN;
+        state = MenuBar.State.open(VIEW_INDEX);
     }
 
     void openResourceModes() {
@@ -91,6 +102,7 @@ final class TopMenuController {
         if (menuIndex < 0) {
             return false;
         }
+        textOptionsPage = null;
         settingsPage = SettingsPage.MAIN;
         state = MenuBar.State.open(menuIndex);
         return true;

@@ -263,6 +263,28 @@ Filters header counts active restrictions. One action changes between
 separate messages; selecting a result shows its full path and exact position in
 the window status. Match highlighting and zero-width markers also work without color.
 
+### Text display options
+
+**View** has nested **Matching bracket**, **Auto highlight selection**,
+**Highlight cursor column**, **Highlight current line number**, and **Show line
+numbers** menus. Each contains independent Editor, Markdown and Diff checkboxes,
+saved between launches. Editor enables all five except the column by default;
+Markdown disables all five; Diff enables its column, line numbers and current
+line-number highlight. Disable the highlight before hiding numbers; enable
+numbers before enabling their highlight. Unavailable choices are gray.
+
+The text caret inverts only its own cell. Selected text keeps the editor's accent
+colors, while the bracket partner and search matches use bright highlighting.
+Column emphasis preserves the containing text background; Parallel Diff applies
+it at the same visual column on both sides. Markdown numbers refer to source
+lines; display continuations do not introduce new numbers.
+
+Double-click a word in Source, Markdown Preview, Diff or an input field to select
+it. Drag from the second press to extend the selection by whole words in either
+direction. Markdown copies its semantic text and keeps formulas atomic; Diff
+copies only the chosen version's text, excluding gutters. Double-clicking a
+navigation entry still opens or expands that entry.
+
 ### Git status, branches and history
 
 The **Git** menu (`F8`) and Git palettes become available after background
@@ -285,6 +307,20 @@ Opening files uses the ordinary Source admission workflow. **Git → Branches & 
 or `Alt+K` focuses **Git Branches & Tags**. `Alt+R` or **Git → Refresh** refreshes
 repository state. Arrows and Page Up/Down navigate; Escape returns to the document.
 Enter or a double-click on a status file opens its saved-data comparison.
+
+Deleted tracked files remain in **Files** at their original paths, with a red,
+struck-through name and a deletion badge. Enter or a double-click opens the last
+saved version read only, preferring the index and falling back to HEAD. Right-click
+opens the contextual **Explorer** menu: open the saved version, show its deletion
+Diff, or restore it. The same menu is available from the keyboard.
+
+The deleted-file view has a persistent yellow footer with **Restore**; **File →
+Restore deleted file** provides the keyboard action. Restoration writes only the
+working file and leaves the index unchanged. It preserves Git checkout filters,
+line endings and executable mode, and refuses to overwrite a file that appeared
+again. On success the restored file opens for ordinary editing and replaces the
+deleted-version view. Files above the existing text-preview limits still offer
+restoration, streamed with a 256 MiB output limit.
 
 Git 2.31 or newer must be installed for repository features. The palette shows
 the repository root, branch or detached/unborn HEAD, locally known upstream
@@ -323,6 +359,17 @@ central divider. Find searches both sides, including horizontally hidden text;
 clicking a side chooses its Source coordinates.
 Below 41 content columns Parallel temporarily displays Unified with an
 explanation; widening the view restores Parallel.
+
+Diff Find uses the editor's case, whole-word, Strict, Wildcard and Regex options.
+Next/Prev visit each occurrence and reveal horizontally hidden matches. Search
+includes raw text from expanded files, with both sides of Parallel, and file names
+for navigation. A file-name result selects its file header, including collapsed
+entries. Line numbers, markers and other headings are excluded; collapsed file
+contents are not loaded for Find.
+The result counter marks the 10,000-match limit; an invalid expression or exceeded
+work budget reports an error without changing the comparison. Tabs use the
+editor's tab width. Selection and Copy preserve the original text without gutters;
+dragging beyond the viewport continues scrolling until release.
 
 File headers show status and, once read, added/removed line counts. The summary
 labels partial totals while some files are unread. Additions are green, removals
@@ -403,7 +450,8 @@ historical contents in a separate read-only tab; **Before** or `B` opens the
 parent's version. For a deleted file, Version opens the parent version.
 These actions also work from rows inside that file's expanded Diff.
 The tab shows commit, path and blob identity, with its own Find, Copy and
-viewport. `Ctrl+A`, `Ctrl+C` copy the historical text; Save, Undo and Source
+viewport. Historical files support the same precise text selection and Find as
+Diff; copying preserves their original line endings. `Ctrl+A`, `Ctrl+C` copy the historical text; Save, Undo and Source
 navigation are unavailable. Existing Source buffers and their Undo remain intact.
 Escape first collapses the selected file, then returns from commit files to
 the selected history row. **Refresh** or
@@ -1318,7 +1366,7 @@ libs/
     search/                 # :project-search — portable search over text sources
     search-jvm/             # :project-search-jvm — filesystem and ignore adapter
     git/                    # :project-git — Java 17 repository contracts and byte path identities
-    git-jvm/                # :project-git-jvm — bounded read-only system Git adapter
+    git-jvm/                # :project-git-jvm — bounded system Git adapter
   notes/
     model/                  # :notes — Java 17 metadata, grouping and search
     jvm/                    # :notes-jvm — configuration, inventory and publication

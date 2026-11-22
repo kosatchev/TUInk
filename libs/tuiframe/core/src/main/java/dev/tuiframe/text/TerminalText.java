@@ -9,6 +9,21 @@ import java.util.regex.Pattern;
 
 /** Grapheme-aware terminal cell metrics shared by terminal frontends. */
 public final class TerminalText {
+    public record WordRange(int start, int end) {}
+
+    /** Word lookup borrows admitted geometry; it does not build a second grapheme index. */
+    public static WordRange wordAt(Geometry geometry, int offset) {
+        return wordAt(geometry.sequence(), offset, geometry::floorBoundary, geometry::previousBoundary, geometry::nextBoundary);
+    }
+    public static WordRange wordAt(CharSequence text, int offset, java.util.function.IntUnaryOperator floor,
+                                   java.util.function.IntUnaryOperator previous, java.util.function.IntUnaryOperator next) {
+        var range = dev.tuink.unicode.WordBoundaries.at(text, offset, floor, previous, next);
+        return new WordRange(range.start(), range.end());
+    }
+    public static int wordGroup(CharSequence text, int start, int end) {
+        return dev.tuink.unicode.WordBoundaries.group(text, start, end);
+    }
+
     /** Maximum UTF-16 payload emitted for one physical cell, including visible orphan marks. */
     public static final int MAX_DISPLAY_GRAPHEME_LENGTH = 256;
 

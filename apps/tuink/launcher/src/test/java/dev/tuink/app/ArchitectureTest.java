@@ -51,7 +51,8 @@ class ArchitectureTest {
         .and().resideOutsideOfPackage("dev.tuiframe.jline..")
         .should().onlyDependOnClassesThat().resideInAnyPackage(
             "java..",
-            "dev.tuiframe.."
+            "dev.tuiframe..",
+            "dev.tuink.unicode.."
         );
 
     static final ArchRule TERMINAL_FOUNDATION_DOES_NOT_DEPEND_ON_JLINE_BACKEND = noClasses()

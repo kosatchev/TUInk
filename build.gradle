@@ -77,7 +77,7 @@ def allowedProjectDependencies = [
     ':markdown-math': [':markdown-preview'] as Set,
     ':markdown-mermaid': [':markdown-preview'] as Set,
     ':unicode-text'    : [] as Set,
-    ':tuiframe-core'   : [] as Set,
+    ':tuiframe-core'   : [':unicode-text'] as Set,
     ':tuiframe-jline'  : [':tuiframe-core'] as Set,
     ':tuiframe-widgets': [':tuiframe-core'] as Set,
     ':tuiframe-explorer': [':tuiframe-core', ':tuiframe-widgets', ':file-operations-jvm'] as Set,

@@ -49,6 +49,18 @@ final class MarkdownPreviewPainter {
                     paintLine(canvas, line, placement, content, index, content.y() + y, overlay);
                 }
             } finally { canvas.restore(contentMark); }
+            if (placement.decorations().options().lineNumbers()) {
+                int width = Math.min(placement.decorations().gutterWidth(), bounds.width());
+                int active = placement.caret() == null ? 0 : placement.sourceLine(placement.caret().row());
+                for (int y = 0; y < content.height() && placement.top() + y < result.lines().size(); y++) {
+                    int number = placement.lineNumber(placement.top() + y);
+                    var style = placement.decorations().options().activeLineNumber() && number > 0 && number == active
+                        ? palette.windows().renderGutterActive() : palette.windows().renderGutter();
+                    canvas.fill(new dev.tuiframe.geometry.Rect(bounds.x(), content.y() + y, width, 1), style);
+                    String label = number == 0 ? "" : " " + String.format("%" + Math.max(1, width - 2) + "d ", number);
+                    CellText.drawClipped(canvas, bounds.x(), content.y() + y, label, style, width);
+                }
+            }
             ScrollStyle scrollStyle = ScrollStyle.fromParent(overlay.body, palette.windows().renderBorder());
             if (scrollbars.vertical() != null) scrollbars.vertical().draw(canvas, scrollStyle);
             if (scrollbars.horizontal() != null) scrollbars.horizontal().draw(canvas, scrollStyle);
@@ -106,7 +118,7 @@ final class MarkdownPreviewPainter {
             && endColumn >= 0 && placement.caret().column() >= endColumn && placement.caret().column() >= left
             && placement.caret().column() < left + columns) {
             canvas.put(content.x() + placement.caret().column() - left, row, " ",
-                new CellStyle(body.fg(), body.bg(), true, true));
+                body);
         }
         var marker = placement.resultMarker();
         if (marker != null && marker.row() == lineIndex && endColumn >= 0 && marker.column() >= endColumn
@@ -163,7 +175,7 @@ final class MarkdownPreviewPainter {
         private final UiStyles.PreviewStyles preview;
         private final SyntaxStyleResolver syntax;
         private final long styleRevision;
-        private final CellStyle selected, search, currentSearch;
+        private final CellStyle selected, search, currentSearch, bracketStyle;
         private final PreviewSelection.Range selection, currentMatch;
         private static final int ROLE_COUNT = MarkdownLayout.Role.values().length;
         private final CellStyle[] roles = new CellStyle[ROLE_COUNT * 2];
@@ -173,7 +185,8 @@ final class MarkdownPreviewPainter {
         private CellStyle lineBody;
         private boolean blockLine, blockBackground;
         private MarkdownLayout.Line line;
-        private int offset, runIndex, syntaxIndex, caretStart, markerStart;
+        private int offset, runIndex, syntaxIndex, markerStart, columnStart;
+        private int row;
         private boolean rebuildBase;
 
         PreviewOverlay(MarkdownPreviewState.Placement placement, UiStyles.Palette palette, boolean color) {
@@ -185,6 +198,7 @@ final class MarkdownPreviewPainter {
             blockBody = cellStyle(preview.codeBody(), color);
             lineBody = body;
             selected = EditorStyleAdapter.toCell(palette.windows().renderSelection());
+            bracketStyle = EditorStyleAdapter.toCell(palette.syntax().bracketMatch());
             search = EditorStyleAdapter.toCell(palette.windows().renderSearchMatch());
             currentSearch = EditorStyleAdapter.toCell(palette.windows().renderCurrentSearchMatch());
             selection = placement.selection().selected() ? placement.selection().range() : null;
@@ -220,18 +234,22 @@ final class MarkdownPreviewPainter {
             return style;
         }
         void bind(MarkdownLayout.Line line, int row, int offset, TerminalText.Geometry metrics, boolean rebuildBase) {
+            this.row = row;
             this.line = line; this.offset = offset; this.rebuildBase = rebuildBase; runIndex = 0; syntaxIndex = 0;
             while (runIndex < line.runs().size() && line.runs().get(runIndex).end() <= offset) runIndex++;
             while (syntaxIndex < line.syntax().size() && line.syntax().get(syntaxIndex).end() <= offset) syntaxIndex++;
-            caretStart = placement.contentFocused() && placement.caret() != null && placement.caret().row() == row
+            columnStart = placement.decorations().options().cursorColumn() && placement.caret() != null
+                && placement.caret().column() < metrics.visualWidth()
                 ? metrics.offsetForVisualColumn(placement.caret().column(), TerminalText.Bias.FLOOR) : -1;
+            if (columnStart >= 0 && Character.isWhitespace(line.text().charAt(columnStart))) columnStart = -1;
             var marker = placement.resultMarker();
             markerStart = marker != null && marker.row() == row
                 ? metrics.offsetForVisualColumn(marker.column(), TerminalText.Bias.FLOOR) : -1;
         }
         @Override public CellStyle resolve(int start, int end, CellStyle base) {
             int absoluteStart = offset + start, absoluteEnd = offset + end;
-            if (rebuildBase || selection != null || currentMatch != null || !placement.searchMatches().isEmpty()
+            if (rebuildBase || columnStart >= 0 || placement.decorations().bracket() != null || !placement.decorations().automatic().isEmpty()
+                || selection != null || currentMatch != null || !placement.searchMatches().isEmpty()
                 || placement.resultMatch() != null) {
                 while (runIndex < line.runs().size() && line.runs().get(runIndex).end() <= absoluteStart) runIndex++;
                 var run = runIndex < line.runs().size() ? line.runs().get(runIndex) : null;
@@ -242,12 +260,17 @@ final class MarkdownPreviewPainter {
                     var token = syntaxIndex < line.syntax().size() ? line.syntax().get(syntaxIndex) : null;
                     if (token != null && token.start() <= absoluteStart) base = syntax(token.styleKey());
                 }
+                if (absoluteStart == columnStart) base = dev.tuiframe.render.TextColumn.style(base);
+                var bracket = placement.decorations().bracket();
+                if (bracket != null && bracket.line() == row && absoluteStart <= bracket.col() && absoluteEnd > bracket.col())
+                    base = bracketStyle;
                 if (run != null && run.projectionStart() >= 0) {
                     int from = run.projectionStart(), to = run.projectionEnd();
                     if (PreviewSelection.linear(run)) {
                         from += Math.max(0, absoluteStart - run.start());
                         to = Math.min(to, from + absoluteEnd - absoluteStart);
                     }
+                    if (overlaps(placement.decorations().automatic(), from, to)) base = search;
                     if (overlaps(placement.searchMatches(), from, to)) base = search;
                     if (currentMatch != null && currentMatch.intersects(from, to)) base = currentSearch;
                     if (selection != null && selection.intersects(from, to)) base = selected;
@@ -255,7 +278,6 @@ final class MarkdownPreviewPainter {
                 }
             }
             if (absoluteStart == markerStart) base = new CellStyle(currentSearch.fg(), currentSearch.bg(), currentSearch.bold(), true);
-            if (absoluteStart == caretStart) base = new CellStyle(base.fg(), base.bg(), true, true);
             return base;
         }
     }

@@ -31,8 +31,7 @@ final class GitBranchesPanel {
         new DropDown.Option<>(RepositoryHistory.Order.TOPOLOGICAL, "Topological"),
         new DropDown.Option<>(RepositoryHistory.Order.CHRONOLOGICAL, "Chronological")), RepositoryHistory.Order.TOPOLOGICAL);
     private long generation = Long.MIN_VALUE, epoch;
-    private int pressed = -1;
-    private long pressedAt;
+    private final dev.tuiframe.input.ClickTracker<Integer> clicks = new dev.tuiframe.input.ClickTracker<>();
     private Consumer<ComparisonRequest> choose = ignored -> {};
     private Consumer<FileRequest> open = ignored -> {};
     private Consumer<RepositoryHistory.CommitRequest> commit = ignored -> {};
@@ -47,7 +46,7 @@ final class GitBranchesPanel {
     boolean historyRequested() { return comparison == null && tree.requestReady(); }
     long historyEpoch() { return tree.historyEpoch(); }
     RepositoryHistory.PageRequest takeHistoryRequest() { return tree.takeRequest(); }
-    void accept(RepositoryHistory.Page page) { tree.accept(page); epoch++; pressed = -1; }
+    void accept(RepositoryHistory.Page page) { tree.accept(page); epoch++; clicks.cancel(); }
     void historyFailure(String text) { tree.failure(text); epoch++; }
     void historyCancelled(long captured) { if (tree.historyEpoch() == captured) { tree.cancelled(); epoch++; } }
     void showHistory() { comparison = null; filterFocused = orderFocused = false; dismissPopup(); tree.showSelection(); epoch++; }
@@ -56,15 +55,15 @@ final class GitBranchesPanel {
         generation = value; epoch++; tree.clear(); comparison = null; filter.set(""); filterFocused = orderFocused = false; dismissPopup();
         treeState = TreeView.State.initial(); preparedTree = null; preparedRows = null;
         fileState = ListView.State.initial(); unavailable = "Reading repository…"; error = "";
-        loading = busy = false; pressed = -1; catalogRequested = true;
+        loading = busy = false; clicks.cancel(); catalogRequested = true;
     }
-    void requestCatalog() { epoch++; comparison = null; tree.refresh(); error = ""; busy = false; catalogRequested = true; pressed = -1; }
+    void requestCatalog() { epoch++; comparison = null; tree.refresh(); error = ""; busy = false; catalogRequested = true; clicks.cancel(); }
     void catalogStarted() { catalogRequested = false; loading = true; error = ""; }
     void unavailable(String text) { catalogRequested = loading = busy = false; unavailable = text; error = ""; }
     void accept(Catalog catalog) { tree.accept(catalog); loading = busy = false; error = unavailable = ""; epoch++; }
     void accept(Comparison value) {
         comparison = value; filterFocused = orderFocused = false; dismissPopup(); loading = busy = false; error = "";
-        fileState = new ListView.State(value.changes().isEmpty() ? -1 : 0, 0); epoch++; pressed = -1;
+        fileState = new ListView.State(value.changes().isEmpty() ? -1 : 0, 0); epoch++; clicks.cancel();
     }
     void failure(String text) { loading = busy = false; catalogRequested = false; error = text; epoch++; }
     void busy() { busy = true; error = ""; }
@@ -90,7 +89,7 @@ final class GitBranchesPanel {
         if (tree.active() != null) { tree.collapse(); epoch++; return true; }
         return false;
     }
-    void changed() { tree.filter(filter.text()); epoch++; pressed = -1; error = ""; }
+    void changed() { tree.filter(filter.text()); epoch++; clicks.cancel(); error = ""; }
     RepositoryHistory.Target historyTarget() { return tree.selectedTarget(); }
     String selectionStatus() {
         if (!error.isEmpty()) return error;
@@ -136,7 +135,7 @@ final class GitBranchesPanel {
             default -> { return; }
         }
         if (row.kind() != Kind.COMMIT) epoch++;
-        pressed = -1;
+        clicks.cancel();
     }
     private static String fitEnd(String text, int width) {
         return width <= 0 ? "" : CellText.width(text) <= width ? text : width == 1 ? "…" : CellText.clip(text, 0, width - 1) + "…";
@@ -275,8 +274,7 @@ final class GitBranchesPanel {
         }
         private void pressed(int selected) {
             long now = System.nanoTime();
-            if (pressed == selected && now - pressedAt < 400_000_000L) { pressed = -1; activate(selected); }
-            else { pressed = selected; pressedAt = now; }
+            if (clicks.press(selected, now)) activate(selected);
         }
         private InteractionResult<ListView.Action> treeResult(InteractionResult<TreeView.Action<GitHistoryTree.Row>> result) {
             if (capturedEpoch != epoch) {
@@ -295,11 +293,12 @@ final class GitBranchesPanel {
         private InteractionResult<ListView.Action> orderInput(TuiInputEvent event, FocusContext context) {
             var result = order.handle(event, new FocusContext(focused && orderFocused && enabled, enabled, context.space()));
             if (result.output().orElse(null) == DropDown.Action.VALUE_CHANGED && orders.value() != tree.order()) {
-                tree.toggleOrder(); epoch++; pressed = -1;
+                tree.toggleOrder(); epoch++; clicks.cancel();
             }
             return result.mapOutput(ignored -> new ListView.StateChanged(new ListView.State(tree.selectedIndex(), tree.firstVisible())));
         }
         @Override public InteractionResult<ListView.Action> handle(TuiInputEvent event, FocusContext context) {
+            clicks.beforeInput(event);
             if (!enabled || compact || capturedEpoch != epoch) return InteractionResult.handled();
             if (popupOpen()) return orderInput(event, context);
             if (event instanceof PointerEvent pointer && pointer.kind() == PointerEvent.Kind.PRESS) {

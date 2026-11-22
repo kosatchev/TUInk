@@ -79,7 +79,8 @@ class MarkdownPreviewKeyboardViewportTest {
         assertTrue(placement.bounds().contains(caret));
         var buffer = new CellBuffer(12, 80);
         MarkdownPreviewPainter.paint(new Canvas(buffer), placement, UiStyles.forTheme(UiStyles.Theme.CYAN), true);
-        assertTrue(buffer.get(caret.y(), caret.x()).style().underline());
+        dev.tuiframe.render.TextCursor.paint(buffer, dev.tuiframe.screen.ScreenCursor.visibleAt(caret));
+        assertTrue(buffer.get(caret.y(), caret.x()).style().inverse());
         state.close();
     }
 

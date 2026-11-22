@@ -42,16 +42,18 @@ class MonochromeDecorationIntegrationTest {
             assertEquals(unmatched, styleAt(window, "unmatched(", "unmatched".length()));
             assertEquals(syntax ? CellColor.BRIGHT_BLUE : CellColor.DEFAULT, styleAt(window, "return 7;", 0).fg());
             source.tabSession().engine().moveCursorTo(new Position(0, 0)); window.frame();
-            assertEquals(EditorStyleAdapter.toCell(window.host.styles.syntax().bracketMatch()), styleAt(window, "(alpha)", 0));
+            assertEquals(ordinaryBracket.inverted(), styleAt(window, "(alpha)", 0));
+            assertEquals(EditorStyleAdapter.toCell(window.host.styles.syntax().bracketMatch()), styleAt(window, "(alpha)", 6));
             source.tabSession().engine().moveCursorTo(new Position(2, 0)); window.frame();
-            assertEquals(EditorStyleAdapter.toCell(window.host.styles.syntax().quoteMatch()), styleAt(window, "\"literal\"", 0));
+            assertEquals(EditorStyleAdapter.toCell(window.host.styles.syntax().quoteMatch()).inverted(), styleAt(window, "\"literal\"", 0));
+            assertEquals(EditorStyleAdapter.toCell(window.host.styles.syntax().quoteMatch()), styleAt(window, "\"literal\"", 8));
 
             monochrome(window);
             assertTrue(window.controller.activeSurface().syntaxDecorationsAvailable());
             assertEquals(rainbow ? new CellStyle(CellColor.GRAY_158, CellColor.GRAY_028, false, false) : monochromeBody(), styleAt(window, "(alpha)", 0));
             assertEquals(new CellStyle(CellColor.GRAY_028, CellColor.GRAY_218, true, false),
                 styleAt(window, "unmatched(", "unmatched".length()));
-            assertEquals(new CellStyle(CellColor.GRAY_238, CellColor.GRAY_028, true, true), styleAt(window, "\"literal\"", 0));
+            assertEquals(new CellStyle(CellColor.GRAY_238, CellColor.GRAY_028, true, true).inverted(), styleAt(window, "\"literal\"", 0));
             assertEquals(syntax ? new CellStyle(CellColor.GRAY_218, CellColor.GRAY_028, true, false) : monochromeBody(),
                 styleAt(window, "return 7;", 0));
             assertEquals(syntax ? new CellStyle(CellColor.GRAY_158, CellColor.GRAY_028, false, false) : monochromeBody(), styleAt(window, "// note", 0));
@@ -60,7 +62,9 @@ class MonochromeDecorationIntegrationTest {
                 assertEquals(rainbow ? new CellStyle(depths.get(depth), CellColor.GRAY_028, false, false) : monochromeBody(),
                     styleAt(window, "([{(alpha)}])", depth), "bracket depth " + (depth + 1));
             source.tabSession().engine().moveCursorTo(new Position(0, 0)); window.frame();
-            assertEquals(new CellStyle(CellColor.GRAY_238, CellColor.GRAY_028, true, true), styleAt(window, "(alpha)", 0));
+            assertEquals((rainbow ? new CellStyle(CellColor.GRAY_158, CellColor.GRAY_028, false, false) : monochromeBody()).inverted(),
+                styleAt(window, "(alpha)", 0));
+            assertEquals(new CellStyle(CellColor.GRAY_238, CellColor.GRAY_028, true, true), styleAt(window, "(alpha)", 6));
             assertMonochrome(window);
             assertEquals(preferences, window.ui.settingsSnapshot(UiStyles.Theme.CYAN));
             window.command(TuinkCommand.EDIT_SELECT_ALL);
@@ -76,9 +80,10 @@ class MonochromeDecorationIntegrationTest {
             assertEquals(unmatched, styleAt(window, "unmatched(", "unmatched".length()));
             assertEquals(preferences, window.ui.settingsSnapshot(UiStyles.Theme.CYAN));
             source.tabSession().engine().moveCursorTo(new Position(0, 0)); window.frame();
-            assertEquals(EditorStyleAdapter.toCell(window.host.styles.syntax().bracketMatch()), styleAt(window, "(alpha)", 0));
+            assertEquals(ordinaryBracket.inverted(), styleAt(window, "(alpha)", 0));
+            assertEquals(EditorStyleAdapter.toCell(window.host.styles.syntax().bracketMatch()), styleAt(window, "(alpha)", 6));
             source.tabSession().engine().moveCursorTo(new Position(2, 0)); window.frame();
-            assertEquals(EditorStyleAdapter.toCell(window.host.styles.syntax().quoteMatch()), styleAt(window, "\"literal\"", 0));
+            assertEquals(EditorStyleAdapter.toCell(window.host.styles.syntax().quoteMatch()).inverted(), styleAt(window, "\"literal\"", 0));
             assertEquals(revision, source.tabSession().model().revision());
             assertEquals(lines, source.tabSession().model().snapshotLines());
             assertFalse(source.state().isDirty());

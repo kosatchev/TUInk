@@ -316,8 +316,10 @@ public final class FileTreeView {
         };
     }
     private dev.tuiframe.widget.TreeView.Decoration decoration(FileTreeModel.Entry entry) {
-        return entry.kind() == FileTreeModel.Kind.FILE || entry.kind() == FileTreeModel.Kind.DIRECTORY
+        var decoration = entry.kind() == FileTreeModel.Kind.FILE || entry.kind() == FileTreeModel.Kind.DIRECTORY
             ? decorations.getOrDefault(entry.path(), dev.tuiframe.widget.TreeView.Decoration.NONE) : dev.tuiframe.widget.TreeView.Decoration.NONE;
+        return entry.virtual() && entry.kind() == FileTreeModel.Kind.FILE
+            ? new dev.tuiframe.widget.TreeView.Decoration(decoration.badge(), decoration.style(), true) : decoration;
     }
 
     private static dev.tuiframe.widget.TreeView.Kind widgetKind(
@@ -681,10 +683,8 @@ public final class FileTreeView {
                 if (entry == null) {
                     return new StateChanged(selected.resetClickTracking());
                 }
-                long clickDelta = nowNanos - state.lastPressedAtNanos();
-                boolean doubleClick = entry.id().equals(state.lastPressedId())
-                    && clickDelta >= 0L
-                    && clickDelta <= doubleClickWindowNanos;
+                boolean doubleClick = dev.tuiframe.input.ClickTracker.matches(state.lastPressedId(), state.lastPressedAtNanos(),
+                    entry.id(), nowNanos, doubleClickWindowNanos, java.util.Objects::equals);
                 State clicked = new State(
                     entry.id(),
                     selected.widgetState(),

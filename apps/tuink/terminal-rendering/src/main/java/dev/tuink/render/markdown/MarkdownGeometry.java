@@ -64,18 +64,34 @@ public final class MarkdownGeometry implements AutoCloseable {
         String text = result().document().projection().text();
         int safe = Math.max(0, Math.min(text.length(), offset));
         if (safe == 0 || safe == text.length() || text.charAt(safe - 1) == '\n' || text.charAt(safe) == '\n') return safe;
-        if (projectionCache == null) {
-            projectionSource = new ProjectionSource(text, source.identity);
-            projectionCache = new TerminalTextLayoutCache(projectionSource,
-                new TerminalTextLayoutCache.MetricsLimits(1, 16L << 20), budget);
-        }
-        projectionSource.locate(safe);
+        locateProjection(safe);
         try (var handle = projectionCache.acquireMetrics(0, TAB_WIDTH)) {
             var metrics = handle == null ? TerminalText.streamingGeometry(projectionSource.lineSequence(0), TAB_WIDTH)
                 : handle.metrics();
             int local = safe - projectionSource.start;
             return projectionSource.start + (ceil ? metrics.ceilBoundary(local) : metrics.floorBoundary(local));
         }
+    }
+
+    public TerminalText.WordRange projectionWord(int offset) {
+        String text = result().document().projection().text();
+        int safe = Math.clamp(offset, 0, text.length());
+        locateProjection(safe);
+        try (var handle = projectionCache.acquireMetrics(0, TAB_WIDTH)) {
+            var metrics = handle == null ? TerminalText.streamingGeometry(projectionSource.lineSequence(0), TAB_WIDTH) : handle.metrics();
+            var word = TerminalText.wordAt(metrics, safe - projectionSource.start);
+            return new TerminalText.WordRange(projectionSource.start + word.start(), projectionSource.start + word.end());
+        }
+    }
+
+    private void locateProjection(int offset) {
+        if (projectionCache == null) {
+            String text = result().document().projection().text();
+            projectionSource = new ProjectionSource(text, source.identity);
+            projectionCache = new TerminalTextLayoutCache(projectionSource,
+                new TerminalTextLayoutCache.MetricsLimits(1, 16L << 20), budget);
+        }
+        projectionSource.locate(offset);
     }
 
     /** Nearest semantic row; ties prefer the following row, matching decorative-row navigation. */

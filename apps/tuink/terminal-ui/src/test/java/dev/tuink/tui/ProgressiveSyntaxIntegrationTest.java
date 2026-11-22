@@ -33,7 +33,8 @@ class ProgressiveSyntaxIntegrationTest {
             assertTrue(builder.hasPendingSyntaxWork());
             int sourceRow = window.rowStartingWith("  9991 ");
             int sourceColumn = window.screenRow(sourceRow).indexOf("public");
-            assertEquals(CellStyle.DEFAULT, window.screenStyle(sourceRow, sourceColumn));
+            assertEquals(CellStyle.DEFAULT.inverted(), window.screenStyle(sourceRow, sourceColumn));
+            assertEquals(CellStyle.DEFAULT, window.screenStyle(sourceRow, sourceColumn + 1));
             long deadline = window.controller.nanosUntilWakeup(System.nanoTime());
             assertTrue(deadline >= 0L && deadline <= 16_000_000L, "Incomplete syntax needs an idle wakeup");
             for (int attempt = 0; attempt < 20 && builder.hasPendingSyntaxWork(); attempt++) {
@@ -41,10 +42,11 @@ class ProgressiveSyntaxIntegrationTest {
             }
             assertFalse(builder.hasPendingSyntaxWork());
             CellStyle keyword = new CellStyle(CellColor.BRIGHT_BLUE, CellColor.DEFAULT, true, false);
-            assertEquals(keyword, window.screenStyle(sourceRow, sourceColumn),
+            assertEquals(keyword.inverted(), window.screenStyle(sourceRow, sourceColumn),
                 "Completed syntax must replace the earlier plain-text cells in the rasterizer cache");
+            assertEquals(keyword, window.screenStyle(sourceRow, sourceColumn + 1));
             window.frame();
-            assertEquals(keyword, window.screenStyle(sourceRow, sourceColumn));
+            assertEquals(keyword.inverted(), window.screenStyle(sourceRow, sourceColumn));
             assertTrue(builder.build(session.model(), session.state(), 8, 80, "top", "bottom", null,
                 dev.tuink.editor.search.SearchOptions.DEFAULT, null, null, null, null, false, false)
                 .lines().stream().allMatch(line -> !line.spans().isEmpty()));

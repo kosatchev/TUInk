@@ -17,7 +17,7 @@ public final class RepositoryCoordinator implements AutoCloseable {
     private record Request(String folder, long generation, AtomicBoolean cancelled) {}
     private record Completion(Request request, RepositoryService.Result result) {}
     public record ComparisonObservation(long id, long generation, boolean loading, RepositoryComparison.Result result) {}
-    public sealed interface Reply permits DiffReply, BranchesReply, ChangesReply, BranchFileReply, HistoryReply, CommitFilesReply, CommitDiffReply, HistoricalFileReply, FileHistoryReply {}
+    public sealed interface Reply permits DiffReply, BranchesReply, ChangesReply, BranchFileReply, HistoryReply, CommitFilesReply, CommitDiffReply, HistoricalFileReply, FileHistoryReply, DeletedFileReply {}
     public record DiffReply(RepositoryComparison.Result result) implements Reply {}
     public record BranchesReply(RepositoryBranches.CatalogResult result) implements Reply {}
     public record ChangesReply(RepositoryBranches.ComparisonResult result) implements Reply {}
@@ -26,6 +26,7 @@ public final class RepositoryCoordinator implements AutoCloseable {
     public record CommitFilesReply(RepositoryHistory.FilesResult result) implements Reply {}
     public record CommitDiffReply(RepositoryHistory.DiffResult result) implements Reply {}
     public record HistoricalFileReply(RepositoryHistory.VersionResult result) implements Reply {}
+    public record DeletedFileReply(dev.tuink.project.git.RepositoryDeletedFile.Result result) implements Reply {}
     public record FileHistoryReply(RepositoryFileHistory.PageResult result) implements Reply {}
     public record QueryObservation(long id, long generation, boolean loading, Reply reply) {}
     @FunctionalInterface private interface Work { Reply read(RepositoryService service, java.util.function.BooleanSupplier cancelled); }
@@ -126,6 +127,16 @@ public final class RepositoryCoordinator implements AutoCloseable {
         Objects.requireNonNull(request);
         return submit((service, token) -> new CommitDiffReply(service.commitDiff(request, token)),
             (problem, text) -> new CommitDiffReply(new RepositoryHistory.Failure(problem, text)));
+    }
+    public long deletedFile(RepositoryComparison.Request request) {
+        Objects.requireNonNull(request);
+        return submit((service, token) -> new DeletedFileReply(service.deletedFile(request, token)),
+            (problem, text) -> new DeletedFileReply(new dev.tuink.project.git.RepositoryDeletedFile.Failure(problem, text)));
+    }
+    public long restoreDeletedFile(dev.tuink.project.git.RepositoryDeletedFile.Content content) {
+        Objects.requireNonNull(content);
+        return submit((service, token) -> new DeletedFileReply(service.restoreDeletedFile(content, token)),
+            (problem, text) -> new DeletedFileReply(new dev.tuink.project.git.RepositoryDeletedFile.Failure(problem, text)));
     }
     public long historicalFile(RepositoryHistory.VersionRequest request) {
         Objects.requireNonNull(request);

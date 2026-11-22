@@ -3,6 +3,7 @@ package dev.tuink.tui;
 import dev.tuink.core.GutterDiffMode;
 import dev.tuink.core.TabInsertMode;
 import dev.tuink.tui.flow.AppSettings;
+import dev.tuink.tui.flow.TextViewPreferences;
 import dev.tuink.tui.style.UiStyles;
 import dev.tuink.project.search.SearchPreferences;
 import dev.tuink.editor.storage.ResourceMode;
@@ -31,8 +32,10 @@ final class UiSessionState {
     NotesDialogs.State notesDialog;
     boolean notesAvailable, notesAutomatic;
     boolean gitAvailable, fileHistoryAvailable;
+    boolean deletedFileAvailable, deletedFileRestoreEnabled;
     boolean gitFileHistoryAvailable;
     boolean localHistorySetting;
+    TextViewPreferences textViews = TextViewPreferences.defaults();
     boolean showTabBarSetting;
     boolean showDocumentPathSetting = true;
     boolean wrapLinesSetting;
@@ -72,6 +75,19 @@ final class UiSessionState {
     int tabWidthSetting;
     TabInsertMode tabInsertModeSetting;
 
+    TextViewPreferences.Options textOptions(TextViewPreferences.View view) {
+        var options = textViews.forView(view);
+        return view == TextViewPreferences.View.EDITOR ? options
+            .with(TextViewPreferences.Feature.ACTIVE_LINE_NUMBER, highlightActiveGutterSetting)
+            .with(TextViewPreferences.Feature.SELECTION_MATCHES, autoSelectionHighlightSetting) : options;
+    }
+
+    void toggleTextOption(TextViewPreferences.View view, TextViewPreferences.Feature feature) {
+        textViews = textViews.with(view, textOptions(view).toggle(feature));
+        highlightActiveGutterSetting = textViews.editor().activeLineNumber();
+        autoSelectionHighlightSetting = textViews.editor().selectionMatches();
+    }
+
     AppSettings settingsSnapshot(UiStyles.Theme theme) {
         return new AppSettings(showTabBarSetting, wrapLinesSetting, wrapWordsSetting,
             readingModeSetting, confirmOnCloseSetting, mouseModeSetting, highlightActiveGutterSetting,
@@ -86,7 +102,7 @@ final class UiSessionState {
             logAutoThresholdMiBSetting, logRefreshIntervalMsSetting, autoRefreshExplorerSetting,
             showHiddenExplorerSetting,
             notesMarkdownOpenBothTabsSetting, notesMarkdownOpenInPreviewSetting,
-            markdownReplaceTabOnToggleSetting, notesMarkdownReplaceTabOnToggleSetting, showExplorerSizesSetting, diffLayoutSetting, localHistorySetting);
+            markdownReplaceTabOnToggleSetting, notesMarkdownReplaceTabOnToggleSetting, showExplorerSizesSetting, diffLayoutSetting, localHistorySetting, textViews.with(TextViewPreferences.View.EDITOR, textOptions(TextViewPreferences.View.EDITOR)));
     }
 
     static UiSessionState from(AppSettings settings) {
@@ -96,6 +112,7 @@ final class UiSessionState {
     }
 
     void apply(AppSettings settings) {
+        textViews = settings.textViews();
         sidebar.defaults(settings.palettes());
         if (notesAvailable) sidebar.notesAutomatic(notesAutomatic);
         searchPreferences = settings.projectSearch();

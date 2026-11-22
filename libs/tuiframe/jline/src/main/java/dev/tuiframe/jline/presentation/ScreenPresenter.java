@@ -65,10 +65,12 @@ public final class ScreenPresenter {
         long patchNanos = measurePatchTime ? System.nanoTime() - patchStart : 0L;
 
         Point desiredPosition = frame.cursor().position();
-        boolean desiredVisible = frame.cursor().visible();
+        // An inverse text caret is already in the cell buffer. Keep its terminal
+        // position for input methods, but hide the hardware block to avoid a second inversion.
+        boolean desiredVisible = frame.cursor().visible() && !frame.cursor().cellInverted();
         boolean cursorMoved = !cursorKnown || !desiredPosition.equals(cursorPosition);
         boolean visibilityChanged = !cursorKnown || desiredVisible != cursorVisible;
-        boolean positionCursor = desiredVisible && (!patch.isEmpty() || cursorMoved || visibilityChanged);
+        boolean positionCursor = frame.cursor().visible() && (!patch.isEmpty() || cursorMoved || visibilityChanged);
 
         if (patch.isEmpty() && !visibilityChanged && !positionCursor) {
             commit(frame, desiredPosition, desiredVisible);

@@ -31,8 +31,8 @@ public final class ControlStyles {
     }
     /** Changes visible ink while retaining the containing surface, including semantic inversion. */
     public static CellStyle ink(CellStyle style, CellColor color) {
-        return style.inverse() ? new CellStyle(style.fg(), color, style.bold(), style.underline(), true)
-            : new CellStyle(color, style.bg(), style.bold(), style.underline());
+        return style.inverse() ? new CellStyle(style.fg(), color, style.bold(), style.underline(), true, style.strikethrough())
+            : new CellStyle(color, style.bg(), style.bold(), style.underline(), false, style.strikethrough());
     }
     public static CellStyle placeholder(Theme theme, WidgetState state) {
         var field = input(theme, state);

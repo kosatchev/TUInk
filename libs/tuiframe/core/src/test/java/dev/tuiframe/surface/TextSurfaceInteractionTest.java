@@ -1,7 +1,7 @@
-package dev.tuink.render.surface;
+package dev.tuiframe.surface;
 
 import static org.junit.jupiter.api.Assertions.*;
-import dev.tuink.render.surface.TextSurfaceInteraction.*;
+import dev.tuiframe.surface.TextSurfaceInteraction.*;
 import org.junit.jupiter.api.Test;
 
 class TextSurfaceInteractionTest {

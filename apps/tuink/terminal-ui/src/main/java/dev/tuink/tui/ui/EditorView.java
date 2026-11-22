@@ -10,8 +10,8 @@ import dev.tuink.core.Position;
 import dev.tuink.core.TextModel;
 import dev.tuink.render.EditorViewCoordinates;
 import dev.tuink.render.EditorViewNavigation;
-import dev.tuink.render.surface.TextSurfaceInteraction;
-import dev.tuink.render.surface.TextSurfacePointer;
+import dev.tuiframe.surface.TextSurfaceInteraction;
+import dev.tuiframe.surface.TextSurfacePointer;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.scroll.ScrollLayout;
 import dev.tuink.render.RenderPlan;
@@ -39,6 +39,7 @@ public final class EditorView {
 
     private final TextSurfacePointer<Position> pointer = new TextSurfacePointer<>((first, second) ->
         first.line() == second.line() && Math.abs((long) first.col() - second.col()) <= 1);
+    private final dev.tuiframe.surface.WordSelection<Position> words = new dev.tuiframe.surface.WordSelection<>(java.util.Comparator.comparingInt(Position::line).thenComparingInt(Position::col));
     private int tabWidth = 4;
     private boolean dragSelectedText;
     private record TextMove(TextModel model, long revision, Position start, Position end, PointerEvent press,
@@ -77,6 +78,7 @@ public final class EditorView {
 
     public void cancelMouseSelection() {
         pointer.cancel();
+        words.clear();
         textMove = null; moveScrollAt = 0L;
     }
 
@@ -331,13 +333,25 @@ public final class EditorView {
         if (previous.left() != result.viewport().left()) coordinates.applyHorizontalOffset(state, result.viewport().left());
         boolean selectedWord = false;
         switch (result.action()) {
-            case BEGIN -> select(DocumentCommand.SelectionAction.BEGIN, result.target());
-            case EXTEND -> select(DocumentCommand.SelectionAction.EXTEND, result.target());
+            case BEGIN -> { words.clear(); select(DocumentCommand.SelectionAction.BEGIN, result.target()); }
+            case EXTEND -> {
+                if (words.active()) {
+                    var word = words.locate(result.target(), target -> {
+                        var found = engine.wordRangeAt(target);
+                        return new dev.tuiframe.surface.TextSurfaceGeometry.Atom<>(new Position(found.start().line(), found.start().utf16Offset()),
+                            new Position(found.end().line(), found.end().utf16Offset()));
+                    });
+                    var range = words.extend(word);
+                    commands.apply(new DocumentCommand.Select(DocumentCommand.SelectionAction.RESTORE,
+                        new TextPosition(range.caret().line(), range.caret().col()), new TextPosition(range.anchor().line(), range.anchor().col())));
+                } else select(DocumentCommand.SelectionAction.EXTEND, result.target());
+            }
             case WORD -> {
                 selectedWord = select(DocumentCommand.SelectionAction.WORD, result.target());
-                if (!selectedWord) select(DocumentCommand.SelectionAction.BEGIN, result.target());
+                if (!selectedWord) { words.clear(); select(DocumentCommand.SelectionAction.BEGIN, result.target()); }
+                else words.begin(new dev.tuiframe.surface.TextSurfaceGeometry.Atom<>(state.getSelectionAnchor(), state.getCursor()));
             }
-            case FINISH -> select(DocumentCommand.SelectionAction.FINISH, null);
+            case FINISH -> { words.clear(); select(DocumentCommand.SelectionAction.FINISH, null); }
             default -> { }
         }
         if (result.target() != null) ensureCursorVisible(engine, plan, contentRows);
@@ -351,6 +365,7 @@ public final class EditorView {
 
     public void handleMouseRelease(EditorEngine engine) {
         if (pointer.finishSelection()) select(DocumentCommand.SelectionAction.FINISH, null);
+        words.clear();
     }
 
     public boolean isMouseSelecting() { return pointer.selecting(); }

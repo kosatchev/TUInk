@@ -20,7 +20,7 @@ import java.util.Map;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
-/** Read-only system Git backend; linked worktree administration is discovered by Git itself. */
+/** Bounded system Git backend; linked worktree administration is discovered by Git itself. */
 public final class GitCliRepositoryService implements RepositoryService {
     private static final Pattern VERSION = Pattern.compile("git version ([0-9]+)\\.([0-9]+).*", Pattern.DOTALL);
     private final GitProcess process;
@@ -81,6 +81,22 @@ public final class GitCliRepositoryService implements RepositoryService {
         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return new RepositoryComparison.Cancelled(); }
         catch (IOException | IllegalArgumentException | SecurityException failed) {
             return new RepositoryComparison.Failure(Problem.ACCESS, "Cannot read Git comparison: " + safe(failed.getMessage()));
+        }
+    }
+    @Override public dev.tuink.project.git.RepositoryDeletedFile.Result deletedFile(RepositoryComparison.Request request, BooleanSupplier cancelled) {
+        try { return new dev.tuink.project.git.RepositoryDeletedFile.Ready(new GitComparison(process, timeoutNanos, request, cancelled).deletedFile()); }
+        catch (GitProcess.Failure failure) { return new dev.tuink.project.git.RepositoryDeletedFile.Failure(failure.problem, failure.getMessage()); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return new dev.tuink.project.git.RepositoryDeletedFile.Cancelled(); }
+        catch (IOException | IllegalArgumentException | SecurityException failure) {
+            return new dev.tuink.project.git.RepositoryDeletedFile.Failure(Problem.ACCESS, "Cannot open deleted file: " + safe(failure.getMessage()));
+        }
+    }
+    @Override public dev.tuink.project.git.RepositoryDeletedFile.Result restoreDeletedFile(dev.tuink.project.git.RepositoryDeletedFile.Content content, BooleanSupplier cancelled) {
+        try { return new GitComparison(process, timeoutNanos, content.request(), cancelled).restoreDeletedFile(content); }
+        catch (GitProcess.Failure failure) { return new dev.tuink.project.git.RepositoryDeletedFile.Failure(failure.problem, failure.getMessage()); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return new dev.tuink.project.git.RepositoryDeletedFile.Cancelled(); }
+        catch (IOException | IllegalArgumentException | SecurityException failure) {
+            return new dev.tuink.project.git.RepositoryDeletedFile.Failure(Problem.ACCESS, "Cannot restore deleted file: " + safe(failure.getMessage()));
         }
     }
     @Override public boolean comparisonCurrent(RepositoryComparison.Snapshot snapshot, BooleanSupplier cancelled) {

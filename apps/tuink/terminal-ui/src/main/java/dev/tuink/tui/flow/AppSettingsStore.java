@@ -34,6 +34,7 @@ import java.util.Properties;
 import java.util.Set;
 
 public final class AppSettingsStore {
+    private static final String TEXT_VIEWS = "ui.text.";
     private static final String FILE_NAME = "tuink.properties";
     private static final int MAX_SETTINGS_BYTES = 64 * 1024;
     private static final String FORMAT = "2";
@@ -249,7 +250,28 @@ public final class AppSettingsStore {
             setting(repair, defaults.showExplorerSizes(), () -> parseOptionalBoolean(p, KEY_SHOW_EXPLORER_SIZES, false, path)),
             setting(repair, defaults.diffLayout(), () -> p.containsKey(KEY_DIFF_LAYOUT)
                 ? parseEnum(p, KEY_DIFF_LAYOUT, DiffLayout.class, path) : DiffLayout.UNIFIED),
-            setting(repair, false, () -> parseOptionalBoolean(p, KEY_LOCAL_HISTORY, false, path)));
+            setting(repair, false, () -> parseOptionalBoolean(p, KEY_LOCAL_HISTORY, false, path)),
+            parseTextViews(p, path, repair));
+    }
+
+    private static String textKey(TextViewPreferences.View view, TextViewPreferences.Feature feature) {
+        return TEXT_VIEWS + view.name().toLowerCase(Locale.ROOT) + "." + feature.key();
+    }
+
+    private static TextViewPreferences parseTextViews(Properties p, Path path, boolean repair) throws IOException {
+        var result = TextViewPreferences.fromLegacy(
+            setting(repair, true, () -> parseBoolean(p, KEY_HIGHLIGHT_ACTIVE_GUTTER, path)),
+            setting(repair, true, () -> parseBoolean(p, KEY_AUTO_SELECTION_HIGHLIGHT, path)));
+        for (var view : TextViewPreferences.View.values()) {
+            var options = result.forView(view);
+            for (var feature : TextViewPreferences.Feature.values()) {
+                boolean fallback = options.enabled(feature);
+                options = options.with(feature, setting(repair, fallback,
+                    () -> parseOptionalBoolean(p, textKey(view, feature), fallback, path)));
+            }
+            result = result.with(view, options);
+        }
+        return result;
     }
 
     @FunctionalInterface
@@ -364,6 +386,8 @@ public final class AppSettingsStore {
         p.setProperty(KEY_SHOW_HIDDEN_EXPLORER, Boolean.toString(settings.showHiddenExplorer()));
         p.setProperty(KEY_DIFF_LAYOUT, canonical(settings.diffLayout()));
         p.setProperty(KEY_LOCAL_HISTORY, Boolean.toString(settings.localHistory()));
+        for (var view : TextViewPreferences.View.values()) for (var feature : TextViewPreferences.Feature.values())
+            p.setProperty(textKey(view, feature), Boolean.toString(settings.textViews().forView(view).enabled(feature)));
         p.setProperty(KEY_SHOW_EXPLORER_SIZES, Boolean.toString(settings.showExplorerSizes()));
         p.setProperty(KEY_RESOURCE_MODE, canonical(settings.resourceMode()));
         p.setProperty(KEY_LOG_AUTO_THRESHOLD, Integer.toString(settings.logAutoThresholdMiB()));
@@ -678,6 +702,8 @@ public final class AppSettingsStore {
         unknown.remove(KEY_SHOW_EXPLORER_SIZES);
         unknown.remove(KEY_DIFF_LAYOUT);
         unknown.remove(KEY_LOCAL_HISTORY);
+        for (var view : TextViewPreferences.View.values()) for (var feature : TextViewPreferences.Feature.values())
+            unknown.remove(textKey(view, feature));
         unknown.remove(KEY_RESOURCE_MODE);
         unknown.remove(KEY_LOG_AUTO_THRESHOLD);
         unknown.remove(KEY_LOG_REFRESH_INTERVAL);

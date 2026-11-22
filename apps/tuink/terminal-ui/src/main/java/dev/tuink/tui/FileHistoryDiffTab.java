@@ -1,5 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.project.git.jvm.GitPaths;
+
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.project.git.GitPath;
 import dev.tuiframe.geometry.Rect;
@@ -19,7 +21,7 @@ final class FileHistoryDiffTab extends GitTextTab {
     private final GitDiffFiles files;
     FileHistoryDiffTab(DocumentId owner, Path path, DiffContent content, Consumer<String> copy) {
         super(-1, copy); historyDocument = owner; this.path = path; this.content = content;
-        files = GitDiffFiles.captured(content, new GitPath((path == null ? "Untitled" : path.getFileName().toString()).getBytes(StandardCharsets.UTF_8)));
+        files = GitDiffFiles.captured(content, path == null ? new GitPath("Untitled".getBytes(StandardCharsets.UTF_8)) : GitPaths.relative(path.toAbsolutePath().getParent(),path.toAbsolutePath()));
         files.onChanged(previous -> adoptDiffRows(files, previous)); resetRows(files.firstFile());
     }
     @Override public String qualifier() { return "Diff · " + content.label(); }

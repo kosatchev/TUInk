@@ -1589,42 +1589,23 @@ public class EditorEngine {
         moveCursor(new Position(line, target), selecting, previous);
     }
 
-    public boolean selectWordAt(Position requested) {
-        state.invalidateNavigation();
-        breakCoalescing();
+    /** Computes a word over the existing line index without changing the document or view. */
+    public dev.tuink.editor.document.TextRange wordRangeAt(Position requested) {
         Position p = model.clamp(requested);
         LineText text = model.lineText(p.line());
-        if (text.isEmpty()) {
-            state.clearSelection();
-            state.setCursor(p);
-            return false;
-        }
-        int requestedColumn = Math.min(Math.max(0, p.col()), text.length() - 1);
         GraphemeText graphemes = graphemes(text);
-        int pivot = graphemes.floorBoundary(requestedColumn);
-        int pivotEnd = graphemes.nextBoundary(pivot);
-        int group = graphemeGroup(text, pivot, pivotEnd);
-        int start = pivot;
-        while (start > 0) {
-            int previous = graphemes.previousBoundary(start);
-            if (graphemeGroup(text, previous, start) != group) {
-                break;
-            }
-            start = previous;
-        }
-        int end = pivotEnd;
-        while (end < text.length()) {
-            int next = graphemes.nextBoundary(end);
-            if (graphemeGroup(text, end, next) != group) {
-                break;
-            }
-            end = next;
-        }
-        Position anchor = new Position(p.line(), start);
-        Position cursor = new Position(p.line(), end);
-        state.setSelectionAnchor(anchor);
-        state.setCursor(cursor);
-        return start < end;
+        var word = dev.tuink.unicode.WordBoundaries.at(text, p.col(), graphemes::floorBoundary,
+            graphemes::previousBoundary, graphemes::nextBoundary);
+        return new dev.tuink.editor.document.TextRange(new dev.tuink.editor.document.TextPosition(p.line(), word.start()),
+            new dev.tuink.editor.document.TextPosition(p.line(), word.end()));
+    }
+
+    public boolean selectWordAt(Position requested) {
+        state.invalidateNavigation(); breakCoalescing();
+        var word = wordRangeAt(requested);
+        state.setSelectionAnchor(word.isEmpty() ? null : position(word.start()));
+        state.setCursor(position(word.end()));
+        return !word.isEmpty();
     }
 
     public void moveHome() {
@@ -3612,32 +3593,11 @@ public class EditorEngine {
     }
 
     private static boolean isWhitespaceGrapheme(CharSequence text, int start, int end) {
-        if (start >= end) {
-            return false;
-        }
-        for (int i = start; i < end;) {
-            int codePoint = Character.codePointAt(text, i);
-            if (!Character.isWhitespace(codePoint)) {
-                return false;
-            }
-            i += Character.charCount(codePoint);
-        }
-        return true;
+        return start < end && dev.tuink.unicode.WordBoundaries.group(text, start, end) == 0;
     }
 
     private static boolean isWordGrapheme(CharSequence text, int start, int end) {
-        if (start >= end) {
-            return false;
-        }
-        int codePoint = Character.codePointAt(text, start);
-        return Character.isLetterOrDigit(codePoint) || codePoint == '_';
-    }
-
-    private static int graphemeGroup(CharSequence text, int start, int end) {
-        if (isWhitespaceGrapheme(text, start, end)) {
-            return 0;
-        }
-        return isWordGrapheme(text, start, end) ? 1 : 2;
+        return start < end && dev.tuink.unicode.WordBoundaries.group(text, start, end) == 1;
     }
 
     private record SearchMatch(Position start, int length) {

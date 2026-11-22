@@ -1,5 +1,6 @@
 package dev.tuink.render.surface;
 
+import dev.tuiframe.surface.TextSurfaceInteraction;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.core.*;
 import dev.tuink.editor.document.*;

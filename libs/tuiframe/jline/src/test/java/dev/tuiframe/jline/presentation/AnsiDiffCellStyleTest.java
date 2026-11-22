@@ -1,6 +1,7 @@
 package dev.tuiframe.jline.presentation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,6 +17,18 @@ import org.junit.jupiter.api.Test;
 class AnsiDiffCellStyleTest {
     private static final String FULL_REDRAW_PREFIX = "\u001B[H\u001B[1;1H";
     private static final String RESET = "\u001B[0m";
+
+    @Test void strikethroughIsSetAndClearedWithoutLeakingToTheNextGlyphInEveryColorDepth() {
+        for (var depth : ColorDepth.values()) {
+            var capabilities = new TerminalCapabilities(depth, true, true, true);
+            var cells = new CellBuffer(1, 2);
+            cells.set(0, 0, "x", CellStyle.DEFAULT.struck(true)); cells.set(0, 1, "y", CellStyle.DEFAULT);
+            String output = new AnsiDiff().diff(null, cells, capabilities, ScrollHint.none());
+            var terminal = new ReferenceTerminal(1, 2); terminal.apply(output);
+            assertTrue(terminal.cell(0, 0).style().strikethrough());
+            assertFalse(terminal.cell(0, 1).style().strikethrough());
+        }
+    }
 
     @Test
     void fullRedrawMapsEveryCellStyleToExactColorAnsi() {
@@ -127,10 +140,10 @@ class AnsiDiffCellStyleTest {
         for (var depth : new ColorDepth[] {ColorDepth.ANSI_256, ColorDepth.ANSI_16,
             ColorDepth.TRUECOLOR, ColorDepth.MONOCHROME, ColorDepth.ANSI_256}) {
             String expected = switch (depth) {
-                case ANSI_256 -> "\u001B[38;5;236;48;5;236;22;24;27m";
-                case TRUECOLOR -> "\u001B[38;2;48;48;48;48;2;48;48;48;22;24;27m";
-                case ANSI_16 -> "\u001B[30;40;22;24;27m";
-                case MONOCHROME -> "\u001B[39;49;22;24;7m";
+                case ANSI_256 -> "\u001B[38;5;236;48;5;236;22;24;27;29m";
+                case TRUECOLOR -> "\u001B[38;2;48;48;48;48;2;48;48;48;22;24;27;29m";
+                case ANSI_16 -> "\u001B[30;40;22;24;27;29m";
+                case MONOCHROME -> "\u001B[39;49;22;24;7;29m";
             };
             assertEquals(FULL_REDRAW_PREFIX + expected + "x" + RESET,
                 diff.diff(null, oneCell("x", style), new TerminalCapabilities(depth, false, false, false),
@@ -169,7 +182,7 @@ class AnsiDiffCellStyleTest {
                 // One encoder must not return the indexed cache entry for a later RGB frame, or vice versa.
                 for (var depth : List.of(ColorDepth.TRUECOLOR, ColorDepth.ANSI_256, ColorDepth.ANSI_16,
                     ColorDepth.MONOCHROME, ColorDepth.TRUECOLOR, ColorDepth.ANSI_256)) {
-                    String attributes = (bold ? "1" : "22") + ";" + (underline ? "4" : "24") + ";27m";
+                    String attributes = (bold ? "1" : "22") + ";" + (underline ? "4" : "24") + ";27;29m";
                     String expected = switch (depth) {
                         case ANSI_16 -> "\u001B[" + shade.foreground() + ";" + shade.background() + ";" + attributes;
                         case ANSI_256 -> "\u001B[38;5;" + shade.index() + ";48;5;" + shade.index() + ";" + attributes;
@@ -198,7 +211,7 @@ class AnsiDiffCellStyleTest {
             terminal.apply(patch);
             assertEquals(after.get(0, 0), terminal.cell(0, 0));
             assertTrue(patch.contains(depth == ColorDepth.TRUECOLOR
-                ? "38;2;218;218;218;48;2;158;158;158;1;4;27m" : "38;5;253;48;5;247;1;4;27m"));
+                ? "38;2;218;218;218;48;2;158;158;158;1;4;27;29m" : "38;5;253;48;5;247;1;4;27;29m"));
         }
     }
 
@@ -228,9 +241,9 @@ class AnsiDiffCellStyleTest {
     void blackPaletteBodyAndLightInputRetainOppositeSurfacesWithoutColor() {
         var body = new CellStyle(CellColor.GRAY_188, CellColor.BLACK, false, false);
         var field = new CellStyle(CellColor.GRAY_028, CellColor.GRAY_188, false, false);
-        assertTrue(fullRedraw(new AnsiDiff(), body, false).contains(";27m"));
-        assertTrue(fullRedraw(new AnsiDiff(), field, false).contains(";7m"));
-        assertTrue(fullRedraw(new AnsiDiff(), body.inverted(), false).contains(";7m"));
+        assertTrue(fullRedraw(new AnsiDiff(), body, false).contains(";27;29m"));
+        assertTrue(fullRedraw(new AnsiDiff(), field, false).contains(";7;29m"));
+        assertTrue(fullRedraw(new AnsiDiff(), body.inverted(), false).contains(";7;29m"));
     }
 
     private static String fullRedraw(AnsiDiff diff, CellStyle style, boolean colorEnabled) {
@@ -253,14 +266,14 @@ class AnsiDiffCellStyleTest {
             + foregroundCode(style.fg()) + ';'
             + backgroundCode(style.bg()) + ';'
             + (style.bold() ? "1" : "22") + ';'
-            + (style.underline() ? "4" : "24") + ';' + (style.inverse() ? "7" : "27") + 'm';
+            + (style.underline() ? "4" : "24") + ';' + (style.inverse() ? "7" : "27") + ';' + (style.strikethrough() ? "9" : "29") + 'm';
     }
 
     private static String monochromeAnsi(CellStyle style) {
         return "\u001B[39;49;"
             + (style.bold() ? "1" : "22") + ';'
             + (style.underline() ? "4" : "24") + ';'
-            + ((style.bg() != CellColor.DEFAULT && style.bg() != CellColor.BLACK) ^ style.inverse() ? "7" : "27") + 'm';
+            + ((style.bg() != CellColor.DEFAULT && style.bg() != CellColor.BLACK) ^ style.inverse() ? "7" : "27") + ';' + (style.strikethrough() ? "9" : "29") + 'm';
     }
 
     private static int foregroundCode(CellColor color) {

@@ -5,6 +5,24 @@ controls. TUInk supplies labels, values, application actions and theme colors.
 Source search, Markdown Preview, project search and project-search settings use
 the same controls.
 
+`tuiframe-core` also owns `surface/TextSurfaceGeometry`, `TextSurfaceContent`,
+`TextSurfaceInteraction`, `TextSurfacePointer` and `ReadOnlyTextSurface`. These
+provide multiline text geometry, navigation, pointer selection and bounded
+prepared-row painting without an editing document. Applications supply their
+source/projection adapters and retain text, Undo, clipboard admission and lifetime.
+Markdown keeps its visual/semantic mapping and atomic formulas; Diff keeps its
+file/side mapping and excludes gutters from text positions.
+
+`ClickTracker` supplies the shared 450 ms double-click interval and cancellation
+on keyboard input, scrolling or dragging. Text doubles select words; navigation
+items retain their open/expand action. Source, Markdown, Diff and `TextField`
+borrow their existing grapheme indexes for the same Unicode word-run policy.
+The neutral policy lives in `unicode-text`; editor commands remain independent
+of TUIframe. Double-click dragging extends by whole words in either direction.
+`WordSelection` retains only bounded position ranges during that gesture, reusing
+the current word while the pointer moves inside it rather than rescanning a long
+word. Release and lifecycle cancellation retire the gesture.
+
 | Widget | Contract |
 |---|---|
 | `TextField` | Inverse background across its entire allocation, including empty padding. Focus uses the theme accent; text selection contrasts with the input. A placeholder is presentation only. |

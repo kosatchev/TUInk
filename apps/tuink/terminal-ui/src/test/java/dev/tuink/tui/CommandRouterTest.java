@@ -110,6 +110,10 @@ class CommandRouterTest {
                 assertEquals(new CommandRouter.ActivateTab(0), router.dispatch(
                     router.tabActivationInvocation(0)
                 ).orElseThrow());
+            } else if (command == TuinkCommand.VIEW_TEXT_OPTIONS || command == TuinkCommand.VIEW_TEXT_TOGGLE) {
+                var arguments = command == TuinkCommand.VIEW_TEXT_OPTIONS ? java.util.Map.of("feature", "BRACKET_PAIR")
+                    : java.util.Map.of("feature", "BRACKET_PAIR", "view", "EDITOR");
+                assertEquals(command, router.invoke(new CommandInvocation(command.id(), arguments)).orElseThrow());
             } else {
                 assertEquals(command, router.invoke(CommandInvocation.of(command.id())).orElseThrow());
             }

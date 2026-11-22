@@ -22,8 +22,8 @@ final class AnsiDiff {
     private final Map<CellStyle, String> colorStyleCache = new HashMap<>();
     private final Map<CellStyle, String> indexedStyleCache = new HashMap<>();
     private final Map<CellStyle, String> trueColorStyleCache = new HashMap<>();
-    // Monochrome output has only eight combinations, regardless of source colors.
-    private final String[] monoStyleCache = new String[8];
+    // Monochrome output has only sixteen combinations, regardless of source colors.
+    private final String[] monoStyleCache = new String[16];
     private StringBuilder patchBuffer = new StringBuilder();
     private final TerminalPalette palette;
     private long paletteRevision;
@@ -554,7 +554,7 @@ final class AnsiDiff {
     private String ansiFor(CellStyle style, ColorDepth colorDepth) {
         if (colorDepth == ColorDepth.MONOCHROME) {
             int index = (style.bold() ? 1 : 0) | (style.underline() ? 2 : 0)
-                | (((style.bg() != CellColor.DEFAULT && style.bg() != CellColor.BLACK) ^ style.inverse()) ? 4 : 0);
+                | (((style.bg() != CellColor.DEFAULT && style.bg() != CellColor.BLACK) ^ style.inverse()) ? 4 : 0) | (style.strikethrough() ? 8 : 0);
             String ansi = monoStyleCache[index];
             if (ansi == null) monoStyleCache[index] = ansi = toMonochromeAnsi(style);
             return ansi;
@@ -769,7 +769,7 @@ final class AnsiDiff {
             + colorCode(style.bg(), colorDepth, true) + ';'
             + (style.bold() ? "1" : "22") + ';'
             + (style.underline() ? "4" : "24") + ';'
-            + (style.inverse() ? "7" : "27") + 'm';
+            + (style.inverse() ? "7" : "27") + ';' + (style.strikethrough() ? "9" : "29") + 'm';
     }
 
     private static String colorCode(CellColor color, ColorDepth colorDepth, boolean background) {
@@ -806,7 +806,7 @@ final class AnsiDiff {
             + "39;49;"
             + (style.bold() ? "1" : "22") + ';'
             + (style.underline() ? "4" : "24") + ';'
-            + ((style.bg() != CellColor.DEFAULT && style.bg() != CellColor.BLACK) ^ style.inverse() ? "7" : "27") + 'm';
+            + ((style.bg() != CellColor.DEFAULT && style.bg() != CellColor.BLACK) ^ style.inverse() ? "7" : "27") + ';' + (style.strikethrough() ? "9" : "29") + 'm';
     }
 
     private static int fgCode(CellColor color) {

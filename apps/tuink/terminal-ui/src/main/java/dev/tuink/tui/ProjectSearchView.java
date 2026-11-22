@@ -237,6 +237,7 @@ final class ProjectSearchView {
             return cursor.cursorPosition(context).flatMap(context.space()::terminalPoint);
         }
         Kind handle(TuiInputEvent event, WindowPointerCapture capture, Object surfaceId) {
+            state.beforeInput(event);
             if (!interactive) return Kind.NONE;
             if (popupOpen()) {
                 var popup = popups.stream().filter(item -> item.placement().popupOpen()).findFirst().orElseThrow();

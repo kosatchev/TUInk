@@ -24,6 +24,7 @@ class MonochromeSyntaxIntegrationTest {
             assertKeyword(window, CellColor.GRAY_218, true);
 
             window.command(TuinkCommand.MENU_VIEW);
+            window.selectMenuCommand(TuinkCommand.VIEW_TOGGLE_SYNTAX);
             int row = syntaxRow(window);
             String line = window.screenRow(row);
             assertTrue(line.contains("[x] Syntax highlighting"), line);

@@ -63,7 +63,7 @@ class RenderColdPrefixTest {
 
         RenderPlan plan = builder.build(model, state, 6, 80, "", "");
 
-        assertEquals(List.of(0, 5), plan.lines().getFirst().spans().stream()
+        assertEquals(List.of(5), plan.lines().getFirst().spans().stream()
             .filter(span -> span.style().equals(MATCH)).map(StyleSpan::start).toList());
         assertTrue(plan.lines().getFirst().spans().stream().noneMatch(span -> span.style().equals(ERROR)));
         assertTrue(plan.lines().getFirst().spans().stream().noneMatch(span -> span.start() == 8),

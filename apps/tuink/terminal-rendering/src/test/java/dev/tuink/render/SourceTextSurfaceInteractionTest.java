@@ -2,7 +2,7 @@ package dev.tuink.render;
 
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.core.*;
-import dev.tuink.render.surface.TextSurfaceInteraction;
+import dev.tuiframe.surface.TextSurfaceInteraction;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;

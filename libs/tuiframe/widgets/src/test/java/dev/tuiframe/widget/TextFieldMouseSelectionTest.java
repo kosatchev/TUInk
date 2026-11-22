@@ -23,6 +23,15 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class TextFieldMouseSelectionTest {
+    @Test void doubleClickSelectsAWordAndDraggingExtendsByWholeWordsInBothDirections() {
+        var field = new TextField(); field.set("one слово_42 three");
+        handle(field, press(1, 7)); handle(field, release(1, 7)); handle(field, press(1, 7));
+        assertEquals("слово_42", field.selectedText());
+        handle(field, drag(1, 18)); assertEquals("слово_42 three", field.selectedText());
+        handle(field, drag(1, 3)); assertEquals("one слово_42", field.selectedText());
+        handle(field, release(1, 3)); assertFalse(field.mouseSelecting());
+        assertEquals("one слово_42 three", field.text());
+    }
     private static final Rect BOUNDS = new Rect(2, 1, 20, 1);
     private static final FocusContext FOCUSED = new FocusContext(true, true,
         FocusSpace.root(new Rect(0, 0, 30, 4)));

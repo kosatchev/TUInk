@@ -1,8 +1,9 @@
-package dev.tuink.render.surface;
+package dev.tuiframe.surface;
 
 import dev.tuiframe.geometry.Point;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.input.PointerEvent;
+import dev.tuiframe.input.ClickTracker;
 import dev.tuiframe.scroll.ScrollLayout;
 import dev.tuiframe.scroll.Scrollbar;
 import java.util.Objects;
@@ -17,8 +18,8 @@ public final class TextSurfacePointer<P> {
     public enum Action { NONE, BEGIN, EXTEND, WORD, FINISH, SCROLL }
     public record Policy(boolean wordSelection, boolean edgeScroll, boolean clipDragToViewport,
                          boolean horizontalRepeat, int maxEdgeStep, long repeatNanos, long doubleClickNanos) {
-        public static Policy source(boolean wrap) { return new Policy(true, true, true, !wrap, 6, 50_000_000L, 450_000_000L); }
-        public static Policy preview() { return new Policy(false, false, false, false, 6, 50_000_000L, 450_000_000L); }
+        public static Policy source(boolean wrap) { return new Policy(true, true, true, !wrap, 6, 50_000_000L, ClickTracker.DOUBLE_CLICK_NANOS); }
+        public static Policy preview() { return new Policy(true, false, false, false, 6, 50_000_000L, ClickTracker.DOUBLE_CLICK_NANOS); }
     }
     public record Placement<P>(Rect bounds, ScrollLayout layout, Scrollbar vertical, Scrollbar horizontal,
                                TextSurfaceGeometry<P> geometry, TextSurfaceInteraction.Viewport viewport,
@@ -31,18 +32,16 @@ public final class TextSurfacePointer<P> {
     public record Result<P>(boolean consumed, Action action, P target, TextSurfaceInteraction.Visual visual,
                             TextSurfaceInteraction.Viewport viewport, Scrollbar.Drag drag) {}
 
-    private final BiPredicate<P, P> adjacentClick;
+    private final ClickTracker<P> clicks;
     private boolean selecting;
-    private P lastClick;
-    private long lastClickNanos;
     private Scrollbar.Drag scrollDrag;
     private PointerEvent repeatPointer;
     private long repeatAtNanos;
 
-    public TextSurfacePointer(BiPredicate<P, P> adjacentClick) { this.adjacentClick = Objects.requireNonNull(adjacentClick); }
+    public TextSurfacePointer(BiPredicate<P, P> adjacentClick) { clicks = new ClickTracker<>(adjacentClick); }
     public boolean selecting() { return selecting; }
     public boolean capturing() { return selecting || scrollDrag != null; }
-    public void cancel() { selecting = false; scrollDrag = null; repeatPointer = null; lastClick = null; lastClickNanos = 0; }
+    public void cancel() { selecting = false; scrollDrag = null; repeatPointer = null; clicks.cancel(); }
     public boolean finishSelection() {
         boolean wasSelecting = selecting;
         selecting = false; scrollDrag = null; repeatPointer = null;
@@ -52,6 +51,7 @@ public final class TextSurfacePointer<P> {
     public PointerEvent repeatIfDue(long now) { return repeatPointer == null || now - repeatAtNanos < 0 ? null : repeatPointer; }
 
     public Result<P> handle(Placement<P> placement, PointerEvent event, boolean extend, long now) {
+        clicks.beforeInput(event);
         boolean captured = capturing();
         boolean inside = placement.bounds().contains(event.column(), event.row());
         if (event.kind() == PointerEvent.Kind.RELEASE) {
@@ -73,23 +73,20 @@ public final class TextSurfacePointer<P> {
             }
             case PRESS -> {
                 selecting = false; scrollDrag = null; repeatPointer = null;
-                if (event.button() != PointerEvent.Button.LEFT) return result(placement, true, Action.NONE, null, null, placement.viewport());
+                if (event.button() != PointerEvent.Button.LEFT) { clicks.cancel(); return result(placement, true, Action.NONE, null, null, placement.viewport()); }
                 var scrollbar = scrollbar(placement, new Point(event.column(), event.row()), null);
-                if (scrollbar.consumed()) { lastClick = null; return scrollbar; }
+                if (scrollbar.consumed()) { clicks.cancel(); return scrollbar; }
                 var hit = hit(placement, event, placement.viewport(), false);
-                if (hit == null) { lastClick = null; return result(placement, true, Action.NONE, null, null, placement.viewport()); }
+                if (hit == null) { clicks.cancel(); return result(placement, true, Action.NONE, null, null, placement.viewport()); }
                 P target = placement.geometry().positionAt(hit);
                 selecting = true;
                 Action action = Action.BEGIN;
-                if (extend) { action = Action.EXTEND; lastClick = null; lastClickNanos = 0; }
-                else {
-                    if (placement.policy().wordSelection() && lastClick != null && adjacentClick.test(lastClick, target)
-                        && now - lastClickNanos <= placement.policy().doubleClickNanos()) action = Action.WORD;
-                    lastClick = target; lastClickNanos = now;
-                }
+                if (extend) { action = Action.EXTEND; clicks.cancel(); }
+                else if (placement.policy().wordSelection() && clicks.press(target, now, placement.policy().doubleClickNanos())) action = Action.WORD;
                 return result(placement, true, action, target, hit, placement.viewport());
             }
             case DRAG, MOVE -> {
+                if (dragging) clicks.cancel();
                 if (dragging && scrollDrag != null) return scrollbar(placement, new Point(event.column(), event.row()), scrollDrag);
                 if (dragging && selecting) {
                     var next = placement.viewport();

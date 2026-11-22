@@ -3,11 +3,13 @@ package dev.tuiframe.style;
 /**
  * Concrete styling of a terminal cell.
  */
-public record CellStyle(CellColor fg, CellColor bg, boolean bold, boolean underline, boolean inverse) {
-    public CellStyle(CellColor fg, CellColor bg, boolean bold, boolean underline) { this(fg, bg, bold, underline, false); }
+public record CellStyle(CellColor fg, CellColor bg, boolean bold, boolean underline, boolean inverse, boolean strikethrough) {
+    public CellStyle(CellColor fg, CellColor bg, boolean bold, boolean underline) { this(fg, bg, bold, underline, false, false); }
+    public CellStyle(CellColor fg, CellColor bg, boolean bold, boolean underline, boolean inverse) { this(fg, bg, bold, underline, inverse, false); }
+    public CellStyle struck(boolean enabled) { return new CellStyle(fg, bg, bold, underline, inverse, enabled); }
     /** Semantic inversion also works when both colors are terminal defaults. */
-    public CellStyle inverted() { return new CellStyle(fg, bg, bold, underline, !inverse); }
-    public CellStyle emphasis(boolean bold, boolean underline) { return new CellStyle(fg, bg, bold, underline, inverse); }
+    public CellStyle inverted() { return new CellStyle(fg, bg, bold, underline, !inverse, strikethrough); }
+    public CellStyle emphasis(boolean bold, boolean underline) { return new CellStyle(fg, bg, bold, underline, inverse, strikethrough); }
     public static final CellStyle DEFAULT = new CellStyle(
         CellColor.DEFAULT,
         CellColor.DEFAULT,
@@ -35,7 +37,8 @@ public record CellStyle(CellColor fg, CellColor bg, boolean bold, boolean underl
             && bg == style.bg
             && bold == style.bold
             && underline == style.underline
-            && inverse == style.inverse;
+            && inverse == style.inverse
+            && strikethrough == style.strikethrough;
     }
 
     @Override
@@ -44,6 +47,7 @@ public record CellStyle(CellColor fg, CellColor bg, boolean bold, boolean underl
         result = 31 * result + bg.ordinal();
         result = 31 * result + Boolean.hashCode(bold);
         result = 31 * result + Boolean.hashCode(underline);
-        return 31 * result + Boolean.hashCode(inverse);
+        result = 31 * result + Boolean.hashCode(inverse);
+        return 31 * result + Boolean.hashCode(strikethrough);
     }
 }

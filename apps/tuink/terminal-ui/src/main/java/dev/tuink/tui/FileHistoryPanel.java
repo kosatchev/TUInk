@@ -47,8 +47,7 @@ final class FileHistoryPanel {
         .map(value -> new DropDown.Option<>(value, value.label())).toList(), View.CURRENT);
     private final DropDown<CompareMode> comparisons = new DropDown<>(Arrays.stream(CompareMode.values())
         .map(value -> new DropDown.Option<>(value, value.label())).toList(), CompareMode.CURRENT);
-    private int pressed = -1;
-    private long pressedAt;
+    private final dev.tuiframe.input.ClickTracker<Integer> clicks = new dev.tuiframe.input.ClickTracker<>();
     private Consumer<FileVersion> open = ignored -> {};
     private java.util.function.Function<EntryRequest, FileVersion> gitVersions = entry -> new FileVersion(
         new FileVersion.Key(FileVersion.Origin.GIT, entry.target().context().location().gitDirectory(), entry.entry().commit().objectId()),
@@ -108,7 +107,7 @@ final class FileHistoryPanel {
     }
     private void clear() {
         dismissPopups(); pages = List.of(); rows = List.of(); state = ListView.State.initial();
-        requested = reading = busy = false; pressed = -1; comparisonA = null; queryError = ""; historyEpoch++; epoch++; rebuild();
+        requested = reading = busy = false; clicks.cancel(); comparisonA = null; queryError = ""; historyEpoch++; epoch++; rebuild();
     }
     void target(Target value) {
         if (Objects.equals(target, value)) return;
@@ -320,6 +319,7 @@ final class FileHistoryPanel {
             state = new ListView.State(at, first, next.drag());
         }
         @Override public InteractionResult<ListView.Action> handle(TuiInputEvent event, FocusContext context) {
+            clicks.beforeInput(event);
             if (capturedEpoch != epoch || compact || !enabled || !context.enabled()) return InteractionResult.handled();
             if (popupOpen()) return control(event, context, viewControl.popupOpen());
             if (event instanceof PointerEvent pointer && pointer.kind() == PointerEvent.Kind.PRESS) {
@@ -345,8 +345,7 @@ final class FileHistoryPanel {
                 if (action instanceof ListView.StateChanged changed) adopt(changed.state(), Integer.compare(changed.state().selectedIndex(), state.selectedIndex()));
                 else if (action instanceof ListView.ItemPressed item) {
                     adopt(item.state(), -1); long now = System.nanoTime();
-                    if (pressed == state.selectedIndex() && now - pressedAt < 400_000_000L) { pressed = -1; activate(state.selectedIndex()); }
-                    else { pressed = state.selectedIndex(); pressedAt = now; }
+                    if (clicks.press(state.selectedIndex(), now)) activate(state.selectedIndex());
                 } else if (action instanceof ListView.Activated item) activate(item.itemIndex());
             });
             return result;

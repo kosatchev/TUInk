@@ -14,7 +14,7 @@ TUInk объединяет переносимый движок редактир�
 
 | Группа | Ответственность |
 |---|---|
-| `unicode-text` | Независимые Unicode и grapheme primitives |
+| `unicode-text` | Независимые Unicode/grapheme primitives и границы слов |
 | `editor-contract` | Документные snapshots, команды, storage и provider ports |
 | `core` | Текст, история, поиск, формат и правила редактирования |
 | `editor-search-text` | Общий matcher, Unicode ranges, вычислительные лимиты и отмена |
@@ -30,7 +30,7 @@ TUInk объединяет переносимый движок редактир�
 | `editor-diff-jgit`, `highlight-regex` | Конкретные diff и syntax providers |
 | `markdown-preview` | Immutable Markdown, Math и Mermaid models и provider ports |
 | `markdown-commonmark`, `markdown-math`, `markdown-mermaid` | Парсеры и поддержанные поднаборы синтаксиса |
-| `tuiframe-core`, `tuiframe-jline`, `tuiframe-widgets` | Terminal runtime, cells, geometry, input, presenter и widgets |
+| `tuiframe-core`, `tuiframe-jline`, `tuiframe-widgets` | Terminal runtime, cells, text surfaces, geometry, input, presenter и widgets |
 | `tuiframe-explorer` | Сканирование и терминальное файловое дерево, колонки и drag |
 | `render` | Терминальная геометрия редактора и Markdown, подготовленные строки и render plans |
 | `tui` | Окна, focus, команды, настройки и платформенные адаптеры приложения |
@@ -40,6 +40,16 @@ TUInk объединяет переносимый движок редактир�
 не зависят от терминала, Markdown или JVM filesystem adapter. CommonMark types
 остаются внутри своего адаптера. TUIframe не знает документов, правил
 редактирования и прикладных команд TUInk.
+
+Общие `TextSurfaceGeometry`, `TextSurfaceContent`, `TextSurfaceInteraction`,
+`TextSurfacePointer` и `ReadOnlyTextSurface` находятся в `tuiframe-core`.
+Они принимают непрозрачные семантические позиции и существующие индексы геометрии;
+Source и Markdown сохраняют собственные адаптеры. `unicode-text` поставляет общую
+классификацию и границы слов для engine и терминальных компонентов. Единственная
+новая зависимость TUIframe — этот независимый Unicode-модуль; engine не зависит
+от TUIframe. Поиск, Undo, допуск копирования и публикация в clipboard остаются
+за прежними владельцами. Двойной клик и перенос границ выделения целыми словами
+используют общие `ClickTracker` и `WordSelection` без копии документа.
 
 `UiSessionState` владеет сервисом файловых операций текущего поколения папки.
 Explorer получает его при подключении; Notes использует тот же сервис без
@@ -75,8 +85,10 @@ CLI-backend требует Git 2.31+, использует `--no-optional-locks`
 и допустимые координаты Working tree. Backend читает Git blobs без diff/textconv
 и clean-фильтров, применяя существующий bounded `JgitLineDiff`. Входы повторно
 проверяются; ограничения текста и coalesced detail показываются явно.
-`DiffTab` — самостоятельная projection без editing view/document owner, со своим
-render/input adapter, selection, Find и viewport. Copy/search/reveal используют
+`DiffTab` — самостоятельная projection без editing view/document owner. Его
+адаптер использует общие text geometry, navigation/pointer и prepared-row
+механизмы через `ReadOnlyTextSurface`; Find использует общий `SearchMatcher`
+и read-only search controls. Copy/search/reveal используют
 порты B2; Save и Undo принадлежат Source, а не сравнению.
 
 `RepositoryBranches` описывает каталог local/remote-tracking refs, явно выбранный
@@ -199,7 +211,7 @@ Decoder выдаёт физические события. Keymap, focus и comma
 меню, модальные диалоги и pointer capture используют общие политики.
 См. [контракт взаимодействия редактора](editor-interaction.md).
 
-Source и Preview используют общие text interaction, scrolling и prepared-row
+Source, Preview, Diff и исторические файлы используют общие text interaction, scrolling и prepared-row
 primitives через собственные geometry/content adapters. Подготовленные строки
 хранят стабильные текст и стили; selection, search и caret накладываются при
 рисовании. Кэши учитывают удерживаемую память, включая данные, ещё принадлежащие

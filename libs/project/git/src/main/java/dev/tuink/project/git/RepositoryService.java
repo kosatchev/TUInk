@@ -3,7 +3,7 @@ package dev.tuink.project.git;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
-/** Platform-free read contract. Implementations own filesystem discovery and bounded process execution. */
+/** Platform-free repository contract. Implementations own filesystem discovery and bounded process execution. */
 public interface RepositoryService {
     Result status(String workingFolderUri, BooleanSupplier cancelled);
 
@@ -43,6 +43,13 @@ public interface RepositoryService {
         return new RepositoryFileHistory.Failure(Problem.COMMAND_FAILED, "File versions are unavailable");
     }
     default boolean fileHistoryCurrent(RepositoryFileHistory.EntryRequest request, BooleanSupplier cancelled) { return false; }
+
+    default RepositoryDeletedFile.Result deletedFile(RepositoryComparison.Request request, BooleanSupplier cancelled) {
+        return new RepositoryDeletedFile.Failure(Problem.COMMAND_FAILED, "Deleted file versions are unavailable");
+    }
+    default RepositoryDeletedFile.Result restoreDeletedFile(RepositoryDeletedFile.Content content, BooleanSupplier cancelled) {
+        return new RepositoryDeletedFile.Failure(Problem.COMMAND_FAILED, "Deleted file restoration is unavailable");
+    }
 
     sealed interface Result permits Ready, NotRepository, Failure, Cancelled {}
     record Ready(RepositorySnapshot snapshot) implements Result { public Ready { Objects.requireNonNull(snapshot); } }

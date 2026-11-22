@@ -40,7 +40,7 @@ class RenderPlanBuilderLexicalBudgetTest {
             state.setCursor(new Position(0, column));
             RenderPlan plan = builder.build(model, state, 6, 40, "", "");
 
-            assertEquals(List.of(0, 5), columns(plan, MATCH));
+            assertEquals(List.of(column == 0 ? 5 : 0), columns(plan, MATCH));
             assertTrue(columns(plan, ERROR).isEmpty());
         }
     }

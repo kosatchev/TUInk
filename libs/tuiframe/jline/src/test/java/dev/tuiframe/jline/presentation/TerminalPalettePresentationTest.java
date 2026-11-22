@@ -362,7 +362,7 @@ class TerminalPalettePresentationTest {
                             if (code == 38) foreground = color;
                             else background = color;
                         }
-                        case 7, 27 -> { /* Reverse video is already covered by the existing no-color tests. */ }
+                        case 7, 27, 9, 29 -> { /* Reverse video is already covered by the existing no-color tests. */ }
                         default -> {
                             if (code >= 30 && code <= 37) foreground = "ansi:" + (code - 30);
                             else if (code >= 90 && code <= 97) foreground = "ansi:" + (code - 90 + 8);

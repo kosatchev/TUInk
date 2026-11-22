@@ -33,8 +33,8 @@ class JavaScriptContinuationIntegrationTest {
             "if (ready) {", "  consume(result);", "}", REGEX);
         try (EditorWindowFixture window = open(extension, lines)) {
             assertDivision(window, lines.get(1), 1);
-            assertStyle(window, lines.get(1), lines.get(1).lastIndexOf('/'), CellStyle.DEFAULT);
-            assertStyle(window, lines.get(1), lines.get(1).indexOf("scale"), CellStyle.DEFAULT);
+            assertStyle(window, lines.get(1), 1, lines.get(1).lastIndexOf('/'), CellStyle.DEFAULT);
+            assertStyle(window, lines.get(1), 1, lines.get(1).indexOf("scale"), CellStyle.DEFAULT);
             assertRealRegex(window, 5);
             assertEquals(lines, window.active().tabSession().model().snapshotLines());
             assertFalse(window.active().state().isDirty());
@@ -115,29 +115,31 @@ class JavaScriptContinuationIntegrationTest {
     }
 
     private static void assertDivision(EditorWindowFixture window, String line, int sourceLine) {
-        assertStyle(window, line, line.indexOf('/'), CellStyle.DEFAULT);
-        assertStyle(window, line, line.indexOf("denominator"), CellStyle.DEFAULT);
+        assertStyle(window, line, sourceLine, line.indexOf('/'), CellStyle.DEFAULT);
+        assertStyle(window, line, sourceLine, line.indexOf("denominator"), CellStyle.DEFAULT);
         window.active().tabSession().engine().moveCursorTo(new Position(sourceLine, line.indexOf('[')));
         window.frame();
         CellStyle pair = EditorStyleAdapter.toCell(window.host.styles.syntax().bracketMatch());
-        assertStyle(window, line, line.indexOf('['), pair);
-        assertStyle(window, line, line.indexOf(']'), pair);
+        assertStyle(window, line, sourceLine, line.indexOf('['), CellStyle.DEFAULT);
+        assertStyle(window, line, sourceLine, line.indexOf(']'), pair);
     }
 
     private static void assertRealRegex(EditorWindowFixture window, int sourceLine) {
         window.active().tabSession().engine().moveCursorTo(new Position(sourceLine, REGEX.indexOf('[')));
         window.frame();
-        for (int offset = 0; offset < "/[{}]/".length(); offset++) assertStyle(window, REGEX, offset, STRING);
+        for (int offset = 0; offset < "/[{}]/".length(); offset++) assertStyle(window, REGEX, sourceLine, offset, STRING);
     }
 
-    private static void assertStyle(EditorWindowFixture window, String source, int offset, CellStyle expected) {
+    private static void assertStyle(EditorWindowFixture window, String source, int sourceLine, int offset, CellStyle expected) {
         String content = source.stripLeading();
         int contentOffset = offset - (source.length() - content.length());
         assertTrue(contentOffset >= 0, source);
         for (int row = 0; row < window.height; row++) {
             int start = window.screenRow(row).indexOf(content);
             if (start >= 0) {
-                assertEquals(expected, window.screenStyle(row, start + contentOffset), source + " at " + offset);
+                var caret = window.active().state().getCursor();
+                var painted = caret.line() == sourceLine && caret.col() == offset ? expected.inverted() : expected;
+                assertEquals(painted, window.screenStyle(row, start + contentOffset), source + " at " + offset);
                 return;
             }
         }

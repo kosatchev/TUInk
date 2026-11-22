@@ -22,6 +22,20 @@ class ScreenPresenterTest {
     private static final TerminalCapabilities MONOCHROME = TerminalCapabilities.DEFAULT.withColorEnabled(false);
     private static final String SHOW_CURSOR = "\u001B[?25h";
 
+    @Test void inverseTextCaretKeepsItsTerminalPositionWithoutShowingASecondHardwareCursor() {
+        var writer = new RecordingPrintWriter();
+        var presenter = new ScreenPresenter(writer, TerminalCapabilities.DEFAULT);
+        var cells = buffer("text", 1, 5);
+        var cursor = dev.tuiframe.render.TextCursor.paint(cells, ScreenCursor.visibleAt(new Point(2, 0)));
+        presenter.present(new Frame(cells, cursor, ScrollHint.none()));
+        assertTrue(writer.output().contains("\u001B[?25l"));
+        assertFalse(writer.output().contains(SHOW_CURSOR));
+        assertTrue(writer.output().endsWith("\u001B[1;3H"));
+        writer.clearOutput();
+        presenter.present(frame(buffer("text", 1, 5), 1, 0, true));
+        assertTrue(writer.output().contains(SHOW_CURSOR), "A field can return to its normal hardware caret");
+    }
+
     @Test
     void firstFrameIsAFullRedrawAndAnIdenticalFrameWritesNothing() {
         RecordingPrintWriter writer = new RecordingPrintWriter();

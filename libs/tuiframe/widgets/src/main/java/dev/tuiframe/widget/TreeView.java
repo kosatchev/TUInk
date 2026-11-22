@@ -173,7 +173,8 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
     }
 
     /** Immutable external row presentation; the opaque item value and activation identity stay intact. */
-    public record Decoration(String badge, WidgetStyleRole style) {
+    public record Decoration(String badge, WidgetStyleRole style, boolean strikethrough) {
+        public Decoration(String badge, WidgetStyleRole style) { this(badge, style, false); }
         public static final Decoration NONE = new Decoration("", null);
         public Decoration { badge = TerminalPlainText.singleLine(Objects.requireNonNull(badge, "badge")); }
         public int leadingWidth() { return badge.isEmpty() ? 0 : (int) Math.min(Integer.MAX_VALUE, (long) CellText.width(badge) + 1); }
@@ -432,13 +433,16 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
                 }
                 CellStyle labelStyle = !selected && hasDisclosure(visible.item().item().kind())
                     ? new CellStyle(rowStyle.fg(), rowStyle.bg(), rowStyle.bold() || branchStyle.bold(),
-                        rowStyle.underline() || branchStyle.underline(), rowStyle.inverse()) : rowStyle;
-                paintLeading(canvas, visible.item(), row, labelStyle);
+                        rowStyle.underline() || branchStyle.underline(), rowStyle.inverse(), rowStyle.strikethrough()) : rowStyle;
+                CellStyle nameStyle = visible.item().item().decoration().strikethrough() ? labelStyle.struck(true) : labelStyle;
+                if (enabled && selected && visible.item().item().decoration().strikethrough() && role != null)
+                    nameStyle = ControlStyles.ink(nameStyle, theme.resolveStyle(role, normalStyle).fg());
+                paintLeading(canvas, visible.item(), row, labelStyle, nameStyle);
                 paintTrailing(canvas, visible.item(), row, rowStyle);
             }
         }
 
-        private void paintLeading(Canvas canvas, PreparedItem<V> prepared, int row, CellStyle style) {
+        private void paintLeading(Canvas canvas, PreparedItem<V> prepared, int row, CellStyle style, CellStyle nameStyle) {
             if (leadingBounds.width() <= 0) {
                 return;
             }
@@ -477,7 +481,7 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
                 : 0;
             int available = (int) (visibleRight - visibleLeft);
             String text = item.labelPolicy().clip(item.label(), hiddenCells, available);
-            CellText.drawClipped(canvas, (int) visibleLeft, row, text, style, available);
+            CellText.drawClipped(canvas, (int) visibleLeft, row, text, nameStyle, available);
         }
 
         private void paintTrailing(Canvas canvas, PreparedItem<V> prepared, int row, CellStyle style) {

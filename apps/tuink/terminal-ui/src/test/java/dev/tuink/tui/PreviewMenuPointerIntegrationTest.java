@@ -34,8 +34,8 @@ class PreviewMenuPointerIntegrationTest {
             new Setting(TuinkCommand.MENU_VIEW, "Syntax highlighting", ui -> ui.syntaxHighlightingSetting),
             new Setting(TuinkCommand.MENU_VIEW, "Reading mode", ui -> ui.readingModeSetting),
             new Setting(TuinkCommand.MENU_SETTINGS, "Right-click: copy/paste", ui -> ui.rightClickClipboardSetting),
-            new Setting(TuinkCommand.MENU_SETTINGS, "MD copy as displayed", ui -> ui.markdownVisualCopySetting),
-            new Setting(TuinkCommand.MENU_SETTINGS, "MD code syntax", ui -> ui.markdownCodeHighlightingSetting));
+            new Setting(TuinkCommand.MENU_SETTINGS, "Copy as displayed", ui -> ui.markdownVisualCopySetting),
+            new Setting(TuinkCommand.MENU_SETTINGS, "Code syntax highlighting", ui -> ui.markdownCodeHighlightingSetting));
         for (var kind : TestSurfaces.documentKinds()) {
             try (var window = window("checkbox-" + kind, kind)) {
                 var presentation = window.selected().presentationId();
@@ -170,6 +170,11 @@ class PreviewMenuPointerIntegrationTest {
 
     private static Point menuItem(EditorWindowFixture window, String label) {
         assertTrue(window.menu.isOpen());
+        var view = TopMenuView.buildForController(window.ui, List.of(), -1, window.host.theme.label(),
+            new CommandRouter(window.keymap), window.menu, window.controller.activeSurface());
+        var command = MenuTestSupport.items(view, window.menu.state().openMenuIndex()).stream()
+            .filter(item -> item.label().equals(label)).findFirst().orElseThrow().value().id();
+        window.selectMenuCommand(TuinkCommand.fromId(command).orElseThrow());
         for (int step = 0; step < 40; step++) {
             for (int row = 0; row < window.height; row++) {
                 int column = window.screenRow(row).indexOf(label);

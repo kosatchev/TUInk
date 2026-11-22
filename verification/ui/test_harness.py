@@ -10,6 +10,7 @@ import termios
 import time
 import unittest
 import test_monochrome_theme
+import test_search_paint
 from unittest.mock import patch
 
 from run import expect_field_line, recovery_snapshot_present
@@ -84,7 +85,7 @@ class ReorderingObservationTest(unittest.TestCase):
 class SearchResultPaintObservationTest(unittest.TestCase):
     def test_document_match_color_survives_fragmented_sgr_and_caret_emphasis(self):
         screen = PaintScreen(6, 100)
-        payload = b"\x1b[3;61H\x1b[30;106mnee\x1b[1;4mdle\x1b[0m after"
+        payload = b"\x1b[3;61H\x1b[30;103mnee\x1b[1;4mdle\x1b[0m after"
         for byte in payload:
             screen.feed(bytes([byte]))
         self.assertEqual([(2, 60)], painted_token_cells(screen, "needle"))
@@ -92,36 +93,36 @@ class SearchResultPaintObservationTest(unittest.TestCase):
 
     def test_sidebar_query_snippet_or_plain_document_text_cannot_acknowledge_a_hit(self):
         screen = PaintScreen(6, 100)
-        screen.feed(b"\x1b[3;4H\x1b[30;106mneedle\x1b[4;61H\x1b[0mneedle")
+        screen.feed(b"\x1b[3;4H\x1b[30;103mneedle\x1b[4;61H\x1b[0mneedle")
         self.assertEqual([], painted_token_cells(screen, "needle"))
         self.assertEqual([(2, 3)], painted_token_cells(screen, "needle", min_column=0))
 
     def test_current_frame_overwrite_clear_and_scroll_retire_old_color_evidence(self):
         screen = PaintScreen(7, 100)
-        screen.feed(b"\x1b[3;61H\x1b[30;106mneedle")
+        screen.feed(b"\x1b[3;61H\x1b[30;103mneedle")
         self.assertTrue(painted_token_cells(screen, "needle"))
         screen.feed(b"\x1b[3;61H\x1b[0mneedle")
         self.assertEqual([], painted_token_cells(screen, "needle"))
-        screen.feed(b"\x1b[4;61H\x1b[48;5;14mneedle\x1b[3;6r\x1b[1S")
+        screen.feed(b"\x1b[4;61H\x1b[48;5;11mneedle\x1b[3;6r\x1b[1S")
         self.assertEqual([(2, 60)], painted_token_cells(screen, "needle"))
         screen.feed(b"\x1b[2J")
         self.assertEqual([], painted_token_cells(screen, "needle"))
 
     def test_reversed_colors_use_effective_background_and_resets_are_honored(self):
         screen = PaintScreen(6, 100)
-        screen.feed(b"\x1b[3;61H\x1b[96;40;7mneedle\x1b[4;61H\x1b[27mneedle")
+        screen.feed(b"\x1b[3;61H\x1b[93;40;7mneedle\x1b[4;61H\x1b[27mneedle")
         self.assertEqual([(2, 60)], painted_token_cells(screen, "needle"))
         screen.feed(b"\x1b[3;61H\x1b[mneedle")
         self.assertEqual([], painted_token_cells(screen, "needle"))
 
     def test_partial_or_separated_colored_text_is_not_a_selected_literal_match(self):
         screen = PaintScreen(6, 100)
-        screen.feed(b"\x1b[3;61H\x1b[106mnee\x1b[49mdle\x1b[4;61H\x1b[106mnee\x1b[4;70Hdle")
+        screen.feed(b"\x1b[3;61H\x1b[103mnee\x1b[49mdle\x1b[4;61H\x1b[103mnee\x1b[4;70Hdle")
         self.assertEqual([], painted_token_cells(screen, "needle"))
 
     def test_geometry_oracle_terminal_queries_do_not_become_color_parameters(self):
         screen = PaintScreen(6, 100)
-        screen.feed(b"\x1b[>0c\x1b[3;61H\x1b[106mneedle")
+        screen.feed(b"\x1b[>0c\x1b[3;61H\x1b[103mneedle")
         self.assertEqual([(2, 60)], painted_token_cells(screen, "needle"))
         self.assertFalse(screen.unknown)
 
@@ -639,6 +640,7 @@ class LifecycleTest(unittest.TestCase):
 
 def load_tests(loader, tests, pattern):
     tests.addTests(loader.loadTestsFromModule(test_monochrome_theme))
+    tests.addTests(loader.loadTestsFromModule(test_search_paint))
     return tests
 
 

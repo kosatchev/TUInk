@@ -146,11 +146,11 @@ to keep editing responsive; unchanged lines inside that range may also be marked
 
 ### Markdown preview
 
-Use `Ctrl+P` or **View → MD Preview** to create or select the linked
+Use `Ctrl+P` or **View → Markdown → Preview** to create or select the linked
 Preview tab immediately to the right of Source. Both participate in normal tab
 navigation; the selected tab fills the document area. Each `Ctrl+P` transfers the
 current caret through the accepted Markdown source map in either direction.
-**Replace Markdown tab on Ctrl+P**, available independently in Settings and Notes,
+**Replace tab on Ctrl+P**, available in **Settings → Markdown** and **Notes → Markdown opening**,
 switches the current slot between Source and Preview instead of adding a tab.
 It retains the document, edits, Undo and each view's position. When a linked
 Preview remains after its Source tab closes, the document remains live there.
@@ -165,8 +165,8 @@ Preview is available for Markdown filenames (`.md`, `.markdown`, `.mdown`,
 `.mkd` and `.mkdn`, case-insensitively). Save an unnamed draft with a Markdown
 filename before opening Preview.
 
-Two independent **Settings** options control future Markdown file opens:
-**Open both Markdown tabs** creates the adjacent pair; **Open Markdown in Preview**
+Two independent **Settings → Markdown** options control future Markdown file opens:
+**Open both tabs** creates the adjacent pair; **Open in Preview**
 selects Preview. With only the second enabled, Preview opens on its own and
 `Ctrl+P` reads the file into a fresh Source tab on the left. Both options default
 to off and leave existing documents and recovery drafts intact.
@@ -175,15 +175,14 @@ Live Preview follows the current source buffer, including unsaved edits, with
 its own position, selection and search. Tables and wide diagrams scroll
 horizontally; math and Mermaid use Unicode cells without terminal image
 protocols. `Ctrl+F` searches preview text, `Ctrl+A` selects all, and `Ctrl+C`
-copies the selection or the whole preview. Edit also provides **Copy block
-source** and **Copy table as TSV**. Esc leaves Find or cancels a dialog while
+copies the selection or the whole preview. **Edit → Copy special** also provides **Block source** and **Table as TSV**. Esc leaves Find or cancels a dialog while
 keeping Preview selected.
 
-**Settings > MD copy as displayed** makes ordinary Preview copy use rendered
+**Settings → Markdown → Copy as displayed** makes ordinary Preview copy use rendered
 characters: formula layouts, diagram lines and arrows, table frames and quote
 markers. It is off by default and remembered between launches. `Ctrl+C` and
-optional right-click copy share this policy; explicit **Copy block source** and
-**Copy table as TSV** keep their formats. Source tabs and text fields keep
+optional right-click copy share this policy; explicit **Block source** and
+**Table as TSV** keep their formats. Source tabs and text fields keep
 their normal copy behavior.
 
 Displayed copy includes selected content outside the visible viewport. It
@@ -239,7 +238,7 @@ supported Mermaid/TeX subsets, snapshot behavior and resource limits.
 
 ### Project search
 
-Use **View → Project search** or a distinct `Ctrl+Shift+F` to search the working
+Use **Edit → Find in project...** or a distinct `Ctrl+Shift+F` to search the working
 folder, including files without open tabs. The sidebar's **Files / Search**
 [tool palettes](docs/tool-palettes.md) can stay open together and retain independent state.
 `Ctrl+E` expands Files; `Ctrl+B` hides or restores the whole dock. In Explorer, **Find in this folder** limits the
@@ -252,7 +251,7 @@ marks results outdated; Refresh updates them. Collapsing palettes or hiding the 
 keeps the search running; Stop cancels it.
 
 Filters provide include/exclude masks, nested `.gitignore`, hidden files and
-encoding. **Settings → Project search...** edits defaults and limits. Search
+encoding. **Settings → Search...** edits defaults and limits. Search
 uses the same Strict/Wildcard/Regex matcher and independent whole-word option as local Find; skipped files and
 limited results are explicit. See the [project search guide](docs/project-search.md).
 
@@ -350,7 +349,7 @@ rows; Parallel copies only the side where selection began, within one file.
 Omitted unchanged sections are not read or inserted into copied text. Escape
 clears a text selection before collapsing its file.
 
-**View → Diff layout: Unified / Parallel** sets the layout for every comparison,
+**View → Diff layout → Unified / Parallel** sets the layout for every comparison,
 including new tabs. The preference is saved on exit; Unified is the default.
 Parallel shows the old version on the left and the new one on the right.
 Replacements align by position within each changed block; an unmatched side
@@ -380,7 +379,7 @@ The view retains at most 16 loaded files, 40,000 rows and 8 Mi characters;
 collapsed files may be evicted. If open files reach the limit, collapse some
 and press `R` on the refused file to retry.
 
-Enter on a mapped row or **View → Open source** opens the corresponding Source
+Enter on a mapped row or **View → Markdown → Open source** opens the corresponding Source
 line. The transition rechecks HEAD, index and disk versions and preserves an
 open buffer and its Undo history. An unchanged line can be found after an
 unsaved insertion; an ambiguous or changed location keeps Diff open with an

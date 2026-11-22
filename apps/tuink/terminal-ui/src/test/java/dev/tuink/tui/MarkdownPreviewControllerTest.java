@@ -115,6 +115,7 @@ class MarkdownPreviewControllerTest {
             int paragraph = semantic.indexOf("Last paragraph.");
             preview.selection.selectRange(semantic, paragraph + 3, paragraph + 3);
             window.event(KeyStroke.of(KeyStroke.Key.F3));
+            window.selectMenuCommand(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             assertFalse(preview.active);
             assertEquals(new Position(6, 3), window.active().state().getCursor());

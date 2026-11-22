@@ -4,6 +4,8 @@ import argparse
 from pathlib import Path
 import re
 import tempfile
+import menus
+
 from terminal import Session
 from markdown_preview import preview_selected, source_selected
 
@@ -157,26 +159,17 @@ def click(session, label):
     session.mouse(0, row, column + 2, release=True)
 
 
-def checkbox(session, label):
-    for row, line in enumerate(session.screen.lines):
-        if label in line and ('[x]' in line or '[ ]' in line):
-            return row, line.index(label), '[x]' in line
-    return None
-
-
 def toggle_checkbox(session, menu, label, before):
-    session.send(menu)
-    session.expect(lambda: checkbox(session, label) is not None, label + ' checkbox')
-    if checkbox(session, label)[2] != before:
+    row, column, checked = menus.open_item(session, menu, label)
+    if checked != before:
         raise AssertionError('Unexpected initial checkbox value: ' + label)
-    click(session, label)
-    session.expect(lambda: checkbox(session, label) is None, 'active menu action ' + label)
-    session.send(menu)
-    session.expect(lambda: checkbox(session, label) is not None, label + ' updated checkbox')
-    if checkbox(session, label)[2] == before:
+    menus.click(session, row, column)
+    session.expect(lambda: not menus.menu_open(session), 'active menu action ' + label)
+    _, _, checked = menus.open_item(session, menu, label)
+    if checked == before:
         raise AssertionError('Mouse activation did not change ' + label)
     session.snapshot('toggle-' + label.lower().replace(' ', '-') + ('-off' if before else '-on'))
-    session.send(b'\x1b', 0.7)
+    menus.dismiss(session)
 
 
 def select_and_find(session, stage):
@@ -190,12 +183,10 @@ def select_and_find(session, stage):
 
 
 def cycle(session, expected):
-    session.send(F3)
-    locate(session, 'Theme: ')
+    row, column, _ = menus.open_path(session, F3, "Interface", "Theme", expected)
     boundary = len(session.log)
-    click(session, 'Theme: ')
-    session.expect(lambda: 'Theme: ' + expected in session.screen.text
-                   and 'Syntax highlighting' not in session.screen.text, 'theme ' + expected)
+    menus.click(session, row, column)
+    session.expect(lambda: 'Theme: ' + expected in session.screen.text and not menus.menu_open(session), 'theme ' + expected)
     return boundary
 
 

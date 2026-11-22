@@ -62,16 +62,16 @@ class NotesMarkdownPreferencesTest {
             assertTrue(item(noteMenu, NOTES_TOGGLE_MARKDOWN_OPEN_BOTH_TABS).enabled());
             assertTrue(item(noteMenu, NOTES_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW).enabled());
             assertTrue(item(noteMenu, NOTES_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE).enabled());
-            assertEquals("[x] Open both Markdown tabs", item(noteMenu, NOTES_TOGGLE_MARKDOWN_OPEN_BOTH_TABS).label());
-            assertEquals("[ ] Open Markdown in Preview", item(noteMenu, NOTES_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW).label());
-            assertEquals("[x] Replace Markdown tab on Ctrl+P", item(noteMenu, NOTES_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE).label());
+            assertTrue(item(noteMenu, NOTES_TOGGLE_MARKDOWN_OPEN_BOTH_TABS).indicator().selected());
+            assertFalse(item(noteMenu, NOTES_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW).indicator().selected());
+            assertTrue(item(noteMenu, NOTES_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE).indicator().selected());
             var ordinary = menu(ui, surface, TopMenuController.SETTINGS_INDEX);
             assertEquals(true, item(ordinary, SETTINGS_TOGGLE_MARKDOWN_OPEN_BOTH_TABS).enabled());
             assertEquals(true, item(ordinary, SETTINGS_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW).enabled());
             assertEquals(true, item(ordinary, SETTINGS_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE).enabled());
-            assertEquals("[ ] Open both Markdown tabs", item(ordinary, SETTINGS_TOGGLE_MARKDOWN_OPEN_BOTH_TABS).label());
-            assertEquals("[x] Open Markdown in Preview", item(ordinary, SETTINGS_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW).label());
-            assertEquals("[ ] Replace Markdown tab on Ctrl+P", item(ordinary, SETTINGS_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE).label());
+            assertFalse(item(ordinary, SETTINGS_TOGGLE_MARKDOWN_OPEN_BOTH_TABS).indicator().selected());
+            assertTrue(item(ordinary, SETTINGS_TOGGLE_MARKDOWN_OPEN_IN_PREVIEW).indicator().selected());
+            assertFalse(item(ordinary, SETTINGS_TOGGLE_MARKDOWN_REPLACE_TAB_ON_TOGGLE).indicator().selected());
         }
         assertNull(ui.project.root()); assertFalse(ui.notesAvailable);
     }
@@ -100,8 +100,7 @@ class NotesMarkdownPreferencesTest {
         return TopMenuView.build(ui, List.of(), -1, "Cyan", new CommandRouter(), MenuBar.State.open(index), surface);
     }
     private static MenuBar.Item<?> item(TopMenuView view, TuinkCommand command) {
-        return view.menus().stream().flatMap(menu -> menu.entries().stream())
-            .filter(entry -> entry instanceof MenuBar.Item<?> item && ((CommandInvocation) item.value()).id().equals(command.id()))
-            .map(entry -> (MenuBar.Item<?>) entry).findFirst().orElseThrow();
+        return view.menus().stream().flatMap(menu -> MenuTestSupport.items(menu.entries()).stream())
+            .filter(item -> item.value().id().equals(command.id())).findFirst().orElseThrow();
     }
 }

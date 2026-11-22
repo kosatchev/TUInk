@@ -6,6 +6,8 @@ from pathlib import Path
 import sys
 import tempfile
 
+import menus
+
 from terminal import Session
 from markdown_preview import preview_selected, source_selected
 
@@ -37,13 +39,11 @@ def select_token(session, line, token):
 
 
 def toggle_setting(session, label, expected):
-    session.send(b'\x1b[15~')  # F5: Settings; activate the item with the mouse.
-    row, column = locate(session, label)
-    if ('[x]' in session.screen.lines[row][:column]) != expected:
+    row, column, checked = menus.open_item(session, menus.SETTINGS, label)
+    if checked != expected:
         raise AssertionError('Unexpected preference: ' + session.screen.lines[row])
-    session.mouse(0, row, column + 2)
-    session.mouse(0, row, column + 2, release=True)
-    session.expect(lambda: label not in session.screen.text, 'the mouse setting command closes Settings')
+    menus.click(session, row, column)
+    session.expect(lambda: not menus.menu_open(session), 'setting command closes Settings')
 
 
 def toggle_right_click(session, expected):
@@ -109,11 +109,10 @@ def right_click_clipboard(args, output, env, clipboard):
         raise AssertionError('The enabled right-click preference was not saved')
     with Session(output / 'right-click-restart', args.java, args.classpath, document, home=home,
                  native_executable=args.binary, env_overrides=env, timeout=60) as session:
-        session.send(b'\x1b[15~')
-        row, column = locate(session, RMB_LABEL)
-        if '[x]' not in session.screen.lines[row][:column]:
+        _, _, checked = menus.open_item(session, menus.SETTINGS, RMB_LABEL)
+        if not checked:
             raise AssertionError('The right-click preference did not survive restart')
-        session.send(b'\x1b', 0.7)
+        menus.dismiss(session)
         session.send(b'\x10')
         session.expect(lambda: preview_selected(session.screen.text), 'Preview after restart')
         session.send(b'\x01')
@@ -197,11 +196,10 @@ def visual_copy_clipboard(args, output, env, clipboard):
         raise AssertionError('The displayed-copy preference was not saved')
     with Session(output / 'visual-copy-restart', args.java, args.classpath, document, home=home,
                  native_executable=args.binary, env_overrides=env, timeout=60) as session:
-        session.send(b'\x1b[15~')
-        row, column = locate(session, VISUAL_COPY_LABEL)
-        if '[x]' not in session.screen.lines[row][:column]:
+        _, _, checked = menus.open_item(session, menus.SETTINGS, VISUAL_COPY_LABEL)
+        if not checked:
             raise AssertionError('The displayed-copy preference did not survive restart')
-        session.send(b'\x1b', 0.7)
+        menus.dismiss(session)
         session.send(b'\x10')
         session.expect(lambda: preview_selected(session.screen.text), 'Preview with persisted displayed copy')
         clipboard.write_text('restart sentinel', encoding='utf-8')

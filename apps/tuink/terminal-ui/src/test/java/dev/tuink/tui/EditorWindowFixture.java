@@ -4,6 +4,7 @@ import dev.tuiframe.explorer.Explorer;
 
 import dev.tuink.storage.jvm.JvmDocumentStorage;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -424,25 +425,50 @@ final class EditorWindowFixture implements AutoCloseable {
 
     /** Select through real keyboard routing, resolving the descriptor by stable command identity. */
     void selectMenuCommand(TuinkCommand command) {
-        int target = menuCommandIndex(command);
-        event(KeyStroke.of(KeyStroke.Key.HOME));
-        for (int attempt = 0; attempt < TuinkCommand.values().length
-                && menu.state().selectedEntryIndex() != target; attempt++) {
-            event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+        assertTrue(menu.isOpen(), "A menu must be open before selecting its command");
+        var view = TopMenuView.build(ui, List.of(), -1, host.theme.label(), new CommandRouter(keymap),
+            menu.state(), controller.activeSurface());
+        var path = MenuTestSupport.path(MenuTestSupport.activeEntries(view, menu.state()), command);
+        while (path.isEmpty() && !menu.state().parents().isEmpty()) {
+            event(KeyStroke.of(KeyStroke.Key.ARROW_LEFT));
+            path = MenuTestSupport.path(MenuTestSupport.activeEntries(view, menu.state()), command);
         }
-        assertTrue(menu.state().selectedEntryIndex() == target, "Menu command must be keyboard-selectable: " + command);
+        assertTrue(!path.isEmpty(), "Menu command must be present: " + command);
+        for (int depth = 0; depth < path.size(); depth++) {
+            int target = path.get(depth);
+            event(KeyStroke.of(KeyStroke.Key.HOME));
+            for (int attempt = 0; attempt < TuinkCommand.values().length
+                    && menu.state().selectedEntryIndex() != target; attempt++) event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+            assertTrue(menu.state().selectedEntryIndex() == target, "Menu command must be keyboard-selectable: " + command);
+            if (depth < path.size() - 1) event(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT));
+        }
     }
 
     int menuCommandIndex(TuinkCommand command) {
         assertTrue(menu.isOpen(), "A menu must be open before selecting its command");
         var view = TopMenuView.build(ui, List.of(), -1, host.theme.label(), new CommandRouter(keymap),
             menu.state(), controller.activeSurface());
-        var entries = view.menus().get(menu.state().openMenuIndex()).entries();
+        var entries = MenuTestSupport.activeEntries(view, menu.state());
         for (int index = 0; index < entries.size(); index++) {
             if (entries.get(index) instanceof dev.tuiframe.widget.MenuBar.Item<?> item
                 && ((CommandInvocation) item.value()).id().equals(command.id())) return index;
         }
         throw new AssertionError("Command is absent from the open menu: " + command);
+    }
+
+    void openMenuSubmenu(String key) {
+        var view = TopMenuView.build(ui, List.of(), -1, host.theme.label(), new CommandRouter(keymap),
+            menu.state(), controller.activeSurface());
+        var entries = MenuTestSupport.activeEntries(view, menu.state());
+        int target = java.util.stream.IntStream.range(0, entries.size())
+            .filter(index -> entries.get(index) instanceof dev.tuiframe.widget.MenuBar.Submenu<?> submenu
+                && submenu.key().equals(key)).findFirst().orElseThrow();
+        event(KeyStroke.of(KeyStroke.Key.HOME));
+        for (int attempt = 0; attempt < entries.size() && menu.state().selectedEntryIndex() != target; attempt++)
+            event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+        assertEquals(target, menu.state().selectedEntryIndex());
+        event(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT));
+        assertEquals(key, menu.state().parents().getLast().key());
     }
 
     void focusSearch(SearchFocus target) {

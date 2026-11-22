@@ -23,9 +23,10 @@ class ExplorerMenuTest {
         var router = new CommandRouter();
         var menu = menu(ui);
         assertEquals(List.of(FOLDER_OPEN, FOLDER_CLOSE, PROJECT_SEARCH_IN_FOLDER, EXPLORER_NEW_FILE, EXPLORER_NEW_DIRECTORY,
-            EXPLORER_RENAME, EXPLORER_COPY, EXPLORER_MOVE, EXPLORER_TRASH, EXPLORER_DELETE, EXPLORER_UNDO,
-            EXPLORER_REDO, EXPLORER_REFRESH, EXPLORER_TOGGLE_HIDDEN, EXPLORER_TOGGLE_COMPACT_SIZES, EXPLORER_TOGGLE, EXPLORER_FOCUS,
-            EXPLORER_CYCLE_WIDTH), commands(menu, TopMenuController.EXPLORER_INDEX));
+            EXPLORER_RENAME, EXPLORER_COPY, EXPLORER_MOVE, EXPLORER_OPEN_DELETED, EXPLORER_DIFF_DELETED, EXPLORER_RESTORE_DELETED,
+            EXPLORER_UNDO, EXPLORER_REDO, EXPLORER_REFRESH, EXPLORER_TOGGLE_HIDDEN, EXPLORER_TOGGLE_COMPACT_SIZES,
+            SETTINGS_TOGGLE_AUTO_REFRESH_EXPLORER, EXPLORER_CYCLE_WIDTH, EXPLORER_TRASH, EXPLORER_DELETE),
+            commands(menu, TopMenuController.EXPLORER_INDEX));
         assertEquals(MENU_EXPLORER.id(), router.invocationFor(KeyStroke.of(KeyStroke.Key.F7)).orElseThrow().id());
         assertEquals(MENU_HELP.id(), router.invocationFor(KeyStroke.of(KeyStroke.Key.F6)).orElseThrow().id());
         for (int index : List.of(TopMenuController.FILE_INDEX, TopMenuController.VIEW_INDEX)) {
@@ -39,10 +40,11 @@ class ExplorerMenuTest {
     @Test
     void compactSizeCheckmarkRemainsAnIndependentFilesPreferenceBesideNotes() {
         var ui = UiSessionState.from(AppSettings.defaults()); ui.project.open(directory);
-        assertEquals("[ ] Show compact sizes", item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).label());
+        assertEquals("Show compact sizes", item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).label());
+        assertFalse(item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).indicator().selected());
         assertTrue(item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).enabled());
         ui.showExplorerSizesSetting = true;
-        assertEquals("[x] Show compact sizes", item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).label());
+        assertTrue(item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).indicator().selected());
         ui.sidebar.notesMode(true);
         assertTrue(item(menu(ui), EXPLORER_TOGGLE_COMPACT_SIZES).enabled());
         ui.sidebar.activate(SidebarState.Content.NOTES);
@@ -99,7 +101,9 @@ class ExplorerMenuTest {
         for (var expected : List.of("Narrow (24)", "Normal (30)", "Wide (40)", "Custom (37)")) {
             ui.sidebar.preferredWidth = Integer.parseInt(expected.substring(expected.indexOf('(') + 1,
                 expected.indexOf(')')));
-            assertEquals("[>] Width: " + expected, item(menu(ui), EXPLORER_CYCLE_WIDTH).label());
+            assertEquals(expected, MenuTestSupport.items(menu(ui), TopMenuController.EXPLORER_INDEX).stream()
+                .filter(item -> item.value().id().equals(EXPLORER_CYCLE_WIDTH.id()) && item.indicator().selected())
+                .findFirst().orElseThrow().label());
         }
     }
 
@@ -115,15 +119,10 @@ class ExplorerMenuTest {
     }
 
     private static List<TuinkCommand> commands(TopMenuView menu, int index) {
-        return menu.menus().get(index).entries().stream().filter(MenuBar.Item.class::isInstance)
-            .map(entry -> TuinkCommand.fromId(((CommandInvocation) ((MenuBar.Item<?>) entry).value()).id()).orElseThrow())
-            .toList();
+        return MenuTestSupport.items(menu, index).stream().map(item -> TuinkCommand.fromId(item.value().id()).orElseThrow()).distinct().toList();
     }
 
     private static MenuBar.Item<?> item(TopMenuView menu, TuinkCommand command) {
-        return menu.menus().get(TopMenuController.EXPLORER_INDEX).entries().stream()
-            .filter(entry -> entry instanceof MenuBar.Item<?> item
-                && ((CommandInvocation) item.value()).id().equals(command.id()))
-            .map(entry -> (MenuBar.Item<?>) entry).findFirst().orElseThrow();
+        return MenuTestSupport.item(menu, TopMenuController.EXPLORER_INDEX, command);
     }
 }

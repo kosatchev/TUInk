@@ -157,6 +157,7 @@ class PairedMarkdownReopenIntegrationTest {
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_LEFT));
             if (viaMenu) {
                 window.event(KeyStroke.of(KeyStroke.Key.F3));
+                window.selectMenuCommand(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
                 window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             }
             else window.event(ctrl(KeyStroke.Key.P));

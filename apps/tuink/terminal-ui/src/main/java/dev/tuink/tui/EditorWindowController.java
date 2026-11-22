@@ -3900,6 +3900,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 ? fileHistoryRepository.observation().generation() : repository.observation().generation());
         }
         uiSessionState.deletedFileAvailable = sessionContext.activePresentation() instanceof DeletedGitFileTab deleted && !deleted.restored;
+        uiSessionState.deletedWarningAvailable = host.deletedNotices.visible(TerminalEditorApp.documentId(sessionContext.activePresentation()));
         uiSessionState.deletedFileRestoreEnabled = sessionContext.activePresentation() instanceof DeletedGitFileTab deleted
             && !deleted.restoring && !deleted.restored && deleted.contextCurrent;
         if (pendingGitQuery != null) {
@@ -5619,6 +5620,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             eventLoop.invalidate(); return;
         }
         if (modalState().isNone() && !ui().openFileMode) {
+            if (availability.supportsValueArgument() && key.invocation().argument("value").isPresent()) {
+                applyMenuValue(availability, key.invocation().argument("value").orElseThrow());
+                return;
+            }
             if (handleGitCommand(availability)) return;
             if (fileHistoryFocused() && ControlCommandRouter.owns(availability)) {
                 if (availability == TuinkCommand.UI_ESCAPE || availability == TuinkCommand.SEARCH_CLOSE) focusDocument();
@@ -5719,7 +5724,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (availability == TuinkCommand.VIEW_TEXT_OPTIONS || availability == TuinkCommand.VIEW_TEXT_TOGGLE
             || availability == TuinkCommand.VIEW_TEXT_BACK) {
             if (availability == TuinkCommand.VIEW_TEXT_BACK) {
-                topMenu.openFor(CommandInvocation.of(TuinkCommand.MENU_VIEW.id()));
+                topMenu.back();
             } else {
                 try {
                     var featureName = key.invocation().argument("feature").orElse(null);
@@ -5734,10 +5739,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                         uiSessionState.toggleTextOption(view, feature);
                         reportTemporaryPreferencesChange();
                     }
-                    topMenu.openTextOptions(feature);
-                    if (availability == TuinkCommand.VIEW_TEXT_TOGGLE) topMenu.adopt(new dev.tuiframe.widget.MenuBar.State(
-                        TopMenuController.VIEW_INDEX,
-                        dev.tuink.tui.flow.TextViewPreferences.View.valueOf(key.invocation().argument("view").orElseThrow()).ordinal() + 2, 0));
+                    if (availability == TuinkCommand.VIEW_TEXT_OPTIONS || topMenu.textOptionsPage() != feature)
+                        topMenu.openTextOptions(feature);
+                    if (availability == TuinkCommand.VIEW_TEXT_TOGGLE)
+                        topMenu.adopt(topMenu.state().withSelection(
+                            dev.tuink.tui.flow.TextViewPreferences.View.valueOf(key.invocation().argument("view").orElseThrow()).ordinal(),
+                            topMenu.state().firstVisibleEntryIndex()));
                 } catch (IllegalArgumentException invalid) {
                     notice().warning("Unknown text display option or view; choose it from View");
                 }
@@ -7333,6 +7340,54 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         pointerCapture.reconcile(pointerFrame());
         eventLoop.invalidate();
         return true;
+    }
+
+    private void applyMenuValue(TuinkCommand command, String value) {
+        var access = activeSurface().availability(command);
+        if (!access.enabled()) { notice().warning(access.reason()); return; }
+        try {
+            String message = switch (command) {
+                case VIEW_CYCLE_THEME -> {
+                    var theme = dev.tuink.tui.style.UiStyles.Theme.valueOf(value);
+                    host.applyTheme(theme);
+                    renderer.setTheme(theme);
+                    settingsSession.themeChanged();
+                    yield "Theme: " + theme.label();
+                }
+                case VIEW_CYCLE_GUTTER_DIFF -> {
+                    var mode = dev.tuink.core.GutterDiffMode.valueOf(value);
+                    uiSessionState.gutterDiffModeSetting = mode;
+                    yield "Gutter diff: " + mode.label();
+                }
+                case VIEW_CYCLE_TAB_WIDTH -> {
+                    int width = Integer.parseInt(value);
+                    if (width != 2 && width != 4) throw new IllegalArgumentException("tab width");
+                    uiSessionState.tabWidthSetting = width;
+                    yield "Tab width: " + width;
+                }
+                case SETTINGS_CYCLE_TAB_INSERT_MODE -> {
+                    var mode = dev.tuink.core.TabInsertMode.valueOf(value);
+                    uiSessionState.tabInsertModeSetting = mode;
+                    yield "Tab insertion: " + mode.label();
+                }
+                case EXPLORER_CYCLE_WIDTH -> {
+                    int width = Integer.parseInt(value);
+                    if (width != 24 && width != 30 && width != 40 && width != uiSessionState.sidebar.preferredWidth)
+                        throw new IllegalArgumentException("sidebar width");
+                    cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+                    uiSessionState.sidebar.preferredWidth = width;
+                    tabStrip.invalidateLayout();
+                    yield "Sidebar width: " + width;
+                }
+                default -> throw new IllegalArgumentException("setting");
+            };
+            topMenu.close();
+            notice().info(message);
+            reportTemporaryPreferencesChange();
+        } catch (IllegalArgumentException invalid) {
+            notice().warning("Unknown setting value; choose it from the menu");
+        }
+        eventLoop.invalidate();
     }
 
     private void reportTemporaryPreferencesChange() {

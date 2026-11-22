@@ -2,6 +2,7 @@ package dev.tuink.tui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -28,9 +29,9 @@ class TinyMenuIntegrationTest {
         try (EditorWindowFixture window = new EditorWindowFixture(directory, false, List.of("unchanged"))) {
             boolean initialConfirm = window.ui.confirmOnCloseSetting;
             long revision = window.active().tabSession().model().revision();
-            window.resize(6, 6);
             window.command(TuinkCommand.MENU_SETTINGS);
             window.selectMenuCommand(TuinkCommand.SETTINGS_TOGGLE_CONFIRM_ON_CLOSE);
+            window.resize(6, 6);
             assertEquals(window.menuCommandIndex(TuinkCommand.SETTINGS_TOGGLE_CONFIRM_ON_CLOSE),
                 window.menu.state().selectedEntryIndex());
             assertFalse(screenContains(window, "Confirm on close"));
@@ -57,18 +58,37 @@ class TinyMenuIntegrationTest {
     }
 
     @Test
+    void aClippedSubmenuCannotOpenUntilResizingRevealsItsName() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("unchanged"))) {
+            window.resize(6, 6);
+            window.command(TuinkCommand.MENU_SETTINGS);
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            assertTrue(window.menu.isOpen());
+            assertTrue(window.menu.state().parents().isEmpty());
+            assertTrue(window.ui.confirmOnCloseSetting);
+            window.resize(24, 80);
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            assertEquals("documents", window.menu.state().parents().getLast().key());
+            assertTrue(screenContains(window, "Confirm on close"));
+            assertEquals(List.of("unchanged"), window.active().tabSession().model().snapshotLines());
+        }
+    }
+
+    @Test
     void keyboardNavigationAndEscapeRemainAvailableWhileTheSettingsNamesAreClipped() throws Exception {
         try (EditorWindowFixture window = new EditorWindowFixture(directory, false, List.of("unchanged"))) {
             boolean initialConfirm = window.ui.confirmOnCloseSetting;
-            window.resize(6, 6);
             window.command(TuinkCommand.MENU_SETTINGS);
             window.selectMenuCommand(TuinkCommand.SETTINGS_TOGGLE_FILE_HISTORY_NOTIFICATIONS);
+            window.resize(6, 6);
             int previous = window.menu.state().selectedEntryIndex();
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
-            assertEquals(window.menuCommandIndex(TuinkCommand.SETTINGS_TOGGLE_SMART_HOME_END),
+            assertEquals(window.menuCommandIndex(TuinkCommand.SETTINGS_TOGGLE_CONFIRM_ON_CLOSE),
                 window.menu.state().selectedEntryIndex());
-            assertTrue(window.menu.state().selectedEntryIndex() > previous + 1, "Navigation skips the group separator");
+            assertNotEquals(previous, window.menu.state().selectedEntryIndex(), "Navigation remains available while labels are clipped");
 
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertTrue(window.menu.isOpen(), "First Escape restores the parent");
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
 
             assertFalse(window.menu.isOpen());
@@ -104,6 +124,7 @@ class TinyMenuIntegrationTest {
             assertEquals(window.menuCommandIndex(TuinkCommand.SETTINGS_TOGGLE_CONFIRM_ON_CLOSE),
                 window.menu.state().selectedEntryIndex());
             window.resize(24, 80);
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
             assertFalse(window.menu.isOpen());
 

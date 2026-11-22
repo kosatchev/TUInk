@@ -56,31 +56,26 @@ class TopMenuViewTest {
                 controller, TestSurfaces.source(preferences).withKind(kind));
             for (int index = 0; index < commands.size(); index++) {
                 var choice = commandItem(menu, TopMenuController.SETTINGS_INDEX, commands.get(index));
-                assertEquals((selected.ordinal() == index ? "[x] " : "[ ] ") + labels.get(index), choice.label());
+                assertEquals(labels.get(index), choice.label());
+                assertEquals(selected.ordinal() == index, choice.indicator().selected());
                 assertTrue(choice.enabled());
             }
-            assertEquals("[<] Settings", commandItem(menu, TopMenuController.SETTINGS_INDEX,
-                dev.tuink.tui.command.TuinkCommand.MENU_SETTINGS).label());
-            controller.openFor(CommandInvocation.of(dev.tuink.tui.command.TuinkCommand.MENU_SETTINGS.id()));
-            var main = TopMenuView.buildForController(preferences, List.of(), -1, "Cyan", new CommandRouter(),
-                controller, TestSurfaces.source(preferences).withKind(kind));
-            assertEquals("[>] Resource mode: " + labels.get(selected.ordinal()),
-                commandItem(main, TopMenuController.SETTINGS_INDEX,
-                    dev.tuink.tui.command.TuinkCommand.SETTINGS_RESOURCE_MODE).label());
+            controller.back();
+            assertEquals(MenuBar.State.open(TopMenuController.SETTINGS_INDEX), controller.state());
         }
     }
 
     @Test
-    void markdownToggleIsTheFirstViewItemAndUsesTheCtrlPBinding() {
+    void markdownToggleBelongsToItsSubmenuAndUsesTheCtrlPBinding() {
         var preferences = ui();
         for (var kind : ActiveSurface.Kind.values()) {
             var menu = TopMenuView.build(preferences, List.of(), -1, "Cyan",
                 new CommandRouter(dev.tuink.tui.keymap.TuinkKeymap.defaults()),
                 MenuBar.State.open(TopMenuController.VIEW_INDEX), TestSurfaces.source(preferences).withKind(kind));
-            var toggle = item(menu, TopMenuController.VIEW_INDEX, 0);
+            var toggle = commandItem(menu, TopMenuController.VIEW_INDEX, dev.tuink.tui.command.TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
             assertEquals(dev.tuink.tui.command.TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW.id(), toggle.value().id());
             assertEquals(kind == ActiveSurface.Kind.LIVE_PREVIEW || kind == ActiveSurface.Kind.FROZEN_PREVIEW
-                ? "MD Source" : "MD Preview", toggle.label());
+                ? "Source" : "Preview", toggle.label());
             assertEquals("Ctrl+P", toggle.hint());
             assertEquals(kind != ActiveSurface.Kind.PROJECTION, toggle.enabled());
         }
@@ -93,12 +88,10 @@ class TopMenuViewTest {
             ui.markdownCodeHighlightingSetting = enabled;
             var menu = TopMenuView.build(ui, List.of(), -1, "Cyan", new CommandRouter(),
                 MenuBar.State.open(TopMenuController.SETTINGS_INDEX), TestSurfaces.source(ui));
-            var setting = menu.menus().get(TopMenuController.SETTINGS_INDEX).entries().stream()
-                .filter(entry -> entry instanceof MenuBar.Item<?> item
-                    && ((CommandInvocation) item.value()).id().equals(
-                        dev.tuink.tui.command.TuinkCommand.SETTINGS_TOGGLE_MARKDOWN_CODE_SYNTAX.id()))
-                .map(entry -> (MenuBar.Item<?>) entry).findFirst().orElseThrow();
-            assertEquals((enabled ? "[x]" : "[ ]") + " MD code syntax", setting.label());
+            var setting = commandItem(menu, TopMenuController.SETTINGS_INDEX,
+                dev.tuink.tui.command.TuinkCommand.SETTINGS_TOGGLE_MARKDOWN_CODE_SYNTAX);
+            assertEquals("Code syntax highlighting", setting.label());
+            assertEquals(enabled, setting.indicator().selected());
             assertTrue(setting.enabled());
         }
     }
@@ -111,12 +104,10 @@ class TopMenuViewTest {
             ui.rightClickClipboardSetting = enabled;
             var menu = TopMenuView.build(ui, List.of(), -1, "Cyan", new CommandRouter(),
                 MenuBar.State.open(TopMenuController.SETTINGS_INDEX), TestSurfaces.source(ui).withRuntime(false, true));
-            var setting = menu.menus().get(TopMenuController.SETTINGS_INDEX).entries().stream()
-                .filter(entry -> entry instanceof MenuBar.Item<?> item
-                    && ((CommandInvocation) item.value()).id().equals(
-                        dev.tuink.tui.command.TuinkCommand.SETTINGS_TOGGLE_RIGHT_CLICK_CLIPBOARD.id()))
-                .map(entry -> (MenuBar.Item<?>) entry).findFirst().orElseThrow();
-            assertEquals((enabled ? "[x]" : "[ ]") + " Right-click: copy/paste", setting.label());
+            var setting = commandItem(menu, TopMenuController.SETTINGS_INDEX,
+                dev.tuink.tui.command.TuinkCommand.SETTINGS_TOGGLE_RIGHT_CLICK_CLIPBOARD);
+            assertEquals("Right-click: copy/paste", setting.label());
+            assertEquals(enabled, setting.indicator().selected());
             assertTrue(setting.enabled());
         }
     }
@@ -129,11 +120,12 @@ class TopMenuViewTest {
             ui.markdownVisualCopySetting = enabled;
             var menu = TopMenuView.build(ui, List.of(), -1, "Cyan", new CommandRouter(),
                 MenuBar.State.open(TopMenuController.SETTINGS_INDEX), TestSurfaces.source(ui));
-            var entries = menu.menus().get(TopMenuController.SETTINGS_INDEX).entries();
-            var setting = item(menu, TopMenuController.SETTINGS_INDEX, entries.size() - 1);
+            var entries = MenuTestSupport.children(menu, TopMenuController.SETTINGS_INDEX, "markdown");
+            var setting = (MenuBar.Item<CommandInvocation>) entries.getLast();
             assertEquals(dev.tuink.tui.command.TuinkCommand.SETTINGS_TOGGLE_MARKDOWN_VISUAL_COPY.id(),
                 setting.value().id());
-            assertEquals((enabled ? "[x]" : "[ ]") + " MD copy as displayed", setting.label());
+            assertEquals("Copy as displayed", setting.label());
+            assertEquals(enabled, setting.indicator().selected());
             assertTrue(setting.enabled());
         }
     }
@@ -178,10 +170,10 @@ class TopMenuViewTest {
         TopMenuView editView = view(ui(), MenuBar.State.open(TopMenuController.EDIT_INDEX));
 
         assertEquals(
-            List.of(" File ", " Explorer ", " Edit ", " View ", " Tab ", " Settings ", " Help ", " Notes ", " Git "),
+            List.of(" File", " Edit", " View", " Tabs", " Explorer", " Git", " Notes", " Settings", " Help"),
             tabView.menus().stream().map(MenuBar.Menu::label).toList()
         );
-        assertEquals(List.of(2, 2, 1, 1, 1, 1, 1, 1, 1), tabView.menus().stream()
+        assertEquals(List.of(2, 1, 1, 1, 2, 1, 1, 1, 1), tabView.menus().stream()
             .map(MenuBar.Menu::mnemonicGraphemeIndex)
             .toList());
 
@@ -192,8 +184,10 @@ class TopMenuViewTest {
 
         MenuBar.Item<CommandInvocation> firstTab = tabItem(tabView, 0);
         MenuBar.Item<CommandInvocation> activeTab = tabItem(tabView, 1);
-        assertEquals("   first.txt", firstTab.label());
-        assertEquals("> #中.txt*", activeTab.label());
+        assertEquals("first.txt", firstTab.label());
+        assertFalse(firstTab.indicator().selected());
+        assertEquals("#中.txt*", activeTab.label());
+        assertTrue(activeTab.indicator().selected());
         assertEquals("0", firstTab.value().argument("index").orElseThrow());
         assertEquals("1", activeTab.value().argument("index").orElseThrow());
     }
@@ -208,8 +202,10 @@ class TopMenuViewTest {
         var inactive = tabItem(view, 0);
         var active = tabItem(view, 1);
 
-        assertEquals("   ?/first.txt*", inactive.label());
-        assertEquals("> /#中.txt", active.label());
+        assertEquals("?/first.txt*", inactive.label());
+        assertFalse(inactive.indicator().selected());
+        assertEquals("/#中.txt", active.label());
+        assertTrue(active.indicator().selected());
         assertEquals("0", inactive.value().argument("index").orElseThrow());
         assertEquals("1", active.value().argument("index").orElseThrow());
     }
@@ -228,140 +224,34 @@ class TopMenuViewTest {
         MenuBar.Item<CommandInvocation> wordWrap = commandItem(viewMenu, TopMenuController.VIEW_INDEX,
             dev.tuink.tui.command.TuinkCommand.VIEW_TOGGLE_WORD_WRAP);
         assertEquals(VIEW_TOGGLE_WORD_WRAP.id(), wordWrap.value().id());
-        assertEquals("[x] Wrap by words", wordWrap.label());
+        assertEquals("Wrap by words", wordWrap.label());
+        assertTrue(wordWrap.indicator().selected());
         assertFalse(wordWrap.enabled());
         assertEquals(-1, wordWrap.mnemonicGraphemeIndex());
 
         MenuBar.Item<CommandInvocation> mouse = commandItem(settingsMenu, TopMenuController.SETTINGS_INDEX,
             dev.tuink.tui.command.TuinkCommand.SETTINGS_TOGGLE_MOUSE);
         assertEquals(SETTINGS_TOGGLE_MOUSE.id(), mouse.value().id());
-        assertEquals("[ ] Mouse mode", mouse.label());
+        assertEquals("Mouse mode", mouse.label());
+        assertFalse(mouse.indicator().selected());
         assertTrue(mouse.enabled());
     }
 
     @Test
     void everyStaticDescriptorUsesTheSemanticCommandRegistryId() {
         UiSessionState ui = ui();
-
-        assertEquals(
-            List.of(
-                "tuink.tab.new",
-                "tuink.document.open",
-                "tuink.document.open-encoding",
-                "tuink.document.save",
-                "tuink.document.save-as",
-                "tuink.document.update-external",
-                "tuink.document.format",
-                "tuink.document.reopen-encoding",
-                "tuink.document.recover-drafts",
-                "tuink.app.quit"
-            ),
-            commandIds(view(ui, MenuBar.State.open(TopMenuController.FILE_INDEX)), TopMenuController.FILE_INDEX)
-        );
-        assertEquals(
-            List.of(
-                "tuink.edit.undo",
-                "tuink.edit.redo",
-                "tuink.edit.cut",
-                "tuink.edit.copy",
-                "tuink.edit.paste",
-                "tuink.view.preview.copy-source",
-                "tuink.view.preview.copy-table-tsv",
-                "tuink.edit.select-all",
-                "tuink.edit.toggle-line-comment",
-                "tuink.search.open"
-            ),
-            commandIds(view(ui, MenuBar.State.open(TopMenuController.EDIT_INDEX)), TopMenuController.EDIT_INDEX)
-        );
-        assertEquals(
-            List.of(
-                "tuink.view.toggle-markdown-preview",
-                "tuink.explorer.focus",
-                "tuink.project-search.open",
-                "tuink.file.history",
-                "tuink.view.reveal-source",
-                "tuink.explorer.toggle",
-                "tuink.settings.toggle-reading-mode",
-                "tuink.view.toggle-log",
-                "tuink.view.palettes-single",
-                "tuink.view.palettes-equal",
-                "tuink.view.palettes-custom",
-                "tuink.view.toggle-line-wrap",
-                "tuink.view.toggle-word-wrap",
-                "tuink.view.toggle-tab-bar",
-                "tuink.view.toggle-document-path",
-                "tuink.view.text-options",
-                "tuink.view.text-options",
-                "tuink.view.text-options",
-                "tuink.view.text-options",
-                "tuink.view.text-options",
-
-                "tuink.view.toggle-whitespace",
-                "tuink.view.toggle-syntax",
-                "tuink.view.toggle-rainbow-brackets",
-                "tuink.view.diff-unified",
-                "tuink.view.diff-parallel",
-                "tuink.view.cycle-gutter-diff",
-                "tuink.view.cycle-theme",
-                "tuink.view.preview.follow-link",
-                "tuink.view.preview.next-heading",
-                "tuink.view.preview.previous-heading"
-            ),
-            commandIds(view(ui, MenuBar.State.open(TopMenuController.VIEW_INDEX)), TopMenuController.VIEW_INDEX)
-        );
-        assertEquals(
-            List.of(
-                "tuink.tab.new",
-                "tuink.tab.close",
-                "tuink.tab.next",
-                "tuink.tab.previous",
-                "tuink.document.dismiss-deleted-notice",
-                "tuink.tab.activate"
-            ),
-            commandIds(view(ui, MenuBar.State.open(TopMenuController.TABS_INDEX)), TopMenuController.TABS_INDEX)
-        );
-        assertEquals(
-            List.of(
-                "tuink.settings.toggle-confirm-on-close",
-                "tuink.settings.resource-mode",
-                "tuink.settings.log-mode",
-                "tuink.project-search.settings",
-                "tuink.settings.toggle-local-history",
-                "tuink.settings.toggle-auto-reload-unmodified",
-                "tuink.settings.toggle-auto-refresh-explorer",
-                "tuink.settings.toggle-mouse",
-                "tuink.settings.toggle-drag-selected-text",
-                "tuink.settings.toggle-right-click-clipboard",
-                "tuink.settings.toggle-file-history-notifications",
-                "tuink.settings.toggle-smart-home-end",
-                "tuink.settings.toggle-auto-indent",
-                "tuink.settings.toggle-auto-pairs",
-                "tuink.settings.toggle-auto-list",
-                "tuink.view.cycle-tab-width",
-                "tuink.settings.cycle-tab-insert-mode",
-                "tuink.settings.toggle-markdown-open-both-tabs",
-                "tuink.settings.toggle-markdown-open-in-preview",
-                "tuink.settings.toggle-markdown-replace-tab-on-toggle",
-                "tuink.settings.toggle-markdown-code-syntax",
-                "tuink.settings.toggle-markdown-visual-copy"
-            ),
-            commandIds(
-                view(ui, MenuBar.State.open(TopMenuController.SETTINGS_INDEX)),
-                TopMenuController.SETTINGS_INDEX
-            )
-        );
-        var resources = new TopMenuController();
-        resources.openResourceModes();
-        assertEquals(
-            List.of("tuink.settings.resource-auto", "tuink.settings.resource-memory",
-                "tuink.settings.resource-time", "tuink.menu.settings"),
-            commandIds(TopMenuView.buildForController(ui, List.of(), -1, "Cyan", new CommandRouter(),
-                resources, TestSurfaces.source(ui)), TopMenuController.SETTINGS_INDEX)
-        );
-        assertEquals(
-            List.of("tuink.help.key-hints", "tuink.help.licenses", "tuink.help.author"),
-            commandIds(view(ui, MenuBar.State.open(TopMenuController.HELP_INDEX)), TopMenuController.HELP_INDEX)
-        );
+        ui.gitAvailable = true;
+        var router = new CommandRouter();
+        for (int index = 0; index < 9; index++) {
+            var menu = view(ui, MenuBar.State.open(index));
+            var items = MenuTestSupport.items(menu, index);
+            assertFalse(items.isEmpty(), "Every top-level menu exposes commands");
+            for (var item : items) {
+                assertTrue(router.dispatch(item.value()).isPresent(), item.value().toString());
+                assertFalse(item.label().startsWith("[x] "));
+                assertFalse(item.label().startsWith("[>] "));
+            }
+        }
     }
 
     @Test
@@ -369,17 +259,17 @@ class TopMenuViewTest {
         TopMenuView closed = view(ui(), MenuBar.State.closed());
         TopMenuView.TopBar normal = closed.topBar(Path.of("demo.txt"), true, 80, false);
         assertEquals(80, CellText.width(normal.text()));
-        assertTrue(normal.text().startsWith(" ".repeat(69) + " | "));
-        assertTrue(normal.text().endsWith(" *"));
-        assertEquals(72, normal.menuPrefixWidth());
-        assertEquals(72, closed.menuPrefixWidth());
+        assertTrue(normal.text().startsWith(" ".repeat(61) + " | "));
+        assertTrue(normal.text().contains("demo.txt *"));
+        assertEquals(64, normal.menuPrefixWidth());
+        assertEquals(64, closed.menuPrefixWidth());
 
         TopMenuView open = view(ui(), MenuBar.State.open(TopMenuController.FILE_INDEX));
         TopMenuView.TopBar reading = open.topBar(Path.of("demo.txt"), false, 80, true);
         assertEquals(80, CellText.width(reading.text()));
-        assertTrue(reading.text().startsWith(" ".repeat(69) + " | "));
+        assertTrue(reading.text().startsWith(" ".repeat(61) + " | "));
         assertTrue(reading.text().endsWith(" READ "));
-        assertEquals(72, reading.menuPrefixWidth());
+        assertEquals(64, reading.menuPrefixWidth());
     }
 
     @Test
@@ -434,9 +324,9 @@ class TopMenuViewTest {
             CellText.drawClipped(canvas, 0, 0, topBar.text(), CellStyle.DEFAULT, width);
             placement.paint(canvas, Theme.fixed(CellStyle.DEFAULT));
             String expected = switch (width) {
-                case 15 -> " Help   Notes ";
-                case 24 -> " Tab   Settings   Help ";
-                default -> " Edit   View   Tab   Settings   Help ";
+                case 15 -> " Settings  Help";
+                case 24 -> " Notes  Settings  Help";
+                default -> " Explorer  Git  Notes  Settings  Help";
             };
             assertEquals(CellText.fit(expected, width), cells(buffer, 0, 0, width));
         }
@@ -454,9 +344,9 @@ class TopMenuViewTest {
         placement.paint(canvas, Theme.fixed(CellStyle.DEFAULT));
 
         Rect popup = placement.popupBounds().orElseThrow();
-        assertEquals(" File ", cells(buffer, 0, 0, 6));
-        assertEquals(" Explorer ", cells(buffer, 0, 7, 10));
-        assertEquals(" Edit ", cells(buffer, 0, 18, 6));
+        assertEquals(" File", cells(buffer, 0, 0, 5));
+        assertEquals(" Edit", cells(buffer, 0, 6, 5));
+        assertEquals(" View", cells(buffer, 0, 12, 5));
         assertEquals("demo.txt", cells(buffer, 0, topBar.menuPrefixWidth(), 8));
         assertEquals("Undo", cells(buffer, popup.y() + 1, popup.x() + 2, 4));
         assertTrue(java.util.stream.IntStream.range(popup.y() + 1, popup.y() + popup.height() - 1)
@@ -559,12 +449,7 @@ class TopMenuViewTest {
 
     private static MenuBar.Item<CommandInvocation> commandItem(TopMenuView view, int menuIndex,
         dev.tuink.tui.command.TuinkCommand command) {
-        var entries = view.menus().get(menuIndex).entries();
-        for (int index = 0; index < entries.size(); index++) {
-            if (entries.get(index) instanceof MenuBar.Item<?> candidate
-                && ((CommandInvocation) candidate.value()).id().equals(command.id())) return item(view, menuIndex, index);
-        }
-        throw new AssertionError("Missing menu command: " + command);
+        return MenuTestSupport.item(view, menuIndex, command);
     }
 
     private static MenuBar.Item<CommandInvocation> tabItem(TopMenuView view, int tabIndex) {
@@ -582,11 +467,7 @@ class TopMenuViewTest {
     }
 
     private static List<String> commandIds(TopMenuView view, int menuIndex) {
-        return view.menus().get(menuIndex).entries().stream()
-            .filter(MenuBar.Item.class::isInstance)
-            .map(MenuBar.Item.class::cast)
-            .map(item -> ((CommandInvocation) item.value()).id().value())
-            .toList();
+        return MenuTestSupport.items(view, menuIndex).stream().map(item -> item.value().id().value()).toList();
     }
 
     private static String cells(CellBuffer buffer, int row, int column, int width) {

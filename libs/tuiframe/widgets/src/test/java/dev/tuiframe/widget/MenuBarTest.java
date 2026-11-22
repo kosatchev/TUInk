@@ -175,10 +175,7 @@ class MenuBarTest {
         assertThrows(NullPointerException.class, () -> new MenuBar.StateChanged<String>(null));
         assertThrows(NullPointerException.class, () -> new MenuBar.Invoked<String>(null, MenuBar.State.closed()));
         assertThrows(NullPointerException.class, () -> new MenuBar.Invoked<>("value", null));
-        assertThrows(
-            IllegalArgumentException.class,
-            () -> new MenuBar.Invoked<>("value", MenuBar.State.open(0))
-        );
+        assertEquals(MenuBar.State.open(0), new MenuBar.Invoked<>("value", MenuBar.State.open(0)).state());
         assertThrows(NullPointerException.class, () -> bar.measure(null));
         assertThrows(NullPointerException.class, () -> bar.layout(null));
     }
@@ -294,11 +291,7 @@ class MenuBarTest {
         );
         assertEquals("alpha", invokedValue(open.handle(key(KeyStroke.Key.ENTER), FOCUSED)));
 
-        InteractionResult<MenuBar.Action<String>> unsupported = open.handle(
-            key(KeyStroke.Key.TAB),
-            FOCUSED
-        );
-        assertCaptured(unsupported);
+        assertEquals(MenuBar.State.closed(), stateChange(open.handle(key(KeyStroke.Key.TAB), FOCUSED)));
     }
 
     @Test

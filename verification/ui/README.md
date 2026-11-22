@@ -4,6 +4,10 @@ Run `./gradlew :app:uiRegressionTest` on Linux with Python 3.10+ and Java 25.
 This separate gate builds the JVM install layout and exercises the real
 application through a POSIX pseudo-terminal. It is explicitly run by Linux CI;
 ordinary `check` remains independent of PTY availability.
+Native command-menu helpers traverse submenus with keyboard input so CLI
+`--no-mouse` overrides remain testable; mouse-specific scenarios still click
+actual visible items. Source-focus checks use reversible Shift navigation and
+footer positions rather than requiring a visible terminal hardware cursor.
 
 `./gradlew :app:uiHarnessTest` validates the screen parser, delayed field
 observations and process cleanup. It does not start Java. The parser observes

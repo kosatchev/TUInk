@@ -16,15 +16,16 @@ import org.junit.jupiter.api.Test;
 class UiActionDispatcherTest {
     @Test void everyTopLevelMenuOpensWithoutADocumentContext() {
         var commands = List.of(TuinkCommand.MENU_FILE, TuinkCommand.MENU_EXPLORER, TuinkCommand.MENU_EDIT, TuinkCommand.MENU_VIEW,
-            TuinkCommand.MENU_TABS, TuinkCommand.MENU_SETTINGS, TuinkCommand.MENU_HELP);
+            TuinkCommand.MENU_TABS, TuinkCommand.MENU_SETTINGS, TuinkCommand.MENU_HELP, TuinkCommand.MENU_GIT, TuinkCommand.MENU_NOTES);
         var ui = new UiSessionState();
         ui.readingModeSetting = true;
+        ui.gitAvailable = true;
         var menu = new TopMenuController();
         for (int index = 0; index < commands.size(); index++) {
             var result = InputActionDispatcher.dispatchUi(commands.get(index), ui, TestSurfaces.source(ui), menu, ignored -> {}, () -> {});
             assertTrue(result.handled());
             assertTrue(menu.isOpen());
-            assertEquals(index, menu.state().openMenuIndex());
+            assertEquals(TopMenuController.menuIndex(commands.get(index).id()), menu.state().openMenuIndex());
             assertEquals(CursorPolicy.PRESERVE, result.viewportPolicy());
         }
     }

@@ -231,6 +231,15 @@ public enum TuinkCommand {
         return title;
     }
 
+    /** These commands still cycle without arguments; menus can select an explicit value. */
+    public boolean supportsValueArgument() {
+        return switch (this) {
+            case VIEW_CYCLE_THEME, VIEW_CYCLE_GUTTER_DIFF, VIEW_CYCLE_TAB_WIDTH,
+                SETTINGS_CYCLE_TAB_INSERT_MODE, EXPLORER_CYCLE_WIDTH -> true;
+            default -> false;
+        };
+    }
+
     /** Whether this command requests a change to document text or its edit history. */
     public boolean editsDocumentText() {
         return switch (this) {

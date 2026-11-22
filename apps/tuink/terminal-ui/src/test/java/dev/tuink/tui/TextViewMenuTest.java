@@ -18,12 +18,14 @@ class TextViewMenuTest {
                 java.util.Map.of("feature", "CURSOR_COLUMN")));
             window.event(key);
             assertEquals(TextViewPreferences.Feature.CURSOR_COLUMN, window.menu.textOptionsPage());
-            window.event(dev.tuiframe.input.KeyStroke.of(dev.tuiframe.input.KeyStroke.Key.ARROW_DOWN));
             window.event(dev.tuiframe.input.KeyStroke.of(dev.tuiframe.input.KeyStroke.Key.ENTER));
             assertTrue(window.ui.textOptions(TextViewPreferences.View.EDITOR).cursorColumn());
             assertTrue(window.menu.isOpen());
             assertEquals(TextViewPreferences.Feature.CURSOR_COLUMN, window.menu.textOptionsPage());
             window.event(dev.tuiframe.input.KeyStroke.of(dev.tuiframe.input.KeyStroke.Key.ESCAPE));
+            assertTrue(window.menu.state().parents().isEmpty(), "Escape returns to View first");
+            window.event(dev.tuiframe.input.KeyStroke.of(dev.tuiframe.input.KeyStroke.Key.ESCAPE));
+            assertFalse(window.menu.isOpen());
             window.keymap.rebind(key, new CommandInvocation(dev.tuink.tui.command.TuinkCommand.VIEW_TEXT_TOGGLE.id(),
                 java.util.Map.of("feature", "LINE_NUMBERS", "view", "EDITOR")));
             window.event(key);
@@ -53,14 +55,16 @@ class TextViewMenuTest {
             controller.openTextOptions(feature);
             var menu = TopMenuView.buildForController(ui, List.of(), -1, "Cyan", new CommandRouter(),
                 controller, TestSurfaces.source(ui));
-            var entries = menu.menus().get(TopMenuController.VIEW_INDEX).entries();
-            assertEquals(5, entries.size());
+            var entries = MenuTestSupport.activeEntries(menu, controller.state());
+            assertEquals(3, entries.size());
             for (var view : TextViewPreferences.View.values()) {
-                var item = (MenuBar.Item<CommandInvocation>) entries.get(view.ordinal() + 2);
+                var item = (MenuBar.Item<CommandInvocation>) entries.get(view.ordinal());
                 assertEquals(view.name(), item.value().argument("view").orElseThrow());
                 assertEquals(feature.name(), item.value().argument("feature").orElseThrow());
                 assertEquals(ui.textOptions(view).available(feature), item.enabled());
-                assertEquals((ui.textOptions(view).enabled(feature) ? "[x] " : "[ ] ") + view.label(), item.label());
+                assertEquals(view.label(), item.label());
+                assertEquals(ui.textOptions(view).enabled(feature), item.indicator().selected());
+                assertTrue(item.keepOpen());
             }
         }
     }

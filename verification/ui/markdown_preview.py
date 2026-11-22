@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import menus
+
 from terminal import Session
 
 CTRL_TAB = b'\x1b[27;5;9~'
@@ -76,28 +78,18 @@ def expect_preview(session, description, mode='live'):
 
 
 def settings_item(session, label):
-    """Reveal the actual lower Settings rows, independent of popup viewport height."""
-    session.send(b'\x1b[15~')  # F5: the established Settings binding.
-    session.expect(lambda: 'Confirm on close' in session.screen.text, 'Settings popup before scrolling')
-    session.send(b'\x1b[A')  # Up wraps from the first item and reveals the bottom Markdown group.
-    session.expect(lambda: label in session.screen.text, label + ' Settings item')
-    row, line = next((row, line) for row, line in enumerate(session.screen.lines) if label in line)
-    return row, line.index(label) + 1, '[x]' in line
+    return menus.open_item(session, menus.SETTINGS, label)
 
 
 def set_checked_setting(session, label, enabled):
     row, column, checked = settings_item(session, label)
     if checked != enabled:
-        session.mouse(0, row, column)
-        session.mouse(0, row, column, True)
-        session.expect(lambda: not any(marker + label in session.screen.text for marker in ('[x] ', '[ ] ')),
-                       'Settings command completed and closed its popup')
+        menus.click(session, row, column)
+        session.expect(lambda: not menus.menu_open(session), 'Settings command completed')
         _, _, checked = settings_item(session, label)
         if checked != enabled:
             raise AssertionError('Settings did not retain the explicit choice: ' + label)
-    session.send(b'\x1b[27u')
-    session.expect(lambda: not any(marker + label in session.screen.text for marker in ('[x] ', '[ ] ')),
-                   'Settings popup dismissed after checking ' + label)
+    menus.dismiss(session)
 
 
 def preview_only_home(args, case):
@@ -154,7 +146,7 @@ def rendered_preview_present(text):
 def preview_eligibility(args, output):
     """Use actual keyboard/menu input and a completed Save As to admit Markdown only."""
     text = '# Eligibility probe\n\nMarkdown-looking **content** and $x^2$.\n'
-    label = 'MD Preview'
+    label = 'Preview'
 
     def source_only(session, description):
         session.expect(lambda: source_selected(session.screen.text)
@@ -162,15 +154,8 @@ def preview_eligibility(args, output):
                        and not any('· Preview' in line for line in session.screen.lines[:2]), description)
 
     def click_preview_item(session):
-        session.send(b'\x1bOR')  # F3 opens View, including its unavailable items.
-        session.expect(lambda: label in session.screen.text, 'View contains the Preview command')
-        for row, line in enumerate(session.screen.lines):
-            if label in line:
-                column = line.index(label) + 2
-                session.mouse(0, row, column)
-                session.mouse(0, row, column, True)
-                return
-        raise AssertionError('Missing Preview menu item')
+        row, column, _ = menus.open_path(session, menus.VIEW, "Markdown", "Preview")
+        menus.click(session, row, column)
 
     for suffix in ('txt', 'md'):
         document = output / ('eligibility.' + suffix)
@@ -189,7 +174,7 @@ def preview_eligibility(args, output):
                 session.expect(lambda: label in session.screen.text, 'clicking the disabled item keeps View open')
                 source_only(session, 'the disabled menu item creates no Preview')
                 session.snapshot('disabled-preview-menu')
-                session.send(b'\x1b', 0.7)
+                menus.dismiss(session)
                 source_only(session, 'plain text remains the only tab after dismissing View')
             else:
                 expect_preview(session, 'Ctrl+P admits the same content bound to Markdown')
@@ -601,14 +586,7 @@ def code_highlighting(args, output):
 def preview_menu_pointer(args, output):
     """Mouse menu commands must not become clicks in the Preview underneath."""
     def open_item(session, key, label):
-        if key == b'\x1b[15~':
-            return settings_item(session, label)
-        session.send(key)
-        session.expect(lambda: label in session.screen.text, label + ' menu item')
-        for row, line in enumerate(session.screen.lines):
-            if label in line:
-                return row, line.index(label) + 2, '[x]' in line
-        raise AssertionError('Missing menu item: ' + label)
+        return menus.open_item(session, key, label)
 
     for mode in ('live', 'snapshot'):
         document = output / f'menu-pointer-{mode}.md'
@@ -632,7 +610,7 @@ def preview_menu_pointer(args, output):
                 _, _, after = open_item(session, key, label)
                 if after == checked:
                     raise AssertionError('Preview mouse menu action did not toggle ' + label)
-                session.send(b'\x1b', 0.7)
+                menus.dismiss(session)
             position = preview_position(session)
             row, column, _ = open_item(session, b'\x1bOP', 'Open...')
             session.mouse(0, row, column)

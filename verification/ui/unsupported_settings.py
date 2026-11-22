@@ -6,6 +6,8 @@ import tempfile
 
 from markdown_preview import preview_selected
 from run import format5_snapshot, recovery_prompt
+import menus
+
 from terminal import Session
 
 
@@ -48,9 +50,9 @@ def click(session, text):
 
 
 def toggle_whitespace(session):
-    session.send(b'\x1bOR')
-    click(session, 'Visible tabs/spaces')
-    session.expect(lambda: 'Visible tabs/spaces' not in session.screen.text, 'settings action closes the menu')
+    row, column, _ = menus.open_item(session, menus.VIEW, 'Visible tabs/spaces')
+    menus.click(session, row, column)
+    session.expect(lambda: not menus.menu_open(session), 'settings action closes the menu')
 
 
 class Checks:
@@ -87,9 +89,9 @@ class Checks:
             saved = properties(path)
             assert saved['ui.wrapLines'] == 'true', saved
             assert saved['ui.tabWidth'] == '4' and saved['ui.theme'] == 'cyan', saved
-            session.send(b'\x1bOR')
-            session.expect(lambda: 'Theme: Monochrome' in session.screen.text, 'temporary CLI theme survives Fix')
-            session.send(b'\x1b', 0.7)
+            _, _, checked = menus.open_path(session, menus.VIEW, 'Interface', 'Theme', 'Monochrome')
+            assert checked, 'temporary CLI theme survives Fix'
+            menus.dismiss(session)
             toggle_whitespace(session)
             session.finish()
         saved = properties(path)

@@ -32,7 +32,7 @@ final class UiSessionState {
     NotesDialogs.State notesDialog;
     boolean notesAvailable, notesAutomatic;
     boolean gitAvailable, fileHistoryAvailable;
-    boolean deletedFileAvailable, deletedFileRestoreEnabled;
+    boolean deletedFileAvailable, deletedFileRestoreEnabled, deletedWarningAvailable;
     boolean gitFileHistoryAvailable;
     boolean localHistorySetting;
     TextViewPreferences textViews = TextViewPreferences.defaults();

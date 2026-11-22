@@ -36,8 +36,9 @@ class ExplorerHiddenSettingsIntegrationTest {
             window.await(() -> !tree.loading() && contains(tree, hidden));
             assertFalse(window.ui.showHiddenExplorerSetting, "A temporary reveal does not change the persisted preference");
             window.command(TuinkCommand.MENU_EXPLORER);
+            window.selectMenuCommand(TuinkCommand.EXPLORER_TOGGLE_HIDDEN);
             assertTrue(java.util.stream.IntStream.range(0, window.height).mapToObj(window::screenRow)
-                .anyMatch(row -> row.contains("[x] Show hidden files and folders")));
+                .anyMatch(row -> row.contains("[✓] Show hidden files and folders")));
             window.selectMenuCommand(TuinkCommand.EXPLORER_TOGGLE_HIDDEN);
             window.event(dev.tuiframe.input.KeyStroke.of(dev.tuiframe.input.KeyStroke.Key.ENTER));
             window.await(() -> !tree.loading() && !contains(tree, hidden));

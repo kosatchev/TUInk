@@ -184,6 +184,26 @@ class Session:
                 break
         raise AssertionError(f"Timed out waiting for {description}\n{self.screen.text}")
 
+    def expect_document_focus(self, description, timeout=3):
+        """Observe routed navigation, independently of a software or hardware caret.
+
+        Shift moves retain an existing selection anchor; the opposite move
+        restores the original caret and selection without editing the document.
+        """
+        def position():
+            match = re.search(r"\bLn (\d+)/(\d+), Col (\d+)/(\d+)", self.screen.lines[-1])
+            return tuple(map(int, match.groups())) if match else None
+        self.expect(lambda: position() is not None, description + " Source status", timeout=timeout)
+        before = position()
+        if before[0] < before[1] or before[2] < before[3]:
+            outward, back = b"\x1b[1;2C", b"\x1b[1;2D"
+        else:
+            outward, back = b"\x1b[1;2D", b"\x1b[1;2C"
+        self.send(outward)
+        self.expect(lambda: position() is not None and position() != before, description, timeout=timeout)
+        self.send(back)
+        self.expect(lambda: position() == before, description + " restored", timeout=timeout)
+
     def send(self, data, wait=0.18):
         if self.poll() is not None:
             raise AssertionError(f"editor exited unexpectedly: {self.status}")

@@ -165,6 +165,10 @@ final class CommandRouter {
                     arguments.add(new CommandArgumentDescriptor("view", CommandArgumentType.STRING, true));
                 registry.register(new CommandDescriptor(command.id(), command.title(), "", arguments),
                     (request, context) -> new RoutedAction(command));
+            } else if (command.supportsValueArgument()) {
+                registry.register(new CommandDescriptor(command.id(), command.title(), "",
+                    List.of(new CommandArgumentDescriptor("value", CommandArgumentType.STRING, false))),
+                    (request, context) -> new RoutedAction(command));
             } else if (command == TuinkCommand.TAB_CLOSE) {
                 registry.register(new CommandDescriptor(command.id(), command.title(), "",
                     List.of(new CommandArgumentDescriptor("index", CommandArgumentType.INTEGER, false, 0, null))),

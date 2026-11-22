@@ -1,5 +1,7 @@
 """Reproduce the shared 500 ms stationary-hold gesture for Files, Notes and tabs."""
 
+import menus
+
 import hashlib
 import json
 import time
@@ -43,9 +45,9 @@ def _barrier(session):
     # A new visible menu roundtrip acknowledges all preceding pointer events. Checking
     # an unchanged order immediately after sending a cancelled drag could pass too early.
     session.send(VIEW)
-    session.expect(lambda: "MD Preview" in session.screen.text, "View menu acknowledges the completed gesture")
+    session.expect(lambda: "Palette layout" in session.screen.text, "View menu acknowledges the completed gesture")
     session.send(ESCAPE)
-    session.expect(lambda: "MD Preview" not in session.screen.text, "View menu dismissed without a settings change")
+    session.expect(lambda: "Palette layout" not in session.screen.text, "View menu dismissed without a settings change")
 
 
 def _ready(session, project, notes):
@@ -151,10 +153,10 @@ def _held_palette_drag(session, overview):
     before = _palette_order(session, overview)
     source, target = _header(session, before[-1]), _header(session, before[0])
     session.send(ESCAPE)
-    session.expect(lambda: session.screen.cursor_visible and session.screen.col >= 31,
-                   "document focus before acknowledging the header press")
+    session.expect_document_focus("document focus before acknowledging the header press")
+    boundary = len(session.log)
     session.send(_sgr(0, source, 5), wait=0.05)
-    session.expect(lambda: not session.screen.cursor_visible, "palette header owns the acknowledged press")
+    session.expect(lambda: len(session.log) > boundary, "palette header press produces its focused frame")
     elapsed = _stationary_hold(session)
     assert _palette_order(session, overview) == before and not any(line.startswith("━") for line in session.screen.lines), "Stationary holding alone must not start a drag"
     session.send(_sgr(32, target, 5))

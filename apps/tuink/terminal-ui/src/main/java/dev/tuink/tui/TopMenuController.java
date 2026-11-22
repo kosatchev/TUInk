@@ -17,77 +17,61 @@ import java.util.Objects;
 /** Application-owned lifecycle for the reusable top-menu state. */
 final class TopMenuController {
     static final int FILE_INDEX = 0;
-    static final int EXPLORER_INDEX = 1;
-    static final int EDIT_INDEX = 2;
-    static final int VIEW_INDEX = 3;
-    static final int TABS_INDEX = 4;
-    static final int SETTINGS_INDEX = 5;
-    static final int HELP_INDEX = 6;
-    static final int NOTES_INDEX = 7;
-    static final int GIT_INDEX = 8;
+    static final int EDIT_INDEX = 1;
+    static final int VIEW_INDEX = 2;
+    static final int TABS_INDEX = 3;
+    static final int EXPLORER_INDEX = 4;
+    static final int GIT_INDEX = 5;
+    static final int NOTES_INDEX = 6;
+    static final int SETTINGS_INDEX = 7;
+    static final int HELP_INDEX = 8;
+
+    static final String RESOURCE_MODES = "resources";
+    static final String LOG_OPTIONS = "log-options";
+    static final String LOG_AUTO_THRESHOLDS = "log-thresholds";
+    static final String LOG_REFRESH_INTERVALS = "log-refresh";
 
     enum SettingsPage { MAIN, RESOURCE_MODES, LOG_OPTIONS, LOG_AUTO_THRESHOLDS, LOG_REFRESH_INTERVALS }
 
-    private dev.tuink.tui.flow.TextViewPreferences.Feature textOptionsPage;
     private MenuBar.State state = MenuBar.State.closed();
-    private SettingsPage settingsPage = SettingsPage.MAIN;
 
-    MenuBar.State state() {
-        return state;
+    MenuBar.State state() { return state; }
+    boolean isOpen() { return state.isOpen(); }
+    void adopt(MenuBar.State nextState) { state = Objects.requireNonNull(nextState, "nextState"); }
+    void close() { state = MenuBar.State.closed(); }
+    void back() { state = state.back(); }
+
+    static String textOptionsKey(dev.tuink.tui.flow.TextViewPreferences.Feature feature) {
+        return "text." + feature.name();
     }
 
-    boolean isOpen() {
-        return state.isOpen();
+    dev.tuink.tui.flow.TextViewPreferences.Feature textOptionsPage() {
+        if (state.openMenuIndex() != VIEW_INDEX || state.parents().isEmpty()) return null;
+        String key = state.parents().getLast().key();
+        for (var feature : dev.tuink.tui.flow.TextViewPreferences.Feature.values())
+            if (textOptionsKey(feature).equals(key)) return feature;
+        return null;
     }
-
-    void adopt(MenuBar.State nextState) {
-        state = Objects.requireNonNull(nextState, "nextState");
-        if (!state.isOpen() || state.openMenuIndex() != VIEW_INDEX) textOptionsPage = null;
-        if (!state.isOpen() || state.openMenuIndex() != SETTINGS_INDEX) settingsPage = SettingsPage.MAIN;
-    }
-
-    void close() {
-        textOptionsPage = null;
-        state = MenuBar.State.closed();
-        settingsPage = SettingsPage.MAIN;
-    }
-
-    dev.tuink.tui.flow.TextViewPreferences.Feature textOptionsPage() { return textOptionsPage; }
 
     void openTextOptions(dev.tuink.tui.flow.TextViewPreferences.Feature feature) {
-        textOptionsPage = feature;
-        settingsPage = SettingsPage.MAIN;
-        state = MenuBar.State.open(VIEW_INDEX);
+        state = MenuBar.State.openPath(VIEW_INDEX, textOptionsKey(feature));
     }
 
-    void openResourceModes() {
-        openSettingsPage(SettingsPage.RESOURCE_MODES);
-    }
-
-    boolean resourceModesOpen() {
-        return settingsPage == SettingsPage.RESOURCE_MODES && state.isOpen()
-            && state.openMenuIndex() == SETTINGS_INDEX;
-    }
+    void openResourceModes() { state = MenuBar.State.openPath(SETTINGS_INDEX, RESOURCE_MODES); }
+    boolean resourceModesOpen() { return settingsPage() == SettingsPage.RESOURCE_MODES; }
+    void openLogOptions() { state = MenuBar.State.openPath(SETTINGS_INDEX, LOG_OPTIONS); }
+    void openLogAutoThresholds() { state = MenuBar.State.openPath(SETTINGS_INDEX, LOG_OPTIONS, LOG_AUTO_THRESHOLDS); }
+    void openLogRefreshIntervals() { state = MenuBar.State.openPath(SETTINGS_INDEX, LOG_OPTIONS, LOG_REFRESH_INTERVALS); }
 
     SettingsPage settingsPage() {
-        return settingsPage;
-    }
-
-    void openLogOptions() {
-        openSettingsPage(SettingsPage.LOG_OPTIONS);
-    }
-
-    void openLogAutoThresholds() {
-        openSettingsPage(SettingsPage.LOG_AUTO_THRESHOLDS);
-    }
-
-    void openLogRefreshIntervals() {
-        openSettingsPage(SettingsPage.LOG_REFRESH_INTERVALS);
-    }
-
-    private void openSettingsPage(SettingsPage page) {
-        settingsPage = page;
-        state = MenuBar.State.open(SETTINGS_INDEX);
+        if (state.openMenuIndex() != SETTINGS_INDEX || state.parents().isEmpty()) return SettingsPage.MAIN;
+        return switch (state.parents().getLast().key()) {
+            case RESOURCE_MODES -> SettingsPage.RESOURCE_MODES;
+            case LOG_OPTIONS -> SettingsPage.LOG_OPTIONS;
+            case LOG_AUTO_THRESHOLDS -> SettingsPage.LOG_AUTO_THRESHOLDS;
+            case LOG_REFRESH_INTERVALS -> SettingsPage.LOG_REFRESH_INTERVALS;
+            default -> SettingsPage.MAIN;
+        };
     }
 
     /**
@@ -102,8 +86,6 @@ final class TopMenuController {
         if (menuIndex < 0) {
             return false;
         }
-        textOptionsPage = null;
-        settingsPage = SettingsPage.MAIN;
         state = MenuBar.State.open(menuIndex);
         return true;
     }

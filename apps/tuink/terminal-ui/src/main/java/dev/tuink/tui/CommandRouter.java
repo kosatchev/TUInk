@@ -163,6 +163,11 @@ final class CommandRouter {
                 registry.register(new CommandDescriptor(command.id(), command.title(), "",
                     List.of(new CommandArgumentDescriptor("selection", CommandArgumentType.STRING, true))),
                     (request, context) -> new RoutedAction(command));
+            } else if (command == TuinkCommand.GIT_REF_ACTION) {
+                registry.register(new CommandDescriptor(command.id(),command.title(),"",List.of(
+                    new CommandArgumentDescriptor("selection",CommandArgumentType.STRING,true),
+                    new CommandArgumentDescriptor("action",CommandArgumentType.STRING,true))),
+                    (request,context)->new RoutedAction(command));
             } else if (command == TuinkCommand.GIT_OPERATION_DETAILS || command == TuinkCommand.GIT_OPERATION_STOP
                     || command == TuinkCommand.GIT_OPERATION_CHECK) {
                 registry.register(new CommandDescriptor(command.id(), command.title(), "",

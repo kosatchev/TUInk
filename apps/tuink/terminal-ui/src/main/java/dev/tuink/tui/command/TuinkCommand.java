@@ -76,6 +76,7 @@ public enum TuinkCommand {
     GIT_STAGE_ALL("tuink.git.stage-all", "Stage all saved changes"),
     GIT_UNSTAGE_ALL("tuink.git.unstage-all", "Unstage all"),
     GIT_COMMIT("tuink.git.commit", "Commit staged changes"),
+    GIT_REF_ACTION("tuink.git.ref.action", "Local branch or tag action"),
     SETTINGS_GIT_IDENTITY("tuink.settings.git.identity", "Git identity"),
     GIT_STAGE_SAVED("tuink.git.selection.stage-saved", "Stage selected saved file version"),
     GIT_OPERATION_DETAILS("tuink.git.operation.details", "Show Git operation details"),

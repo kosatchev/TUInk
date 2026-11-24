@@ -365,11 +365,24 @@ final class TopMenuView {
                 item(TuinkCommand.GIT_STAGE_ALL, "Stage all saved changes...", (ui.gitAvailable || ui.gitFileHistoryAvailable) && !ui.gitWriteBusy),
                 item(TuinkCommand.GIT_UNSTAGE_ALL, "Unstage all...", (ui.gitAvailable || ui.gitFileHistoryAvailable) && !ui.gitWriteBusy))),
             item(TuinkCommand.GIT_COMMIT, "Commit...", (ui.gitAvailable || ui.gitFileHistoryAvailable) && !ui.gitWriteBusy, 'm'),
+            gitRefEntries(ui.gitSelection,ui.gitWriteBusy),
             gitOperationEntries(ui.gitOperation),
             separator(),
             item(TuinkCommand.GIT_OPEN_ROOT, "Open repository in Files", ui.gitAvailable || ui.gitFileHistoryAvailable, 'o'),
             item(TuinkCommand.GIT_REFRESH, "Refresh", ui.gitAvailable || ui.gitFileHistoryAvailable, 'r')
         );
+    }
+
+    private static EntrySpec gitRefEntries(GitSelectionActions.Menu selection,boolean busy) {
+        var ref=selection.refTarget();var entries=new ArrayList<EntrySpec>();
+        entries.add(information(ref==null?"Select a branch, tag or commit":ref.label()));entries.add(separator());
+        for(var action:dev.tuink.project.git.RepositoryRefs.Action.values()) {
+            boolean visible=ref!=null&&switch(action) {
+                case NEW_BRANCH,CREATE_TAG->true;case TRACK->ref.remote();case DELETE_TAG->ref.tag();default->ref.local();
+            };
+            if(visible)entries.add(marked(selection.refInvocation(action),action.label()+"...",!busy,0,MenuBar.Indicator.NONE));
+        }
+        return new EntrySpec(null,"Branch and tag actions",ref!=null,'t',"git-refs",entries,MenuBar.Indicator.NONE);
     }
 
     private static EntrySpec gitSelectionEntries(GitSelectionActions.Menu selection, boolean writeBusy, boolean unknownResult) {
@@ -397,7 +410,7 @@ final class TopMenuView {
 
     private static EntrySpec gitOperationEntries(dev.tuink.workbench.git.RepositoryOperationSession.View operation) {
         var entries = new ArrayList<EntrySpec>();
-        entries.add(information(operation.available() ? "File: " + operation.target() : "No Git operation"));
+        entries.add(information(operation.available() ? "Target: " + operation.target() : "No Git operation"));
         if (operation.available()) entries.add(information(operation.message()));
         entries.add(separator());
         var arguments = java.util.Map.of("operation", operation.id());

@@ -20,6 +20,9 @@ final class GitWorkflowController implements AutoCloseable {
         void stop(String operation);
         void warning(String text);
         void invalidate();
+        default List<String> dirtyPaths(RepositorySnapshot.Location location) { return List.of(); }
+        default void saveForSwitch(RepositoryRefs.Change request,boolean copy) { warning("Save the unsaved documents first"); }
+        default void refDetails(RepositoryRefs.Preview preview) {}
     }
     private final Host host;
     private final RepositoryService service;
@@ -53,6 +56,48 @@ final class GitWorkflowController implements AutoCloseable {
     void identity(){
         if(!host.writeAvailable())return;var snapshot=host.repository();if(snapshot==null){host.warning("No Git repository in this directory");return;}
         var state=new GitDialogs.State(GitDialogs.Mode.IDENTITY,snapshot.location());state.branch=snapshot.head().label();open(state);load(state,true);
+    }
+    void refs(RepositoryRefs.Action action,RepositoryRefs.Target target) {
+        if(!host.writeAvailable()||!host.current(target.location()))return;
+        var state=new GitDialogs.State(GitDialogs.Mode.REFS,target.location());state.refAction=action;state.branch=target.head().label();
+        state.loading=true;open(state);long token=++nonce;
+        reads.submit(()->{try {
+            var preview=service.refPreview(target,()->closed||token!=nonce);
+            var catalog=action==RepositoryRefs.Action.UPSTREAM?service.branches(new RepositoryBranches.Request(target.location(),target.head()),()->closed||token!=nonce):null;
+            return new RefRead(preview,catalog);
+        }finally{host.invalidate();}},result->{
+            if(token!=nonce||ui.gitDialog!=state||!host.current(target.location()))return;state.loading=false;
+            if(result.succeeded()&&result.value().preview() instanceof RepositoryRefs.Ready ready) {
+                state.ref=ready.preview();
+                if(action==RepositoryRefs.Action.RENAME)state.name.set(target.name());
+                if(action==RepositoryRefs.Action.TRACK)state.name.set(target.name().substring(target.name().indexOf('/')+1));
+                if(action==RepositoryRefs.Action.CREATE_TAG)state.refPicker=new dev.tuiframe.widget.DropDown<>(List.of(
+                    new dev.tuiframe.widget.DropDown.Option<>("Lightweight","Lightweight"),new dev.tuiframe.widget.DropDown.Option<>("Annotated","Annotated")),"Lightweight");
+                if(action==RepositoryRefs.Action.UPSTREAM) {
+                    if(result.value().catalog() instanceof RepositoryBranches.CatalogReady catalog)state.upstreams=catalog.catalog().refs().stream()
+                        .filter(ref->ref.scope()==RepositoryBranches.Scope.REMOTE).map(ref->new RepositoryRefs.Target(target.location(),target.head(),ref.fullName(),ref.objectId(),ref.objectId())).toList();
+                    if(!state.upstreams.isEmpty())state.refPicker=new dev.tuiframe.widget.DropDown<>(state.upstreams.stream().map(ref->new dev.tuiframe.widget.DropDown.Option<>(ref.ref(),ref.name())).toList(),state.upstreams.getFirst().ref());
+                }
+                state.focusRequested=true;
+            } else {state.stale=true;state.error=result.succeeded()&&result.value().preview() instanceof RepositoryRefs.Failure failed?failed.message():"Cannot read selected ref";}
+            host.invalidate();
+        });host.invalidate();
+    }
+    private record RefRead(RepositoryRefs.Result preview,RepositoryBranches.CatalogResult catalog) {}
+    void tagDetails(RepositoryRefs.Target target) {
+        long token=++nonce;reads.cancelRead();reads.submit(()->service.refPreview(target,()->closed||token!=nonce),result->{
+            if(token!=nonce||!host.current(target.location()))return;
+            if(result.succeeded()&&result.value() instanceof RepositoryRefs.Ready ready)host.refDetails(ready.preview());
+            else host.warning(result.succeeded()&&result.value() instanceof RepositoryRefs.Failure failed?failed.message():"Tag details unavailable");host.invalidate();
+        });host.invalidate();
+    }
+    void continueSwitch(RepositoryRefs.Change request) {
+        if(!host.current(request.location())||!host.writeAvailable())return;
+        var dirty=host.dirtyPaths(request.location());
+        var state=new GitDialogs.State(dirty.isEmpty()?GitDialogs.Mode.REFS:GitDialogs.Mode.REF_DIRTY,request.location());
+        state.pendingRef=request;state.ref=request.preview();state.refAction=request.action();state.branch=request.head().label();state.dirtyPaths=dirty;open(state);
+        state.name.set(request.name());state.force=request.force();state.switchAfter=request.switchAfter();
+        if(dirty.isEmpty())host.write(request);
     }
     void batch(RepositoryStage.Action action){
         if(!host.writeAvailable())return;var snapshot=host.repository();if(snapshot==null){host.warning("No Git repository in this directory");return;}
@@ -120,11 +165,17 @@ final class GitWorkflowController implements AutoCloseable {
             }
             case SAVE_AND_STAGE->{var request=state.stage;cancel();host.saveAndStage(request);}
             case STAGE_SAVED->{var request=state.stage;cancel();host.write(request);}
+            case SAVE_REF,COPY_REF->{var request=state.pendingRef;cancel();host.saveForSwitch(request,action==GitDialogs.Action.COPY_REF);}
             case APPLY->{
                 if(state.busy||state.loading||!host.writeAvailable())return;
                 state.error=state.validation();if(!state.error.isEmpty())return;
                 if(state.mode==GitDialogs.Mode.BATCH){var request=state.batch;cancel();host.write(request);}
-                else host.write(state.mode==GitDialogs.Mode.COMMIT?new RepositoryCommit.Request(state.preview,state.message()):new RepositoryIdentity.Change(state.identity,state.name.text(),state.email.text()));
+                else if(state.mode==GitDialogs.Mode.REFS) {
+                    var upstream=state.refPicker==null?null:state.upstreams.stream().filter(ref->ref.ref().equals(state.refPicker.value())).findFirst().orElse(null);
+                    var request=new RepositoryRefs.Change(state.ref,state.refAction,state.name.text(),upstream,
+                        state.refPicker!=null&&state.refPicker.value().equals("Annotated"),state.description.text(),state.force,state.switchAfter);
+                    if(request.changesFiles()) {cancel();continueSwitch(request);}else host.write(request);
+                }else host.write(state.mode==GitDialogs.Mode.COMMIT?new RepositoryCommit.Request(state.preview,state.message()):new RepositoryIdentity.Change(state.identity,state.name.text(),state.email.text()));
             }
             default->{}
         }host.invalidate();
@@ -140,6 +191,7 @@ final class GitWorkflowController implements AutoCloseable {
             cancel();
         }else if(state.mode==GitDialogs.Mode.COMMIT){state.stale=true;nextCheck=clock.getAsLong()+1_000_000_000L;}
         else if(state.mode==GitDialogs.Mode.IDENTITY)load(state,true);
+        else if(state.mode==GitDialogs.Mode.REFS)state.stale=true;
         host.invalidate();
     }
     boolean ready(){return reads.ready();}

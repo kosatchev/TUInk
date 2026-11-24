@@ -216,5 +216,22 @@ F8 → Commit... открывает состав индекса, Summary и Desc
 текущего рабочего дерева. Изменение HEAD/индекса требует Refresh. Details/Stop
 используют тот же механизм операций, что и Current operation в F8.
 
+### Git: ветки и теги
+
+F8 → Branch and tag actions требует Git 2.36+ и фиксирует выбранный ref/OID. Enter на ветке
+раскрывает граф; Switch остаётся отдельным действием. New branch предлагает
+Switch after creation, Delete local branch — отдельный Force delete.
+Занятые ветки сначала освобождаются в соответствующем worktree.
+Set upstream выбирает remote-tracking ref в общем dropdown; Clear upstream
+убирает настройку. Fetch и удаление на сервере не выполняются неявно.
+
+Перед Switch диалог перечисляет dirty-документы и предлагает Save / Save
+copy... / Cancel. Save copy использует Save As и привязывает документ к копии.
+Исход и ошибки Git видны в общем уведомлении и Current operation.
+Create tag выбирает Lightweight / Annotated; аннотация вводится в общем
+TextArea. Tag details доступен через Actions for selection. Delete local tag
+удаляет только локальное имя. В тесном терминале используется стандартный
+компактный диалог: его можно закрыть или увеличить окно для ввода параметров.
+
 Settings → Git → Identity... предлагает Repository/Global и применяет имя/email
 только по Apply. Cancel сохраняет Git config.

@@ -11,6 +11,7 @@ import dev.tuink.project.git.RepositoryDiff;
 import dev.tuink.project.git.RepositoryHistory;
 import dev.tuink.project.git.RepositoryStage;
 import dev.tuink.project.git.RepositoryOperation;
+import dev.tuink.project.git.RepositoryRefs;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -47,6 +48,9 @@ public final class PortableGitApiProbe {
                 || !(service.capabilities(null, () -> false) instanceof RepositoryCapabilities.Failure))
             throw new AssertionError("Portable Git settings and capabilities API unavailable");
         var context = new RepositoryBranches.Request(snapshot.location(), snapshot.head());
+        var refTarget = new RepositoryRefs.Target(snapshot.location(),snapshot.head(),"","a".repeat(40),"a".repeat(40));
+        if(!(service.refPreview(refTarget,()->false) instanceof RepositoryRefs.Failure)||!RepositoryRefs.validName("feature/new")||RepositoryRefs.validName("bad..name"))
+            throw new AssertionError("Portable ref mutation API unavailable");
         var ref = new RepositoryBranches.Ref("refs/heads/topic", "topic", "b".repeat(40), RepositoryBranches.Scope.LOCAL,
             "subject", "", "", RepositoryBranches.Tracking.NONE, 0, 0);
         var treeRequest = new RepositoryBranches.ComparisonRequest(context, ref, RepositoryBranches.Mode.MERGE_BASE);

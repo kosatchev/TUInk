@@ -309,6 +309,29 @@ switch to the same commit. A Diff already on screen retains its original inputs.
 All actions are reachable with F8 and keyboard navigation, including compact
 submenus; right-click support is unnecessary.
 
+**Git → Branch and tag actions** requires Git 2.36+ and operates on the
+selected branch, tag or
+commit; from Source it uses the current HEAD. Create a branch at that exact
+commit, optionally switch after creation, rename an unoccupied local branch,
+or delete one merged into HEAD. Unmerged deletion requires the separate
+**Force delete local branch** choice. Checked-out branches must first be
+released by their worktree. Remote-tracking refs support creating a local
+tracking branch; local branches support Set/Clear upstream. These actions use
+the locally known refs without an implicit Fetch or server deletion.
+
+**Switch branch** first resolves unsaved documents through **Save / Save
+copy... / Cancel**. Save copy uses the ordinary Save As flow and rebinds the
+document to its copy. Native Git preserves saved local changes and refuses
+conflicting changes; no forced checkout or implicit stash is used. Source,
+live/frozen Preview, Files, Notes discovery and histories reconcile with the
+actual result; Undo remains available. Enter on a branch still expands its
+graph. Create lightweight or annotated local tags, inspect annotations through
+**Actions for selection → Tag details**, and delete only the selected local
+tag. Annotated tags inherit configured Git signing; lightweight tags remain
+unsigned. Rename preserves the branch configuration and a reflog up to 4 MiB;
+larger reflogs require external Git. Switch, Rename and source-ref tag leases
+currently require Git's files ref storage.
+
 **Git → Actions for selection** offers **Stage file...**, **Stage saved version**,
 and **Unstage file** for the applicable saved-file target. In Git Changes, Space
 stages an unstaged/untracked file or unstages a staged file. Both index rows of a

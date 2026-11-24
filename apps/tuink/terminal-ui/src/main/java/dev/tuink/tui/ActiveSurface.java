@@ -108,7 +108,7 @@ record ActiveSurface(PresentationId presentationId, Kind kind, Focus focus, Moda
             case VIEW_TOGGLE_LOG -> kind == Kind.SOURCE && modalScope == ModalScope.NONE;
             case GIT_OPEN, GIT_OPEN_ROOT, GIT_REFRESH, GIT_BRANCHES, GIT_HISTORY, FILE_HISTORY,
                  GIT_SELECTION_OPEN, GIT_SELECTION_MERGE_BASE, GIT_STAGE_SAVED, GIT_STAGE_FILE, GIT_UNSTAGE,
-                 GIT_STAGE_ALL, GIT_UNSTAGE_ALL, GIT_COMMIT, SETTINGS_GIT_IDENTITY,
+                 GIT_STAGE_ALL, GIT_UNSTAGE_ALL, GIT_COMMIT, GIT_REF_ACTION, SETTINGS_GIT_IDENTITY,
                  GIT_OPERATION_DETAILS, GIT_OPERATION_STOP, GIT_OPERATION_CHECK -> modalScope == ModalScope.NONE;
             case VIEW_REVEAL_SOURCE -> modalScope == ModalScope.NONE && focus == Focus.CONTENT && capabilities.revealSource();
             case DOCUMENT_SAVE -> !logMode && capabilities.save();

@@ -20,6 +20,8 @@ The scenarios protect the following user behavior:
 
 | Scenario | Invariant |
 |---|---|
+| `git-refs` | Keyboard-only F8 creates, renames and deletes exact local refs, requires an explicit Force choice, sets/clears upstream and creates tracking branches without Fetch; lightweight/annotated tags, graph decoration and tag details retain dirty Source, Undo, index bytes and HEAD |
+| `git-switch` | Cancel retains dirty text and Undo; Switch reconciles Source with auto reload disabled, creates/removes branch-specific paths and verifies the actual branch, file and index independently |
 | `session-history` | Opt-in opening/save versions work outside Git; current/previous and marked pairs reuse Unified/Parallel; snapshots do not add Undo steps, branch provenance differs from save order, repeated equal-content Saves keep separate IDs, missing predecessors are refused, snapshots disappear on restart/disable, coexist with real Git commits, and local-to-Git comparison preserves disk/index/HEAD |
 | `palette-layouts` | View selects Single/Equal/Custom; Single switches bodies while retaining other headers, Equal shares height, Custom divider moves preserve the third body, and proportions plus Single selection survive resize, mode switches and restart without editing Source |
 | `git-workspace` | A standalone document retains Source focus and a hidden dock; an explicit Git command reveals five contextual palettes without empty Files/Search; View controls every Diff; parallel Select All and mouse selection plus unified keyboard selection paste exact source bytes, preserving tabs/Unicode/symbols and index/HEAD |

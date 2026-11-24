@@ -47,4 +47,22 @@ class GitDialogsTest {
         identity.email.set("author@example.invalid");assertTrue(GitDialogs.place(identity,viewport).scope().target(GitDialogs.Target.APPLY).orElseThrow().enabled());
         focus(identity,GitDialogs.Target.APPLY);assertEquals(GitDialogs.Action.APPLY,enter(identity));
     }
+    @Test void tagAnnotationAndDirtyDecisionUseTheSharedCompactFallbackBeforeControlsOverlap() {
+        var tag=new GitDialogs.State(GitDialogs.Mode.REFS,LOCATION);tag.refAction=RepositoryRefs.Action.CREATE_TAG;
+        var small=GitDialogs.place(tag,new Rect(0,0,38,12));assertNotNull(small.compact());
+        small.paint(new Canvas(new CellBuffer(12,38)),role->CellStyle.DEFAULT);
+        assertEquals(GitDialogs.Action.CANCEL,small.handle(KeyStroke.of(KeyStroke.Key.ESCAPE),null,this));
+        var dirty=new GitDialogs.State(GitDialogs.Mode.REF_DIRTY,LOCATION);
+        assertNotNull(GitDialogs.place(dirty,new Rect(0,0,38,12)).compact());
+    }
+    @Test void enablingForceDeleteDoesNotReplayADisabledInitialFocusRequest() {
+        var s=new GitDialogs.State(GitDialogs.Mode.REFS,LOCATION);s.refAction=RepositoryRefs.Action.DELETE_BRANCH;
+        s.ref=new RepositoryRefs.Preview(new RepositoryRefs.Target(LOCATION,HEAD,"refs/heads/topic","b".repeat(40),"b".repeat(40)),"","",false,"config","","","index");
+        var p=GitDialogs.place(s,viewport);assertEquals(GitDialogs.Target.CANCEL,s.focus.focused().orElseThrow());
+        p.handle(KeyStroke.of(KeyStroke.Key.TAB,KeyStroke.Modifier.SHIFT),null,this);
+        GitDialogs.place(s,viewport).handle(new TextInput(" "),null,this);assertTrue(s.force);
+        assertEquals(GitDialogs.Target.FORCE,s.focus.focused().orElseThrow());
+        GitDialogs.place(s,viewport).handle(KeyStroke.of(KeyStroke.Key.TAB),null,this);
+        assertEquals(GitDialogs.Target.APPLY,s.focus.focused().orElseThrow());assertEquals(GitDialogs.Action.APPLY,enter(s));
+    }
 }

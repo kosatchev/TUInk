@@ -5,6 +5,7 @@ import dev.tuink.project.git.RepositoryComparison;
 import dev.tuink.project.git.RepositoryService;
 import dev.tuink.project.git.RepositorySnapshot;
 import dev.tuink.project.git.RepositoryStage;
+import dev.tuink.project.git.RepositoryRefs;
 import dev.tuink.tui.command.TuinkCommand;
 import java.util.Map;
 import java.util.Objects;
@@ -20,7 +21,12 @@ final class GitSelectionActions implements AutoCloseable {
 
     record Selection(String label, String openLabel, RepositorySnapshot.Location location, BooleanSupplier current,
                      RepositoryComparison.Request file, RepositoryComparison.Snapshot snapshot, Consumer<RepositoryComparison.Snapshot> diff,
-                     Runnable open, Runnable mergeBase) {
+                     Runnable open, Runnable mergeBase, RepositoryRefs.Target refTarget) {
+        Selection(String label,String openLabel,RepositorySnapshot.Location location,BooleanSupplier current,
+                  RepositoryComparison.Request file,RepositoryComparison.Snapshot snapshot,Consumer<RepositoryComparison.Snapshot> diff,Runnable open,Runnable mergeBase) {
+            this(label,openLabel,location,current,file,snapshot,diff,open,mergeBase,null);
+        }
+        Selection withRef(RepositoryRefs.Target target) { return new Selection(label,openLabel,location,current,file,snapshot,diff,open,mergeBase,target); }
         Selection {
             Objects.requireNonNull(label);
             Objects.requireNonNull(openLabel);
@@ -43,7 +49,12 @@ final class GitSelectionActions implements AutoCloseable {
     }
 
     record Menu(String target, String repository, String status, String token, String openLabel, boolean openEnabled,
-                boolean mergeBaseEnabled, boolean stageVisible, boolean stageEnabled, boolean unstageVisible, boolean unstageEnabled) {
+                boolean mergeBaseEnabled, boolean stageVisible, boolean stageEnabled, boolean unstageVisible, boolean unstageEnabled,
+                RepositoryRefs.Target refTarget) {
+        Menu(String target,String repository,String status,String token,String openLabel,boolean openEnabled,boolean mergeBaseEnabled,
+             boolean stageVisible,boolean stageEnabled,boolean unstageVisible,boolean unstageEnabled) {
+            this(target,repository,status,token,openLabel,openEnabled,mergeBaseEnabled,stageVisible,stageEnabled,unstageVisible,unstageEnabled,null);
+        }
         Menu(String target,String repository,String status,String token,String openLabel,boolean openEnabled,boolean mergeBaseEnabled,boolean stageVisible,boolean stageEnabled) {
             this(target,repository,status,token,openLabel,openEnabled,mergeBaseEnabled,stageVisible,stageEnabled,false,false);
         }
@@ -51,6 +62,9 @@ final class GitSelectionActions implements AutoCloseable {
         boolean available() { return !token.isEmpty(); }
         CommandInvocation invocation(TuinkCommand command) {
             return new CommandInvocation(command.id(), Map.of("selection", token));
+        }
+        CommandInvocation refInvocation(RepositoryRefs.Action action) {
+            return new CommandInvocation(TuinkCommand.GIT_REF_ACTION.id(),Map.of("selection",token,"action",action.name()));
         }
     }
 
@@ -116,10 +130,16 @@ final class GitSelectionActions implements AutoCloseable {
             selection.file() != null && selection.file().kind() == RepositoryComparison.Kind.UNSTAGED,
             current && preparedIndex != null && preparedIndex.action() == RepositoryStage.Action.STAGE && preparedIndex.applicable(),
             selection.file() != null && selection.file().kind() == RepositoryComparison.Kind.STAGED,
-            current && preparedIndex != null && preparedIndex.action() == RepositoryStage.Action.UNSTAGE && preparedIndex.applicable());
+            current && preparedIndex != null && preparedIndex.action() == RepositoryStage.Action.UNSTAGE && preparedIndex.applicable(),current?selection.refTarget():null);
     }
 
     boolean ready() { return worker.ready(); }
+
+    RepositoryRefs.Target refTarget(CommandInvocation invocation) {
+        if(selection==null||expired||executing||!selection.current().getAsBoolean()
+                ||!Long.toString(sequence).equals(invocation.argument("selection").orElse(""))) { warning.accept(STALE);return null; }
+        var target=selection.refTarget();discard();return target;
+    }
 
     /** Transfer authority to a non-cancellable write owner before closing/discarding this menu. */
     RepositoryStage.Request stage(CommandInvocation invocation) {

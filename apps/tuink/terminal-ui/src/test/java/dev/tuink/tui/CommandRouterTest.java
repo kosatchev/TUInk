@@ -114,6 +114,9 @@ class CommandRouterTest {
                     || command == TuinkCommand.GIT_STAGE_SAVED || command == TuinkCommand.GIT_STAGE_FILE || command == TuinkCommand.GIT_UNSTAGE) {
                 assertFalse(router.accepts(CommandInvocation.of(command.id())));
                 assertEquals(command, router.invoke(new CommandInvocation(command.id(), java.util.Map.of("selection", "1"))).orElseThrow());
+            } else if(command==TuinkCommand.GIT_REF_ACTION) {
+                assertFalse(router.accepts(CommandInvocation.of(command.id())));
+                assertEquals(command,router.invoke(new CommandInvocation(command.id(),java.util.Map.of("selection","1","action","SWITCH"))).orElseThrow());
             } else if (command == TuinkCommand.GIT_OPERATION_DETAILS || command == TuinkCommand.GIT_OPERATION_STOP
                     || command == TuinkCommand.GIT_OPERATION_CHECK) {
                 assertFalse(router.accepts(CommandInvocation.of(command.id())));

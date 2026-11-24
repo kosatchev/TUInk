@@ -2,7 +2,6 @@ package dev.tuink.tui;
 
 import dev.tuink.project.git.jvm.GitPaths;
 
-import static dev.tuink.project.git.RepositoryHistory.MAX_COMMITS;
 import static dev.tuink.project.git.RepositoryHistory.MAX_REFS;
 import dev.tuink.project.git.*;
 import dev.tuink.project.git.RepositoryHistory.*;
@@ -16,6 +15,8 @@ import java.util.function.Consumer;
 
 /** Paged history and commit files in the document area, without an editing document. */
 final class GitHistoryTab extends GitTextTab {
+    private int maximumCommits = RepositoryHistory.MAX_COMMITS;
+    void historyLimit(int value) { maximumCommits = value; }
     private final List<Page> pages = new ArrayList<>();
     private CommitFiles files;
     private GitDiffFiles fileView;
@@ -39,6 +40,7 @@ final class GitHistoryTab extends GitTextTab {
     void onRefresh(Runnable callback) { refresh = callback; }
     void onScope(Consumer<Target> callback) { changeScope = callback; }
     Target target() { return pages.getFirst().request().target(); }
+    CommitRequest selectedCommit() { return files == null ? commits.get(selectedIndex()) : files.request(); }
     int loaded() { return pages.stream().mapToInt(page -> page.commits().size()).sum(); }
     void busy() { busy = true; error = ""; }
     void cancelled() { busy = false; }
@@ -61,10 +63,10 @@ final class GitHistoryTab extends GitTextTab {
         if (!contextCurrent) { failure("Repository context changed; reopen history"); return false; }
         return !busy;
     }
-    private boolean hasMore() { return pages.getLast().hasMore() && loaded() < MAX_COMMITS; }
+    private boolean hasMore() { return pages.getLast().hasMore() && loaded() < maximumCommits; }
     private void loadMore() {
         if (!available() || !hasMore()) return;
-        more.accept(new PageRequest(target(), loaded(), Math.min(pages.getFirst().request().size(), MAX_COMMITS - loaded()), pages.getFirst().traversalVersion()));
+        more.accept(new PageRequest(target(), loaded(), Math.min(pages.getFirst().request().size(), maximumCommits - loaded()), pages.getFirst().traversalVersion()));
     }
     private FileRequest selectedFile() {
         return fileView != null && fileView.input(selectedIndex()) instanceof GitDiffFiles.Commit commit ? commit.request() : null;
@@ -141,7 +143,7 @@ final class GitHistoryTab extends GitTextTab {
             if (hasMore()) {
                 moreRow = rows.size(); graphRows.put(moreRow, graph.continuation()); rows.add("[Load more commits]");
             }
-            else if (pages.getLast().hasMore()) rows.add("History list limited to " + MAX_COMMITS + " commits");
+            else if (pages.getLast().hasMore()) rows.add("History list limited to " + maximumCommits + " commits");
         }
         this.rows = List.copyOf(rows); this.commits = Map.copyOf(commits); this.graphRows = Map.copyOf(graphRows);
         if (graphColumns == 0 && graphWidth > 0) graphColumns = graphWidth;

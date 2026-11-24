@@ -127,7 +127,8 @@ final class TopMenuView {
             menu(" Explorer", 2, openMenuIndex == TopMenuController.EXPLORER_INDEX
                 ? explorerEntries(ui, surface) : List.of()),
             new MenuBar.Menu<>(" Git", 1, openMenuIndex == TopMenuController.GIT_INDEX
-                ? prepareEntries(gitEntries(ui)) : List.of(), ui.gitAvailable || ui.gitFileHistoryAvailable),
+                ? prepareEntries(gitEntries(ui)) : List.of(),
+                ui.gitAvailable || ui.gitFileHistoryAvailable || ui.gitOperation.available()),
             menu(" Notes", 1, openMenuIndex == TopMenuController.NOTES_INDEX ? notesEntries(ui, surface) : List.of()),
             menu(" Settings", 1, openMenuIndex == TopMenuController.SETTINGS_INDEX
                 ? settingsEntries(ui, surface) : List.of()),
@@ -359,9 +360,54 @@ final class TopMenuView {
             item(TuinkCommand.GIT_HISTORY, "Repository history", ui.gitAvailable, 'h'),
             item(TuinkCommand.FILE_HISTORY, "File history", ui.gitFileHistoryAvailable, 'f'),
             separator(),
+            gitSelectionEntries(ui.gitSelection, ui.gitWriteBusy, ui.gitOperation.canCheck()),
+            submenu("git-prepare", "Prepare changes", List.of(
+                item(TuinkCommand.GIT_STAGE_ALL, "Stage all saved changes...", (ui.gitAvailable || ui.gitFileHistoryAvailable) && !ui.gitWriteBusy),
+                item(TuinkCommand.GIT_UNSTAGE_ALL, "Unstage all...", (ui.gitAvailable || ui.gitFileHistoryAvailable) && !ui.gitWriteBusy))),
+            item(TuinkCommand.GIT_COMMIT, "Commit...", (ui.gitAvailable || ui.gitFileHistoryAvailable) && !ui.gitWriteBusy, 'm'),
+            gitOperationEntries(ui.gitOperation),
+            separator(),
             item(TuinkCommand.GIT_OPEN_ROOT, "Open repository in Files", ui.gitAvailable || ui.gitFileHistoryAvailable, 'o'),
             item(TuinkCommand.GIT_REFRESH, "Refresh", ui.gitAvailable || ui.gitFileHistoryAvailable, 'r')
         );
+    }
+
+    private static EntrySpec gitSelectionEntries(GitSelectionActions.Menu selection, boolean writeBusy, boolean unknownResult) {
+        var entries = new ArrayList<EntrySpec>();
+        entries.add(information(selection.target()));
+        if (!selection.repository().isEmpty()) entries.add(information(selection.repository()));
+        if (!selection.status().isEmpty()) entries.add(information(selection.status()));
+        if (selection.stageVisible()) entries.add(information(writeBusy
+            ? unknownResult ? "Check the previous Git result before retrying" : "A Git operation is in progress"
+            : "Stage uses saved bytes; dirty documents offer a version choice"));
+        entries.add(separator());
+        entries.add(marked(selection.invocation(TuinkCommand.GIT_SELECTION_OPEN), selection.openLabel(),
+            selection.openEnabled(), 'o', MenuBar.Indicator.NONE));
+        if (selection.mergeBaseEnabled()) entries.add(marked(selection.invocation(TuinkCommand.GIT_SELECTION_MERGE_BASE),
+            "Compare from merge base", true, 'b', MenuBar.Indicator.NONE));
+        if (selection.stageVisible()) entries.add(marked(selection.invocation(TuinkCommand.GIT_STAGE_FILE),
+            "Stage file...", selection.stageEnabled() && !writeBusy, 's', MenuBar.Indicator.NONE));
+        if (selection.unstageVisible()) entries.add(marked(selection.invocation(TuinkCommand.GIT_UNSTAGE),
+            "Unstage file", selection.unstageEnabled() && !writeBusy, 'u', MenuBar.Indicator.NONE));
+        if (selection.stageVisible()) entries.add(marked(selection.invocation(TuinkCommand.GIT_STAGE_SAVED),
+            "Stage saved version", selection.stageEnabled() && !writeBusy, 'v', MenuBar.Indicator.NONE));
+        return new EntrySpec(null, "Actions for selection", selection.available(), 'a',
+            GitSelectionActions.MENU_KEY, entries, MenuBar.Indicator.NONE);
+    }
+
+    private static EntrySpec gitOperationEntries(dev.tuink.workbench.git.RepositoryOperationSession.View operation) {
+        var entries = new ArrayList<EntrySpec>();
+        entries.add(information(operation.available() ? "File: " + operation.target() : "No Git operation"));
+        if (operation.available()) entries.add(information(operation.message()));
+        entries.add(separator());
+        var arguments = java.util.Map.of("operation", operation.id());
+        entries.add(marked(new CommandInvocation(TuinkCommand.GIT_OPERATION_DETAILS.id(), arguments),
+            "Operation details", operation.available(), 'd', MenuBar.Indicator.NONE));
+        entries.add(marked(new CommandInvocation(TuinkCommand.GIT_OPERATION_STOP.id(), arguments),
+            "Stop", operation.canStop(), 's', MenuBar.Indicator.NONE));
+        entries.add(marked(new CommandInvocation(TuinkCommand.GIT_OPERATION_CHECK.id(), arguments),
+            "Check result", operation.canCheck(), 'c', MenuBar.Indicator.NONE));
+        return new EntrySpec(null, "Current operation", operation.available(), 'c', "git-operation", entries, MenuBar.Indicator.NONE);
     }
 
     private static List<EntrySpec> editEntries(ActiveSurface surface) {
@@ -581,6 +627,7 @@ final class TopMenuView {
                 separator(),
                 toggle(SETTINGS_TOGGLE_MARKDOWN_CODE_SYNTAX, "Code syntax highlighting", ui.markdownCodeHighlightingSetting),
                 toggle(SETTINGS_TOGGLE_MARKDOWN_VISUAL_COPY, "Copy as displayed", ui.markdownVisualCopySetting))),
+            submenu("git-settings", "Git", gitSettingsEntries(ui)),
             item(TuinkCommand.PROJECT_SEARCH_SETTINGS, "Search...", 'j'),
             separator(),
             submenu(TopMenuController.RESOURCE_MODES, "Resource mode", List.of(
@@ -591,6 +638,30 @@ final class TopMenuView {
                 submenu(TopMenuController.LOG_AUTO_THRESHOLDS, "Auto above: " + (ui.logAutoThresholdMiBSetting == 0 ? "Disabled" : ui.logAutoThresholdMiBSetting + " MiB"), logAutoThresholdEntries(ui)),
                 submenu(TopMenuController.LOG_REFRESH_INTERVALS, "Refresh: " + ui.logRefreshIntervalMsSetting + " ms", logRefreshIntervalEntries(ui))))
         );
+    }
+
+    private static List<EntrySpec> gitSettingsEntries(UiSessionState ui) {
+        var git = ui.gitPreferences;
+        return List.of(
+            item(TuinkCommand.SETTINGS_GIT_IDENTITY, "Identity...", ui.gitAvailable || ui.gitFileHistoryAvailable),
+            submenu("git-refresh", "Refresh", List.of(
+                item(TuinkCommand.GIT_REFRESH, "Refresh now"), separator(),
+                valueChoice(TuinkCommand.SETTINGS_GIT_REFRESH, "Manual only", "0", git.refreshSeconds() == 0),
+                valueChoice(TuinkCommand.SETTINGS_GIT_REFRESH, "Every 10 seconds", "10", git.refreshSeconds() == 10),
+                valueChoice(TuinkCommand.SETTINGS_GIT_REFRESH, "Every 30 seconds", "30", git.refreshSeconds() == 30),
+                valueChoice(TuinkCommand.SETTINGS_GIT_REFRESH, "Every minute", "60", git.refreshSeconds() == 60),
+                valueChoice(TuinkCommand.SETTINGS_GIT_REFRESH, "Every 2 minutes", "120", git.refreshSeconds() == 120))),
+            submenu("git-limits", "Limits", List.of(
+                submenu("git-limit-entries", "Status and file lists", gitLimitChoices(TuinkCommand.SETTINGS_GIT_ENTRIES, git.maximumEntries(), " entries", 1000, 5000, 10000)),
+                submenu("git-limit-history", "History", gitLimitChoices(TuinkCommand.SETTINGS_GIT_HISTORY, git.historyCommits(), " commits", 1000, 2000, 5000)),
+                submenu("git-limit-diff", "Diff input", gitLimitChoices(TuinkCommand.SETTINGS_GIT_DIFF, git.diffKiB(), " KiB per side", 256, 512, 1024)),
+                submenu("git-limit-log", "Operation output", gitLimitChoices(TuinkCommand.SETTINGS_GIT_LOG, git.logKiB(), " KiB per stream", 4, 16, 64)))),
+            item(TuinkCommand.SETTINGS_GIT_CAPABILITIES, "Capabilities..."));
+    }
+    private static List<EntrySpec> gitLimitChoices(TuinkCommand command, int selected, String unit, int... values) {
+        var entries = new ArrayList<EntrySpec>();
+        for (int value : values) entries.add(valueChoice(command, value + unit, Integer.toString(value), value == selected));
+        return List.copyOf(entries);
     }
 
     private static List<EntrySpec> logAutoThresholdEntries(UiSessionState ui) {
@@ -654,12 +725,17 @@ final class TopMenuView {
         return new EntrySpec(null, label, true, 0, key, entries, MenuBar.Indicator.NONE);
     }
     private static EntrySpec separator() { return new EntrySpec(null, "", false, 0, null, List.of(), MenuBar.Indicator.NONE); }
+    private static EntrySpec information(String label) { return new EntrySpec(null, label, false, 0, null, List.of(), MenuBar.Indicator.NONE); }
 
     private List<MenuBar.Entry<CommandInvocation>> prepareEntries(List<EntrySpec> specs) {
         ArrayList<MenuBar.Entry<CommandInvocation>> result = new ArrayList<>(specs.size());
         Set<Integer> usedMnemonics = new HashSet<>();
         for (EntrySpec spec : specs) {
             if (spec.separator()) { result.add(new MenuBar.Separator<>()); continue; }
+            if (spec.value() == null && spec.key() == null) {
+                result.add(new MenuBar.Label<>(spec.label(), PathPresentation.LABEL_POLICY));
+                continue;
+            }
             if (spec.key() != null) {
                 var children = prepareEntries(spec.children());
                 boolean enabled = spec.enabled();
@@ -734,7 +810,7 @@ final class TopMenuView {
             children = List.copyOf(children);
             Objects.requireNonNull(indicator);
         }
-        boolean separator() { return value == null && key == null; }
+        boolean separator() { return value == null && key == null && label.isEmpty(); }
     }
 
     private record MnemonicCandidate(int graphemeIndex, int key, boolean wordStart) {

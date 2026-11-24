@@ -37,6 +37,7 @@ final class GitBranchesPanel {
     private Consumer<RepositoryHistory.CommitRequest> commit = ignored -> {};
     Placement placement;
 
+    void historyLimit(int value) { tree.historyLimit(value); }
     void onCompare(Consumer<ComparisonRequest> callback) { choose = callback; }
     void onOpen(Consumer<FileRequest> callback) { open = callback; }
     void onCommit(Consumer<RepositoryHistory.CommitRequest> callback) { commit = callback; }
@@ -91,6 +92,11 @@ final class GitBranchesPanel {
     }
     void changed() { tree.filter(filter.text()); epoch++; clicks.cancel(); error = ""; }
     RepositoryHistory.Target historyTarget() { return tree.selectedTarget(); }
+    FileRequest selectedFile() {
+        int index = fileState.selectedIndex();
+        return comparison == null || index < 0 || index >= comparison.changes().size()
+            ? null : new FileRequest(comparison, comparison.changes().get(index));
+    }
     String selectionStatus() {
         if (!error.isEmpty()) return error;
         if (!tree.error().isEmpty()) return tree.error();

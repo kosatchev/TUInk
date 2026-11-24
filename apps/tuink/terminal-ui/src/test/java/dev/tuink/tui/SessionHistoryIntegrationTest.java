@@ -91,6 +91,23 @@ class SessionHistoryIntegrationTest {
             assertEquals(dirty, source.tabSession().model().snapshotLines()); assertTrue(source.state().isDirty());
         }
     }
+    @Test void lateRepositoryDiscoveryKeepsALocalSelectionAndItsComparisonEpoch() throws Exception {
+        try (var window = window()) {
+            window.command(TuinkCommand.SETTINGS_TOGGLE_LOCAL_HISTORY);
+            window.event(new TextInput("saved ")); save(window);
+            window.command(TuinkCommand.FILE_HISTORY); select(window, 1);
+            var panel = window.ui.sidebar.history; var selected = panel.selectedVersion().key(); long epoch = panel.historyEpoch();
+            panel.unavailable("No repository found after delayed discovery");
+            assertEquals(selected, panel.selectedVersion().key()); assertEquals(epoch, panel.historyEpoch());
+            var location = new dev.tuink.project.git.RepositorySnapshot.Location(directory.toUri().toString(),
+                directory.resolve(".git").toUri().toString(), directory.resolve(".git").toUri().toString());
+            var context = new dev.tuink.project.git.RepositoryBranches.Request(location,
+                new dev.tuink.project.git.RepositorySnapshot.Head(dev.tuink.project.git.RepositorySnapshot.HeadKind.UNBORN, "main", "", "", 0, 0));
+            panel.target(new dev.tuink.project.git.RepositoryFileHistory.Target(context,
+                new dev.tuink.project.git.GitPath("file.txt".getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+            assertEquals(selected, panel.selectedVersion().key()); assertEquals(epoch, panel.historyEpoch());
+        }
+    }
     @Test void onlyThePreferenceSurvivesAnotherWindowAndDocumentsHaveIndependentCheckpoints() throws Exception {
         Path settings = directory.resolve("settings.properties");
         try (var window = window()) {

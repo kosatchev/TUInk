@@ -265,7 +265,10 @@ final class WindowChrome {
             prepared.contentTopRow(), prepared.prompt().height(), prepared.saveAs() != null || prepared.confirm() != null,
             picker, help, format, fileDialog, prepared.textLayout().prompt().clip());
         if (searchSettings != null) blocking = searchSettings.bounds();
+        var gitDialog = input.modal().isGitDialog() && input.preferences().gitDialog != null
+            ? GitDialogs.place(input.preferences().gitDialog, prepared.dialogViewport()) : null;
         if (notesDialog != null) blocking = notesDialog.bounds();
+        if (gitDialog != null) blocking = gitDialog.bounds();
         if (focus.blockingContentFocused) {
             boolean available = DialogCommandPolicy.mode(TerminalEditorApp.modalInputKind(input.modal(), tab.openFileMode)).permitsContentFocus()
                 && content.bounds().width() > 0 && content.bounds().height() > 0 && !blocking.contains(content.bounds());
@@ -313,7 +316,7 @@ final class WindowChrome {
         }
         return new Result(new FrameComposition.Surface(topBar, status, prepared.prompt(), prepared.notification(), prepared.textLayout(), prepared.deletedNotice(), prepared.externalNotice(), prepared.pathBar()),
             new FrameComposition.Layers(tabs, menuPlacement, prepared.saveAs() != null, prepared.saveAs(), prepared.confirm(),
-                picker, help, format, focus.modalAttention.highlighted(), focus.blockingContentFocused, blocking, explorer, fileDialog, searchSettings, notesDialog), prepared.search());
+                picker, help, format, focus.modalAttention.highlighted(), focus.blockingContentFocused, blocking, explorer, fileDialog, searchSettings, notesDialog, gitDialog), prepared.search());
     }
 
     private static ConfirmBarView confirmation(Input input, int rows, int cols) {

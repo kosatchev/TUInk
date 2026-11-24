@@ -96,7 +96,7 @@ class GitPaletteIntegrationTest {
             window.controller.openFolder(directory);
             var source = window.active();
             window.event(KeyStroke.of(KeyStroke.Key.G, KeyStroke.Modifier.ALT));
-            window.await(() -> window.ui.sidebar.git.rows().contains("Staged (1)") && window.ui.sidebar.git.rows().contains("Unstaged (1)") && window.ui.fileHistoryAvailable);
+            window.await(() -> window.ui.sidebar.git.rows().contains("▾ Staged (1)") && window.ui.sidebar.git.rows().contains("▾ Unstaged (1)") && window.ui.fileHistoryAvailable);
             assertEquals(List.of(SidebarState.Content.FOLDERS, SidebarState.Content.SEARCH, SidebarState.Content.GIT, SidebarState.Content.GIT_BRANCHES, SidebarState.Content.HISTORY), window.ui.sidebar.order());
             assertEquals(SidebarState.Content.GIT, window.ui.sidebar.content);
             assertNotNull(window.ui.sidebar.placement.git());

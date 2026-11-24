@@ -60,9 +60,27 @@ public enum TuinkCommand {
     PROJECT_SEARCH_OPEN("tuink.project-search.open", "Search in working folder"),
     PROJECT_SEARCH_IN_FOLDER("tuink.project-search.folder", "Search in selected folder"),
     PROJECT_SEARCH_SETTINGS("tuink.project-search.settings", "Project search settings"),
+    SETTINGS_GIT_REFRESH("tuink.settings.git.refresh", "Git background refresh interval"),
+    SETTINGS_GIT_ENTRIES("tuink.settings.git.entries", "Git status and file list limit"),
+    SETTINGS_GIT_HISTORY("tuink.settings.git.history", "Git history limit"),
+    SETTINGS_GIT_DIFF("tuink.settings.git.diff", "Git Diff input size limit"),
+    SETTINGS_GIT_LOG("tuink.settings.git.log", "Git operation output retention"),
+    SETTINGS_GIT_CAPABILITIES("tuink.settings.git.capabilities", "Inspect Git capabilities"),
     GIT_OPEN("tuink.git.open", "Show Git changes"),
     GIT_OPEN_ROOT("tuink.git.open-root", "Open repository in Files"),
     GIT_REFRESH("tuink.git.refresh", "Refresh Git status"),
+    GIT_SELECTION_OPEN("tuink.git.selection.open", "Open selected Git changes"),
+    GIT_SELECTION_MERGE_BASE("tuink.git.selection.merge-base", "Compare selected branch from merge base"),
+    GIT_STAGE_FILE("tuink.git.selection.stage", "Stage selected file"),
+    GIT_UNSTAGE("tuink.git.selection.unstage", "Unstage selected file"),
+    GIT_STAGE_ALL("tuink.git.stage-all", "Stage all saved changes"),
+    GIT_UNSTAGE_ALL("tuink.git.unstage-all", "Unstage all"),
+    GIT_COMMIT("tuink.git.commit", "Commit staged changes"),
+    SETTINGS_GIT_IDENTITY("tuink.settings.git.identity", "Git identity"),
+    GIT_STAGE_SAVED("tuink.git.selection.stage-saved", "Stage selected saved file version"),
+    GIT_OPERATION_DETAILS("tuink.git.operation.details", "Show Git operation details"),
+    GIT_OPERATION_STOP("tuink.git.operation.stop", "Stop current Git operation"),
+    GIT_OPERATION_CHECK("tuink.git.operation.check", "Check actual Git operation result"),
     NOTES_OPEN_FOLDER("tuink.notes.open-folder", "Open notes folder"),
     NOTES_USE_CURRENT_FOLDER("tuink.notes.use-current-folder", "Use current folder for notes"),
     NOTES_EXIT_MODE("tuink.notes.exit-mode", "Exit notes mode"),
@@ -235,7 +253,8 @@ public enum TuinkCommand {
     public boolean supportsValueArgument() {
         return switch (this) {
             case VIEW_CYCLE_THEME, VIEW_CYCLE_GUTTER_DIFF, VIEW_CYCLE_TAB_WIDTH,
-                SETTINGS_CYCLE_TAB_INSERT_MODE, EXPLORER_CYCLE_WIDTH -> true;
+                SETTINGS_CYCLE_TAB_INSERT_MODE, EXPLORER_CYCLE_WIDTH,
+                SETTINGS_GIT_REFRESH, SETTINGS_GIT_ENTRIES, SETTINGS_GIT_HISTORY, SETTINGS_GIT_DIFF, SETTINGS_GIT_LOG -> true;
             default -> false;
         };
     }

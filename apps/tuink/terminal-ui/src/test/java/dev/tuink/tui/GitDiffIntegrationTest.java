@@ -19,7 +19,7 @@ class GitDiffIntegrationTest {
             window.event(new PasteEvent("unsaved prefix\nprefix\none\nstaged\nend", false));
             long revision = source.tabSession().model().revision();
             window.controller.openFolder(directory); window.command(TuinkCommand.GIT_OPEN);
-            window.await(() -> window.ui.sidebar.git.rows().contains("Staged (1)"));
+            window.await(() -> window.ui.sidebar.git.rows().contains("▾ Staged (1)"));
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             window.await(() -> window.selected() instanceof DiffTab);
             var tab = (DiffTab) window.selected();
@@ -64,7 +64,7 @@ class GitDiffIntegrationTest {
             window.event(new PasteEvent("unsaved prefix\nprefix\none\nstaged\nend", false));
             long revision = source.tabSession().model().revision();
             window.controller.openFolder(directory); window.command(TuinkCommand.GIT_OPEN);
-            window.await(() -> window.ui.sidebar.git.rows().contains("Staged (1)"));
+            window.await(() -> window.ui.sidebar.git.rows().contains("▾ Staged (1)"));
             window.command(TuinkCommand.EDIT_INSERT_NEWLINE);
             window.await(() -> window.context.activePresentation() instanceof DiffTab);
             var diff = (DiffTab) window.context.activePresentation();
@@ -95,7 +95,7 @@ class GitDiffIntegrationTest {
             var source = window.active();
             window.event(new TextInput("draft "));
             window.controller.openFolder(directory); window.command(TuinkCommand.GIT_OPEN);
-            window.await(() -> window.ui.sidebar.git.rows().contains("Staged (1)"));
+            window.await(() -> window.ui.sidebar.git.rows().contains("▾ Staged (1)"));
             window.command(TuinkCommand.EDIT_INSERT_NEWLINE);
             window.await(() -> window.context.activePresentation() instanceof DiffTab);
             var diff = (DiffTab) window.context.activePresentation(); long revision = source.tabSession().model().revision();
@@ -114,7 +114,7 @@ class GitDiffIntegrationTest {
             window.event(new TextInput("draft ")); var source = window.active();
             long revision = source.tabSession().model().revision();
             window.controller.openFolder(directory); window.command(TuinkCommand.GIT_OPEN);
-            window.await(() -> window.ui.sidebar.git.rows().contains("Unstaged (1)"));
+            window.await(() -> window.ui.sidebar.git.rows().contains("▾ Unstaged (1)"));
             // From the staged entry: down past the next group header to the same path's unstaged entry.
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN)); window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
             window.command(TuinkCommand.EDIT_INSERT_NEWLINE);
@@ -132,7 +132,7 @@ class GitDiffIntegrationTest {
         try (var window = fixture()) {
             var source = window.active();
             window.controller.openFolder(directory); window.command(TuinkCommand.GIT_OPEN);
-            window.await(() -> window.ui.sidebar.git.rows().contains("Staged (1)"));
+            window.await(() -> window.ui.sidebar.git.rows().contains("▾ Staged (1)"));
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             window.await(() -> window.context.activePresentation() instanceof DiffTab);
             var diff = (DiffTab) window.context.activePresentation();

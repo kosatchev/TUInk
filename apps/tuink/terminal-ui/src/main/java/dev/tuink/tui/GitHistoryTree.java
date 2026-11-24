@@ -1,6 +1,5 @@
 package dev.tuink.tui;
 
-import static dev.tuink.project.git.RepositoryHistory.MAX_COMMITS;
 import static dev.tuink.project.git.RepositoryHistory.MAX_REFS;
 import dev.tuink.project.git.GitPath;
 import dev.tuink.project.git.RepositoryBranches;
@@ -13,6 +12,8 @@ import java.util.*;
 
 /** Window-local navigation and immutable history pages. No repository reads occur here. */
 final class GitHistoryTree {
+    private int maximumCommits = RepositoryHistory.MAX_COMMITS;
+    void historyLimit(int value) { maximumCommits = value; }
     enum Group {
         LOCAL("Local"), REMOTE("Remote"), TAGS("Tags");
         final String label;
@@ -144,7 +145,7 @@ final class GitHistoryTree {
             bookmarks.put(active, new Bookmark(selected, firstVisible - selectedIndex(), loaded()));
     }
     private void trimCache(int activeCount) {
-        while (!cache.isEmpty() && (cache.size() > 4 || cache.values().stream().mapToInt(Cached::count).sum() + activeCount > MAX_COMMITS))
+        while (!cache.isEmpty() && (cache.size() > 4 || cache.values().stream().mapToInt(Cached::count).sum() + activeCount > maximumCommits))
             cache.remove(cache.keySet().iterator().next());
     }
     Target target() { return active == null ? null : target(active); }
@@ -188,10 +189,10 @@ final class GitHistoryTree {
             selected = resume.selection(); firstVisible = Math.max(0, i + resume.scrollFromSelection()); return;
         }
     }
-    boolean moreAvailable() { return !pages.isEmpty() && pages.getLast().hasMore() && loaded() < MAX_COMMITS; }
+    boolean moreAvailable() { return !pages.isEmpty() && pages.getLast().hasMore() && loaded() < maximumCommits; }
     void more() {
         if (reading() || !moreAvailable()) return;
-        requested = new PageRequest(target(), loaded(), Math.min(100, MAX_COMMITS - loaded()), pages.getLast().traversalVersion()); rebuild();
+        requested = new PageRequest(target(), loaded(), Math.min(100, maximumCommits - loaded()), pages.getLast().traversalVersion()); rebuild();
     }
     void failure(String text) { reading = false; requested = null; error = text; resume = null; rebuild(); }
     void cancelled() { reading = false; requested = null; rebuild(); }
@@ -281,7 +282,7 @@ final class GitHistoryTree {
         if (commits.isEmpty()) message(result, "No commits");
         if (moreAvailable()) result.add(new Row(Kind.MORE, source.key() + ":more", reading() ? "Reading commits…" : "[More commits]", "",
             source.group(), source, null, GitHistoryGraph.leftGrowing(graph.continuation(), graph.width(), 6)));
-        else if (pages.getLast().hasMore()) message(result, "History limited to " + MAX_COMMITS + " commits");
+        else if (pages.getLast().hasMore()) message(result, "History limited to " + maximumCommits + " commits");
     }
     private void message(ArrayList<Row> rows, String text) {
         rows.add(new Row(Kind.MESSAGE, "message:" + rows.size(), "    " + text, "", active == null ? null : active.group(), active, null, null));

@@ -298,6 +298,93 @@ are selected; without one they follow the active file. Closing a folder hides
 the dock but keeps
 Git available if the active document still belongs to a repository.
 
+**Git → Actions for selection** captures the selected file,
+branch or commit before the menu takes input. The submenu shows its target
+and repository, and opens the existing Diff, commit changes or branch comparison.
+It also works from Files, Source and the active file's History; file History
+uses its own repository even with another working folder open. Changed targets
+and saved inputs revoke old actions and require reopening after refresh.
+Saved-file inputs are prepared and revalidated on a worker, including a branch
+switch to the same commit. A Diff already on screen retains its original inputs.
+All actions are reachable with F8 and keyboard navigation, including compact
+submenus; right-click support is unnecessary.
+
+**Git → Actions for selection** offers **Stage file...**, **Stage saved version**,
+and **Unstage file** for the applicable saved-file target. In Git Changes, Space
+stages an unstaged/untracked file or unstages a staged file. Both index rows of a
+partially staged file remain distinct. Unstage restores the HEAD version in the
+index and preserves the working file, unsaved editor text and Undo. New
+repositories, additions, deletions, renames, executable modes and native clean
+filters are supported. Changed saved inputs and occupied index locks produce an
+explicit refusal. Writes from windows and linked worktrees of the same repository
+are serialized within the application.
+
+**Stage file...** offers **Save and stage / Stage saved version / Cancel** when
+the document is dirty, including a tracked file with no changes on disk. Save and
+stage uses the ordinary Save workflow, including overwrite approval, and stages
+only the exact successfully saved bytes. Esc cancels preparation after Save;
+closing or rebinding the document revokes that pending Stage. **Stage saved version** explicitly
+leaves the buffer unchanged. Index and saved-file admission are bounded at
+32 MiB; Diff has its own smaller budget. Conflicts, symlinks, submodules and
+unsupported index flags require a suitable Git workflow outside this step.
+`post-index-change` runs against the published real index.
+
+Git Changes groups collapse with Enter; **Unsaved** lists open dirty documents
+separately, including documents whose saved files are clean. Enter on an Unsaved
+row focuses its Source. **Git → Prepare changes** offers **Stage all saved
+changes...** and **Unstage all...** with a repository/branch and file-count
+confirmation. Batch writes retain per-file results in Operation details; they
+never implicitly save documents. Unsupported preparations refuse before writing.
+
+**Git → Commit...** shows the repository, branch, staged files, Summary and a
+multiline Description. Tab and Shift+Tab move between controls; Enter in
+Description inserts a newline. Enter on a staged file opens its usual Diff;
+reopening Commit restores the same draft. Drafts belong to their individual
+worktrees and last for the application session. A changed HEAD/index disables
+Commit until Refresh accepts a newly reviewed composition. Failures keep the
+message. A successful ordinary commit uses the actual index, native Git hooks
+and configured signing, then reads the created OID and actual composition.
+Changes made by hooks are reported and refreshed. Merge/rebase/sequence
+continuations are reserved for their respective later workflows.
+
+**Settings → Git → Identity...** reads Git's author name/email, offers an explicit
+**Repository / Global** scope, and writes only on Apply. Cancel leaves config
+unchanged; the effective inherited identity is displayed separately. TUInk does
+not install an implicit author or disable configured signing.
+
+**Git → Current operation** shows **Operation details**, **Stop**, and **Check
+result**. A running operation has a persistent progress notification. Stop is
+available while waiting or preparing, and disabled while publishing or checking
+the result. An interrupted process is followed by a fresh status/index read;
+Stop does not imply rollback. An unknown outcome blocks another write in that
+context until **Check result** establishes it. Current operation remains available
+if its repository temporarily becomes unavailable.
+
+Operation details uses the shared read-only text view with Find and Copy. Its
+bounded output snapshot stays stable while reading; `Alt+R` captures the latest
+log. Diagnostics continue draining after retention limits. Closing a window
+requests Stop and waits for its receipt; replies from an old working-folder
+context cannot open a view or replace the new context's notification.
+
+**Settings → Git** is available even without a repository. **Refresh** offers
+**Refresh now** and local status polling: Manual only, 10/30 seconds, or 1/2
+minutes (default 30 seconds). This performs no Fetch. Manual mode still discovers
+new document/folder contexts and refreshes after the application's own writes.
+**Limits** controls status/file lists (default 5000 entries), history (5000
+commits), Diff inputs (1024 KiB per side), and operation output retention
+(16 KiB per stream). New budgets apply to subsequent reads; running operations
+keep their journal budget and already loaded snapshots retain their text.
+**Capabilities...** reports the local Git version, detected LFS installation,
+implemented actions and present restrictions in a searchable, copyable tab.
+A missing Git executable produces a visible message here and on manual Refresh.
+
+After index writes and Commit, Git Changes and Files refresh automatically. The selected path
+follows its new status group and stays visible. Existing saved-file Diffs keep
+their captured text and are marked stale; reopen from Git Changes for fresh
+inputs. Index writes and Commit preserve Source's saved/open baselines and Undo; Save and stage advances the baseline through its ordinary Save receipt. Git palette
+scrollbar capture ends before resize, hiding or repository removal changes
+its scope.
+
 Use **Git → Changes** or `Alt+G` to focus **Git Changes**. It shows saved
 status groups; **Files** is the single file browser and already displays Git
 colors and index/worktree badges. **Git → Open repository in Files** opens the
@@ -309,9 +396,8 @@ Enter or a double-click on a status file opens its saved-data comparison.
 
 Deleted tracked files remain in **Files** at their original paths, with a red,
 struck-through name and a deletion badge. Enter or a double-click opens the last
-saved version read only, preferring the index and falling back to HEAD. Right-click
-opens the contextual **Explorer** menu: open the saved version, show its deletion
-Diff, or restore it. The same menu is available from the keyboard.
+saved version read only, preferring the index and falling back to HEAD.
+**Explorer → Deleted file** offers the saved version, deletion Diff and Restore.
 
 The deleted-file view has a persistent yellow footer with **Restore**; **File →
 Restore deleted file** provides the keyboard action. Restoration writes only the
@@ -549,7 +635,7 @@ limits above. Local versions live only in memory until the document closes or
 the option is disabled; only the preference survives a restart. No local
 history journal or Git commit is written.
 
-Inside a repository, Files and the Git working-tree browser show saved status badges: **`[XY]`**, where X is
+Inside a repository, Files shows saved status badges: **`[XY]`**, where X is
 the index and Y is disk; a dot means unchanged on that side. `A/M/D/R/C/T` mean
 added, modified, deleted, renamed, copied and type changed. `[??]` marks an
 untracked file and `[!!]` a conflict. A star means multiple statuses on one side.
@@ -565,7 +651,8 @@ and closing the working root revoke old marks. Notes and file pickers retain
 their own presentation. Text badges remain readable without color.
 
 [G1 repository browsing](docs/03-git-support-plan.md) includes the bounded history
-graph; Git write operations belong to later stages.
+graph. Whole-file Stage/Unstage and ordinary Commit are implemented; the remaining
+Git operations follow the [workflow plan](docs/git-workflow-and-interface-plan.md).
 All palette order, sizes, expansion, hints and maximization are saved on exit.
 Git and Notes stay attached to the working folder while external files are
 selected; without a working folder they follow the active file's directory.

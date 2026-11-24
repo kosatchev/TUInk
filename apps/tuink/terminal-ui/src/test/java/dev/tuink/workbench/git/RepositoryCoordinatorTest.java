@@ -169,6 +169,32 @@ class RepositoryCoordinatorTest {
             assertFalse(coordinator.ready()); assertNull(coordinator.query().reply());
         } finally { coordinator.close(); lateRelease.countDown(); }
     }
+    @Test void manualRefreshStillDiscoversAndOwnWritesRevokeAnOlderRead() throws Exception {
+        var calls = new AtomicInteger(); var entered = new CountDownLatch(1); var release = new CountDownLatch(1);
+        RepositoryService service = (folder, token) -> {
+            int count = calls.incrementAndGet();
+            if (count == 2) { entered.countDown(); await(release); }
+            return count == 2 ? new RepositoryService.Failure(RepositoryService.Problem.COMMAND_FAILED, "old status") : ready(folder);
+        };
+        try (var coordinator = new RepositoryCoordinator(service, () -> {})) {
+            coordinator.refreshSeconds(0); coordinator.context("file:///repo/", 1); coordinator.tick(1, true); collect(coordinator);
+            var visible = coordinator.observation().result(); long generation = coordinator.observation().generation();
+            coordinator.tick(100_000_000_000L, true); assertEquals(1, calls.get()); assertEquals(-1, coordinator.nanosUntilWakeup(Long.MAX_VALUE));
+            coordinator.refresh(); coordinator.tick(100_000_000_001L, true); assertTrue(entered.await(2, TimeUnit.SECONDS));
+            coordinator.refreshAfterWrite(); assertSame(visible, coordinator.observation().result());
+            assertEquals(generation, coordinator.observation().generation(), "A write does not reset the repository's navigation context");
+            coordinator.tick(100_000_000_002L, true); release.countDown(); collect(coordinator);
+            assertInstanceOf(RepositoryService.Ready.class, coordinator.observation().result()); assertEquals(3, calls.get());
+            coordinator.refreshSeconds(10); coordinator.tick(100, true); assertEquals(0, coordinator.nanosUntilWakeup(200_000_000_000L));
+        } finally { release.countDown(); }
+    }
+    @Test void capabilitiesCanBeInspectedWithoutAWorkingFolder() {
+        try (var coordinator = new RepositoryCoordinator((folder, token) -> ready(folder), () -> {})) {
+            coordinator.capabilities(); collect(coordinator);
+            var reply = assertInstanceOf(RepositoryCoordinator.CapabilitiesReply.class, coordinator.query().reply());
+            assertInstanceOf(dev.tuink.project.git.RepositoryCapabilities.Failure.class, reply.result());
+        }
+    }
     private static void await(CountDownLatch latch) {
         boolean interrupted = false;
         for (;;) try { latch.await(); break; } catch (InterruptedException ignored) { interrupted = true; }

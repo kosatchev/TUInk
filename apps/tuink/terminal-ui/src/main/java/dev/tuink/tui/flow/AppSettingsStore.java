@@ -34,6 +34,8 @@ import java.util.Properties;
 import java.util.Set;
 
 public final class AppSettingsStore {
+    private static final String GIT = "git.";
+    private static final Set<String> GIT_KEYS = Set.of("refreshSeconds", "maximumEntries", "historyCommits", "diffKiB", "logKiB");
     private static final String TEXT_VIEWS = "ui.text.";
     private static final String FILE_NAME = "tuink.properties";
     private static final int MAX_SETTINGS_BYTES = 64 * 1024;
@@ -251,7 +253,17 @@ public final class AppSettingsStore {
             setting(repair, defaults.diffLayout(), () -> p.containsKey(KEY_DIFF_LAYOUT)
                 ? parseEnum(p, KEY_DIFF_LAYOUT, DiffLayout.class, path) : DiffLayout.UNIFIED),
             setting(repair, false, () -> parseOptionalBoolean(p, KEY_LOCAL_HISTORY, false, path)),
-            parseTextViews(p, path, repair));
+            parseTextViews(p, path, repair), parseGit(p, path, repair));
+    }
+
+    private static GitPreferences parseGit(Properties p, Path path, boolean repair) throws IOException {
+        var defaults = GitPreferences.defaults();
+        return new GitPreferences(
+            setting(repair, defaults.refreshSeconds(), () -> parseOptionalChoice(p, GIT + "refreshSeconds", defaults.refreshSeconds(), path, 0, 10, 30, 60, 120)),
+            setting(repair, defaults.maximumEntries(), () -> parseOptionalChoice(p, GIT + "maximumEntries", defaults.maximumEntries(), path, 1000, 5000, 10000)),
+            setting(repair, defaults.historyCommits(), () -> parseOptionalChoice(p, GIT + "historyCommits", defaults.historyCommits(), path, 1000, 2000, 5000)),
+            setting(repair, defaults.diffKiB(), () -> parseOptionalChoice(p, GIT + "diffKiB", defaults.diffKiB(), path, 256, 512, 1024)),
+            setting(repair, defaults.logKiB(), () -> parseOptionalChoice(p, GIT + "logKiB", defaults.logKiB(), path, 4, 16, 64)));
     }
 
     private static String textKey(TextViewPreferences.View view, TextViewPreferences.Feature feature) {
@@ -353,6 +365,12 @@ public final class AppSettingsStore {
         Path dir = target.getParent();
         Properties p = new Properties();
         p.setProperty(KEY_FORMAT, FORMAT);
+        var git = settings.git();
+        p.setProperty(GIT + "refreshSeconds", Integer.toString(git.refreshSeconds()));
+        p.setProperty(GIT + "maximumEntries", Integer.toString(git.maximumEntries()));
+        p.setProperty(GIT + "historyCommits", Integer.toString(git.historyCommits()));
+        p.setProperty(GIT + "diffKiB", Integer.toString(git.diffKiB()));
+        p.setProperty(GIT + "logKiB", Integer.toString(git.logKiB()));
         p.setProperty(KEY_SHOW_TAB_BAR, Boolean.toString(settings.showTabBar()));
         p.setProperty(KEY_DOCUMENT_PATH, Boolean.toString(settings.showDocumentPath()));
         p.setProperty(KEY_WRAP_LINES, Boolean.toString(settings.wrapLines()));
@@ -708,6 +726,7 @@ public final class AppSettingsStore {
         unknown.remove(KEY_LOG_AUTO_THRESHOLD);
         unknown.remove(KEY_LOG_REFRESH_INTERVAL);
         unknown.remove(KEY_DOCUMENT_PATH);
+        for (String key : GIT_KEYS) unknown.remove(GIT + key);
         for (String key : SEARCH_KEYS) unknown.remove(SEARCH + key);
         for (String key : PALETTE_KEYS) unknown.remove(PALETTES + key);
         if (!missing.isEmpty() || !unknown.isEmpty()) {

@@ -139,6 +139,8 @@ public record UiModalState(
     public static UiModalState projectSearchSettings() { return state(UiModalMode.PROJECT_SEARCH_SETTINGS, null, -1, SaveContinuation.NONE); }
     public boolean isProjectSearchSettings() { return mode == UiModalMode.PROJECT_SEARCH_SETTINGS; }
     public static UiModalState notesDialog() { return state(UiModalMode.NOTES_DIALOG, null, -1, SaveContinuation.NONE); }
+    public static UiModalState gitDialog() { return state(UiModalMode.GIT_DIALOG, null, -1, SaveContinuation.NONE); }
+    public boolean isGitDialog() { return mode == UiModalMode.GIT_DIALOG; }
     public boolean isNotesDialog() { return mode == UiModalMode.NOTES_DIALOG; }
 
     public boolean isSaveAs() {

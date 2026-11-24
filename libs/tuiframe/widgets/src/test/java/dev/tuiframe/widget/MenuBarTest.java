@@ -26,6 +26,30 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class MenuBarTest {
+    @Test void informationalLabelsHaveNoActivationAndDoNotConsumeTheKeyboardSelection() {
+        var entries = List.<MenuBar.Entry<String>>of(new MenuBar.Label<>("File: selected.txt"),
+            new MenuBar.Item<>("open", "Open Diff", 0, true));
+        var placement = new MenuBar<>(List.of(new MenuBar.Menu<>("Git", 0, entries)),
+            MenuBar.State.open(0)).layout(ROOT_CLIP);
+        assertEquals(1, placement.state().selectedEntryIndex());
+        var buffer = filled(24, 80);
+        placement.paint(new Canvas(buffer), THEME, WidgetState.FOCUSED);
+        assertTrue(cellText(buffer, 2, 0, 40).contains("File: selected.txt"));
+        assertEquals(ITEM, buffer.get(2, 2).style());
+        assertFalse(placement.handle(new PointerEvent(2, 3, PointerEvent.Kind.PRESS,
+            PointerEvent.Button.LEFT, Set.of()), FOCUSED).output().orElse(null) instanceof MenuBar.Invoked<?>);
+        assertEquals("open", invokedValue(placement.handle(key(KeyStroke.Key.ENTER), FOCUSED)));
+    }
+
+    @Test void aClippedInformationalLabelKeepsItsAdjacentActionUsable() {
+        var entries = List.<MenuBar.Entry<String>>of(new MenuBar.Label<>("long/".repeat(200)),
+            new MenuBar.Item<>("open", "Open", 0, true));
+        var placement = new MenuBar<>(List.of(new MenuBar.Menu<>("Git", 0, entries)),
+            MenuBar.State.open(0)).layout(new Rect(0, 0, 10, 6));
+        assertEquals(1, placement.state().selectedEntryIndex());
+        assertEquals("open", invokedValue(placement.handle(key(KeyStroke.Key.ENTER), FOCUSED)));
+    }
+
     @Test void disabledHeadingsKeepTheirGeometryAndCannotOpenByPointerOrStaleState() {
         var menus = List.of(new MenuBar.Menu<String>("File", 0, List.of()),
             new MenuBar.Menu<String>("Git", 0, List.of(new MenuBar.Item<>("status", "Status", 0, true)), false));

@@ -756,7 +756,7 @@ public class TerminalEditorApp {
         if (modal.isSaveAs()) {
             return ModalInputPolicy.Kind.SAVE_AS;
         }
-        if (modal.isDocumentFormat() || modal.isExplorerFiles() || modal.isProjectSearchSettings() || modal.isNotesDialog()) return ModalInputPolicy.Kind.FORMAT;
+        if (modal.isDocumentFormat() || modal.isExplorerFiles() || modal.isProjectSearchSettings() || modal.isNotesDialog() || modal.isGitDialog()) return ModalInputPolicy.Kind.FORMAT;
         if (modal.isHelpHints() || modal.isHelpLicenses() || modal.isHelpAuthor()) {
             return ModalInputPolicy.Kind.HELP;
         }
@@ -791,7 +791,7 @@ public class TerminalEditorApp {
             buffer,
             layers.blockingBounds(),
             layers.helpPage() != null || layers.openFile().visible() || layers.format() != null
-                || layers.explorerDialog() != null || layers.searchSettings() != null || layers.notesDialog() != null,
+                || layers.explorerDialog() != null || layers.searchSettings() != null || layers.notesDialog() != null || layers.gitDialog() != null,
             accent
         );
     }
@@ -1378,6 +1378,7 @@ public class TerminalEditorApp {
             popupWidgetTheme(colorEnabled), popupWidgetTheme(colorEnabled).resolveStyle(WidgetThemeKeys.MODAL_ERROR));
         if (layers.searchSettings() != null) layers.searchSettings().paint(canvas, popupWidgetTheme(colorEnabled));
         if (layers.notesDialog() != null) layers.notesDialog().paint(canvas, popupWidgetTheme(colorEnabled));
+        if (layers.gitDialog() != null) layers.gitDialog().paint(canvas, popupWidgetTheme(colorEnabled));
         paintBlockingAttention(current, layers, colorEnabled);
     }
 
@@ -1385,6 +1386,9 @@ public class TerminalEditorApp {
     private ResolvedCursor frameCursor(int rows, int cols,
         FrameComposition.Layers layers, SearchBarView.Placement search, boolean searchEditorFocused,
         ScreenCursor contentCursor) {
+        if (layers.gitDialog() != null) return layers.gitDialog().cursor()
+            .map(point -> new ResolvedCursor(new ScreenCursor(point, true), false))
+            .orElseGet(() -> new ResolvedCursor(ScreenCursor.hidden(), false));
         if (layers.notesDialog() != null) return layers.notesDialog().cursor()
             .map(position -> new ResolvedCursor(new ScreenCursor(position, true), false))
             .orElseGet(() -> new ResolvedCursor(ScreenCursor.hidden(), false));
@@ -2502,6 +2506,13 @@ public class TerminalEditorApp {
             revision++;
             this.message = message;
             this.kind = Kind.WARNING;
+            this.expiresAtNanos = 0L;
+        }
+
+        void persistentInfo(String message) {
+            revision++;
+            this.message = message;
+            this.kind = Kind.INFO;
             this.expiresAtNanos = 0L;
         }
 

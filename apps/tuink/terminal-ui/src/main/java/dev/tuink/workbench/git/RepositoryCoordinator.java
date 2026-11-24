@@ -11,13 +11,14 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Window-owned repository workflow. No terminal controls, focus, paths or document mutations. */
 public final class RepositoryCoordinator implements AutoCloseable {
-    private static final long REFRESH_INTERVAL = 30_000_000_000L;
+    private long refreshInterval = 30_000_000_000L;
     public record Observation(String workingFolder, long generation, boolean refreshing,
         RepositoryService.Result result, long completedAtNanos) {}
     private record Request(String folder, long generation, AtomicBoolean cancelled) {}
     private record Completion(Request request, RepositoryService.Result result) {}
     public record ComparisonObservation(long id, long generation, boolean loading, RepositoryComparison.Result result) {}
-    public sealed interface Reply permits DiffReply, BranchesReply, ChangesReply, BranchFileReply, HistoryReply, CommitFilesReply, CommitDiffReply, HistoricalFileReply, FileHistoryReply, DeletedFileReply {}
+    public sealed interface Reply permits DiffReply, BranchesReply, ChangesReply, BranchFileReply, HistoryReply, CommitFilesReply, CommitDiffReply, HistoricalFileReply, FileHistoryReply, DeletedFileReply, CapabilitiesReply {}
+    public record CapabilitiesReply(dev.tuink.project.git.RepositoryCapabilities.Result result) implements Reply {}
     public record DiffReply(RepositoryComparison.Result result) implements Reply {}
     public record BranchesReply(RepositoryBranches.CatalogResult result) implements Reply {}
     public record ChangesReply(RepositoryBranches.ComparisonResult result) implements Reply {}
@@ -61,8 +62,33 @@ public final class RepositoryCoordinator implements AutoCloseable {
         revoke(); folder = workingFolder; contextGeneration = projectGeneration;
         result = null; completedAt = 0; nextRefresh = 0; requested = workingFolder != null;
     }
+    /** Zero disables background polling, while discovery and explicit refresh remain available. */
+    public void refreshSeconds(int seconds) {
+        requireOwner();
+        if (seconds < 0 || seconds > 120) throw new IllegalArgumentException("Git refresh interval");
+        long interval = seconds * 1_000_000_000L;
+        if (refreshInterval == interval) return;
+        refreshInterval = interval; nextRefresh = completedAt + interval;
+    }
     public void refresh() { requireOwner(); if (!closed && folder != null) requested = true; }
+    /** Keep the visible snapshot while revoking any status that started before a write finished. */
+    public void refreshAfterWrite() {
+        requireOwner();
+        if (closed || folder == null) return;
+        synchronized (mailbox) {
+            if (pending != null) pending.cancelled().set(true);
+            if (running != null) running.cancelled().set(true);
+            pending = null;
+        }
+        if (submitted != null) submitted.cancelled().set(true);
+        submitted = null; completion.set(null); requested = true;
+    }
     public Observation observation() { requireOwner(); return new Observation(folder, generation, submitted != null || requested, result, completedAt); }
+    public long capabilities() {
+        requireOwner(); String captured = folder;
+        return submit((service, token) -> new CapabilitiesReply(service.capabilities(captured, token)),
+            (problem, text) -> new CapabilitiesReply(new dev.tuink.project.git.RepositoryCapabilities.Failure(problem, text)), true);
+    }
     public long compare(RepositoryComparison.Request request) {
         Objects.requireNonNull(request);
         return submit((service, token) -> new DiffReply(service.compare(request, token)),
@@ -149,8 +175,11 @@ public final class RepositoryCoordinator implements AutoCloseable {
             (problem, text) -> new FileHistoryReply(new RepositoryFileHistory.Failure(problem, text)));
     }
     private long submit(Work work, java.util.function.BiFunction<RepositoryService.Problem, String, Reply> failure) {
+        return submit(work, failure, false);
+    }
+    private long submit(Work work, java.util.function.BiFunction<RepositoryService.Problem, String, Reply> failure, boolean unbound) {
         requireOwner(); cancelQuery();
-        if (closed || folder == null) return comparisonId;
+        if (closed || !unbound && folder == null) return comparisonId;
         var task = new QueryTask(comparisonId, generation, work, failure, new AtomicBoolean());
         submittedComparison = task;
         synchronized (mailbox) { pendingComparison = task; mailbox.notifyAll(); }
@@ -188,9 +217,9 @@ public final class RepositoryCoordinator implements AutoCloseable {
             && !finished.request().cancelled().get()) {
             submitted = null;
             result = finished.result();
-            completedAt = now; nextRefresh = now + REFRESH_INTERVAL; changed = true;
+            completedAt = now; nextRefresh = now + refreshInterval; changed = true;
         }
-        if (folder != null && submitted == null && (requested || visible && now - nextRefresh >= 0)) {
+        if (folder != null && submitted == null && (requested || refreshInterval > 0 && visible && now - nextRefresh >= 0)) {
             requested = false;
             var request = new Request(folder, generation, new AtomicBoolean());
             submitted = request;
@@ -207,7 +236,7 @@ public final class RepositoryCoordinator implements AutoCloseable {
         requireOwner();
         if (closed || folder == null || submitted != null) return -1;
         if (requested) return 0;
-        return visible ? Math.max(0, nextRefresh - now) : -1;
+        return refreshInterval > 0 && visible ? Math.max(0, nextRefresh - now) : -1;
     }
     private void work() {
         while (!closed) {

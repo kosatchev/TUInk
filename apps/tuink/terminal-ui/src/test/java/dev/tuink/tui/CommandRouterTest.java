@@ -110,6 +110,14 @@ class CommandRouterTest {
                 assertEquals(new CommandRouter.ActivateTab(0), router.dispatch(
                     router.tabActivationInvocation(0)
                 ).orElseThrow());
+            } else if (command == TuinkCommand.GIT_SELECTION_OPEN || command == TuinkCommand.GIT_SELECTION_MERGE_BASE
+                    || command == TuinkCommand.GIT_STAGE_SAVED || command == TuinkCommand.GIT_STAGE_FILE || command == TuinkCommand.GIT_UNSTAGE) {
+                assertFalse(router.accepts(CommandInvocation.of(command.id())));
+                assertEquals(command, router.invoke(new CommandInvocation(command.id(), java.util.Map.of("selection", "1"))).orElseThrow());
+            } else if (command == TuinkCommand.GIT_OPERATION_DETAILS || command == TuinkCommand.GIT_OPERATION_STOP
+                    || command == TuinkCommand.GIT_OPERATION_CHECK) {
+                assertFalse(router.accepts(CommandInvocation.of(command.id())));
+                assertEquals(command, router.invoke(new CommandInvocation(command.id(), java.util.Map.of("operation", "id"))).orElseThrow());
             } else if (command == TuinkCommand.VIEW_TEXT_OPTIONS || command == TuinkCommand.VIEW_TEXT_TOGGLE) {
                 var arguments = command == TuinkCommand.VIEW_TEXT_OPTIONS ? java.util.Map.of("feature", "BRACKET_PAIR")
                     : java.util.Map.of("feature", "BRACKET_PAIR", "view", "EDITOR");

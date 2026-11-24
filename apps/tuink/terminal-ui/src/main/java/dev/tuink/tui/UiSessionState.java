@@ -30,10 +30,15 @@ final class UiSessionState {
     SearchPreferences searchPreferences = SearchPreferences.defaults();
     ProjectSearchSettingsDialog.State searchSettingsDialog;
     NotesDialogs.State notesDialog;
+    GitDialogs.State gitDialog;
     boolean notesAvailable, notesAutomatic;
     boolean gitAvailable, fileHistoryAvailable;
     boolean deletedFileAvailable, deletedFileRestoreEnabled, deletedWarningAvailable;
     boolean gitFileHistoryAvailable;
+    GitSelectionActions.Menu gitSelection = GitSelectionActions.Menu.EMPTY;
+    boolean gitWriteBusy;
+    dev.tuink.workbench.git.RepositoryOperationSession.View gitOperation = dev.tuink.workbench.git.RepositoryOperationSession.View.EMPTY;
+    dev.tuink.tui.flow.GitPreferences gitPreferences = dev.tuink.tui.flow.GitPreferences.defaults();
     boolean localHistorySetting;
     TextViewPreferences textViews = TextViewPreferences.defaults();
     boolean showTabBarSetting;
@@ -102,7 +107,7 @@ final class UiSessionState {
             logAutoThresholdMiBSetting, logRefreshIntervalMsSetting, autoRefreshExplorerSetting,
             showHiddenExplorerSetting,
             notesMarkdownOpenBothTabsSetting, notesMarkdownOpenInPreviewSetting,
-            markdownReplaceTabOnToggleSetting, notesMarkdownReplaceTabOnToggleSetting, showExplorerSizesSetting, diffLayoutSetting, localHistorySetting, textViews.with(TextViewPreferences.View.EDITOR, textOptions(TextViewPreferences.View.EDITOR)));
+            markdownReplaceTabOnToggleSetting, notesMarkdownReplaceTabOnToggleSetting, showExplorerSizesSetting, diffLayoutSetting, localHistorySetting, textViews.with(TextViewPreferences.View.EDITOR, textOptions(TextViewPreferences.View.EDITOR)), gitPreferences);
     }
 
     static UiSessionState from(AppSettings settings) {
@@ -112,6 +117,7 @@ final class UiSessionState {
     }
 
     void apply(AppSettings settings) {
+        gitPreferences = settings.git();
         textViews = settings.textViews();
         sidebar.defaults(settings.palettes());
         if (notesAvailable) sidebar.notesAutomatic(notesAutomatic);

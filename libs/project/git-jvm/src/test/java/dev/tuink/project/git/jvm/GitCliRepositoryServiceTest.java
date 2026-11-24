@@ -171,6 +171,20 @@ class GitCliRepositoryServiceTest {
         git(repo, "commit", "-am", "new HEAD");
         assertEquals(Problem.CONTEXT_CHANGED, assertInstanceOf(RepositoryComparison.Failure.class, service().compare(request, () -> false)).problem());
     }
+    @Test void switchingBranchesAtTheSameCommitRevokesSavedComparisons() throws Exception {
+        Path repo = repository("same-oid-branch");
+        Files.writeString(repo.resolve("file"), "base\n"); git(repo, "add", "."); git(repo, "commit", "-m", "base");
+        Files.writeString(repo.resolve("file"), "working\n");
+        var state = status(repo);
+        var diff = comparison(state, state.entries().getFirst(), RepositoryComparison.Kind.UNSTAGED);
+        assertTrue(service().comparisonCurrent(diff, () -> false));
+        git(repo, "branch", "another"); git(repo, "symbolic-ref", "HEAD", "refs/heads/another");
+        assertEquals(state.head().objectId(), status(repo).head().objectId());
+        assertFalse(service().comparisonCurrent(diff, () -> false));
+        var failed = service().compare(diff.request(), () -> false);
+        assertEquals(Problem.CONTEXT_CHANGED, assertInstanceOf(RepositoryComparison.Failure.class, failed).problem());
+    }
+
     private RepositoryComparison.Snapshot comparison(RepositorySnapshot state, RepositorySnapshot.Entry entry, RepositoryComparison.Kind kind) {
         return assertInstanceOf(RepositoryComparison.Ready.class,
             service().compare(new RepositoryComparison.Request(state.location(), state.head(), entry, kind), () -> false)).snapshot();
@@ -201,6 +215,64 @@ class GitCliRepositoryServiceTest {
         var untrackedRequest = new RepositoryComparison.Request(changed.location(), changed.head(), untracked, RepositoryComparison.Kind.UNSTAGED);
         git(repo, "add", "--", "new");
         assertEquals(Problem.CONTEXT_CHANGED, assertInstanceOf(RepositoryComparison.Failure.class, service().compare(untrackedRequest, () -> false)).problem());
+    }
+    @Test void liveBudgetsBoundStatusSavedDiffAndHistoricalBlobsWithoutChangingGit() throws Exception {
+        Path repo = repository("budgets"); String payload = ("x".repeat(1023) + "\n").repeat(300);
+        Files.writeString(repo.resolve("file"), payload); git(repo, "add", "file"); git(repo, "commit", "-m", "base");
+        Files.writeString(repo.resolve("file"), payload + "changed\n");
+        for (int i = 0; i < 3; i++) Files.writeString(repo.resolve("untracked-" + i), "new");
+        byte[] index = Files.readAllBytes(repo.resolve(".git/index"));
+        var backend = service(); backend.limits(new dev.tuink.project.git.RepositoryLimits(2, 256 * 1024, 5000));
+        var small = assertInstanceOf(Ready.class, backend.status(repo.toUri().toString(), () -> false)).snapshot();
+        assertEquals(2, small.entries().size()); assertTrue(small.truncated());
+        var entry = small.entries().stream().filter(value -> value.path().label().equals("file")).findFirst().orElseThrow();
+        var request = new RepositoryComparison.Request(small.location(), small.head(), entry, RepositoryComparison.Kind.UNSTAGED);
+        assertEquals(Problem.OUTPUT_LIMIT, assertInstanceOf(RepositoryComparison.Failure.class, backend.compare(request, () -> false)).problem());
+        var context = new dev.tuink.project.git.RepositoryBranches.Request(small.location(), small.head());
+        var target = new dev.tuink.project.git.RepositoryFileHistory.Target(context, entry.path());
+        var page = assertInstanceOf(dev.tuink.project.git.RepositoryFileHistory.PageReady.class,
+            backend.fileHistory(dev.tuink.project.git.RepositoryFileHistory.PageRequest.first(target), () -> false)).page();
+        var content = new dev.tuink.project.git.RepositoryFileHistory.ContentRequest(
+            new dev.tuink.project.git.RepositoryFileHistory.EntryRequest(page, page.entries().getFirst()), false);
+        assertEquals(Problem.OUTPUT_LIMIT, assertInstanceOf(dev.tuink.project.git.RepositoryFileHistory.Failure.class,
+            backend.fileHistoryContent(content, () -> false)).problem());
+        backend.limits(new dev.tuink.project.git.RepositoryLimits(5, 512 * 1024, 5000));
+        assertFalse(assertInstanceOf(Ready.class, backend.status(repo.toUri().toString(), () -> false)).snapshot().truncated());
+        assertInstanceOf(RepositoryComparison.Ready.class, backend.compare(request, () -> false));
+        assertEquals(payload, new String(assertInstanceOf(dev.tuink.project.git.RepositoryFileHistory.ContentReady.class,
+            backend.fileHistoryContent(content, () -> false)).content().bytes(), StandardCharsets.UTF_8));
+        assertArrayEquals(index, Files.readAllBytes(repo.resolve(".git/index")));
+        assertEquals(payload + "changed\n", Files.readString(repo.resolve("file")));
+    }
+    @Test void historyBudgetsApplyToRepositoryAndFilePagesAndDoNotReuseAnOlderCacheLimit() throws Exception {
+        Path repo = repository("history-budgets");
+        for (int i = 0; i < 4; i++) { Files.writeString(repo.resolve("file"), "version " + i + "\n"); git(repo, "add", "file"); git(repo, "commit", "-m", "v" + i); }
+        var backend = service(); var status = assertInstanceOf(Ready.class, backend.status(repo.toUri().toString(), () -> false)).snapshot();
+        var context = new dev.tuink.project.git.RepositoryBranches.Request(status.location(), status.head());
+        var file = new dev.tuink.project.git.RepositoryFileHistory.Target(context, new dev.tuink.project.git.GitPath("file".getBytes(StandardCharsets.UTF_8)),
+            dev.tuink.project.git.RepositoryFileHistory.View.ALL_LOCAL);
+        var target = new dev.tuink.project.git.RepositoryHistory.Target(context, null);
+        backend.limits(new dev.tuink.project.git.RepositoryLimits(5000, 1024 * 1024, 2));
+        var history = assertInstanceOf(dev.tuink.project.git.RepositoryHistory.PageReady.class,
+            backend.history(dev.tuink.project.git.RepositoryHistory.PageRequest.first(target), () -> false)).page();
+        assertEquals(2, history.commits().size()); assertTrue(history.hasMore());
+        var limited = assertInstanceOf(dev.tuink.project.git.RepositoryFileHistory.PageReady.class,
+            backend.fileHistory(dev.tuink.project.git.RepositoryFileHistory.PageRequest.first(file), () -> false)).page();
+        assertEquals(2, limited.entries().size()); assertTrue(limited.hasMore());
+        backend.limits(dev.tuink.project.git.RepositoryLimits.defaults());
+        var complete = assertInstanceOf(dev.tuink.project.git.RepositoryFileHistory.PageReady.class,
+            backend.fileHistory(dev.tuink.project.git.RepositoryFileHistory.PageRequest.first(file), () -> false)).page();
+        assertEquals(4, complete.entries().size()); assertFalse(complete.hasMore());
+    }
+    @Test void capabilitiesAreLocalAndMissingGitIsAVisibleTypedFailure() throws Exception {
+        Path repo = repository("capabilities");
+        var result = assertInstanceOf(dev.tuink.project.git.RepositoryCapabilities.Ready.class, service().capabilities(repo.toUri().toString(), () -> false));
+        assertTrue(result.snapshot().version().startsWith("git version ")); assertTrue(result.snapshot().supported());
+        assertTrue(result.snapshot().operations().stream().anyMatch(value -> value.startsWith("Stage/Unstage")));
+        assertTrue(result.snapshot().operations().stream().anyMatch(value -> value.startsWith("Local branches")));
+        var missing = new GitCliRepositoryService(directory.resolve("missing-git").toString(), Map.of(), Duration.ofSeconds(1), 4096, 4096, 20);
+        assertEquals(Problem.MISSING_GIT, assertInstanceOf(dev.tuink.project.git.RepositoryCapabilities.Failure.class,
+            missing.capabilities(repo.toUri().toString(), () -> false)).problem());
     }
     private GitCliRepositoryService service() {
         var environment = new java.util.HashMap<>(System.getenv());

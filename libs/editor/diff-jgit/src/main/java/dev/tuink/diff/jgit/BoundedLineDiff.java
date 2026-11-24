@@ -1,5 +1,6 @@
 package dev.tuink.diff.jgit;
 
+import dev.tuink.editor.diff.LineDiff;
 import dev.tuink.editor.diff.LineEdit;
 import dev.tuink.editor.document.ImmutableText;
 import java.util.ArrayList;
@@ -15,7 +16,12 @@ final class BoundedLineDiff {
     private BoundedLineDiff() {
     }
 
-    static List<LineEdit> compute(
+    static List<LineEdit> compute(DiffAlgorithm algorithm, List<? extends CharSequence> before,
+                                  List<? extends CharSequence> after, long maximumWork) {
+        return compare(algorithm, before, after, maximumWork).edits();
+    }
+
+    static LineDiff.Result compare(
         DiffAlgorithm algorithm,
         List<? extends CharSequence> before,
         List<? extends CharSequence> after,
@@ -30,10 +36,9 @@ final class BoundedLineDiff {
             + bounds.afterEnd() - bounds.prefix();
         // JGit can compare cached, unequal hashes without calling our comparator.
         // Bound that edit-graph work as well as the visible string/hash operations.
-        if (span == 0L || bounds.beforeEnd() == bounds.prefix() || bounds.afterEnd() == bounds.prefix()
-            || span > maximumWork / span) {
-            return conservativeDiff(bounds);
-        }
+        if (span == 0L || bounds.beforeEnd() == bounds.prefix() || bounds.afterEnd() == bounds.prefix())
+            return new LineDiff.Result(conservativeDiff(bounds), false);
+        if (span > maximumWork / span) return new LineDiff.Result(conservativeDiff(bounds), true);
         try {
             EditList relative = algorithm.diff(
                 comparator,
@@ -47,9 +52,9 @@ final class BoundedLineDiff {
                     bounds.prefix() + edit.getBeginB(), bounds.prefix() + edit.getEndB()
                 ));
             }
-            return List.copyOf(result);
+            return new LineDiff.Result(result, false);
         } catch (BudgetExceeded exhausted) {
-            return conservativeDiff(bounds);
+            return new LineDiff.Result(conservativeDiff(bounds), true);
         }
     }
 

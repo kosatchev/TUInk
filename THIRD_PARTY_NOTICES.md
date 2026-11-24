@@ -325,7 +325,7 @@ License: Apache License, Version 2.0 (`Apache-2.0`).
 
 Source: https://github.com/openjson/openjson/tree/v1.0.13
 
-Used by Notes configuration.
+Used by Notes configuration and Git change journals and LFS metadata.
 This Android-derived implementation retains Copyright (C) 2010 The Android
 Open Source Project. The complete Apache license, original source-header
 attributions and pinned artifact hashes are in the

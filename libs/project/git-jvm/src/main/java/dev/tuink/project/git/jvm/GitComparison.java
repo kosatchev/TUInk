@@ -30,12 +30,17 @@ final class GitComparison {
     static final int MAX_BYTES = 1024 * 1024, MAX_LINES = 12000, MAX_LINE = 65536;
     private final GitProcess process;
     private final long deadline;
+    private final int maximumBytes;
     private final BooleanSupplier cancelled;
     private final Request request;
     private final Path root, gitDirectory;
     private record ObjectEntry(String mode, String oid, String token) {}
     private record Disk(Path path, byte[] bytes, String digest) {}
     GitComparison(GitProcess process, long timeoutNanos, Request request, BooleanSupplier cancelled) {
+        this(process, timeoutNanos, request, cancelled, MAX_BYTES);
+    }
+    GitComparison(GitProcess process, long timeoutNanos, Request request, BooleanSupplier cancelled, int maximumBytes) {
+        this.maximumBytes = maximumBytes;
         this.process = process; this.request = request; this.cancelled = cancelled;
         deadline = System.nanoTime() + timeoutNanos;
         root = Path.of(URI.create(request.location().workTree()));
@@ -70,6 +75,129 @@ final class GitComparison {
         if (!current(version)) throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Saved inputs changed while reading Diff; refresh Git status");
         return result;
     }
+    /** The exact saved bytes whose version the user selected, without a second file read by Git. */
+    byte[] savedBytes(Version expected) throws IOException, InterruptedException {
+        location();
+        String head = head();
+        ObjectEntry index = index();
+        Disk disk = disk();
+        if (!version(head, index, disk).equals(expected))
+            throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Saved inputs changed; refresh and reopen Actions");
+        return disk == null ? new byte[0] : disk.bytes();
+    }
+    record Exact(byte[] before, byte[] after, String beforeMode, String afterMode, boolean beforeExists, boolean afterExists,
+                 String conversions) {}
+    Exact exact(Snapshot expected) throws IOException, InterruptedException {
+        if (expected.detailLimited()) throw unsupported("Limited Diff cannot be used for partial changes; open a complete comparison");
+        if (request.entry().originalPath() != null || request.entry().conflict() || request.entry().submodule().present())
+            throw unsupported("Partial changes require a resolved ordinary file without a rename; use the whole-file action");
+        String conversions = conversions();
+        Snapshot actual = read();
+        if (!actual.version().equals(expected.version()) || !actual.rows().equals(expected.rows()) || actual.detailLimited())
+            throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Diff changed; refresh it before applying partial changes");
+        var indexed = index();
+        var base = request.kind() == Kind.STAGED
+            ? request.head().objectId().isEmpty() ? new ObjectEntry("", "", "") : tree(request.head().objectId(), request.entry().path()) : indexed;
+        var disk = request.kind() == Kind.UNSTAGED ? disk() : null;
+        byte[] before = blob(base), after = request.kind() == Kind.STAGED ? blob(indexed) : disk == null ? new byte[0] : disk.bytes();
+        if (lines(before) == null || lines(after) == null) throw unsupported("Partial changes require UTF-8 text; use the whole-file action");
+        if (!current(expected.version()) || !conversions.equals(conversions()))
+            throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Patch inputs changed; refresh Diff");
+        // Selecting text lines keeps an existing index mode; whole-file Stage owns mode changes.
+        String workingMode = disk == null || !indexed.oid().isEmpty() ? indexed.mode() : GitWorkingFiles.mode(
+            new GitReadContext(process, deadline - System.nanoTime(), request.location(), cancelled), disk.path(), indexed.token());
+        return new Exact(before, after, base.mode(), request.kind() == Kind.STAGED ? indexed.mode() : workingMode,
+            !base.oid().isEmpty(), request.kind() == Kind.STAGED ? !indexed.oid().isEmpty() : disk != null, conversions);
+    }
+    void validateExact(Snapshot expected, String conversions) throws IOException, InterruptedException {
+        if (!current(expected.version()) || !conversions.equals(conversions()))
+            throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Patch inputs changed; refresh Diff");
+    }
+    dev.tuink.project.git.RepositoryRestore.Request prepareRestore(dev.tuink.project.git.RepositoryRestore.Source source,
+            String oid, String mode) throws IOException, InterruptedException {
+        if (request.entry().conflict() || request.entry().submodule().present()) throw unsupported("Restore requires a resolved ordinary file");
+        Version version = capture(dev.tuink.project.git.RepositoryStage.Action.STAGE);
+        ObjectEntry object = source == dev.tuink.project.git.RepositoryRestore.Source.INDEX ? index()
+            : source == dev.tuink.project.git.RepositoryRestore.Source.HEAD
+                ? version.head().isEmpty() ? new ObjectEntry("", "", "") : tree(version.head(), request.entry().path())
+                : new ObjectEntry(mode, oid, "");
+        if (!object.mode().matches("100(?:644|755)") || !object.oid().matches("[0-9a-f]{40}|[0-9a-f]{64}"))
+            throw unsupported("No ordinary file version is available at this source");
+        if (!current(version)) throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Restore inputs changed; refresh Git status");
+        return new dev.tuink.project.git.RepositoryRestore.Request(request, version, source, object.oid(), object.mode());
+    }
+    record WorkingResult(String token,String recovery) {}
+    WorkingResult restoreWorking(dev.tuink.project.git.RepositoryRestore.Request expected, dev.tuink.project.git.RepositoryOperation.Monitor monitor)
+            throws IOException, InterruptedException {
+        var actual = prepareRestore(expected.source(), expected.objectId(), expected.mode());
+        if (!actual.equals(expected)) throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Restore inputs changed; review the working file again");
+        return publishWorking(expected.version(), expected.mode(), monitor, (sandbox,output) -> {
+            var converted = sandbox.process.runTo(sandbox.root,List.of("--git-dir="+sandbox.git,"--work-tree="+sandbox.root,"cat-file", "--filters", "--path=" + name(request.entry().path()), expected.objectId()),
+                deadline, cancelled, output, Math.min(MAX_RESTORE_BYTES,maximumBytes));
+            if (converted.exitCode() != 0) throw new GitProcess.Failure(Problem.COMMAND_FAILED, "Cannot read the selected Git version");
+        }, () -> {});
+    }
+    byte[] restoreContent(dev.tuink.project.git.RepositoryRestore.Request expected) throws IOException, InterruptedException {
+        if (!prepareRestore(expected.source(), expected.objectId(), expected.mode()).equals(expected))
+            throw new GitProcess.Failure(Problem.CONTEXT_CHANGED,"Version inputs changed; choose it again");
+        byte[] bytes=blob(new ObjectEntry(expected.mode(),expected.objectId(),""));
+        if (!current(expected.version())) throw new GitProcess.Failure(Problem.CONTEXT_CHANGED,"Version inputs changed; choose it again");
+        return bytes;
+    }
+    WorkingResult restorePatch(dev.tuink.project.git.RepositoryPatch.Request patch, GitPatch.Content content,
+            dev.tuink.project.git.RepositoryOperation.Monitor monitor) throws IOException, InterruptedException {
+        // Restoring an addition leaves an empty working file; removal is always a separate file operation.
+        return publishWorking(patch.snapshot().version(), patch.snapshot().version().diskSize() < 0 ? content.mode() : "", monitor,
+            (sandbox,output) -> output.write(content.bytes()), content.validate());
+    }
+    @FunctionalInterface private interface Stager { void write(GitChangeSandbox sandbox,java.io.OutputStream output) throws IOException, InterruptedException; }
+    private WorkingResult publishWorking(Version expected, String mode, dev.tuink.project.git.RepositoryOperation.Monitor monitor,
+            Stager writer, GitStage.Validator validate) throws IOException, InterruptedException {
+        if (!current(expected)) throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Working file changed; refresh Diff");
+        var read=new GitReadContext(process,deadline-System.nanoTime(),request.location(),cancelled);
+        var path=request.entry().path();
+        try(var prepared=GitPreparedChange.prepare(process,read,List.of(path),List.of(path),deadline-System.nanoTime(),sandbox->{
+            Path target=GitWorkingFiles.path(sandbox.read,path);Files.createDirectories(target.getParent());
+            var permissions=Files.exists(target,LinkOption.NOFOLLOW_LINKS)&&Files.getFileStore(target).supportsFileAttributeView("posix")?Files.getPosixFilePermissions(target,LinkOption.NOFOLLOW_LINKS):null;
+            if(Files.isSymbolicLink(target))throw unsupported("Restore requires an ordinary working file");
+            try(var output=Files.newOutputStream(target,java.nio.file.StandardOpenOption.CREATE,java.nio.file.StandardOpenOption.TRUNCATE_EXISTING,java.nio.file.StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS)){writer.write(sandbox,output);}
+            if(Files.getFileStore(target).supportsFileAttributeView("posix")){
+                if(permissions==null)permissions=Files.getPosixFilePermissions(target);
+                if(mode.equals("100755")){
+                    permissions.add(java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE);
+                    if(permissions.contains(java.nio.file.attribute.PosixFilePermission.GROUP_READ))permissions.add(java.nio.file.attribute.PosixFilePermission.GROUP_EXECUTE);
+                    if(permissions.contains(java.nio.file.attribute.PosixFilePermission.OTHERS_READ))permissions.add(java.nio.file.attribute.PosixFilePermission.OTHERS_EXECUTE);
+                }else if(mode.equals("100644"))permissions.removeAll(java.util.Set.of(java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE,java.nio.file.attribute.PosixFilePermission.GROUP_EXECUTE,java.nio.file.attribute.PosixFilePermission.OTHERS_EXECUTE));
+                Files.setPosixFilePermissions(target,permissions);
+            }
+            validate.check();if(!current(expected))throw GitReadContext.changed("Restore inputs changed during preparation");
+            return new GitPreparedChange.Candidate("",false,true);
+        })){
+            try {
+                var execution=new GitChangeExecutor(process,read,deadline,cancelled,monitor).publish(prepared,"Restore working file","",()->{validate.check();if(!current(expected))throw GitReadContext.changed("Restore inputs changed before publication");},()->{});
+                if(execution.verified()==null)throw GitReadContext.changed(execution.message());
+                return new WorkingResult(prepared.workingReceipt(),prepared.recovery);
+            }catch(IOException failure){throw new GitProcess.Failure(failure instanceof GitProcess.Failure f?f.problem:Problem.COMMAND_FAILED,failure.getMessage()+(prepared.recovery.isEmpty()?"":" · Recovery: "+prepared.recovery));}
+            catch(InterruptedException stopped){throw new InterruptedException("Restore interrupted"+(prepared.recovery.isEmpty()?"":" · Recovery: "+prepared.recovery));}
+        }
+    }
+    String diskDigest() throws IOException, InterruptedException { location(); head(); var saved = disk(); return saved == null ? "" : saved.digest(); }
+    private String conversions() throws IOException, InterruptedException {
+        byte[] attributes = query(true, "check-attr", "-z", "filter", "working-tree-encoding", "text", "eol", "ident", "--", name(request.entry().path()));
+        String[] fields = new String(attributes, StandardCharsets.UTF_8).split("\u0000", -1);
+        for (int i = 2; i + 1 < fields.length; i += 3) if (!fields[i].equals("unspecified") && !fields[i].equals("unset"))
+            throw unsupported("Partial changes are unavailable with Git text/encoding/checkout conversions; use the whole-file action");
+        var config = run(true, "config", "--type=bool", "--get", "core.autocrlf");
+        String value = new String(config.stdout(), StandardCharsets.UTF_8).strip();
+        if (config.exitCode() != 1 && (config.exitCode() != 0 || !value.equals("false")))
+            throw unsupported("Partial changes require core.autocrlf=false; use the whole-file action");
+        return new String(attributes, StandardCharsets.UTF_8) + "\n" + value + "\n" + fileModes();
+    }
+    private boolean fileModes() throws IOException,InterruptedException {
+        var configured=run(true,"config","--type=bool","--get","core.filemode");
+        if(configured.exitCode()!=0&&configured.exitCode()!=1)throw unsupported("Cannot read Git file mode configuration");
+        return configured.exitCode()==1||!new String(configured.stdout(),StandardCharsets.UTF_8).strip().equals("false");
+    }
     dev.tuink.project.git.RepositoryDeletedFile.Content deletedFile() throws IOException, InterruptedException {
         location(); String head = head();
         if (request.entry().conflict() || request.entry().submodule().present())
@@ -103,46 +231,38 @@ final class GitComparison {
         if (!actual.version().equals(expected.version()) || actual.source() != expected.source()
             || !actual.objectId().equals(expected.objectId()) || !actual.mode().equals(expected.mode()))
             throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Saved file version changed; reopen it before restoring");
-        String name = name(request.entry().path());
-        Path destination = root.resolve(name).normalize();
-        if (!destination.startsWith(root) || destination.equals(root)) throw unsupported("Git path escapes the repository");
-        Path parent = root;
-        for (Path part : root.relativize(destination.getParent())) {
-            check(); parent = parent.resolve(part);
-            if (Files.isSymbolicLink(parent)) throw unsupported("Restore does not follow symbolic-link directories");
-            try { Files.createDirectory(parent); } catch (java.nio.file.FileAlreadyExistsException present) {
-                if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) throw unsupported("Restore parent is not a directory");
-            }
-        }
-        if (!destination.getParent().toRealPath().equals(destination.getParent())) throw unsupported("Restore parent was retargeted");
-        Path staged = destination.getParent().resolve(".tuink-restore-" + java.util.UUID.randomUUID() + ".tmp");
-        try {
-            try (var output = Files.newOutputStream(staged, java.nio.file.StandardOpenOption.CREATE_NEW,
-                java.nio.file.StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
-                // Stream Git's checkout conversion; .gitattributes, filters and core.autocrlf stay authoritative.
-                var converted = process.runTo(root, arguments(true, "cat-file", "--filters", "--path=" + name, expected.objectId()),
-                    deadline, cancelled, output, MAX_RESTORE_BYTES);
-                if (converted.exitCode() != 0) throw new GitProcess.Failure(Problem.COMMAND_FAILED, "Cannot read saved Git content");
-            }
-            if (expected.mode().equals("100755") && Files.getFileStore(staged).supportsFileAttributeView("posix")) {
-                var permissions = Files.getPosixFilePermissions(staged);
-                permissions.add(java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE);
-                if (permissions.contains(java.nio.file.attribute.PosixFilePermission.GROUP_READ)) permissions.add(java.nio.file.attribute.PosixFilePermission.GROUP_EXECUTE);
-                if (permissions.contains(java.nio.file.attribute.PosixFilePermission.OTHERS_READ)) permissions.add(java.nio.file.attribute.PosixFilePermission.OTHERS_EXECUTE);
-                Files.setPosixFilePermissions(staged, permissions);
-            }
-            if (!current(expected.version()) || !destination.getParent().toRealPath().equals(destination.getParent()))
-                throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Restore inputs changed; refresh Files");
-            check();
-            // A hard link publishes the complete file atomically and fails if the target appeared.
-            Files.createLink(destination, staged);
-            return new dev.tuink.project.git.RepositoryDeletedFile.Restored(destination.toUri().toString());
-        } finally { Files.deleteIfExists(staged); }
+        publishWorking(expected.version(),expected.mode(),dev.tuink.project.git.RepositoryOperation.Monitor.NONE,(sandbox,output)->{
+            var converted=sandbox.process.runTo(sandbox.root,List.of("--git-dir="+sandbox.git,"--work-tree="+sandbox.root,"cat-file","--filters","--path="+name(request.entry().path()),expected.objectId()),
+                deadline,cancelled,output,MAX_RESTORE_BYTES);
+            if(converted.exitCode()!=0)throw new GitProcess.Failure(Problem.COMMAND_FAILED,"Cannot read saved Git content");
+        },()->{});
+        return new dev.tuink.project.git.RepositoryDeletedFile.Restored(root.resolve(name(request.entry().path())).normalize().toUri().toString());
     }
 
+    Version capture(dev.tuink.project.git.RepositoryStage.Action action) throws IOException, InterruptedException {
+        location(); String head = head(); var index = index();
+        return action == dev.tuink.project.git.RepositoryStage.Action.UNSTAGE
+            ? new Version(head, index.token(), "", -2) : version(head, index, disk());
+    }
+    boolean autoStageAllowed(Version expected, byte[] previousBytes, boolean previousExecutable)
+            throws IOException, InterruptedException {
+        var indexed = index();
+        if (indexed.oid().isEmpty() || !indexed.token().equals(expected.index())) return false;
+        if (!expected.head().isEmpty()) {
+            var committed = tree(expected.head(), request.entry().path());
+            if (indexed.mode().equals(committed.mode()) && indexed.oid().equals(committed.oid())) return true;
+        }
+        if (previousBytes == null || fileModes() && previousExecutable != indexed.mode().equals("100755")) return false;
+        // Use the same Git clean conversion as the actual index write, including attributes and CRLF.
+        var output = process.readInput(root, arguments(true, "hash-object", "--stdin", "--path=" + name(request.entry().path())),
+            previousBytes, deadline, cancelled);
+        if (output.exitCode() != 0) throw unsupported("Cannot compare the previous saved version with the Git index");
+        return indexed.oid().equals(new String(output.stdout(), StandardCharsets.US_ASCII).strip());
+    }
     boolean current(Version version) throws IOException, InterruptedException {
         location();
-        return version.equals(version(head(), index(), disk()));
+        return version.diskSize() == -2 ? version.head().equals(head()) && version.index().equals(index().token())
+            : version.equals(version(head(), index(), disk()));
     }
     private void location() throws IOException, InterruptedException {
         if (!root.equals(path(query(false, "rev-parse", "--path-format=absolute", "--show-toplevel")))
@@ -154,6 +274,14 @@ final class GitComparison {
         var output = run(true, "rev-parse", "--verify", "HEAD");
         String oid = output.exitCode() == 0 ? new String(output.stdout(), StandardCharsets.US_ASCII).strip() : "";
         if (!oid.equals(request.head().objectId())) throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "HEAD changed; refresh Git status");
+        var symbolic = run(true, "symbolic-ref", "-q", "HEAD");
+        if (symbolic.exitCode() != 0 && symbolic.exitCode() != 1)
+            throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Cannot resolve current branch; refresh Git status");
+        String actual = symbolic.exitCode() == 0 ? new String(symbolic.stdout(), StandardCharsets.UTF_8).stripTrailing() : "";
+        String expected = request.head().kind() == dev.tuink.project.git.RepositorySnapshot.HeadKind.DETACHED
+            ? "" : "refs/heads/" + request.head().name();
+        if (!expected.equals(actual))
+            throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Current branch changed; refresh Git status");
         if (!oid.isEmpty() && !oid.matches("[0-9a-f]{40}|[0-9a-f]{64}")) throw unsupported("Invalid Git object identity");
         return oid;
     }
@@ -194,7 +322,7 @@ final class GitComparison {
         long size;
         try { size = Long.parseLong(new String(query(true, "cat-file", "-s", object.oid()), StandardCharsets.US_ASCII).strip()); }
         catch (NumberFormatException invalid) { throw unsupported("Invalid Git object size"); }
-        if (size < 0 || size > MAX_BYTES) throw limit();
+        if (size < 0 || size > maximumBytes) throw limit();
         byte[] bytes = query(true, "cat-file", "blob", object.oid());
         if (bytes.length != size) throw unsupported("Git object changed size");
         return bytes;
@@ -215,11 +343,11 @@ final class GitComparison {
             }
             physical = candidate.toRealPath();
             if (!physical.startsWith(root) || Files.isSymbolicLink(candidate)) throw unsupported("Text Diff does not follow paths outside the repository");
-            if (Files.size(physical) > MAX_BYTES) throw limit();
+            if (Files.size(physical) > maximumBytes) throw limit();
         } catch (NoSuchFileException missing) { return null; }
         byte[] bytes;
-        try (var input = Files.newInputStream(physical, LinkOption.NOFOLLOW_LINKS)) { bytes = input.readNBytes(MAX_BYTES + 1); }
-        check(); if (bytes.length > MAX_BYTES) throw limit();
+        try (var input = Files.newInputStream(physical, LinkOption.NOFOLLOW_LINKS)) { bytes = input.readNBytes(maximumBytes + 1); }
+        check(); if (bytes.length > maximumBytes) throw limit();
         if (!candidate.toRealPath().equals(physical)) throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Working file was retargeted");
         return new Disk(physical, bytes, digest(bytes));
     }
@@ -236,7 +364,8 @@ final class GitComparison {
         if (text.isEmpty()) return List.of();
         var lines = List.of(text.split("(?<=\n)", -1));
         if (lines.getLast().isEmpty()) lines = lines.subList(0, lines.size() - 1);
-        if (lines.size() > MAX_LINES || lines.stream().anyMatch(line -> line.length() > MAX_LINE)) throw limit();
+        if (lines.size() > MAX_LINES || lines.stream().anyMatch(line -> line.length() > MAX_LINE))
+            throw new GitProcess.Failure(Problem.OUTPUT_LIMIT, "Text Diff limit: 12000 lines, 65536 characters per line");
         return List.copyOf(lines);
     }
     private byte[] query(boolean pinned, String... arguments) throws IOException, InterruptedException {
@@ -268,6 +397,6 @@ final class GitComparison {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }
         catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
-    private static GitProcess.Failure limit() { return new GitProcess.Failure(Problem.OUTPUT_LIMIT, "Text Diff limit: 1 MiB per input, 12000 lines, 65536 characters per line"); }
+    private GitProcess.Failure limit() { return new GitProcess.Failure(Problem.OUTPUT_LIMIT, "Text Diff limit: " + maximumBytes / 1024 + " KiB per input, 12000 lines, 65536 characters per line"); }
     private static GitProcess.Failure unsupported(String message) { return new GitProcess.Failure(Problem.INVALID_RESPONSE, message); }
 }

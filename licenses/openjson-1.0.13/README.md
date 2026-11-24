@@ -1,6 +1,7 @@
 # OpenJSON 1.0.13 notices
 
-TUInk uses `com.github.openjson:openjson:1.0.13` for Notes configuration. This is the Android-derived OpenJSON
+TUInk uses `com.github.openjson:openjson:1.0.13` for Notes configuration and Git
+change journals and LFS metadata. This is the Android-derived OpenJSON
 implementation, distributed under Apache License 2.0.
 
 [LICENSE.txt](LICENSE.txt) reproduces the unmodified Apache License 2.0.

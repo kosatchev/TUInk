@@ -14,23 +14,28 @@ final class GitHistoryReader {
     private final int limit;
     GitHistoryReader(GitReadContext read, int limit) { this.read = read; this.limit = limit; }
     Page page(PageRequest request) throws IOException, InterruptedException {
-        verify(request.target()); String version = read.historyVersion();
+        int available = Math.min(request.size(), read.limits.historyCommits() - request.offset());
+        if (available < 1) throw new GitProcess.Failure(RepositoryService.Problem.OUTPUT_LIMIT, "History limit: " + read.limits.historyCommits() + " commits");
+        verify(request.target()); String version = version(request.target());
         if (!request.traversalVersion().isEmpty() && !request.traversalVersion().equals(version)) throw changed();
         boolean shallow = GitReadContext.utf8(read.query(true, "rev-parse", "--is-shallow-repository")).strip().equals("true");
         var arguments = new ArrayList<>(List.of("log", "-z", "--no-patch", "--no-show-signature",
             "--no-notes", "--no-decorate", "--no-color", "--encoding=UTF-8",
-            request.target().order() == Order.TOPOLOGICAL ? "--topo-order" : "--date-order", "--format=%H%x00%P%x00%an%x00%aI%x00%s",
-            "--skip=" + request.offset(), "--max-count=" + (request.size() + 1)));
-        arguments.addAll(request.target().roots()); arguments.add("--");
+            request.target().order() == Order.TOPOLOGICAL ? "--topo-order" : "--date-order",
+            request.target().filters().active()?"--format=%H%x00%P%x00%an%x00%ae%x00%aI%x00%B":"--format=%H%x00%P%x00%an%x00%aI%x00%s",
+            "--skip=" + (request.target().filters().active()?0:request.offset()), "--max-count=" + (request.target().filters().active()?read.limits.historyCommits()+1:available+1)));
+        arguments.addAll(request.target().roots()); arguments.add("--");if(!request.target().filters().path().isEmpty())arguments.add(request.target().filters().path());
         byte[] bytes = request.target().roots().isEmpty() ? new byte[0] : read.query(true, arguments.toArray(String[]::new));
-        var result = GitHistoryRecords.page(request, bytes, shallow, version);
+        var result = request.target().filters().active()?GitHistoryRecords.filteredPage(request,bytes,shallow,version,read.limits.historyCommits()):GitHistoryRecords.page(request, bytes, shallow, version);
+        if (result.commits().size() > available)
+            result = new Page(request, result.commits().subList(0, available), true, shallow, version);
         if (shallow) {
             var boundaries = read.shallowRoots();
             result = new Page(request, result.commits().stream().map(commit -> new Commit(commit.objectId(), commit.parents(),
-                commit.author(), commit.authoredAt(), commit.subject(), boundaries.contains(commit.objectId()))).toList(),
-                result.hasMore(), true, version);
+                commit.author(), commit.authoredAt(), commit.subject(), boundaries.contains(commit.objectId()),commit.message(),commit.authorEmail())).toList(),
+                result.hasMore(), true, version,result.filterLimited());
         }
-        verify(request.target()); if (!version.equals(read.historyVersion())) throw changed(); return result;
+        verify(request.target()); if (!version.equals(version(request.target()))) throw changed(); return result;
     }
     RepositoryHistory.CommitFiles files(CommitRequest request) throws IOException, InterruptedException {
         verify(request); String oid = request.commit().objectId();
@@ -85,7 +90,7 @@ final class GitHistoryReader {
     }
     void verify(CommitRequest request) throws IOException, InterruptedException {
         verify(request.target());
-        if (!request.page().traversalVersion().equals(read.historyVersion())) throw changed();
+        if (!request.page().traversalVersion().equals(version(request.target()))) throw changed();
         boolean reachable;
         if (request.target().scope() != Scope.SELECTED) {
             var arguments = new ArrayList<>(List.of("rev-list", "--max-count=1", request.commit().objectId(), "--not"));
@@ -97,5 +102,10 @@ final class GitHistoryReader {
             throw GitReadContext.changed("Commit is no longer available in this history; refresh history");
     }
     private static GitProcess.Failure changed() { return GitReadContext.changed("History boundaries changed; refresh history"); }
+    private String version(Target target)throws IOException,InterruptedException {
+        String original=read.historyVersion();if(!target.filters().active())return original;
+        try{return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest((original+"\0"+target.filters()).getBytes(java.nio.charset.StandardCharsets.UTF_8)));}
+        catch(java.security.NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+    }
     private static String shortId(String oid) { return oid.substring(0, Math.min(12, oid.length())); }
 }

@@ -9,6 +9,17 @@ import java.util.List;
 
 /** Five NUL-terminated fields per commit; untrusted display metadata never supplies object identities. */
 final class GitHistoryRecords {
+    static Page filteredPage(PageRequest request,byte[] bytes,boolean shallow,String version,int maximum) throws IOException {
+        int at=0,count=0;var matches=new ArrayList<Commit>();
+        while(at<bytes.length){String[] fields=new String[6];int[] limits={64,65536,4096,4096,128,128*1024};
+            for(int i=0;i<6;i++){int start=at;while(at<bytes.length&&bytes[at]!=0)at++;if(at==bytes.length||at-start>limits[i])throw GitReadContext.invalid("Invalid filtered history metadata");fields[i]=new String(bytes,start,at-start,StandardCharsets.UTF_8);at++;}
+            if(++count>maximum+1)throw GitReadContext.invalid("Filtered history exceeds its scan budget");
+            var commit=new Commit(fields[0],fields[1].isEmpty()?List.of():List.of(fields[1].split(" ")),fields[2],fields[4],fields[5].split("\n",2)[0],false,fields[5],fields[3]);
+            if(count<=maximum&&request.target().filters().matches(commit))matches.add(commit);
+        }
+        int first=Math.min(request.offset(),matches.size()),last=Math.min(first+request.size(),matches.size());
+        return new Page(request,matches.subList(first,last),last<matches.size(),shallow,version,count>maximum);
+    }
     static Page page(PageRequest request, byte[] bytes, boolean shallow, String version) throws IOException {
         int at = 0, count = 0; var commits = new ArrayList<Commit>();
         while (at < bytes.length) {

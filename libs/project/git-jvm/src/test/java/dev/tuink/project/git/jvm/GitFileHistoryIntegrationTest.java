@@ -197,6 +197,34 @@ class GitFileHistoryIntegrationTest {
         assertArrayEquals(index, Files.readAllBytes(root.resolve(".git/index"))); assertEquals(head, git("rev-parse", "HEAD"));
         assertEquals("two\n", Files.readString(root.resolve("file.txt")));
     }
+    @Test void allLocalHistoryStreamsUnrelatedCommitsBeyondTheOrdinaryOutputBudget() throws Exception {
+        init(); write("file.txt", "base\n"); commit("BASE");
+        String base = git("rev-parse", "HEAD").strip();
+        var input = new StringBuilder();
+        for (int index = 0; index < 2000; index++) {
+            input.append("commit refs/heads/main\ncommitter Fixture <fixture@example.invalid> ")
+                .append(1700000000 + index).append(" +0000\ndata 9\nUNRELATED\n");
+            if (index == 0) input.append("from ").append(base).append('\n');
+            input.append('\n');
+        }
+        input.append("done\n");
+        var builder = new ProcessBuilder("git", "fast-import", "--quiet").directory(root.toFile()).redirectErrorStream(true);
+        builder.environment().keySet().removeIf(name -> name.startsWith("GIT_"));
+        builder.environment().put("GIT_CONFIG_NOSYSTEM", "1"); builder.environment().put("GIT_CONFIG_GLOBAL", root.resolve("no-config").toString());
+        var imported = builder.start();
+        try (var output = imported.getOutputStream()) { output.write(input.toString().getBytes(StandardCharsets.UTF_8)); }
+        String diagnostic = new String(imported.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertTrue(imported.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)); assertEquals(0, imported.exitValue(), diagnostic);
+        git("reset", "--hard", "HEAD"); write("file.txt", "edited\n"); commit("EDIT");
+        var environment = new HashMap<>(builder.environment());
+        var bounded = new GitCliRepositoryService("git", environment, java.time.Duration.ofSeconds(20), 16 * 1024, 4096, 5000);
+        var target = target("file.txt").withView(View.ALL_LOCAL);
+        String head = git("rev-parse", "HEAD"); byte[] index = Files.readAllBytes(root.resolve(".git/index"));
+        var page = assertInstanceOf(PageReady.class, bounded.fileHistory(PageRequest.first(target), () -> false)).page();
+        assertEquals(List.of("EDIT", "BASE"), subjects(page)); assertFalse(page.hasMore());
+        assertEquals(head, git("rev-parse", "HEAD")); assertArrayEquals(index, Files.readAllBytes(root.resolve(".git/index")));
+    }
+
     private void write(String name, String text) throws Exception { Files.writeString(root.resolve(name), text); }
     private void commit(String subject) throws Exception { git("add", "."); git("commit", "-m", subject); }
     private Target target(String name) {

@@ -20,6 +20,7 @@ def projectDirectories = [
     ':notes': 'libs/notes/model',
     ':notes-jvm': 'libs/notes/jvm',
     ':file-operations-jvm': 'libs/files/operations-jvm',
+    ':file-attributes-jvm': 'libs/files/attributes-jvm',
     ':editor-session': 'libs/editor/session',
     ':editor-storage-jvm': 'libs/editor/storage-jvm',
     ':editor-diff-jgit': 'libs/editor/diff-jgit',

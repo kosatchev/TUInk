@@ -127,7 +127,7 @@ class LinuxFileAclTest {
         Path emptyPath = Files.createDirectory(tempDir.resolve("empty-path"));
         String classpath = String.join(File.pathSeparator,
             location(LinuxFileAclTest.class), location(TextModel.class), location(dev.tuink.core.SearchMatcher.class), location(GraphemeText.class),
-            location(ImmutableText.class), LinuxXattrTestRuntime.classpath());
+            location(ImmutableText.class), location(JvmDocumentStorage.class), LinuxXattrTestRuntime.classpath());
         ProcessBuilder builder = new ProcessBuilder(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             nativeAccessOption, "-Xmx64m", "-cp", classpath,

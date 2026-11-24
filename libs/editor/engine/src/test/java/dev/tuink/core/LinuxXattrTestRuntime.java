@@ -17,6 +17,8 @@ final class LinuxXattrTestRuntime {
         ClassLoader loader = LinuxXattrTestRuntime.class.getClassLoader();
         Class<?> provider = Class.forName("dev.tuink.storage.jvm.LinuxXattrProvider", false, loader);
         var entries = new LinkedHashSet<String>();
+        Class<?> storage = Class.forName("dev.tuink.storage.jvm.JvmDocumentStorage", false, loader);
+        entries.add(Path.of(storage.getProtectionDomain().getCodeSource().getLocation().toURI()).toString());
         entries.add(Path.of(provider.getProtectionDomain().getCodeSource().getLocation().toURI()).toString());
         var resources = loader.getResources(SERVICE);
         boolean found = false;

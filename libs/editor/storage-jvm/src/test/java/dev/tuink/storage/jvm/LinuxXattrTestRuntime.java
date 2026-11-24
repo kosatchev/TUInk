@@ -13,6 +13,25 @@ final class LinuxXattrTestRuntime {
 
     private LinuxXattrTestRuntime() {}
 
+    /** The platform module packages its provider descriptor beside its classes; isolate them for failure probes. */
+    static String classesOnly(Path fixture) throws Exception {
+        Path source = Path.of(LinuxXattrProvider.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        if (java.nio.file.Files.isDirectory(source)) return source.toString();
+        Path output = fixture.resolve("platform-classes.jar");
+        try (var input = new java.util.jar.JarFile(source.toFile());
+             var target = new java.util.jar.JarOutputStream(java.nio.file.Files.newOutputStream(output))) {
+            var entries = input.entries();
+            while (entries.hasMoreElements()) {
+                var entry = entries.nextElement();
+                if (!entry.getName().endsWith(".class")) continue;
+                target.putNextEntry(new java.util.jar.JarEntry(entry.getName()));
+                try (var bytes = input.getInputStream(entry)) { bytes.transferTo(target); }
+                target.closeEntry();
+            }
+        }
+        return output.toString();
+    }
+
     static String classpath() throws Exception {
         ClassLoader loader = LinuxXattrTestRuntime.class.getClassLoader();
         Class<?> provider = Class.forName("dev.tuink.storage.jvm.LinuxXattrProvider", false, loader);

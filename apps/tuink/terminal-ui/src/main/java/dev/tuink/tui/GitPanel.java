@@ -28,7 +28,13 @@ final class GitPanel {
     private ListView.State state = ListView.State.initial();
     record Selection(RepositoryComparison.Request request, long generation) {}
     private Map<Integer, RepositoryComparison.Request> targets = Map.of();
-    private Consumer<Selection> open = ignored -> {};
+    private Consumer<Selection> open = ignored -> {}, index = ignored -> {};
+    private Consumer<Path> unsavedOpen = ignored -> {};
+    private final Set<String> collapsed = new java.util.HashSet<>();
+    private Map<Integer,String> headers = Map.of(), unsavedTargets = Map.of();
+    private boolean groupsChanged;
+    void onIndex(Consumer<Selection> action) { index = Objects.requireNonNull(action); }
+    void onUnsaved(Consumer<Path> action) { unsavedOpen = Objects.requireNonNull(action); }
     private final dev.tuiframe.input.ClickTracker<Integer> clicks = new dev.tuiframe.input.ClickTracker<>();
     String selectionStatus() {
         var selected = targets.get(state.selectedIndex());
@@ -36,19 +42,47 @@ final class GitPanel {
             + " · " + selected.entry().path().label();
     }
     void onOpen(Consumer<Selection> open) { this.open = Objects.requireNonNull(open); }
-    void adopt(RepositoryCoordinator.Observation value, Set<String> dirtyBuffers) {
-        if (Objects.equals(observation, value) && this.dirtyBuffers.equals(dirtyBuffers)) return;
-        if (observation == null || observation.generation() != value.generation()) { state = ListView.State.initial(); clicks.cancel(); }
-        var previous = targets.get(state.selectedIndex());
-        observation = value; this.dirtyBuffers = Set.copyOf(dirtyBuffers);
-        var nextTargets = new HashMap<Integer, RepositoryComparison.Request>();
-        rows = rows(value, dirtyBuffers, nextTargets); targets = Map.copyOf(nextTargets);
-        int selected = targets.entrySet().stream().filter(entry -> entry.getValue().equals(previous)).mapToInt(Map.Entry::getKey).findFirst()
-            .orElseGet(() -> targets.keySet().stream().mapToInt(Integer::intValue).min().orElse(-1));
-        state = new ListView.State(selected, state.firstVisibleIndex());
+    Selection selection() {
+        var request = targets.get(state.selectedIndex());
+        return request == null || observation == null ? null : new Selection(request, observation.generation());
     }
+    void adopt(RepositoryCoordinator.Observation value, Set<String> dirtyBuffers) {
+        if (!groupsChanged && Objects.equals(observation, value) && this.dirtyBuffers.equals(dirtyBuffers)) return;
+        boolean sameContext = observation != null && observation.generation() == value.generation()
+            && (!(observation.result() instanceof RepositoryService.Ready before) || !(value.result() instanceof RepositoryService.Ready after)
+                || before.snapshot().location().equals(after.snapshot().location()));
+        var previous = sameContext ? targets.get(state.selectedIndex()) : null;
+        var anchor = sameContext ? targets.get(state.firstVisibleIndex()) : null;
+        int oldSelected = state.selectedIndex(), first = sameContext ? state.firstVisibleIndex() : 0;
+        clicks.cancel();
+        observation = value; this.dirtyBuffers = Set.copyOf(dirtyBuffers);
+        if (!sameContext) collapsed.clear();
+        groupsChanged = false;
+        var nextTargets = new HashMap<Integer, RepositoryComparison.Request>();
+        var nextHeaders = new HashMap<Integer,String>(); var nextUnsaved = new HashMap<Integer,String>();
+        rows = rows(value, dirtyBuffers, nextTargets, nextHeaders, nextUnsaved); targets = Map.copyOf(nextTargets);
+        headers = Map.copyOf(nextHeaders); unsavedTargets = Map.copyOf(nextUnsaved);
+        int selected = rowFor(previous);
+        if (selected < 0) selected = targets.keySet().stream().mapToInt(Integer::intValue)
+            .boxed().min(java.util.Comparator.comparingInt(row -> Math.abs(row - oldSelected))).orElse(-1);
+        int anchored = rowFor(anchor);
+        if (previous != null && selected >= 0 && targets.get(selected).kind() != previous.kind())
+            first = Math.max(0, selected - Math.max(0, oldSelected - first));
+        else if (anchored >= 0) first = anchored;
+        else if (previous != null && first > 0 && selected >= 0) first = Math.max(0, first + selected - oldSelected);
+        state = new ListView.State(selected, first, sameContext ? state.drag() : null);
+    }
+    private int rowFor(RepositoryComparison.Request previous) {
+        if (previous == null) return -1;
+        var candidates = targets.entrySet().stream()
+            .filter(entry -> entry.getValue().entry().path().equals(previous.entry().path())).toList();
+        return candidates.stream().filter(entry -> entry.getValue().kind() == previous.kind()).mapToInt(Map.Entry::getKey).findFirst()
+            .orElseGet(() -> candidates.stream().mapToInt(Map.Entry::getKey).min().orElse(-1));
+    }
+
     List<String> rows() { return rows; }
-    private static List<String> rows(RepositoryCoordinator.Observation value, Set<String> dirty, Map<Integer, RepositoryComparison.Request> targets) {
+    int firstVisible() { return state.firstVisibleIndex(); }
+    private List<String> rows(RepositoryCoordinator.Observation value, Set<String> dirty, Map<Integer, RepositoryComparison.Request> targets, Map<Integer,String> headers, Map<Integer,String> unsavedTargets) {
         var rows = new ArrayList<String>();
         if (value.workingFolder() == null) return List.of("Open a folder to view Git status");
         if (value.refreshing()) rows.add(value.result() == null ? "Reading Git status…" : "Refreshing · previous status");
@@ -67,19 +101,30 @@ final class GitPanel {
             }
             long unsaved = dirty.stream().map(URI::create).map(Path::of).filter(path -> path.startsWith(root)).count();
             if (unsaved != 0) rows.add("Unsaved buffers: " + unsaved + " · separate from disk");
-            group(rows, "Conflicts", snapshot.entries().stream().filter(RepositorySnapshot.Entry::conflict).toList(), dirty, root, false, snapshot, targets);
-            group(rows, "Staged", snapshot.entries().stream().filter(entry -> !entry.conflict() && entry.staged()).toList(), dirty, root, true, snapshot, targets);
-            group(rows, "Unstaged", snapshot.entries().stream().filter(entry -> !entry.conflict() && entry.unstaged()).toList(), dirty, root, false, snapshot, targets);
-            group(rows, "Untracked", snapshot.entries().stream().filter(RepositorySnapshot.Entry::untracked).toList(), dirty, root, false, snapshot, targets);
+            var unsavedPaths = dirty.stream().filter(uri -> {
+                try { return Path.of(URI.create(uri)).startsWith(root); } catch (IllegalArgumentException invalid) { return false; }
+            }).sorted().toList();
+            if (!unsavedPaths.isEmpty()) {
+                headers.put(rows.size(), "Unsaved"); rows.add((collapsed.contains("Unsaved") ? "▸ " : "▾ ") + "Unsaved (" + unsavedPaths.size() + ")");
+                if (!collapsed.contains("Unsaved")) for (String uri : unsavedPaths) {
+                    unsavedTargets.put(rows.size(), uri); rows.add(" ● " + GitPath.display(root.relativize(Path.of(URI.create(uri))).toString()));
+                }
+            }
+            group(rows, "Conflicts", snapshot.entries().stream().filter(RepositorySnapshot.Entry::conflict).toList(), dirty, root, false, snapshot, targets, headers);
+            group(rows, "Staged", snapshot.entries().stream().filter(entry -> !entry.conflict() && entry.staged()).toList(), dirty, root, true, snapshot, targets, headers);
+            group(rows, "Unstaged", snapshot.entries().stream().filter(entry -> !entry.conflict() && entry.unstaged()).toList(), dirty, root, false, snapshot, targets, headers);
+            group(rows, "Untracked", snapshot.entries().stream().filter(RepositorySnapshot.Entry::untracked).toList(), dirty, root, false, snapshot, targets, headers);
             if (snapshot.truncated()) rows.add("Status incomplete: entry limit reached");
             else if (snapshot.entries().isEmpty()) rows.add("Working tree clean");
         }
         return List.copyOf(rows);
     }
-    private static void group(List<String> rows, String title, List<RepositorySnapshot.Entry> entries, Set<String> dirty, Path root, boolean staged,
-        RepositorySnapshot snapshot, Map<Integer, RepositoryComparison.Request> targets) {
+    private void group(List<String> rows, String title, List<RepositorySnapshot.Entry> entries, Set<String> dirty, Path root, boolean staged,
+        RepositorySnapshot snapshot, Map<Integer, RepositoryComparison.Request> targets, Map<Integer,String> headers) {
         if (entries.isEmpty()) return;
-        rows.add(title + " (" + entries.size() + ")");
+        headers.put(rows.size(), title);
+        rows.add((collapsed.contains(title) ? "▸ " : "▾ ") + title + " (" + entries.size() + ")");
+        if (collapsed.contains(title)) return;
         for (var entry : entries) {
             boolean unsaved = !dirty.isEmpty() && entry.path().utf8().map(root::resolve).map(Path::toUri).map(URI::toString).filter(dirty::contains).isPresent();
             String rename = entry.originalPath() == null ? "" : entry.originalPath().label() + " → ";
@@ -107,6 +152,7 @@ final class GitPanel {
         private final ListView.Placement view;
         private final boolean focused, enabled;
         private final Map<Integer, RepositoryComparison.Request> capturedTargets = targets;
+        private final Map<Integer,String> capturedHeaders = headers, capturedUnsaved = unsavedTargets;
         private final long generation = observation == null ? -1 : observation.generation();
         Placement(ListView.Placement view, boolean focused, boolean enabled) {
             this.view = view; this.focused = focused; this.enabled = enabled;
@@ -117,6 +163,13 @@ final class GitPanel {
         }
         @Override public InteractionResult<ListView.Action> handle(TuiInputEvent event, FocusContext context) {
             clicks.beforeInput(event);
+            if (context.focused() && context.enabled() && (event instanceof dev.tuiframe.input.KeyStroke key
+                && key.key() == dev.tuiframe.input.KeyStroke.Key.SPACE && key.modifiers().isEmpty()
+                || event instanceof dev.tuiframe.input.TextInput text && text.text().equals(" "))) {
+                var selected = capturedTargets.get(state.selectedIndex());
+                if (selected != null) index.accept(new Selection(selected, generation));
+                return InteractionResult.handled();
+            }
             var result = view.handle(event, context);
             result.output().ifPresent(action -> {
                 if (action instanceof ListView.StateChanged changed) state = changed.state();
@@ -128,7 +181,17 @@ final class GitPanel {
             });
             return result;
         }
-        private void activate(int row) { var target = capturedTargets.get(row); if (target != null) open.accept(new Selection(target, generation)); }
+        private void activate(int row) {
+            var group = capturedHeaders.get(row);
+            if (group != null) {
+                if (!collapsed.add(group)) collapsed.remove(group);
+                groupsChanged = true; adopt(observation, dirtyBuffers);
+                int header = headers.entrySet().stream().filter(e -> e.getValue().equals(group)).mapToInt(Map.Entry::getKey).findFirst().orElse(0);
+                state = new ListView.State(header, Math.min(state.firstVisibleIndex(), header)); return;
+            }
+            var uri = capturedUnsaved.get(row); if (uri != null) { unsavedOpen.accept(Path.of(URI.create(uri))); return; }
+            var target = capturedTargets.get(row); if (target != null) open.accept(new Selection(target, generation));
+        }
         @Override public boolean pointerCaptureActive() { return view.pointerCaptureActive(); }
         @Override public InteractionResult<ListView.Action> cancelPointerCapture(PointerCaptureCancellation reason) {
             var result = view.cancelPointerCapture(reason);

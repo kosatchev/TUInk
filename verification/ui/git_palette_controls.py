@@ -63,7 +63,8 @@ def palette_scrollbars(regressions):
         with regressions.session("scrollbar-" + slug, root, timeout=75) as session:
             session.resize(32, 120)
             session.send(b"\x0f\x0c" + str(document).encode() + b"\r")
-            session.expect(lambda: "version 29" in session.screen.text and session.screen.cursor_visible, "active file")
+            session.expect(lambda: "version 29" in session.screen.text, "active file")
+            session.expect_document_focus("the active Source owns text navigation")
             if name == "Files": session.send(b"\x05")
             elif name == "File Search": session.send(b"\x1b[102;6uSCROLL_NEEDLE\r")
             elif name in ("Notes", "Note Search"):

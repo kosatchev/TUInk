@@ -18,6 +18,8 @@ import java.util.function.Consumer;
 
 /** Active-file history. Retained state and immutable placement snapshots; all Git I/O is external. */
 final class FileHistoryPanel {
+    private int maximumCommits = RepositoryHistory.MAX_COMMITS;
+    void historyLimit(int value) { maximumCommits = value; }
     record Row(String text, EntryRequest entry, boolean metadata, GitHistoryGraph.Line ink,
                dev.tuink.editor.storage.DocumentCheckpoints.Entry local, FileVersion version) {
         Row(String text, EntryRequest entry, boolean metadata, GitHistoryGraph.Line ink) { this(text, entry, metadata, ink, null, null); }
@@ -111,11 +113,24 @@ final class FileHistoryPanel {
     }
     void target(Target value) {
         if (Objects.equals(target, value)) return;
-        target = value; clear(); message = ""; requested = true;
+        target = value; resetGitHistory("", true);
     }
     void unavailable(String text) {
         if (target == null && message.equals(text)) return;
-        target = null; clear(); message = text;
+        target = null; resetGitHistory(text, false);
+    }
+    /** Repository discovery must not revoke a comparison of retained document checkpoints. */
+    private void resetGitHistory(String text, boolean request) {
+        var selected = selectedVersion();
+        boolean local = selected != null && selected.key().origin() == FileVersion.Origin.LOCAL
+            && (comparisonA == null || comparisonA.key().origin() == FileVersion.Origin.LOCAL);
+        message = text;
+        if (!local) clear();
+        else {
+            dismissPopups(); pages = List.of(); reading = false; queryError = "";
+            clicks.cancel(); epoch++; rebuild();
+        }
+        requested = request;
     }
     void refresh() { refreshRequested = true; }
     boolean takeRefresh() { boolean result = refreshRequested; refreshRequested = false; return result; }
@@ -124,7 +139,7 @@ final class FileHistoryPanel {
     PageRequest takeRequest() {
         if (!requested || target == null) return null;
         requested = false; reading = true; epoch++;
-        return new PageRequest(target, loaded(), Math.min(100, RepositoryHistory.MAX_COMMITS - loaded()),
+        return new PageRequest(target, loaded(), Math.min(100, maximumCommits - loaded()),
             pages.isEmpty() ? "" : pages.getLast().traversalVersion());
     }
     void accept(Page page) {
@@ -136,7 +151,7 @@ final class FileHistoryPanel {
     void cancelled() { reading = busy = false; epoch++; }
     void busy() { busy = true; queryError = ""; epoch++; }
     void toggleMode() { mode = mode == CompareMode.CURRENT ? CompareMode.PREVIOUS : CompareMode.CURRENT; comparisons.setValue(mode); epoch++; }
-    private boolean more() { return !pages.isEmpty() && pages.getLast().hasMore() && loaded() < RepositoryHistory.MAX_COMMITS; }
+    private boolean more() { return !pages.isEmpty() && pages.getLast().hasMore() && loaded() < maximumCommits; }
     private void activate(int index) {
         if (busy || index < 0 || index >= rows.size()) return;
         Row row = rows.get(index);
@@ -201,7 +216,7 @@ final class FileHistoryPanel {
                 GitHistoryGraph.leftGrowing(metadata, graph.width(), 2), null, version));
         }
         if (more()) next.add(new Row("[More commits]", null, false, GitHistoryGraph.leftGrowing(graph.continuation(), graph.width(), 2)));
-        else if (!pages.isEmpty() && pages.getLast().hasMore()) next.add(new Row("History limited to 5000 commits", null, true, null));
+        else if (!pages.isEmpty() && pages.getLast().hasMore()) next.add(new Row("History limited to " + maximumCommits + " commits", null, true, null));
         if (graph.limited()) next.add(new Row("Graph limited to 12 lanes", null, true, null));
         if (!pages.isEmpty() && view == View.LATEST_LOCAL) for (String name : pages.getFirst().absentBranches())
             next.add(new Row("[" + GitPath.display(name) + "] No file history", null, true, null));

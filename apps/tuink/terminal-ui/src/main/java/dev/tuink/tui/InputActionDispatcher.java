@@ -50,7 +50,7 @@ final class InputActionDispatcher {
         String statusMessage;
         switch (command) {
             case MENU_GIT -> {
-                if (ui.gitAvailable || ui.gitFileHistoryAvailable) Objects.requireNonNull(topMenu, "topMenu")
+                if (ui.gitAvailable || ui.gitFileHistoryAvailable || ui.gitOperation.available()) Objects.requireNonNull(topMenu, "topMenu")
                     .openFor(CommandInvocation.of(TuinkCommand.MENU_GIT.id()));
                 return DispatchResult.handled(null);
             }

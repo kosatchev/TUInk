@@ -37,7 +37,7 @@ class TopMenuGroupingTest {
             "Auto highlight selection", "Text appearance", "—", "Markdown", "Diff layout", "Reading mode", "Log mode"),
             rootLabels(view, TopMenuController.VIEW_INDEX));
         var settings = menu(ui, TopMenuController.SETTINGS_INDEX, TestSurfaces.source(ui));
-        assertEquals(List.of("Documents", "Text input", "Mouse", "Markdown", "Search...", "—", "Resource mode", "Log mode options"),
+        assertEquals(List.of("Documents", "Text input", "Mouse", "Markdown", "Git", "Search...", "—", "Resource mode", "Log mode options"),
             rootLabels(settings, TopMenuController.SETTINGS_INDEX));
         assertEquals(List.of(SETTINGS_TOGGLE_CONFIRM_ON_CLOSE, SETTINGS_TOGGLE_AUTO_RELOAD_UNMODIFIED,
             SETTINGS_TOGGLE_LOCAL_HISTORY, SETTINGS_TOGGLE_FILE_HISTORY_NOTIFICATIONS),

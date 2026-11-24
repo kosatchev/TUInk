@@ -222,7 +222,7 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                 int labelWidth = Math.max(0, contentWidth - (entry instanceof Submenu<?> ? 3 : 0));
                 PreparedLabel label = prepareVisibleLabel(entry.label(), entry.mnemonicGraphemeIndex(),
                     labelWidth, entry.labelPolicy());
-                String hintText = entry instanceof Submenu<?> ? "▸" : ((Item<C>) entry).hint();
+                String hintText = entry instanceof Submenu<?> ? "▸" : entry instanceof Item<?> item ? item.hint() : "";
                 PreparedLabel hint = prepareVisibleLabel(hintText, -1, contentWidth);
                 // A clipped action is never activated, and hints never crowd out its label.
                 if (hint.width() == 0 || !hint.text().equals(hintText)
@@ -247,7 +247,7 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
         for (Entry<?> entry : entries) {
             if (entry instanceof Separator<?>) continue;
             int labelWidth = boundedVisualWidth(entry.label(), labelLimit);
-            String hint = entry instanceof Submenu<?> ? "▸" : ((Item<?>) entry).hint();
+            String hint = entry instanceof Submenu<?> ? "▸" : entry instanceof Item<?> item ? item.hint() : "";
             int hintWidth = boundedVisualWidth(hint, labelLimit);
             long preferred = (long) labelWidth + (hintWidth == 0 ? 0 : hintWidth + 2) + chrome;
             maximum = Math.max(maximum, (int) Math.min(availableWidth, preferred));
@@ -479,7 +479,7 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
     }
 
     /** Popup row descriptor. */
-    public sealed interface Entry<C> permits Item, Submenu, Separator {
+    public sealed interface Entry<C> permits Item, Submenu, Separator, Label {
         default String label() { return ""; }
         default int mnemonicGraphemeIndex() { return -1; }
         default boolean enabled() { return false; }
@@ -552,6 +552,15 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                 throw new IllegalArgumentException("mnemonicGraphemeIndex must be -1 or greater");
             entries = List.copyOf(Objects.requireNonNull(entries, "entries"));
             requireUniqueSubmenus(entries);
+        }
+    }
+
+    /** Informational popup text without an application command or an activation target. */
+    public record Label<C>(String label, LabelPolicy labelPolicy) implements Entry<C> {
+        public Label(String label) { this(label, LabelPolicy.DEFAULT); }
+        public Label {
+            requireLabel(label, "label");
+            Objects.requireNonNull(labelPolicy, "labelPolicy");
         }
     }
 
@@ -822,12 +831,14 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                     canvas.put(box.rightExclusive() - 1, row.y(), "┤", popupStyle);
                     continue;
                 }
-                CellStyle rowStyle = !widgetState.enabled() || !row.activatable()
+                CellStyle rowStyle = row.entry() instanceof Label<?> && widgetState.enabled() ? itemStyle
+                    : !widgetState.enabled() || !row.activatable()
                     ? disabledStyle
                     : row.entryIndex() == popup.state().selectedEntryIndex()
                         ? selectedStyle
                         : itemStyle;
-                CellStyle mnemonicStyle = !widgetState.enabled() || !row.activatable()
+                CellStyle mnemonicStyle = row.entry() instanceof Label<?> && widgetState.enabled() ? itemMnemonic
+                    : !widgetState.enabled() || !row.activatable()
                     ? disabledMnemonic
                     : row.entryIndex() == popup.state().selectedEntryIndex()
                         ? selectedMnemonic

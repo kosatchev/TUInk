@@ -181,6 +181,49 @@ overlays over Git status and the focused branch filter. It verifies retained
 query, Source, index and HEAD. The ordinary-folder fixture lives outside the
 checkout so an enclosing repository cannot enable the menu accidentally.
 
+`git-actions` uses F8 and keyboard navigation with mouse input disabled. It
+checks captured file/branch/commit captions, compact submenus, the saved staged
+Diff, rejection after an external edit with the same status, retained Source/Undo
+and unchanged index/HEAD. Integration tests additionally cover index and HEAD
+changes, a moved branch ref, replacement of the working root, and file history
+from another repository.
+
+```sh
+python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-actions
+```
+
+`git-stage` exercises **Stage saved version** through F8 with mouse input disabled,
+including a compact nested menu. Independent Git commands verify the selected
+saved bytes in the index, unchanged HEAD and unrelated staged data. The scenario
+also verifies dirty Source and Undo, refusal after a same-status external change,
+and preservation of an occupied index.lock. See
+[G2.0.2 acceptance](git-stage-results-20261120.md).
+
+```sh
+python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-stage
+```
+
+`git-operation` runs a controlled required clean filter with a large stderr and
+a filesystem barrier. Without mouse input it checks persistent progress, editing
+Source during the process, Find in the bounded Operation details snapshot,
+compact Stop, explicit refresh, a normal Git refusal, a subsequent successful
+Stage and retained Undo. Independent Git verifies index bytes, HEAD and working
+files. See [G2.0.3 acceptance](git-operation-results-20261120.md).
+
+```sh
+python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-operation
+```
+
+`git-foundation` checks **Settings → Git** with compact nested radio choices,
+persistence and restoration, shared Find in **Capabilities**, and a visible
+manual Refresh/capability failure when Git is absent from PATH. Source, Undo,
+HEAD, index and disk bytes are preserved. The integrated G2.0 result is recorded
+in [foundation acceptance](git-foundation-results-20261121.md).
+
+```sh
+python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-foundation
+```
+
 Unsupported settings also have a focused JVM/native gate:
 
 ```sh
@@ -242,3 +285,28 @@ resize for all seven palettes in a combined Git/Notes workspace. It checks that
 file bytes, Git index and HEAD remain unchanged. `history-views` switches the
 three local branch views and both comparison modes through the shared dropdowns,
 then compares a Latest item with its real, filtered-out predecessor.
+
+M1's whole-file preparation and ordinary Commit scenarios:
+
+```sh
+python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-workflow git-workflow-compact git-batch
+```
+
+`git-workflow` uses an isolated real repository and HOME. It checks Repository
+Identity cancellation/Apply, edit → Save → Diff → Stage → first Commit, staged
+Diff and restored session drafts, partial-file Unstage through Space, explicit
+dirty choices, a rejecting hook, stale composition/Refresh and Save and stage
+through the ordinary overwrite approval. Git independently checks commit OIDs,
+author, messages, index bytes and preserved working files; Source Undo/Redo is
+also exercised. A dirty tracked document with clean saved bytes still offers
+Save and stage. `git-workflow-compact` repeats the keyboard-only path with Mono,
+38-column menus and dialogs, resize, and explicit Global Identity while preserving
+the local config. Each scenario writes a manifest alongside its terminal log and
+text snapshots. Native smoke reuses these scenarios through Session's
+`native_executable` adapter.
+
+`git-batch` stages three saved files with a dirty Source open, searches the per-file
+receipt in Operation details, and unstages them all. It checks the exact index,
+unchanged HEAD/disk and retained Undo with keyboard input only.
+
+Итог всего шага: [приёмка G2.1 и M1](git-commit-results-20261121.md).

@@ -2,11 +2,15 @@ package dev.tuink.compat;
 
 import dev.tuink.project.git.GitPath;
 import dev.tuink.project.git.RepositoryService;
+import dev.tuink.project.git.RepositoryLimits;
+import dev.tuink.project.git.RepositoryCapabilities;
 import dev.tuink.project.git.RepositorySnapshot;
 import dev.tuink.project.git.RepositoryComparison;
 import dev.tuink.project.git.RepositoryBranches;
 import dev.tuink.project.git.RepositoryDiff;
 import dev.tuink.project.git.RepositoryHistory;
+import dev.tuink.project.git.RepositoryStage;
+import dev.tuink.project.git.RepositoryOperation;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -32,6 +36,16 @@ public final class PortableGitApiProbe {
         if (!comparison.rows().get(0).label().contains("new") || service.comparisonCurrent(comparison, () -> false)
             || !(service.compare(request, () -> false) instanceof RepositoryComparison.Failure))
             throw new AssertionError("Portable comparison API unavailable");
+        var stage = new RepositoryStage.Request(comparison);
+        if (stage.applicable() || !(service.stage(stage, () -> false) instanceof RepositoryStage.Failure))
+            throw new AssertionError("Portable staging API unavailable");
+        if (service.stageOperation(stage, RepositoryOperation.Monitor.NONE, () -> false).state().outcome() != RepositoryStage.Outcome.UNKNOWN
+                || service.stageState(stage, "").outcome() != RepositoryStage.Outcome.UNKNOWN
+                || RepositoryOperation.Phase.PUBLISHING.stoppable() || RepositoryOperation.Phase.RECONCILING.stoppable())
+            throw new AssertionError("Portable operation API unavailable");
+        if (RepositoryLimits.defaults().diffBytes() != 1024 * 1024
+                || !(service.capabilities(null, () -> false) instanceof RepositoryCapabilities.Failure))
+            throw new AssertionError("Portable Git settings and capabilities API unavailable");
         var context = new RepositoryBranches.Request(snapshot.location(), snapshot.head());
         var ref = new RepositoryBranches.Ref("refs/heads/topic", "topic", "b".repeat(40), RepositoryBranches.Scope.LOCAL,
             "subject", "", "", RepositoryBranches.Tracking.NONE, 0, 0);

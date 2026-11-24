@@ -2512,6 +2512,34 @@ class Regressions:
             repository.mkdir()
             self._git_menu(repository)
 
+    def git_actions(self):
+        from git_actions import git_actions
+        git_actions(self)
+
+    def git_batch(self):
+        from git_batch import git_batch
+        git_batch(self)
+
+    def git_workflow_compact(self):
+        from git_workflow_compact import git_workflow_compact
+        git_workflow_compact(self)
+
+    def git_workflow(self):
+        from git_workflow import git_workflow
+        git_workflow(self)
+
+    def git_stage(self):
+        from git_stage import git_stage
+        git_stage(self)
+
+    def git_foundation(self):
+        from git_foundation import git_foundation
+        git_foundation(self)
+
+    def git_operation(self):
+        from git_operation import git_operation
+        git_operation(self)
+
     def _git_menu(self, repository):
         home = self.root / "git-menu-home"
         home.mkdir()
@@ -2531,11 +2559,11 @@ class Regressions:
         with self.session("git-menu", repository, timeout=100) as session:
             session.resize(64, 120)
             session.send(b"\x05\x1b[C\r")
-            session.expect(lambda: "GIT_MENU_SOURCE" in session.screen.text and session.screen.cursor_visible,
-                           "Source in an ordinary folder")
+            session.expect(lambda: "GIT_MENU_SOURCE" in session.screen.text, "Source in an ordinary folder")
+            session.expect_document_focus("Source in an ordinary folder retains text focus")
             session.send(b"\x1b[19~")
-            session.expect(lambda: session.screen.cursor_visible and "Refresh" not in session.screen.text,
-                           "F8 cannot open Git outside a repository")
+            session.expect(lambda: "Refresh" not in session.screen.text, "F8 cannot open Git outside a repository")
+            session.expect_document_focus("Disabled Git shortcut preserves Source focus")
             git("init", "-b", "main"); git("add", "."); git("commit", "-m", "initial")
             index = (repository / ".git/index").read_bytes()
             head = git("rev-parse", "HEAD")
@@ -2621,7 +2649,8 @@ class Regressions:
             row = next(i for i, text in enumerate(session.screen.lines[2:], 2) if "a-clean.txt" in text[:30])
             col = session.screen.lines[row].index("a-clean.txt") + 1
             session.mouse(0, row, col); session.mouse(0, row, col, release=True); session.send(b"\r")
-            session.expect(lambda: "CLEAN_VALUE" in session.screen.text and session.screen.cursor_visible, "clean Source before Git tree marks")
+            session.expect(lambda: "CLEAN_VALUE" in session.screen.text, "clean Source before Git tree marks")
+            session.expect_document_focus("clean Source owns text navigation")
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~\x1bg")
             session.expect(lambda: "Conflicts (1)" in session.screen.text and "Staged (" in session.screen.text, "saved status with separate dirty Source")
             session.send(b"\x05")
@@ -2643,7 +2672,8 @@ class Regressions:
             session.mouse(0, row, col); session.mouse(0, row, col, release=True)
             session.expect(lambda: "index: modified" in session.screen.lines[-1] and "disk: modified" in session.screen.lines[-1], "selected row status explains both columns")
             session.send(b"\r")
-            session.expect(lambda: "DISK_VALUE" in session.screen.text and session.screen.cursor_visible, "badge activation retains the original file path")
+            session.expect(lambda: "DISK_VALUE" in session.screen.text, "badge activation retains the original file path")
+            session.expect_document_focus("badge activation focuses Source")
             session.send(b"\x17\x05")
             assert (repository / ".git/index").read_bytes() == index
             assert document.read_text(encoding="utf-8") == saved
@@ -2702,7 +2732,8 @@ class Regressions:
         with self.session("git-history", repository, timeout=100) as session:
             session.resize(64, 120)
             session.send(b"\x05\x1b[C\r")
-            session.expect(lambda: "committed" in session.screen.text and session.screen.cursor_visible, "Source before history")
+            session.expect(lambda: "committed" in session.screen.text, "Source before history")
+            session.expect_document_focus("Source before history owns text navigation")
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
             session.send(b"\x1bl")
             maximize_palette(session, "Git Branches & Tags")
@@ -3051,7 +3082,8 @@ class Regressions:
         with self.session("git-branches", repository, timeout=100) as session:
             session.resize(64, 120)
             session.send(b"\x05\x1b[C\r")
-            session.expect(lambda: "base value" in session.screen.text and session.screen.cursor_visible, "Source before branch comparison")
+            session.expect(lambda: "base value" in session.screen.text, "Source before branch comparison")
+            session.expect_document_focus("Source before branch comparison owns text navigation")
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
             session.send(b"\x1bk")
             maximize_palette(session, "Git Branches & Tags")
@@ -3188,8 +3220,8 @@ class Regressions:
         with self.session("git-status", repository, timeout=90) as session:
             session.resize(64, 120)
             session.send(b"\x05\x1b[C\r")
-            session.expect(lambda: "DISK_VALUE" in session.screen.text and session.screen.cursor_visible,
-                           "the tracked file opened from Files")
+            session.expect(lambda: "DISK_VALUE" in session.screen.text, "the tracked file opened from Files")
+            session.expect_document_focus("the opened tracked Source owns text navigation")
             session.send(b"\x01\x1b[200~STAGED_VALUE\x1b[201~")
             session.expect(lambda: "STAGED_VALUE" in session.screen.text and "*" in session.screen.lines[0],
                            "an unsaved buffer distinct from the saved working tree")
@@ -3204,8 +3236,7 @@ class Regressions:
             session.snapshot("git-status-groups")
             assert document.read_text(encoding="utf-8") == "DISK_VALUE"
             session.send(b"\x1aIGNORED\x1b[27u")
-            session.expect(lambda: session.screen.cursor_visible and session.screen.col >= 31,
-                           "Escape returns focus from Git Changes to Source")
+            session.expect_document_focus("Escape returns focus from Git Changes to Source")
             session.save(document, "STAGED_VALUE", "Git input isolation and saving the unchanged buffer")
             session.expect(lambda: "Unstaged (1)" not in session.screen.text and "Staged (1)" in session.screen.text
                            and "Unsaved buffers: 1" not in session.screen.text,
@@ -3238,7 +3269,7 @@ class Regressions:
             session.finish()
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-graph", "file-history", "git-files-diff", "session-history", "palette-scrollbars", "history-views")
+SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-actions", "git-stage", "git-workflow", "git-workflow-compact", "git-batch", "git-operation", "git-foundation", "git-graph", "file-history", "git-files-diff", "session-history", "palette-scrollbars", "history-views")
 
 
 def classpath_manifest(classpath):

@@ -31,6 +31,7 @@ abstract class GitTextTab implements WindowTab, AutoCloseable {
     final long repositoryGeneration;
     java.nio.file.Path repositoryDirectory;
     boolean contextCurrent = true;
+    boolean repositoryInvalidated;
     final TextField query = new TextField(TextField.PastePolicy.PRESERVE_TABS);
     final FocusManager<SearchFocus> searchFocus = new FocusManager<>();
     private final DropDown<SearchOptions.MatchMode> searchMode = SearchControls.modes(SearchOptions.MatchMode.SUBSTRING);

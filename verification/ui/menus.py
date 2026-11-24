@@ -65,7 +65,7 @@ def item(session, label):
         found = _find(session, label)
         if found is not None:
             return found
-        session.send(b"\x1b[B", 0.04)
+        _down(session)
     raise AssertionError("Missing native menu item: " + label + "\n" + session.screen.text)
 
 
@@ -85,8 +85,26 @@ def focus(session, label):
             left = line.rfind("│", 0, column)
             if "›" in line[left + 1:column]:
                 return found
-        session.send(b"\x1b[B", 0.04)
+        _down(session)
     raise AssertionError("Menu item cannot receive keyboard focus: " + label + "\n" + session.screen.text)
+
+
+def _selection(session):
+    selected = []
+    for line in session.screen.lines[1:]:
+        start = 0
+        while (left := line.find("│›", start)) >= 0:
+            right = line.find("│", left + 2)
+            if right >= 0:
+                selected.append((left, line[left + 2:right].strip()))
+            start = left + 2
+    return tuple(selected)
+
+
+def _down(session):
+    before = _selection(session)
+    session.send(b"\x1b[B", 0.04)
+    session.expect(lambda: _selection(session) != before, "next menu selection rendered")
 
 
 def open_path(session, menu_key, *labels):

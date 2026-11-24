@@ -30,7 +30,7 @@ word. Release and lifecycle cancellation retire the gesture.
 | `DropDown<T>` | An ordinary button with a down arrow when closed; the open list inverts its own container's colors. Typed immutable choices, current value and retained popup interaction. Enter, Space, Down or Alt+Down opens the list. Arrows, Home/End and Page keys navigate; Enter/Space confirms. Esc, Tab and an outside press cancel without changing the value. |
 | `ToolPalette` | Accented headers by default, single-click expansion and captured reorder gestures. The dots menu prefers the owner's body and avoids the header when space allows. A per-palette hint toggle and optional help row share the same component. |
 | `PaletteDock` | Placement, minimum sizes, separators and space allocation for palettes. |
-| `MenuBar<C>` | Native nested command menus, semantic checkbox/radio indicators, retained parent selection and viewports, keyboard mnemonics, and captured scrollbars. |
+| `MenuBar<C>` | Native nested command menus, informational labels, semantic checkbox/radio indicators, retained parent selection and viewports, keyboard mnemonics, and captured scrollbars. |
 
 `ControlStyles` defines default input, list selection and popup surfaces. `ACCENT`
 is the common focused input/list role. Themes can explicitly
@@ -80,6 +80,10 @@ its parent, and Escape at the root or Tab dismisses the menu. Home, End and Page
 keys navigate the active level. Hover opens visible submenus; outside presses
 close the menu without reaching document content. Each scrolling level uses the
 shared scrollbar and pointer-capture contract.
+
+`MenuBar.Label` displays informational text with the ordinary menu body style.
+It has no command, receives no keyboard selection and cannot activate by pointer.
+A clipped label does not prevent nearby readable actions from activating.
 
 Popups prefer an adjacent column, including the left side when necessary. When
 neither side fits, the active level replaces the parent and offers `‹ Back` when
@@ -190,3 +194,27 @@ left of a node's usual hierarchy level without changing its parent navigation.
 Git Branches & Tags uses this shared tree, retaining its application-owned
 history pages, single expanded source and colored graph. Prepared descriptors
 are reused while only selection, scroll position or pointer capture changes.
+
+Git background status polling and read/output budgets are in **Settings → Git →
+Refresh / Limits**. **Refresh now** works even while the Git menu is unavailable.
+**Capabilities...** opens a local diagnostic report with the common Find/Copy
+commands. Manual refresh mode keeps discovery of new contexts and refresh after
+an application's own write; it does not fetch remote data.
+
+### Git: подготовка и Commit
+
+В Git Changes Enter сворачивает группу или открывает Diff файла; в Unsaved —
+переходит к открытому документу. Space выполняет Stage/Unstage только строки
+файла из групп индекса/рабочего дерева. F8 → Actions for selection предлагает
+Stage file..., Stage saved version и Unstage file для подходящей цели.
+Dirty-документ получает явный выбор Save and stage / Stage saved version / Cancel.
+
+F8 → Prepare changes содержит пакетные операции над сохранёнными версиями.
+F8 → Commit... открывает состав индекса, Summary и Description. Tab/Shift+Tab
+перемещают фокус; Enter в Description вставляет новую строку, Enter в списке
+файлов открывает Diff. Закрытие и повторное открытие Commit сохраняет черновик
+текущего рабочего дерева. Изменение HEAD/индекса требует Refresh. Details/Stop
+используют тот же механизм операций, что и Current operation в F8.
+
+Settings → Git → Identity... предлагает Repository/Global и применяет имя/email
+только по Apply. Cancel сохраняет Git config.

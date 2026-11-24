@@ -1,0 +1,165 @@
+package dev.tuink.tui;
+
+import dev.tuink.project.git.*;
+import dev.tuiframe.cell.*;
+import dev.tuiframe.geometry.*;
+import dev.tuiframe.input.*;
+import dev.tuiframe.text.TerminalPlainText;
+import dev.tuiframe.widget.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+/** Retained, repository-scoped drafts. Placements use the ordinary modal/focus/capture protocol. */
+final class GitDialogs {
+    enum Mode { COMMIT, IDENTITY, DIRTY, BATCH }
+    enum Target { FILES, SUMMARY, DESCRIPTION, SCOPE, NAME, EMAIL, APPLY, REFRESH, DETAILS, STOP, CANCEL, SAVE, SAVED }
+    enum Action { NONE, CANCEL, APPLY, REFRESH, OPEN_FILE, SCOPE, DETAILS, STOP, SAVE_AND_STAGE, STAGE_SAVED }
+    static final class State {
+        final Mode mode;
+        final RepositorySnapshot.Location location;
+        final TextField summary=new TextField(), name=new TextField(), email=new TextField();
+        final TextArea description=new TextArea();
+        final FocusManager<Target> focus=new FocusManager<>();
+        final DropDown<RepositoryIdentity.Scope> scopes=new DropDown<>(List.of(
+            new DropDown.Option<>(RepositoryIdentity.Scope.REPOSITORY,"Repository"),
+            new DropDown.Option<>(RepositoryIdentity.Scope.GLOBAL,"Global")),RepositoryIdentity.Scope.REPOSITORY);
+        RepositoryCommit.Preview preview;
+        RepositoryIdentity.Snapshot identity;
+        RepositoryStage.Request stage;
+        RepositoryStage.Batch batch;
+        ListView.State files=ListView.State.initial();
+        boolean loading, busy, stale, canStop, details, focusRequested=true;
+        int dirtyCount;
+        String error="", branch="", operationId="";
+        State(Mode mode,RepositorySnapshot.Location location){this.mode=mode;this.location=Objects.requireNonNull(location);}
+        TextField field(Target target){return target==null?null:switch(target){
+            case SUMMARY->summary;case DESCRIPTION->description.buffer();case NAME->name;case EMAIL->email;default->null;};}
+        TextField focusedField(){return field(focus.focused().orElse(null));}
+        boolean descriptionFocused(){return focus.focused().orElse(null)==Target.DESCRIPTION;}
+        String message(){return summary.text().strip()+(description.text().isBlank()?"":"\n\n"+description.text())+"\n";}
+        List<RepositorySnapshot.Entry> staged(){return preview==null?List.of():preview.files();}
+        RepositorySnapshot.Entry selectedFile(){int index=files.selectedIndex();return index<0||index>=staged().size()?null:staged().get(index);}
+        String validation(){
+            if(mode==Mode.COMMIT){
+                if(preview==null)return "Reading staged files…";
+                if(stale)return "Index or HEAD changed · Refresh to review";
+                if(!preview.problem().isEmpty())return preview.problem();
+                if(staged().isEmpty())return "No staged changes";
+                if(summary.text().isBlank())return "Enter a Summary";
+                if(message().getBytes(StandardCharsets.UTF_8).length>64*1024)return "Commit message exceeds 64 KiB";
+            }else if(mode==Mode.IDENTITY){
+                if(identity==null)return "Reading Git identity…";
+                if(!RepositoryIdentity.validName(name.text()))return "Enter an author name";
+                if(!RepositoryIdentity.validEmail(email.text()))return "Enter a valid email";
+            }
+            return "";
+        }
+    }
+    record Label(int y,String text){}
+    static Placement place(State s,Rect viewport){
+        int width=Math.min(76,viewport.width()),height=Math.min(s.mode==Mode.COMMIT?24:s.mode==Mode.IDENTITY?13:10,viewport.height());
+        boolean compact=width<34||height<(s.mode==Mode.COMMIT?12:9);
+        String title=switch(s.mode){case COMMIT->"Commit";case IDENTITY->"Git identity";case DIRTY->"Stage file";case BATCH->s.batch.label();};
+        var small=compact?CompactDialogView.place(viewport,title):null;
+        var bounds=compact?small.bounds():new Rect(viewport.x()+(viewport.width()-width)/2,viewport.y()+(viewport.height()-height)/2,width,height);
+        var frame=compact?small.frame():new Modal(width,height,title).layout(bounds);
+        var space=FocusSpace.root(viewport);var targets=new ArrayList<RoutedTarget<Target,Runnable>>();var labels=new ArrayList<Label>();
+        DropDown<RepositoryIdentity.Scope>.Placement scopePicker=null;
+        boolean editable=!s.loading&&!s.busy;int x=bounds.x()+2,y=bounds.y()+1,w=Math.max(0,width-4);
+        if(compact){button(targets,Target.CANCEL,small.closeButton(),CompactDialogView.closeBounds(small.closeButton()),space,true);s.scopes.dismissPopup();}
+        else {
+            String branch=" · "+CellText.ellipsizeMiddle(s.branch,Math.min(18,Math.max(5,w/3)),6);
+            String path=GitPath.display(java.nio.file.Path.of(java.net.URI.create(s.location.workTree())).toString());
+            labels.add(new Label(y++,"Repository: "+CellText.ellipsizeMiddle(path,Math.max(1,w-12-CellText.width(branch)),12)+branch));
+            if(s.mode==Mode.COMMIT){
+                labels.add(new Label(y++,"Staged files ("+s.staged().size()+") · Enter: Diff"));
+                int count=Math.max(1,Math.min(5,height-11));
+                var list=new ListView(s.staged().size(),i->" "+s.staged().get(i).path().label(),s.files).layout(new Rect(x,y,w,count));s.files=list.state();
+                targets.add(new RoutedTarget<>(Target.FILES,list.mapOutput(a->(Runnable)()->{
+                    if(a instanceof ListView.StateChanged c)s.files=c.state();else if(a instanceof ListView.ItemPressed p)s.files=p.state();
+                }),space,true,editable&&!s.staged().isEmpty()));y+=count;
+                field(targets,labels,Target.SUMMARY,s.summary,"Summary: ",x,y++,w,space,editable);
+                labels.add(new Label(y++,"Description · Enter: new line"));
+                targets.add(new RoutedTarget<>(Target.DESCRIPTION,s.description.layout(new Rect(x,y,w,Math.max(1,bounds.bottomExclusive()-4-y)))
+                    .mapOutput(a->(Runnable)()->{if(a==TextField.Action.INPUT_REJECTED)s.error="Text input was rejected";}),space,true,editable));
+            }else if(s.mode==Mode.IDENTITY){
+                labels.add(new Label(y,"Scope: "));
+                scopePicker=s.scopes.layout(new Rect(x+7,y++,Math.min(w-7,s.scopes.width()),1),bounds);
+                targets.add(new RoutedTarget<>(Target.SCOPE,scopePicker.mapOutput(a->(Runnable)()->{}),space,true,editable));
+                field(targets,labels,Target.NAME,s.name,"Name:  ",x,++y,w,space,editable);
+                field(targets,labels,Target.EMAIL,s.email,"Email: ",x,++y,w,space,editable);
+                if(s.identity!=null)labels.add(new Label(++y,"Effective: "+s.identity.effectiveName()+" <"+s.identity.effectiveEmail()+">"));
+            }else if(s.mode==Mode.DIRTY){
+                labels.add(new Label(++y,s.stage.target()));labels.add(new Label(++y,"This document has unsaved changes."));
+                button(targets,Target.SAVE,"Save and stage",x,++y,space,editable);
+                button(targets,Target.SAVED,"Stage saved version",x,++y,space,editable);
+            }else {
+                labels.add(new Label(++y,s.batch.files().size()+" saved file(s) · "+s.dirtyCount+" unsaved document(s)"));
+                labels.add(new Label(++y,s.batch.action()==RepositoryStage.Action.STAGE?"Only saved bytes will be staged.":"Files and editor text stay unchanged."));
+            }
+            int bottom=bounds.bottomExclusive();
+            if(s.mode==Mode.COMMIT||s.mode==Mode.IDENTITY||s.mode==Mode.BATCH)
+                button(targets,Target.APPLY,s.mode==Mode.COMMIT?"Commit":s.mode==Mode.IDENTITY?"Apply":"Continue",x,bottom-3,space,editable&&s.validation().isEmpty());
+            if(s.mode==Mode.COMMIT||s.mode==Mode.IDENTITY)button(targets,Target.REFRESH,"Refresh",x+12,bottom-3,space,editable);
+            button(targets,Target.CANCEL,"Cancel",Math.max(x,bounds.rightExclusive()-12),bottom-2,space,!s.busy);
+            if(s.details)button(targets,Target.DETAILS,"Details",x,bottom-2,space,true);
+            if(s.canStop)button(targets,Target.STOP,"Stop",x+12,bottom-2,space,true);
+        }
+        var ids=targets.stream().map(RoutedTarget::id).toList();var scope=new FocusScope<>(s,FocusResetPolicy.FIRST_FOCUSABLE,targets,ids,ids);
+        var preferred=compact?Target.CANCEL:s.mode==Mode.COMMIT?Target.SUMMARY:s.mode==Mode.IDENTITY?Target.SCOPE:s.mode==Mode.DIRTY?Target.SAVE:Target.APPLY;
+        if(s.focusRequested&&scope.target(preferred).map(RoutedTarget::focusEligible).orElse(false)){
+            s.focus.focus(scope,preferred);s.focusRequested=false;
+        }else s.focus.context(scope,preferred);
+        return new Placement(s,frame,scope,List.copyOf(labels),small,scopePicker);
+    }
+    private static void field(List<RoutedTarget<Target,Runnable>> targets,List<Label> labels,Target id,TextField field,String label,int x,int y,int width,FocusSpace space,boolean enabled){
+        labels.add(new Label(y,label));int indent=CellText.width(label);
+        targets.add(new RoutedTarget<>(id,field.layout(new Rect(x+indent,y,Math.max(0,width-indent),1)).mapOutput(a->(Runnable)()->{}),space,true,enabled));
+    }
+    private static void button(List<RoutedTarget<Target,Runnable>> targets,Target id,String text,int x,int y,FocusSpace space,boolean enabled){
+        var b=new Button(text);button(targets,id,b,new Rect(x,y,b.width(),1),space,enabled);
+    }
+    private static void button(List<RoutedTarget<Target,Runnable>> targets,Target id,Button b,Rect bounds,FocusSpace space,boolean enabled){
+        targets.add(new RoutedTarget<>(id,b.layout(bounds).mapOutput(a->(Runnable)()->{}),space,true,enabled));
+    }
+    record Placement(State state,PlacedModal frame,FocusScope<Target,Runnable> scope,List<Label> labels,
+                     CompactDialogView.Placement compact,DropDown<RepositoryIdentity.Scope>.Placement picker){
+        Rect bounds(){return frame.bounds();}
+        boolean popupOpen(){return picker!=null&&picker.popupOpen();}
+        Optional<Point> cursor(){
+            if(popupOpen())return Optional.empty();var id=state.focus.focused().orElse(null);if(id==null)return Optional.empty();
+            var target=scope.target(id).orElse(null);var context=state.focus.peekContext(scope,id).orElse(null);
+            return target==null||context==null||!(target.placement() instanceof PlacedCursorSource source)?Optional.empty():source.cursorPosition(context).flatMap(context.space()::terminalPoint);
+        }
+        Action handle(TuiInputEvent event,WindowPointerCapture capture,Object surface){
+            if(popupOpen()){
+                var result=picker.handle(event,new FocusContext(true,true,FocusSpace.root(bounds())));
+                return result.output().orElse(null)==DropDown.Action.VALUE_CHANGED?Action.SCOPE:Action.NONE;
+            }
+            if(event instanceof KeyStroke key&&key.key()==KeyStroke.Key.ESCAPE)return state.busy?Action.NONE:Action.CANCEL;
+            if(event instanceof PointerEvent p&&p.kind()==PointerEvent.Kind.PRESS&&p.button()==PointerEvent.Button.LEFT&&frame.closeHit(p.row(),p.column()))return state.busy?Action.NONE:Action.CANCEL;
+            var route=state.focus.route(scope,event);if(route.navigationConsumed()||route.target().isEmpty())return Action.NONE;
+            var target=route.target().orElseThrow();String before=state.focusedField()==null?"":state.focusedField().text();
+            var result=FieldInputDispatcher.event(state.field(target.id()),event,64*1024,input->target.placement().handle(input,route.context().orElseThrow()),(Runnable)()->state.error="Text input exceeds 64 KiB");
+            state.focus.apply(scope,target.id(),result.focusRequest());result.output().ifPresent(Runnable::run);
+            if(capture!=null)capture.observe(surface,scope,target.id(),result);
+            if(!before.equals(state.focusedField()==null?"":state.focusedField().text()))state.error="";
+            if(result.output().isPresent())return switch(target.id()){
+                case APPLY->Action.APPLY;case CANCEL->Action.CANCEL;case REFRESH->Action.REFRESH;case DETAILS->Action.DETAILS;case STOP->Action.STOP;
+                case SAVE->Action.SAVE_AND_STAGE;case SAVED->Action.STAGE_SAVED;
+                case SCOPE->state.identity!=null&&state.identity.scope()!=state.scopes.value()?Action.SCOPE:Action.NONE;
+                case FILES->event instanceof KeyStroke key&&key.key()==KeyStroke.Key.ENTER?Action.OPEN_FILE:Action.NONE;
+                default->Action.NONE;
+            };return Action.NONE;
+        }
+        void paint(Canvas canvas,Theme theme){
+            if(compact!=null){compact.paint(canvas,theme,WidgetState.NORMAL);return;}
+            frame.paint(canvas,theme,WidgetState.NORMAL);var body=theme.resolveStyle(WidgetThemeKeys.MODAL_BODY);
+            for(var label:labels)CellText.drawClipped(canvas,bounds().x()+2,label.y(),TerminalPlainText.singleLine(label.text()),body,Math.max(0,bounds().width()-4));
+            String status=state.busy?"Working… · Details shows Git output":state.loading?"Reading Git…":!state.error.isEmpty()?state.error:state.validation();
+            CellText.drawClipped(canvas,bounds().x()+2,bounds().bottomExclusive()-4,TerminalPlainText.singleLine(status),body,Math.max(0,bounds().width()-4));
+            for(var target:scope.targets())target.placement().paint(canvas,theme,state.focus.peekContext(scope,target.id()).orElseThrow().widgetState());
+            if(picker!=null)picker.paintPopup(canvas,theme,WidgetState.FOCUSED);
+        }
+    }
+}

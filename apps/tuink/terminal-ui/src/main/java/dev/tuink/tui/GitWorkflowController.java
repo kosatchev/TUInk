@@ -1,0 +1,147 @@
+package dev.tuink.tui;
+
+import dev.tuink.project.git.*;
+import java.util.*;
+import java.util.function.*;
+
+/** Window-owned drafts and bounded asynchronous preparation; all writes share the operation owner. */
+final class GitWorkflowController implements AutoCloseable {
+    interface Host {
+        RepositorySnapshot repository();
+        boolean current(RepositorySnapshot.Location location);
+        boolean dirty(RepositoryStage.Request request);
+        int dirtyCount(RepositorySnapshot.Location location);
+        boolean writeAvailable();
+        void write(RepositoryWrite.Request request);
+        void saveAndStage(RepositoryStage.Request request);
+        void diff(RepositoryComparison.Request request);
+        void modal(boolean open);
+        void details(String operation);
+        void stop(String operation);
+        void warning(String text);
+        void invalidate();
+    }
+    private final Host host;
+    private final RepositoryService service;
+    private final UiSessionState ui;
+    private final DocumentIoController reads;
+    private final LongSupplier clock;
+    private final Map<RepositorySnapshot.Location,GitDialogs.State> drafts=new HashMap<>();
+    private volatile long nonce;
+    private long nextCheck;
+    private volatile boolean closed;
+    GitWorkflowController(RepositoryService service,UiSessionState ui,Host host){this(service,ui,host,new DocumentIoController(),System::nanoTime);}
+    GitWorkflowController(RepositoryService service,UiSessionState ui,Host host,DocumentIoController reads,LongSupplier clock){
+        this.service=service;this.ui=ui;this.host=host;this.reads=reads;this.clock=clock;
+    }
+    void tick(){
+        reads.collect();var state=ui.gitDialog;
+        if(state!=null&&!host.current(state.location)){cancel();return;}
+        if(state!=null&&state.mode==GitDialogs.Mode.COMMIT&&!state.busy&&!state.loading&&!reads.busy()&&clock.getAsLong()>=nextCheck){
+            nextCheck=clock.getAsLong()+1_000_000_000L;load(state,false);
+        }
+        if(state!=null&&state.busy){
+            var operation=ui.gitOperation;boolean before=state.canStop;state.canStop=operation.canStop();
+            if(before!=state.canStop)host.invalidate();
+        }
+    }
+    void commit(){
+        if(!host.writeAvailable())return;var snapshot=host.repository();if(snapshot==null){host.warning("No Git repository in this directory");return;}
+        var state=drafts.computeIfAbsent(snapshot.location(),location->new GitDialogs.State(GitDialogs.Mode.COMMIT,location));
+        state.branch=snapshot.head().label();state.busy=false;state.stale=false;state.error="";open(state);load(state,true);
+    }
+    void identity(){
+        if(!host.writeAvailable())return;var snapshot=host.repository();if(snapshot==null){host.warning("No Git repository in this directory");return;}
+        var state=new GitDialogs.State(GitDialogs.Mode.IDENTITY,snapshot.location());state.branch=snapshot.head().label();open(state);load(state,true);
+    }
+    void batch(RepositoryStage.Action action){
+        if(!host.writeAvailable())return;var snapshot=host.repository();if(snapshot==null){host.warning("No Git repository in this directory");return;}
+        long token=++nonce;reads.cancelRead();
+        reads.submit(()->{try{return service.prepareBatch(snapshot.location().workTree(),action,()->closed||token!=nonce);}finally{host.invalidate();}},result->{
+            if(token!=nonce||!host.current(snapshot.location()))return;
+            if(result.succeeded()&&result.value() instanceof RepositoryStage.BatchPrepared prepared){
+                var state=new GitDialogs.State(GitDialogs.Mode.BATCH,snapshot.location());state.batch=prepared.request();state.branch=snapshot.head().label();
+                state.dirtyCount=host.dirtyCount(snapshot.location());open(state);
+            }else host.warning(result.succeeded()&&result.value() instanceof RepositoryStage.Failure failure?failure.message():"Cannot prepare Git changes");
+        });host.invalidate();
+    }
+    void prepareFile(RepositoryComparison.Request file,BooleanSupplier current){
+        if(!host.writeAvailable())return;long token=++nonce;reads.cancelRead();
+        var action=file.kind()==RepositoryComparison.Kind.STAGED?RepositoryStage.Action.UNSTAGE:RepositoryStage.Action.STAGE;
+        reads.submit(()->{try{return service.prepareStage(file,action,()->closed||token!=nonce);}finally{host.invalidate();}},result->{
+            if(token!=nonce||!current.getAsBoolean()||!host.current(file.location()))return;
+            if(result.succeeded()&&result.value() instanceof RepositoryStage.Prepared ready)stage(ready.request(),false);
+            else host.warning(result.succeeded()&&result.value() instanceof RepositoryStage.Failure failure?failure.message():"Cannot prepare selected file");
+        });host.invalidate();
+    }
+    void stage(RepositoryStage.Request request,boolean explicitlySaved){
+        if(!host.writeAvailable())return;
+        if(!explicitlySaved&&request.action()==RepositoryStage.Action.STAGE&&host.dirty(request)){
+            var state=new GitDialogs.State(GitDialogs.Mode.DIRTY,request.location());state.stage=request;state.branch=request.head().label();open(state);
+        }else host.write(request);
+    }
+    private void open(GitDialogs.State state){++nonce;reads.cancelRead();ui.gitDialog=state;state.focusRequested=true;host.modal(true);nextCheck=clock.getAsLong()+1_000_000_000L;host.invalidate();}
+    void cancel(){
+        if(ui.gitDialog!=null&&ui.gitDialog.busy)return;
+        if(ui.gitDialog!=null)ui.gitDialog.preview=null;
+        ++nonce;reads.cancelRead();ui.gitDialog=null;host.modal(false);host.invalidate();
+    }
+    private void load(GitDialogs.State state,boolean explicit){
+        long token=++nonce;reads.cancelRead();if(explicit){state.loading=true;state.focusRequested=true;}
+        var scope=state.scopes.value();
+        reads.submit(()->{try{return state.mode==GitDialogs.Mode.COMMIT?service.prepareCommit(state.location.workTree(),()->closed||token!=nonce)
+            :service.identity(state.location.workTree(),scope,()->closed||token!=nonce);}finally{host.invalidate();}},result->{
+            if(token!=nonce||ui.gitDialog!=state||!host.current(state.location))return;state.loading=false;
+            if(result.succeeded()&&result.value() instanceof RepositoryCommit.Ready ready){
+                if(!explicit&&state.preview!=null&&!state.preview.version().equals(ready.preview().version()))state.stale=true;
+                else if(explicit){state.preview=ready.preview();state.stale=false;state.error="";state.branch=state.preview.snapshot().head().label();}
+            }else if(result.succeeded()&&result.value() instanceof RepositoryIdentity.Ready ready){
+                state.identity=ready.snapshot();state.name.set(state.identity.name());state.email.set(state.identity.email());state.error="";
+            }else {
+                if(state.mode==GitDialogs.Mode.COMMIT)state.stale=true;
+                state.error=result.succeeded()&&result.value() instanceof RepositoryCommit.Failure failure?failure.message()
+                    :result.succeeded()&&result.value() instanceof RepositoryIdentity.Failure failure?failure.message():"Cannot read Git inputs · Refresh";
+            }
+            host.invalidate();
+        });host.invalidate();
+    }
+    void action(GitDialogs.Action action){
+        var state=ui.gitDialog;if(state==null||!host.current(state.location))return;
+        switch(action){
+            case CANCEL->cancel();
+            case REFRESH,SCOPE->{if(!state.busy)load(state,true);}
+            case DETAILS->host.details(state.operationId);
+            case STOP->host.stop(state.operationId);
+            case OPEN_FILE->{
+                var file=state.selectedFile();if(file!=null&&state.preview!=null&&!state.stale){
+                    var request=new RepositoryComparison.Request(state.location,state.preview.snapshot().head(),file,RepositoryComparison.Kind.STAGED);
+                    cancel();host.diff(request);
+                }
+            }
+            case SAVE_AND_STAGE->{var request=state.stage;cancel();host.saveAndStage(request);}
+            case STAGE_SAVED->{var request=state.stage;cancel();host.write(request);}
+            case APPLY->{
+                if(state.busy||state.loading||!host.writeAvailable())return;
+                state.error=state.validation();if(!state.error.isEmpty())return;
+                if(state.mode==GitDialogs.Mode.BATCH){var request=state.batch;cancel();host.write(request);}
+                else host.write(state.mode==GitDialogs.Mode.COMMIT?new RepositoryCommit.Request(state.preview,state.message()):new RepositoryIdentity.Change(state.identity,state.name.text(),state.email.text()));
+            }
+            default->{}
+        }host.invalidate();
+    }
+    void started(String id){var state=ui.gitDialog;if(state!=null){state.busy=true;state.loading=false;state.details=true;state.operationId=id;++nonce;reads.cancelRead();}}
+    void finished(RepositoryWrite.Request request,RepositoryWrite.Result result){
+        var draft=request instanceof RepositoryCommit.Request commit?drafts.get(request.location()):null;
+        if(draft!=null&&result.succeeded()&&draft.message().equals(((RepositoryCommit.Request)request).message())){draft.summary.clear();draft.description.set("");}
+        if(draft!=null&&ui.gitDialog!=draft)draft.preview=null;
+        var state=ui.gitDialog;if(state==null||!state.location.equals(request.location()))return;
+        state.busy=false;state.canStop=false;state.error=result.message();
+        if(result.succeeded()){
+            cancel();
+        }else if(state.mode==GitDialogs.Mode.COMMIT){state.stale=true;nextCheck=clock.getAsLong()+1_000_000_000L;}
+        else if(state.mode==GitDialogs.Mode.IDENTITY)load(state,true);
+        host.invalidate();
+    }
+    boolean ready(){return reads.ready();}
+    @Override public void close(){closed=true;++nonce;reads.close(0);drafts.clear();}
+}

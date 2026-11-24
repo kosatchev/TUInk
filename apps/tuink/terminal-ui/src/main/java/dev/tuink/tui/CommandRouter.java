@@ -158,6 +158,16 @@ final class CommandRouter {
                     ),
                     (request, context) -> new ActivateTab(requiredTabIndex(request))
                 );
+            } else if (command == TuinkCommand.GIT_SELECTION_OPEN || command == TuinkCommand.GIT_SELECTION_MERGE_BASE
+                    || command == TuinkCommand.GIT_STAGE_SAVED || command == TuinkCommand.GIT_STAGE_FILE || command == TuinkCommand.GIT_UNSTAGE) {
+                registry.register(new CommandDescriptor(command.id(), command.title(), "",
+                    List.of(new CommandArgumentDescriptor("selection", CommandArgumentType.STRING, true))),
+                    (request, context) -> new RoutedAction(command));
+            } else if (command == TuinkCommand.GIT_OPERATION_DETAILS || command == TuinkCommand.GIT_OPERATION_STOP
+                    || command == TuinkCommand.GIT_OPERATION_CHECK) {
+                registry.register(new CommandDescriptor(command.id(), command.title(), "",
+                    List.of(new CommandArgumentDescriptor("operation", CommandArgumentType.STRING, true))),
+                    (request, context) -> new RoutedAction(command));
             } else if (command == TuinkCommand.VIEW_TEXT_OPTIONS || command == TuinkCommand.VIEW_TEXT_TOGGLE) {
                 var arguments = new java.util.ArrayList<CommandArgumentDescriptor>();
                 arguments.add(new CommandArgumentDescriptor("feature", CommandArgumentType.STRING, true));

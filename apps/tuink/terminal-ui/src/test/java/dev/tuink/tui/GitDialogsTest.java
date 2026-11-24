@@ -1,0 +1,50 @@
+package dev.tuink.tui;
+import static org.junit.jupiter.api.Assertions.*;
+import dev.tuink.project.git.*;
+import dev.tuiframe.cell.*;
+import dev.tuiframe.geometry.*;
+import dev.tuiframe.input.*;
+import dev.tuiframe.style.CellStyle;
+import java.util.*;
+import org.junit.jupiter.api.Test;
+class GitDialogsTest {
+    static final RepositorySnapshot.Location LOCATION=new RepositorySnapshot.Location("file:///repo/","file:///repo/.git/","file:///repo/.git/");
+    static final RepositorySnapshot.Head HEAD=new RepositorySnapshot.Head(RepositorySnapshot.HeadKind.BRANCH,"main","a".repeat(40),"",0,0);
+    static GitDialogs.State commit(){
+        var s=new GitDialogs.State(GitDialogs.Mode.COMMIT,LOCATION);s.branch="main";
+        var e=new RepositorySnapshot.Entry(new GitPath("code.txt".getBytes(java.nio.charset.StandardCharsets.UTF_8)),null,RepositorySnapshot.Change.MODIFIED,RepositorySnapshot.Change.NONE,false,RepositorySnapshot.Submodule.NONE);
+        s.preview=new RepositoryCommit.Preview(new RepositorySnapshot(LOCATION,HEAD,List.of(e),false),"manifest","version","Author","");return s;
+    }
+    private final Rect viewport=new Rect(0,0,90,30);
+    private void focus(GitDialogs.State s,GitDialogs.Target t){var p=GitDialogs.place(s,viewport);s.focus.focus(p.scope(),t);}
+    private GitDialogs.Action enter(GitDialogs.State s){return GitDialogs.place(s,viewport).handle(KeyStroke.of(KeyStroke.Key.ENTER),null,this);}
+    @Test void summaryAndMultilineDescriptionHaveIndependentFocusAndEnterDoesNotCommit(){
+        var s=commit();GitDialogs.place(s,viewport).handle(new TextInput("Subject"),null,this);
+        assertEquals("Subject",s.summary.text());
+        GitDialogs.place(s,viewport).handle(KeyStroke.of(KeyStroke.Key.TAB),null,this);
+        assertTrue(s.descriptionFocused());enter(s);GitDialogs.place(s,viewport).handle(new TextInput("Body"),null,this);
+        assertEquals("\nBody",s.description.text());
+        assertEquals(GitDialogs.Action.NONE,enter(s));assertEquals("\nBody\n",s.description.text());
+        focus(s,GitDialogs.Target.APPLY);assertEquals(GitDialogs.Action.APPLY,enter(s));
+    }
+    @Test void staleOrEmptyIndexDisablesCommitAndPreservesDraftAcrossResize(){
+        var s=commit();s.summary.set("Keep this draft");s.description.set("Body\nsecond");s.stale=true;
+        var p=GitDialogs.place(s,new Rect(0,0,38,12));assertNull(p.compact());
+        assertFalse(p.scope().target(GitDialogs.Target.APPLY).orElseThrow().enabled());
+        var cells=new CellBuffer(12,38);p.paint(new Canvas(cells),role->CellStyle.DEFAULT);
+        for(int width:new int[]{1,16,30})for(int height:new int[]{2,6,10}){
+            var small=GitDialogs.place(s,new Rect(0,0,width,height));assertNotNull(small.compact());small.paint(new Canvas(new CellBuffer(height,width)),role->CellStyle.DEFAULT);
+            assertEquals(GitDialogs.Action.CANCEL,small.handle(KeyStroke.of(KeyStroke.Key.ESCAPE),null,this));
+        }
+        assertEquals("Keep this draft",s.summary.text());assertEquals("Body\nsecond",s.description.text());
+    }
+    @Test void stagedFileEnterReturnsAnOpenIntentAndIdentityRequiresBothValidValues(){
+        var s=commit();focus(s,GitDialogs.Target.FILES);assertEquals(GitDialogs.Action.OPEN_FILE,enter(s));assertEquals("code.txt",s.selectedFile().path().label());
+        var identity=new GitDialogs.State(GitDialogs.Mode.IDENTITY,LOCATION);
+        identity.identity=new RepositoryIdentity.Snapshot(LOCATION,HEAD,RepositoryIdentity.Scope.REPOSITORY,"","","","","version");
+        identity.name.set("Author");identity.email.set("invalid");
+        assertFalse(GitDialogs.place(identity,viewport).scope().target(GitDialogs.Target.APPLY).orElseThrow().enabled());
+        identity.email.set("author@example.invalid");assertTrue(GitDialogs.place(identity,viewport).scope().target(GitDialogs.Target.APPLY).orElseThrow().enabled());
+        focus(identity,GitDialogs.Target.APPLY);assertEquals(GitDialogs.Action.APPLY,enter(identity));
+    }
+}

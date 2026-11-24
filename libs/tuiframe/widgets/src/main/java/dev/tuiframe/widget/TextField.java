@@ -250,6 +250,13 @@ public final class TextField implements InteractiveWidget<TextField.Action> {
         moveCursor(target, selecting);
     }
 
+    /** Composition port for multiline controls; offsets are clamped to grapheme boundaries. */
+    public void selection(int anchor, int caret) {
+        cancelMouseSelection();
+        updateCursor(metrics().floorBoundary(Math.max(0, Math.min(length(), caret))),
+            anchor < 0 ? -1 : metrics().floorBoundary(Math.max(0, Math.min(length(), anchor))));
+    }
+
     public int cursorCellColumn() {
         return metrics().visualColumnAt(cursor);
     }

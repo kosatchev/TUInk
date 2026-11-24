@@ -11,10 +11,32 @@ public final class RepositoryHistory {
     public static final int MAX_PAGE_SIZE = 200, MAX_COMMITS = 5000, MAX_REFS = 512;
     public enum Scope { SELECTED, ALL_BRANCHES, LOCAL_BRANCHES, REMOTE_BRANCHES }
     public enum Order { TOPOLOGICAL, CHRONOLOGICAL }
+    public record Filters(String text,String author,String since,String until,String path) {
+        public static final Filters NONE=new Filters("","","","","");
+        public Filters {
+            text=field(text,256);author=field(author,256);since=field(since,10);until=field(until,10);path=field(path,1024);
+            if(!since.isEmpty())java.time.LocalDate.parse(since);if(!until.isEmpty())java.time.LocalDate.parse(until);
+            if(!since.isEmpty()&&!until.isEmpty()&&since.compareTo(until)>0)throw new IllegalArgumentException("Since must not follow Until");
+            if(path.startsWith("/")||path.startsWith("\\")||path.matches("^[A-Za-z]:.*")||java.util.Arrays.asList(path.split("/",-1)).contains(".."))throw new IllegalArgumentException("Use a repository-relative path");
+        }
+        private static String field(String value,int max){Objects.requireNonNull(value);value=value.strip();if(value.length()>max||value.indexOf('\0')>=0||value.indexOf('\n')>=0||value.indexOf('\r')>=0)throw new IllegalArgumentException("Invalid history filter");return value;}
+        public boolean active(){return !equals(NONE);}
+        public String summary(){var p=new java.util.ArrayList<String>();if(!text.isEmpty())p.add("Find: "+GitPath.display(text));if(!author.isEmpty())p.add("Author: "+GitPath.display(author));if(!since.isEmpty())p.add("Since: "+since);if(!until.isEmpty())p.add("Until: "+until);if(!path.isEmpty())p.add("Path: "+GitPath.display(path));return String.join(" · ",p);}
+        public boolean matches(Commit commit){
+            String q=text.toLowerCase(java.util.Locale.ROOT);
+            if(!q.isEmpty()&&!commit.objectId().startsWith(q)&&!commit.message().toLowerCase(java.util.Locale.ROOT).contains(q))return false;
+            if(!author.isEmpty()&&!(commit.author()+" "+commit.authorEmail()).toLowerCase(java.util.Locale.ROOT).contains(author.toLowerCase(java.util.Locale.ROOT)))return false;
+            if(!since.isEmpty()||!until.isEmpty())try{var date=java.time.OffsetDateTime.parse(commit.authoredAt()).toLocalDate().toString();if(!since.isEmpty()&&date.compareTo(since)<0||!until.isEmpty()&&date.compareTo(until)>0)return false;}catch(java.time.DateTimeException bad){return false;}
+            return true;
+        }
+    }
     /** Captured branch/tag refs decorate the graph and pin the roots of each category traversal. */
     public record Target(RepositoryBranches.Request context, RepositoryBranches.Ref branch,
         Scope scope, List<RepositoryBranches.Ref> refs, boolean refsTruncated,
-        RepositoryBranches.Tag tag, List<RepositoryBranches.Tag> tags, Order order) {
+        RepositoryBranches.Tag tag, List<RepositoryBranches.Tag> tags, Order order, Filters filters) {
+        public Target(RepositoryBranches.Request context,RepositoryBranches.Ref branch,Scope scope,List<RepositoryBranches.Ref> refs,boolean refsTruncated,RepositoryBranches.Tag tag,List<RepositoryBranches.Tag> tags,Order order){
+            this(context,branch,scope,refs,refsTruncated,tag,tags,order,Filters.NONE);
+        }
         public Target(RepositoryBranches.Request context, RepositoryBranches.Ref branch) {
             this(context, branch, Scope.SELECTED, List.of(), false);
         }
@@ -23,7 +45,7 @@ public final class RepositoryHistory {
             this(context, branch, scope, refs, refsTruncated, null, List.of(), Order.TOPOLOGICAL);
         }
         public Target {
-            Objects.requireNonNull(context); Objects.requireNonNull(scope); Objects.requireNonNull(order);
+            Objects.requireNonNull(context); Objects.requireNonNull(scope); Objects.requireNonNull(order);Objects.requireNonNull(filters);
             refs = List.copyOf(refs); tags = List.copyOf(tags);
             if (branch != null && tag != null) throw new IllegalArgumentException("Choose one history reference");
             if (refs.size() + tags.size() > MAX_REFS) throw new IllegalArgumentException("Too many history references");
@@ -47,8 +69,9 @@ public final class RepositoryHistory {
                 case SELECTED -> tag != null ? GitPath.display(tag.name()) : branch == null ? context.head().label() : GitPath.display(branch.name());
             };
         }
-        public Target withScope(Scope value) { return new Target(context, branch, value, refs, refsTruncated, tag, tags, order); }
-        public Target withOrder(Order value) { return new Target(context, branch, scope, refs, refsTruncated, tag, tags, value); }
+        public Target withScope(Scope value) { return new Target(context, branch, value, refs, refsTruncated, tag, tags, order,filters); }
+        public Target withOrder(Order value) { return new Target(context, branch, scope, refs, refsTruncated, tag, tags, value,filters); }
+        public Target withFilters(Filters value){return new Target(context,branch,scope,refs,refsTruncated,tag,tags,order,value);}
         public List<String> roots() {
             if (scope == Scope.SELECTED) return objectId().isEmpty() ? List.of() : List.of(objectId());
             var roots = new java.util.LinkedHashSet<String>();
@@ -70,16 +93,18 @@ public final class RepositoryHistory {
         }
         public static PageRequest first(Target target) { return new PageRequest(target, 0, 100, ""); }
     }
-    public record Commit(String objectId, List<String> parents, String author, String authoredAt, String subject, boolean shallowBoundary) {
+    public record Commit(String objectId, List<String> parents, String author, String authoredAt, String subject, boolean shallowBoundary,String message,String authorEmail) {
+        public Commit(String objectId,List<String> parents,String author,String authoredAt,String subject,boolean shallowBoundary){this(objectId,parents,author,authoredAt,subject,shallowBoundary,subject,"");}
         public Commit(String objectId, List<String> parents, String author, String authoredAt, String subject) {
             this(objectId, parents, author, authoredAt, subject, false);
         }
         public Commit {
             oid(objectId); parents = List.copyOf(parents); parents.forEach(RepositoryHistory::oid);
-            Objects.requireNonNull(author); Objects.requireNonNull(authoredAt); Objects.requireNonNull(subject);
+            Objects.requireNonNull(author); Objects.requireNonNull(authoredAt); Objects.requireNonNull(subject);Objects.requireNonNull(message);Objects.requireNonNull(authorEmail);
         }
     }
-    public record Page(PageRequest request, List<Commit> commits, boolean hasMore, boolean shallow, String traversalVersion) {
+    public record Page(PageRequest request, List<Commit> commits, boolean hasMore, boolean shallow, String traversalVersion,boolean filterLimited) {
+        public Page(PageRequest request,List<Commit> commits,boolean hasMore,boolean shallow,String traversalVersion){this(request,commits,hasMore,shallow,traversalVersion,false);}
         public Page {
             Objects.requireNonNull(request); commits = List.copyOf(commits); Objects.requireNonNull(traversalVersion);
             if (commits.size() > request.size()) throw new IllegalArgumentException("Oversized history page");

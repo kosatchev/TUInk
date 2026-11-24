@@ -122,6 +122,19 @@ class BoundedLineDiffTest {
     }
 
     @Test
+    void savedComparisonDistinguishesAnApproximateRangeFromAnExactAddition() {
+        var provider = new JgitLineDiff();
+        var before = IntStream.range(0, 1600).mapToObj(i -> "line " + i).toList();
+        var after = new java.util.ArrayList<>(before);
+        after.set(0, "first edit");
+        after.set(after.size() - 1, "last edit");
+
+        assertTrue(provider.compareSaved(before, after).limited());
+        assertEquals(new LineDiff.Result(List.of(new LineEdit(0, 0, 0, after.size())), false),
+            provider.compareSaved(List.of(), after));
+    }
+
+    @Test
     void immutableLinesRetainSharedBoundaryFastPathsWithoutMaterialization() {
         ImmutableText shared = ImmutableText.of("x".repeat(1_000_000));
         ImmutableText changed = shared.replace(500_000, 500_001, "Y");

@@ -16,9 +16,11 @@ final class GitFileHistoryReader {
     private final GitReadContext read;
     private final GitFileHistoryTraversal.Cache cache;
     private java.util.Set<String> shallow;
+    private boolean filtered;
     GitFileHistoryReader(GitReadContext read, GitFileHistoryTraversal.Cache cache) { this.read = read; this.cache = cache; }
 
     Page page(PageRequest request) throws IOException, InterruptedException {
+        filtered=request.target().filters().active();
         return new GitFileHistoryTraversal(read, cache, this::history).page(request);
     }
 
@@ -28,7 +30,7 @@ final class GitFileHistoryReader {
         var arguments = new ArrayList<>(List.of("log", "-z", "--follow", "--topo-order", "--raw", "--no-abbrev",
             "--no-show-signature", "--no-notes", "--no-decorate", "--no-color", "--encoding=UTF-8",
             "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames=50%", "-l1000",
-            "--format=%H%x00%P%x00%an%x00%aI%x00%s%x00", "--max-count=" + count));
+            filtered?"--format=%H%x00%P%x00%an%x00%ae%x00%aI%x00%B%x00":"--format=%H%x00%P%x00%an%x00%aI%x00%s%x00", "--max-count=" + count));
         if (renamesOnly) arguments.add("--diff-filter=R");
         arguments.addAll(List.of(object, "--", path));
         byte[] bytes = read.query(true, arguments.toArray(String[]::new));
@@ -37,7 +39,7 @@ final class GitFileHistoryReader {
         while (cursor.more()) {
             cursor.separators(); if (!cursor.more()) break;
             String oid = cursor.text(64), parents = cursor.text(65536), author = cursor.text(4096),
-                date = cursor.text(128), subject = cursor.text(16384);
+                email=filtered?cursor.text(4096):"", date = cursor.text(128), message = cursor.text(filtered?128*1024:16384), subject=message.split("\n",2)[0];
             var raw = new ByteArrayOutputStream(); cursor.separators();
             while (cursor.more() && cursor.peek() == ':') {
                 byte[] header = cursor.field(256); raw.writeBytes(header); raw.write(0);
@@ -50,7 +52,7 @@ final class GitFileHistoryReader {
             var changes = GitBranchRecords.changes(raw.toByteArray(), 2);
             if (changes.truncated() || changes.changes().size() != 1) throw GitReadContext.invalid("Ambiguous file history change");
             var commit = new RepositoryHistory.Commit(oid, parents.isEmpty() ? List.of() : List.of(parents.split(" ")),
-                author, date, subject, shallow.contains(oid));
+                author, date, subject, shallow.contains(oid),message,email);
             entries.add(new Entry(commit, changes.changes().getFirst()));
             if (entries.size() > count) throw GitReadContext.invalid("Oversized file history metadata");
         }
@@ -103,6 +105,12 @@ final class GitFileHistoryReader {
             } else {
                 var buffer = (dev.tuink.project.git.RepositoryFileHistory.Buffer) request.after();
                 after = buffer.lines(); right = buffer.label();
+                long bytes = 0;
+                for (String line : after) {
+                    bytes += line.getBytes(StandardCharsets.UTF_8).length;
+                    if (bytes > read.limits.diffBytes()) throw new GitProcess.Failure(RepositoryService.Problem.OUTPUT_LIMIT,
+                        "Git Diff limit: " + read.limits.diffBytes() + " bytes per input");
+                }
             }
             if (change.afterMode().equals("160000") || change.afterMode().equals("040000"))
                 text = summary(left, right, "Non-blob historical entry: text comparison is unavailable");

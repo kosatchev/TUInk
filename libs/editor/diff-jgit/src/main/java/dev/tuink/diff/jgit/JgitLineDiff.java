@@ -24,4 +24,9 @@ public final class JgitLineDiff implements LineDiff {
         };
         return BoundedLineDiff.compute(selected, before, after, maximumWork);
     }
+
+    @Override
+    public Result compareSaved(List<? extends CharSequence> before, List<? extends CharSequence> after) {
+        return BoundedLineDiff.compare(HISTOGRAM, before, after, SAVED_COMPARISON_WORK);
+    }
 }

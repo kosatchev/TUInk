@@ -24,6 +24,15 @@ import java.lang.reflect.WildcardType;
 import org.junit.jupiter.api.Test;
 
 class ArchitectureTest {
+    @Test
+    void stashPreparationAndPublicationHaveOneOwner() {
+        classes().that().haveFullyQualifiedName("dev.tuink.project.git.jvm.GitStashCreate")
+            .should().onlyBeAccessed().byClassesThat().haveNameMatching("dev\\.tuink\\.project\\.git\\.jvm\\.GitStash(Create.*|Recipe)")
+            .check(PRODUCTION_CLASSES);
+        classes().that().haveFullyQualifiedName("dev.tuink.project.git.jvm.GitChangeExecutor")
+            .should().onlyBeAccessed().byClassesThat().haveNameMatching("dev\\.tuink\\.project\\.git\\.jvm\\.(GitChange.*|GitComparison.*|GitStash.*|GitPatchTransfer.*)")
+            .check(PRODUCTION_CLASSES);
+    }
     private static final String KEY_DECODER = "dev.tuiframe.jline.KeyDecoder";
 
     private static final JavaClasses PRODUCTION_CLASSES = new ClassFileImporter()
@@ -125,16 +134,24 @@ class ArchitectureTest {
         .that().resideInAPackage("dev.tuink.storage.jvm..")
         .should().onlyDependOnClassesThat(
             JavaClass.Predicates.resideInAnyPackage(
-                "java..", "dev.tuink.storage.jvm..", "dev.tuink.editor.storage..", "dev.tuink.editor.document..")
+                "java..", "dev.tuink.storage.jvm..", "dev.tuink.files.jvm..", "dev.tuink.editor.storage..", "dev.tuink.editor.document..")
                 .or(com.tngtech.archunit.core.domain.properties.HasName.Predicates.nameMatching(
                     "dev\\.tuink\\.core\\.DocumentCodec(?:\\$.*)?"))
         );
+
+    private static final String FILE_ATTRIBUTE_TYPES =
+        "dev\\.tuink\\.(?:files\\.jvm\\..*|storage\\.jvm\\.(?:LinuxFileAcl|LinuxXattr.*|spi\\.LinuxXattrAccess)(?:\\$.*)?)";
+
+    static final ArchRule FILE_ATTRIBUTES_STAY_PLATFORM_ONLY = classes()
+        .that().haveNameMatching(FILE_ATTRIBUTE_TYPES)
+        .should().onlyDependOnClassesThat(JavaClass.Predicates.resideInAPackage("java..")
+            .or(com.tngtech.archunit.core.domain.properties.HasName.Predicates.nameMatching(FILE_ATTRIBUTE_TYPES)));
 
     static final ArchRule SHARED_ENGINE_DOES_NOT_ACCESS_FILESYSTEM = noClasses()
         .that().resideInAnyPackage("dev.tuink.core..", "dev.tuink.editor..")
         .should().dependOnClassesThat().resideInAnyPackage(
             "java.nio.file..", "java.nio.channels..", "java.lang.foreign..",
-            "dev.tuink.storage.jvm.."
+            "dev.tuink.storage.jvm..", "dev.tuink.files.jvm.."
         )
         .orShould().dependOnClassesThat().haveFullyQualifiedName("java.io.File");
 
@@ -499,6 +516,8 @@ class ArchitectureTest {
             String packageName = javaClass.getPackageName();
             if (!packageName.startsWith(prefix)) return SliceIdentifier.ignore();
             String relative = packageName.substring(prefix.length());
+            if (javaClass.getName().matches(FILE_ATTRIBUTE_TYPES))
+                return SliceIdentifier.of("file-attributes-jvm");
             if (relative.equals("project.search.jvm") || relative.startsWith("project.search.jvm."))
                 return SliceIdentifier.of("project-search-jvm");
             if (relative.equals("project.search") || relative.startsWith("project.search."))
@@ -557,6 +576,7 @@ class ArchitectureTest {
         HIGHLIGHTER_IMPLEMENTATIONS_STAY_CORE_INDEPENDENT.check(PRODUCTION_CLASSES);
         DIFF_PROVIDER_STAYS_BEHIND_ITS_CONTRACT.check(PRODUCTION_CLASSES);
         JVM_STORAGE_DEPENDS_ONLY_ON_SHARED_SERVICES.check(PRODUCTION_CLASSES);
+        FILE_ATTRIBUTES_STAY_PLATFORM_ONLY.check(PRODUCTION_CLASSES);
         SHARED_ENGINE_DOES_NOT_ACCESS_FILESYSTEM.check(PRODUCTION_CLASSES);
         STORAGE_CONTRACT_STAYS_PORTABLE.check(PRODUCTION_CLASSES);
         TUI_DOES_NOT_DEPEND_ON_APPLICATION_ENTRYPOINT.check(PRODUCTION_CLASSES);

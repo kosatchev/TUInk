@@ -9,7 +9,12 @@ import java.util.Objects;
  */
 @FunctionalInterface
 public interface LineDiff {
+    long SAVED_COMPARISON_WORK = 8_000_000;
+
     enum Algorithm { MYERS, HISTOGRAM }
+    record Result(List<LineEdit> edits, boolean limited) {
+        public Result { edits = List.copyOf(edits); }
+    }
 
     /**
      * Compares stable line sequences without materializing them as strings.
@@ -20,6 +25,11 @@ public interface LineDiff {
      */
     List<LineEdit> compute(List<? extends CharSequence> before, List<? extends CharSequence> after,
                            Algorithm algorithm, long maximumWork);
+
+    /** Shared alignment for saved text in Git Diff and the editor gutter. */
+    default Result compareSaved(List<? extends CharSequence> before, List<? extends CharSequence> after) {
+        return new Result(compute(before, after, Algorithm.HISTOGRAM, SAVED_COMPARISON_WORK), false);
+    }
 
     /** Whether a view should schedule derived diff work at all. */
     default boolean available() { return true; }

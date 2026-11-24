@@ -21,10 +21,12 @@ public final class RepositoryFileHistory {
         CompareMode(String label) { this.label = label; }
         public String label() { return label; }
     }
-    public record Target(RepositoryBranches.Request context, GitPath path, View view) {
+    public record Target(RepositoryBranches.Request context, GitPath path, View view,RepositoryHistory.Filters filters) {
+        public Target(RepositoryBranches.Request context,GitPath path,View view){this(context,path,view,RepositoryHistory.Filters.NONE);}
         public Target(RepositoryBranches.Request context, GitPath path) { this(context, path, View.CURRENT); }
-        public Target { Objects.requireNonNull(context); Objects.requireNonNull(path); Objects.requireNonNull(view); }
-        public Target withView(View value) { return new Target(context, path, value); }
+        public Target { Objects.requireNonNull(context); Objects.requireNonNull(path); Objects.requireNonNull(view);Objects.requireNonNull(filters); }
+        public Target withView(View value) { return new Target(context, path, value,filters); }
+        public Target withFilters(RepositoryHistory.Filters value){return new Target(context,path,view,value);}
     }
     public record PageRequest(Target target, int offset, int size, String traversalVersion) {
         public PageRequest {
@@ -39,7 +41,8 @@ public final class RepositoryFileHistory {
         public Entry(RepositoryHistory.Commit commit, RepositoryBranches.Change change) { this(commit, change, List.of()); }
         public Entry { Objects.requireNonNull(commit); Objects.requireNonNull(change); branches = List.copyOf(branches); }
     }
-    public record Page(PageRequest request, List<Entry> entries, boolean hasMore, String traversalVersion, List<String> absentBranches) {
+    public record Page(PageRequest request, List<Entry> entries, boolean hasMore, String traversalVersion, List<String> absentBranches,boolean filterLimited) {
+        public Page(PageRequest request,List<Entry> entries,boolean hasMore,String traversalVersion,List<String> absentBranches){this(request,entries,hasMore,traversalVersion,absentBranches,false);}
         public Page(PageRequest request, List<Entry> entries, boolean hasMore, String traversalVersion) {
             this(request, entries, hasMore, traversalVersion, List.of());
         }

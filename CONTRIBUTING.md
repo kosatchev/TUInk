@@ -74,6 +74,9 @@ Use the [repository layout](README.md#repository-layout) to place new code:
   receipts, history and the operating-system trash port. A window owns the
   service; Files and Notes share it. TUInk reconciles receipts with document
   bindings, including partial publication and frozen subjects.
+- `libs/files/attributes-jvm/` owns shared filesystem access policies and the
+  optional Linux ACL provider. Document replacement and Git directory publication
+  share this platform adapter; neither subsystem should add a separate native ACL implementation.
 - `libs/tuiframe/` owns reusable terminal runtime, widgets and the filesystem
   explorer without editor or application policy. `tuiframe-explorer` owns the
   tree, terminal columns, pointer interaction and its scanning lifetime.

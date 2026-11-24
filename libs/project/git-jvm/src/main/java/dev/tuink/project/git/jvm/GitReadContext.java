@@ -16,18 +16,33 @@ import java.util.function.BooleanSupplier;
 final class GitReadContext {
     private final GitProcess process;
     private final RepositorySnapshot.Location location;
+    RepositorySnapshot.Location location(){return location;}
+    Path root(){return root;}
+    Path gitDirectory(){return gitDirectory;}
     private final Path root, gitDirectory;
     private final long deadline;
     final BooleanSupplier cancelled;
+    final dev.tuink.project.git.RepositoryLimits limits;
     GitReadContext(GitProcess process, long timeout, RepositorySnapshot.Location location, BooleanSupplier cancelled) {
+        this(process, timeout, location, cancelled, dev.tuink.project.git.RepositoryLimits.defaults());
+    }
+    GitReadContext(GitProcess process, long timeout, RepositorySnapshot.Location location, BooleanSupplier cancelled,
+            dev.tuink.project.git.RepositoryLimits limits) {
+        this.limits = limits;
         this.process = process; this.location = location; this.cancelled = cancelled; deadline = System.nanoTime() + timeout;
         root = Path.of(URI.create(location.workTree())); gitDirectory = Path.of(URI.create(location.gitDirectory()));
     }
     void verify(RepositorySnapshot.Head expected) throws IOException, InterruptedException {
+        verifyLocation();
+        verifyHead(expected);
+    }
+    void verifyLocation() throws IOException, InterruptedException {
         if (!root.equals(path(query(false, "rev-parse", "--path-format=absolute", "--show-toplevel")))
             || !gitDirectory.equals(path(query(false, "rev-parse", "--absolute-git-dir")))
             || !Path.of(URI.create(location.commonDirectory())).equals(path(query(false, "rev-parse", "--path-format=absolute", "--git-common-dir"))))
             throw changed("Repository identity changed; refresh branches");
+    }
+    private void verifyHead(RepositorySnapshot.Head expected) throws IOException, InterruptedException {
         var oid = run(true, "rev-parse", "--verify", "HEAD");
         String actual = oid.exitCode() == 0 ? utf8(oid.stdout()).strip() : "";
         if (oid.exitCode() != 0 && expected.kind() != RepositorySnapshot.HeadKind.UNBORN
@@ -51,7 +66,7 @@ final class GitReadContext {
     }
     byte[] blob(String oid) throws IOException, InterruptedException {
         if (oid.isEmpty()) return new byte[0];
-        return object("blob", oid, GitComparison.MAX_BYTES);
+        return object("blob", oid, limits.diffBytes());
     }
     byte[] object(String type, String oid, int maximum) throws IOException, InterruptedException {
         if (!oid.matches("[0-9a-f]{40}|[0-9a-f]{64}")) throw invalid("Invalid Git object identity");
@@ -100,10 +115,31 @@ final class GitReadContext {
         if (value.exitCode() != 0) throw new GitProcess.Failure(Problem.COMMAND_FAILED, "Cannot read Git branches or trees");
         return value.stdout();
     }
+    void queryTo(java.io.OutputStream destination, long maximumBytes, String... arguments) throws IOException, InterruptedException {
+        check();
+        var value = process.runTo(root, arguments(true, arguments), deadline, cancelled, destination, maximumBytes);
+        if (value.exitCode() != 0) throw new GitProcess.Failure(Problem.COMMAND_FAILED, "Cannot read Git branches or trees");
+    }
     GitProcess.Output run(boolean pinned, String... arguments) throws IOException, InterruptedException {
-        check(); var args = new ArrayList<String>(); args.addAll(List.of("--literal-pathspecs", "--no-replace-objects"));
+        check(); return process.run(root, arguments(pinned, arguments), deadline, cancelled);
+    }
+    GitProcess.Output runInput(byte[] input,String... arguments)throws IOException,InterruptedException {
+        check();return process.readInput(root,arguments(true,arguments),input,deadline,cancelled);
+    }
+    GitProcess.Output runIndex(Path index, String... arguments) throws IOException, InterruptedException {
+        check(); return process.readIndex(root, arguments(true, arguments), index, deadline, cancelled);
+    }
+    GitProcess.Output indexInput(Path index, byte[] input, String... arguments) throws IOException, InterruptedException {
+        check(); return process.readIndexInput(root, arguments(true, arguments), input, index, deadline, cancelled);
+    }
+    GitProcess.Output snapshotInput(Path index, Path objects, byte[] input, String... arguments) throws IOException, InterruptedException {
+        check(); return process.readSnapshotInput(root, arguments(true, arguments), input, index, objects,
+            Path.of(URI.create(location.commonDirectory())).resolve("objects"), deadline, cancelled);
+    }
+    private List<String> arguments(boolean pinned, String... arguments) {
+        var args = new ArrayList<String>(); args.addAll(List.of("--literal-pathspecs", "--no-replace-objects"));
         if (pinned) args.addAll(List.of("--git-dir=" + gitDirectory, "--work-tree=" + root));
-        args.addAll(List.of(arguments)); return process.run(root, args, deadline, cancelled);
+        args.addAll(List.of(arguments)); return args;
     }
     void check() throws IOException, InterruptedException {
         if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new InterruptedException();

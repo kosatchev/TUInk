@@ -16,6 +16,17 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class FrozenDocumentSessionTest {
+    @Test void versionReplacementKeepsDiskBaselineAndUsesTheExistingFrozenUndo() throws Exception {
+        var storage=new MemoryDocumentStorage();var original=loaded(storage,"file.txt","disk\n".getBytes(StandardCharsets.UTF_8));
+        var subject=FrozenDocumentSession.create(original);
+        var metadata=DocumentFileMetadata.canonical(StandardCharsets.UTF_8,BomKind.UTF_8,"\r\n",2);
+        assertTrue(subject.replaceContent(original.text().revision(),dev.tuink.editor.document.ImmutableLineSources.fromStringBacked(List.of("version","")),metadata));
+        assertEquals(original.binding(),subject.binding());assertEquals(metadata,subject.metadata());assertTrue(subject.hasLocalEdits());
+        assertArrayEquals("disk\n".getBytes(StandardCharsets.UTF_8),storage.bytes("file.txt"));
+        assertFalse(subject.replaceContent(original.text().revision(),original.text().source(),original.metadata()));
+        assertTrue(subject.undoExternal());assertEquals("disk",subject.source().text().line(0));assertEquals(original.metadata(),subject.metadata());
+        assertFalse(subject.undoExternal());assertTrue(subject.redoExternal());assertEquals(metadata,subject.metadata());
+    }
     @Test
     void ordinarySavePreservesRawMarkdownMixedEolEncodingBomAndTheFinalSeparator() throws Exception {
         var storage = new MemoryDocumentStorage();

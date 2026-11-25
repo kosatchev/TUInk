@@ -11,7 +11,7 @@ import java.util.*;
 
 /** Retained, repository-scoped drafts. Placements use the ordinary modal/focus/capture protocol. */
 final class GitDialogs {
-    enum Mode { COMMIT, IDENTITY, DIRTY, BATCH, REFS, REF_DIRTY }
+    enum Mode { COMMIT, IDENTITY, DIRTY, BATCH, REFS, REF_DIRTY, WRITE, WRITE_DIRTY }
     enum Target { FILES, SUMMARY, DESCRIPTION, SCOPE, NAME, EMAIL, KIND, UPSTREAM, FORCE, SWITCH, APPLY, REFRESH, DETAILS, STOP, CANCEL, SAVE, SAVED, SAVE_COPY }
     enum Action { NONE, CANCEL, APPLY, REFRESH, OPEN_FILE, SCOPE, DETAILS, STOP, SAVE_AND_STAGE, STAGE_SAVED, SAVE_REF, COPY_REF }
     static final class State {
@@ -30,6 +30,8 @@ final class GitDialogs {
         RepositoryRefs.Preview ref;
         RepositoryRefs.Action refAction;
         RepositoryRefs.Change pendingRef;
+        RepositoryWrite.Request pendingWrite;
+        List<String> confirmation=List.of();
         DropDown<String> refPicker;
         List<RepositoryRefs.Target> upstreams=List.of();
         List<String> dirtyPaths=List.of();
@@ -47,6 +49,7 @@ final class GitDialogs {
         List<RepositorySnapshot.Entry> staged(){return preview==null?List.of():preview.files();}
         RepositorySnapshot.Entry selectedFile(){int index=files.selectedIndex();return index<0||index>=staged().size()?null:staged().get(index);}
         String validation(){
+            if (mode==Mode.WRITE || mode==Mode.WRITE_DIRTY) return stale ? "Inputs changed · refresh Diff and choose the action again" : "";
             if(mode==Mode.REFS) {
                 if(ref==null)return "Reading selected ref…";
                 if(stale)return "Ref changed · close and select it again";
@@ -77,10 +80,10 @@ final class GitDialogs {
     }
     record Label(int y,String text){}
     static Placement place(State s,Rect viewport){
-        int width=Math.min(76,viewport.width()),height=Math.min(s.mode==Mode.COMMIT?24:s.mode==Mode.REFS?19:s.mode==Mode.IDENTITY?13:s.mode==Mode.REF_DIRTY?14:10,viewport.height());
-        int minimum=s.mode==Mode.REF_DIRTY?14:s.mode==Mode.REFS&&s.refAction==RepositoryRefs.Action.CREATE_TAG?17:s.mode==Mode.COMMIT||s.mode==Mode.REFS?12:9;
+        int width=Math.min(76,viewport.width()),height=Math.min(s.mode==Mode.COMMIT?24:s.mode==Mode.REFS?19:s.mode==Mode.IDENTITY?13:s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY?14:s.mode==Mode.WRITE?14:10,viewport.height());
+        int minimum=s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY||s.mode==Mode.WRITE?14:s.mode==Mode.REFS&&s.refAction==RepositoryRefs.Action.CREATE_TAG?17:s.mode==Mode.COMMIT||s.mode==Mode.REFS?12:9;
         boolean compact=width<34||height<minimum;
-        String title=switch(s.mode){case COMMIT->"Commit";case IDENTITY->"Git identity";case DIRTY->"Stage file";case BATCH->s.batch.label();case REFS->s.refAction.label();case REF_DIRTY->"Unsaved documents · Switch";};
+        String title=switch(s.mode){case COMMIT->"Commit";case IDENTITY->"Git identity";case DIRTY->"Stage file";case BATCH->s.batch.label();case REFS->s.refAction.label();case REF_DIRTY->"Unsaved documents · Switch";case WRITE->s.pendingWrite.label();case WRITE_DIRTY->"Unsaved document · Restore";};
         var small=compact?CompactDialogView.place(viewport,title):null;
         var bounds=compact?small.bounds():new Rect(viewport.x()+(viewport.width()-width)/2,viewport.y()+(viewport.height()-height)/2,width,height);
         var frame=compact?small.frame():new Modal(width,height,title).layout(bounds);
@@ -141,6 +144,13 @@ final class GitDialogs {
                     }else if(a==RepositoryRefs.Action.DELETE_TAG)labels.add(new Label(y++,"Delete LOCAL tag only · server tag stays unchanged"));
                     else if(a==RepositoryRefs.Action.SWITCH)labels.add(new Label(y++,"Saved local changes are preserved; Git may refuse."));
                 }
+            }else if(s.mode==Mode.WRITE || s.mode==Mode.WRITE_DIRTY) {
+                for(var line:s.confirmation) labels.add(new Label(y++,line));
+                if(s.mode==Mode.WRITE_DIRTY) {
+                    labels.add(new Label(y++,"Save unsaved text before restoring the working file."));
+                    button(targets,Target.SAVE,"Save",x,y++,space,editable);
+                    button(targets,Target.SAVE_COPY,"Save copy...",x,y,space,editable);
+                }
             }else if(s.mode==Mode.REF_DIRTY) {
                 labels.add(new Label(y++,"Save each unsaved document before switching."));
                 for(var dirtyPath:s.dirtyPaths.stream().limit(3).toList())labels.add(new Label(y++,dirtyPath));
@@ -152,7 +162,7 @@ final class GitDialogs {
                 labels.add(new Label(++y,s.batch.action()==RepositoryStage.Action.STAGE?"Only saved bytes will be staged.":"Files and editor text stay unchanged."));
             }
             int bottom=bounds.bottomExclusive();
-            if(s.mode==Mode.COMMIT||s.mode==Mode.IDENTITY||s.mode==Mode.BATCH||s.mode==Mode.REFS)
+            if(s.mode==Mode.COMMIT||s.mode==Mode.IDENTITY||s.mode==Mode.BATCH||s.mode==Mode.REFS||s.mode==Mode.WRITE)
                 button(targets,Target.APPLY,s.mode==Mode.COMMIT?"Commit":s.mode==Mode.IDENTITY?"Apply":s.mode==Mode.REFS&&s.force?"Force delete":"Continue",x,bottom-3,space,editable&&s.validation().isEmpty());
             if(s.mode==Mode.COMMIT||s.mode==Mode.IDENTITY)button(targets,Target.REFRESH,"Refresh",x+12,bottom-3,space,editable);
             button(targets,Target.CANCEL,"Cancel",Math.max(x,bounds.rightExclusive()-12),bottom-2,space,!s.busy);
@@ -160,7 +170,7 @@ final class GitDialogs {
             if(s.canStop)button(targets,Target.STOP,"Stop",x+12,bottom-2,space,true);
         }
         var ids=targets.stream().map(RoutedTarget::id).toList();var scope=new FocusScope<>(s,FocusResetPolicy.FIRST_FOCUSABLE,targets,ids,ids);
-        var preferred=compact?Target.CANCEL:s.mode==Mode.COMMIT?Target.SUMMARY:s.mode==Mode.IDENTITY?Target.SCOPE:s.mode==Mode.DIRTY||s.mode==Mode.REF_DIRTY?Target.SAVE:s.mode==Mode.REFS&&targets.stream().anyMatch(t->t.id()==Target.NAME)?Target.NAME:Target.APPLY;
+        var preferred=compact?Target.CANCEL:s.mode==Mode.COMMIT?Target.SUMMARY:s.mode==Mode.IDENTITY?Target.SCOPE:s.mode==Mode.DIRTY||s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY?Target.SAVE:s.mode==Mode.REFS&&targets.stream().anyMatch(t->t.id()==Target.NAME)?Target.NAME:Target.APPLY;
         if(s.focusRequested){
             var initial=scope.target(preferred).map(RoutedTarget::focusEligible).orElse(false)?preferred:Target.CANCEL;
             s.focus.focus(scope,initial);
@@ -207,7 +217,7 @@ final class GitDialogs {
             if(!before.equals(state.focusedField()==null?"":state.focusedField().text()))state.error="";
             if(result.output().isPresent())return switch(target.id()){
                 case APPLY->Action.APPLY;case CANCEL->Action.CANCEL;case REFRESH->Action.REFRESH;case DETAILS->Action.DETAILS;case STOP->Action.STOP;
-                case SAVE->state.mode==Mode.REF_DIRTY?Action.SAVE_REF:Action.SAVE_AND_STAGE;case SAVED->Action.STAGE_SAVED;case SAVE_COPY->Action.COPY_REF;
+                case SAVE->state.mode==Mode.REF_DIRTY||state.mode==Mode.WRITE_DIRTY?Action.SAVE_REF:Action.SAVE_AND_STAGE;case SAVED->Action.STAGE_SAVED;case SAVE_COPY->Action.COPY_REF;
                 case SCOPE->state.identity!=null&&state.identity.scope()!=state.scopes.value()?Action.SCOPE:Action.NONE;
                 case FILES->event instanceof KeyStroke key&&key.key()==KeyStroke.Key.ENTER?Action.OPEN_FILE:Action.NONE;
                 default->Action.NONE;

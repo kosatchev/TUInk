@@ -606,6 +606,15 @@ public final class EditorDocumentSession implements DocumentSaveSubject {
                 WorkspaceEditResult.RejectionReason.EDIT_LIMIT_EXCEEDED, current, List.of());
         }
     }
+    /** Replaces a captured version in one Undo entry without accepting a disk version or saving. */
+    public boolean replaceContent(long expectedRevision, dev.tuink.editor.document.ImmutableLineSource source,
+            dev.tuink.editor.storage.DocumentFileMetadata metadata) {
+        requireOwnerThread();
+        if (io.busy() || publishIfChanged().revision() != expectedRevision) return false;
+        WorkspaceEditResult.Applied result = backend.replaceContent(expectedRevision, source, metadata, this::prepareMutationResult);
+        publishedSnapshot = result.snapshot();
+        return true;
+    }
 
     /** Undoes exactly one committed session mutation. */
     public boolean undo() {

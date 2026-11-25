@@ -23,6 +23,7 @@ final class GitWorkflowController implements AutoCloseable {
         default List<String> dirtyPaths(RepositorySnapshot.Location location) { return List.of(); }
         default void saveForSwitch(RepositoryRefs.Change request,boolean copy) { warning("Save the unsaved documents first"); }
         default void refDetails(RepositoryRefs.Preview preview) {}
+        default void saveForWrite(RepositoryWrite.Request request, boolean copy) { warning("Save unsaved text before restoring"); }
     }
     private final Host host;
     private final RepositoryService service;
@@ -125,6 +126,62 @@ final class GitWorkflowController implements AutoCloseable {
             var state=new GitDialogs.State(GitDialogs.Mode.DIRTY,request.location());state.stage=request;state.branch=request.head().label();open(state);
         }else host.write(request);
     }
+    void confirm(RepositoryWrite.Request request) {
+        if (!host.writeAvailable() || !host.current(request.location())) return;
+        RepositoryStage.Request file = request instanceof RepositoryPatch.Request patch ? patch.indexRequest()
+            : request instanceof RepositoryRestore.Request restore ? new RepositoryStage.Request(restore.comparison(),restore.version()) : null;
+        boolean restore = request instanceof RepositoryRestore.Request || request instanceof RepositoryPatch.Request patch && patch.action()==RepositoryPatch.Action.RESTORE;
+        boolean dirty = restore && file!=null && host.dirty(file);
+        var state=new GitDialogs.State(dirty?GitDialogs.Mode.WRITE_DIRTY:GitDialogs.Mode.WRITE,request.location());
+        state.pendingWrite=request;state.branch=request.head().label();
+        var lines=new ArrayList<String>();
+        lines.add("File: "+request.target());
+        if(request instanceof RepositoryPatch.Request patch) {
+            lines.add("Source: "+patch.snapshot().request().kind().label());
+            lines.add("Target: "+(restore?"Working file on disk":"Index only"));
+            lines.add("Changed lines: "+patch.changes()+" · "+(patch.hunk()?"current hunk":"selected range"));
+        } else if(request instanceof RepositoryRestore.Request selected) {
+            lines.add("Source: "+(selected.source()==RepositoryRestore.Source.COMMIT?"selected version · blob":selected.source())+" @"+selected.objectId().substring(0,Math.min(12,selected.objectId().length())));
+            lines.add("Target: Working file on disk · whole file");
+        }
+        lines.add(restore?"Index preserved · unsaved text must be resolved":"Working file and editor text preserved");
+        state.confirmation=List.copyOf(lines);
+        state.loading=request instanceof RepositoryPatch.Request&&!dirty;open(state);
+        if(state.loading&&request instanceof RepositoryPatch.Request patch) {
+            long token=nonce;
+            reads.submit(()->{try{return service.validatePatch(patch,()->closed||token!=nonce);}finally{host.invalidate();}},result->{
+                if(token!=nonce||ui.gitDialog!=state||!host.current(state.location))return;
+                state.loading=false;
+                if(!result.succeeded()||!result.value().applicable()) {
+                    state.stale=true;state.error=result.succeeded()?result.value().problem():"Cannot validate patch inputs; refresh Diff";
+                }
+                host.invalidate();
+            });host.invalidate();
+        }
+    }
+    void restore(RepositoryComparison.Request file,RepositoryRestore.Source source,String oid,String mode,BooleanSupplier current) {
+        if(!host.writeAvailable())return;long token=++nonce;reads.cancelRead();
+        reads.submit(()->{try{return service.prepareRestore(file,source,oid,mode,()->closed||token!=nonce);}finally{host.invalidate();}},result->{
+            if(token!=nonce||!current.getAsBoolean()||!host.current(file.location()))return;
+            if(result.succeeded()&&result.value() instanceof RepositoryRestore.Ready ready)confirm(ready.request());
+            else host.warning(result.succeeded()&&result.value() instanceof RepositoryRestore.Failure failure?failure.message():"Cannot prepare restoration");
+        });host.invalidate();
+    }
+    void resumeWrite(RepositoryWrite.Request request) {
+        if(request instanceof RepositoryRestore.Request restore)restore(restore.comparison(),restore.source(),restore.objectId(),restore.mode(),()->host.current(request.location()));
+        else confirm(request);
+    }
+    void version(dev.tuink.workbench.history.FileVersion version,BooleanSupplier current,Consumer<dev.tuink.workbench.history.FileVersion.Content> accept) {
+        long token=++nonce;reads.cancelRead();
+        reads.submit(()->{try {
+            var content=version.content().read(()->closed||token!=nonce);version.content().validate(()->closed||token!=nonce);return content;
+        }finally{host.invalidate();}},result->{
+            if(token!=nonce)return;
+            if(!current.getAsBoolean()){host.warning("Document changed; choose the version again");return;}
+            if(result.succeeded())accept.accept(result.value());
+            else host.warning("Cannot use this version: "+(result.failure()==null?"reading cancelled":result.failure().getMessage()));
+        });host.invalidate();
+    }
     private void open(GitDialogs.State state){++nonce;reads.cancelRead();ui.gitDialog=state;state.focusRequested=true;host.modal(true);nextCheck=clock.getAsLong()+1_000_000_000L;host.invalidate();}
     void cancel(){
         if(ui.gitDialog!=null&&ui.gitDialog.busy)return;
@@ -165,11 +222,12 @@ final class GitWorkflowController implements AutoCloseable {
             }
             case SAVE_AND_STAGE->{var request=state.stage;cancel();host.saveAndStage(request);}
             case STAGE_SAVED->{var request=state.stage;cancel();host.write(request);}
-            case SAVE_REF,COPY_REF->{var request=state.pendingRef;cancel();host.saveForSwitch(request,action==GitDialogs.Action.COPY_REF);}
+            case SAVE_REF,COPY_REF->{var request=state.pendingWrite;var ref=state.pendingRef;cancel();if(request!=null)host.saveForWrite(request,action==GitDialogs.Action.COPY_REF);else host.saveForSwitch(ref,action==GitDialogs.Action.COPY_REF);}
             case APPLY->{
                 if(state.busy||state.loading||!host.writeAvailable())return;
                 state.error=state.validation();if(!state.error.isEmpty())return;
-                if(state.mode==GitDialogs.Mode.BATCH){var request=state.batch;cancel();host.write(request);}
+                if(state.mode==GitDialogs.Mode.WRITE){host.write(state.pendingWrite);}
+                else if(state.mode==GitDialogs.Mode.BATCH){var request=state.batch;cancel();host.write(request);}
                 else if(state.mode==GitDialogs.Mode.REFS) {
                     var upstream=state.refPicker==null?null:state.upstreams.stream().filter(ref->ref.ref().equals(state.refPicker.value())).findFirst().orElse(null);
                     var request=new RepositoryRefs.Change(state.ref,state.refAction,state.name.text(),upstream,
@@ -191,7 +249,7 @@ final class GitWorkflowController implements AutoCloseable {
             cancel();
         }else if(state.mode==GitDialogs.Mode.COMMIT){state.stale=true;nextCheck=clock.getAsLong()+1_000_000_000L;}
         else if(state.mode==GitDialogs.Mode.IDENTITY)load(state,true);
-        else if(state.mode==GitDialogs.Mode.REFS)state.stale=true;
+        else if(state.mode==GitDialogs.Mode.REFS||state.mode==GitDialogs.Mode.WRITE)state.stale=true;
         host.invalidate();
     }
     boolean ready(){return reads.ready();}

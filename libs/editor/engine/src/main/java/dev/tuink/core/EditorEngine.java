@@ -2643,6 +2643,16 @@ public class EditorEngine {
     private void commitSnapshotEdit(Runnable editOperation) {
         commitSnapshotEdit(editOperation, changed -> null);
     }
+    /** Uses the normal snapshot transaction and shared immutable text roots, including format undo. */
+    <T> T replaceContent(dev.tuink.editor.document.ImmutableLineSource source, DocumentFileMetadata metadata,
+            Function<Boolean, T> prepareResult) {
+        Objects.requireNonNull(source); Objects.requireNonNull(metadata);
+        return commitSnapshotEdit(() -> {
+            model.replaceLineSource(source, metadata);
+            state.setCursor(new Position(0, 0));
+            state.setSelectionAnchor(null);
+        }, prepareResult);
+    }
 
     private <T> T commitSnapshotEdit(Runnable editOperation, Function<Boolean, T> prepareResult) {
         return prepareAndCommitDocumentEdit(() -> {

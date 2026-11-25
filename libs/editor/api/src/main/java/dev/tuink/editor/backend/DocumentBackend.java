@@ -76,6 +76,11 @@ public interface DocumentBackend extends DocumentSaveOperations {
 
     /** Prepare the result against staged text before publishing text/history. */
     <T> T applyWorkspaceEdit(WorkspaceEdit edit, Function<Boolean, T> prepareResult);
+    /** One undoable replacement of text and format; resource binding and disk baseline stay unchanged. */
+    default <T> T replaceContent(long expectedRevision, dev.tuink.editor.document.ImmutableLineSource source,
+            dev.tuink.editor.storage.DocumentFileMetadata metadata, Function<Boolean, T> prepareResult) {
+        throw new UnsupportedOperationException("Content replacement is unavailable");
+    }
     <T> T undo(Function<Boolean, T> prepareResult);
     <T> T redo(Function<Boolean, T> prepareResult);
 

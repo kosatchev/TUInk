@@ -206,7 +206,7 @@ class UnifiedRangesWindowIntegrationTest {
             var partial = window.active().uiState().partialView;
             var scope = partial.search.scope();
             window.command(TuinkCommand.SEARCH_NEXT);
-            pump(window, () -> partial.search.selected() != null);
+            pump(window, () -> partial.search.selected() != null && !partial.search.busy());
             var hit = partial.search.selected();
 
             assertDoesNotThrow(() -> window.command(TuinkCommand.MENU_FILE));

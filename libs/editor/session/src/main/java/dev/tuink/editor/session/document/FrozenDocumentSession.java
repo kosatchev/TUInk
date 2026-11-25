@@ -231,6 +231,25 @@ public final class FrozenDocumentSession implements DocumentSaveSubject, AutoClo
     }
 
     @Override public boolean undoExternal() { return replayExternal(true); }
+    /** Retained documents share the same text/format and baseline semantics as a live editor. */
+    public boolean replaceContent(long expectedRevision, ImmutableLineSource text, DocumentFileMetadata metadata) {
+        requireOwner();
+        if (!editable() || source.text().revision() != expectedRevision) return false;
+        if (!metadata.isCompatibleWithLineCount(text.lineCount())) throw new IllegalArgumentException("Incompatible version format");
+        try {
+            requireGeneration();
+            Content before = Content.of(source), after = new Content(text, metadata);
+            var entry = new ExternalEdit(before, after);
+            if (entry.weight() > MAX_EXTERNAL_HISTORY_BYTES) throw new DocumentEditLimitException();
+            var undo = new ArrayDeque<>(externalUndo); var redo = new ArrayDeque<ExternalEdit>();
+            undo.addFirst(entry); trimHistory(undo, redo);
+            var next = new FrozenDocumentSource(snapshot(after), metadata, source.binding(), source.reopenMode());
+            releaseHistoricalCache(before, after);
+            source = next; externalUndo = undo; externalRedo = redo;
+            externalDirty = source.binding().resource() == null || !after.equals(acceptedDisk);
+            generation++; return true;
+        } catch (OutOfMemoryError | ArithmeticException exhausted) { throw new DocumentEditLimitException(); }
+    }
     @Override public boolean redoExternal() { return replayExternal(false); }
 
     private boolean replayExternal(boolean undoing) {

@@ -20,6 +20,8 @@ The scenarios protect the following user behavior:
 
 | Scenario | Invariant |
 |---|---|
+| `git-fragments` | Keyboard-only hunk Stage/Unstage, selected-line Stage in Parallel and working-file hunk restore verify exact Index/disk/HEAD with system Git and preserve Source |
+| `git-versions` | A local version replaces dirty Source through File actions outside Git; one Undo restores the draft, a second reaches the prior savepoint, and disk bytes stay unchanged |
 | `git-refs` | Keyboard-only F8 creates, renames and deletes exact local refs, requires an explicit Force choice, sets/clears upstream and creates tracking branches without Fetch; lightweight/annotated tags, graph decoration and tag details retain dirty Source, Undo, index bytes and HEAD |
 | `git-switch` | Cancel retains dirty text and Undo; Switch reconciles Source with auto reload disabled, creates/removes branch-specific paths and verifies the actual branch, file and index independently |
 | `session-history` | Opt-in opening/save versions work outside Git; current/previous and marked pairs reuse Unified/Parallel; snapshots do not add Undo steps, branch provenance differs from save order, repeated equal-content Saves keep separate IDs, missing predecessors are refused, snapshots disappear on restart/disable, coexist with real Git commits, and local-to-Git comparison preserves disk/index/HEAD |

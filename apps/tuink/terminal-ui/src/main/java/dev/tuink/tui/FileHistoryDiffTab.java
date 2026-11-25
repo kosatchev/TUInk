@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 /** Captured session comparison; its lifetime and copy/navigation do not depend on a Git context. */
 final class FileHistoryDiffTab extends GitTextTab {
     final DocumentId historyDocument;
+    dev.tuink.workbench.history.FileVersion beforeVersion, afterVersion;
     private final Path path;
     private final DiffContent content;
     private final GitDiffFiles files;

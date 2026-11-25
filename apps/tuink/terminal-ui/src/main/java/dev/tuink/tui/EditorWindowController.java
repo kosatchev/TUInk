@@ -142,9 +142,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private final DocumentIoController gitSavePreparation = new DocumentIoController();
     private record PendingGitSave(dev.tuink.project.git.RepositoryStage.Request request, DocumentId document, long project) {}
     private PendingGitSave pendingGitSave;
-    private record PendingRefSave(RepositoryRefs.Change request,DocumentId document,long project) {}
+    private record PendingRefSave(dev.tuink.project.git.RepositoryWrite.Request request,DocumentId document,long project) {}
     private PendingRefSave pendingRefSave;
-    private RepositoryRefs.Change pendingRefContinuation;
+    private dev.tuink.project.git.RepositoryWrite.Request pendingRefContinuation;
     private boolean gitChangingFiles;
     private final java.util.ArrayDeque<ExplorerFileController.Binding> gitReloads=new java.util.ArrayDeque<>();
     private TerminalEditorApp.NotificationState gitProgress;
@@ -318,6 +318,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 return gitDirtyPaths(location).stream().sorted().map(uri->GitPath.display(Path.of(java.net.URI.create(uri)).toString())).toList();
             }
             public void saveForSwitch(RepositoryRefs.Change request,boolean copy) { saveBeforeGitSwitch(request,copy); }
+            public void saveForWrite(dev.tuink.project.git.RepositoryWrite.Request request,boolean copy) { saveBeforeGitSwitch(request,copy); }
             public void refDetails(RepositoryRefs.Preview preview) { openGitTagDetails(preview); }
         });
         this.gitSelection = new GitSelectionActions(repositoryService, eventLoop::invalidate, message -> {
@@ -3976,7 +3977,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private GitSelectionActions.Selection captureGitSelection() {
-        var selected=captureGitSelectionBase();
+        var selected=decorateGitContentSelection(captureGitSelectionBase());
         if(selected==null||selected.refTarget()!=null)return selected;
         var sidebar=uiSessionState.sidebar;
         if(sidebar.focused&&sidebar.content!=SidebarState.Content.FOLDERS&&sidebar.content!=SidebarState.Content.GIT)return selected;
@@ -3986,6 +3987,158 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             return selected.withRef(new RepositoryRefs.Target(s.location(),head,head.kind()==RepositorySnapshot.HeadKind.BRANCH?"refs/heads/"+head.name():"",head.objectId(),head.objectId()));
         }
         return selected;
+    }
+    private GitSelectionActions.Selection decorateGitContentSelection(GitSelectionActions.Selection selected) {
+        var presentation=sessionContext.activePresentation();
+        var sidebar=uiSessionState.sidebar;
+        var actions=new java.util.ArrayList<GitSelectionActions.ContentAction>();
+        if(selected!=null)actions.addAll(selected.actions());
+        if(sidebar.focused&&sidebar.historyVisible()&&sidebar.content==SidebarState.Content.HISTORY&&selected!=null) {
+            var version=sidebar.history.selectedVersion();var subject=fileHistorySubject();var path=fileHistoryPath();
+            if(version!=null) {
+                actions.add(new GitSelectionActions.ContentAction("use-version","Use version in editor",true,()->useFileVersion(version,path,subject==null?null:subject.documentId())));
+                addHistoryRestoreAction(actions,version,"version");
+            }
+        } else if(!sidebar.focused&&presentation instanceof FileHistoryDiffTab history) {
+            if(selected==null)selected=GitSelectionActions.Selection.action("Captured file versions","Open Diff",null,
+                ()->!disposed&&sessionContext.activePresentation()==history,null,null);
+            if(history.beforeVersion!=null) {actions.add(new GitSelectionActions.ContentAction("use-before","Use before version in editor",true,
+                ()->useFileVersion(history.beforeVersion,history.captionPath(),history.historyDocument)));addHistoryRestoreAction(actions,history.beforeVersion,"before");}
+            if(history.afterVersion!=null) {actions.add(new GitSelectionActions.ContentAction("use-after","Use after version in editor",true,
+                ()->useFileVersion(history.afterVersion,history.captionPath(),history.historyDocument)));addHistoryRestoreAction(actions,history.afterVersion,"after");}
+        } else if(!sidebar.focused&&presentation instanceof GitRevisionTab revision) {
+            var version=revision.version;var context=version.request().file().files().request().target().context();
+            selected=GitSelectionActions.Selection.action("Version @"+version.commitObject().substring(0,12),"Open Diff",context.location(),
+                ()->!disposed&&sessionContext.activePresentation()==revision&&revision.contextCurrent,null,null);
+            addGitVersionActions(actions,gitContentRequest(context.location(),context.head(),version.path()),version.blobObject(),version.mode(),"version");
+        } else if(!sidebar.focused&&presentation instanceof DeletedGitFileTab deleted) {
+            selected=GitSelectionActions.Selection.action("Deleted file: "+deleted.saved.request().entry().path().label(),"Open Diff",deleted.saved.request().location(),
+                ()->!disposed&&sessionContext.activePresentation()==deleted&&!deleted.restored,null,null);
+            addGitVersionActions(actions,deleted.saved.request(),deleted.saved.objectId(),deleted.saved.mode(),"version");
+        } else if(!sidebar.focused&&presentation instanceof DiffTab diff) {
+            var mark=diff.textMark();
+            if(diff.snapshot!=null&&selected!=null) {
+                var snapshot=diff.snapshot;
+                var action=snapshot.request().kind()==RepositoryComparison.Kind.STAGED?dev.tuink.project.git.RepositoryPatch.Action.UNSTAGE:dev.tuink.project.git.RepositoryPatch.Action.STAGE;
+                for(boolean range:List.of(false,true)) {
+                    var rows=diff.patchRows(snapshot,range);String suffix=range?"selected lines":"current hunk";
+                    actions.add(new GitSelectionActions.ContentAction((action==dev.tuink.project.git.RepositoryPatch.Action.STAGE?"stage-":"unstage-")+(range?"lines":"hunk"),
+                        (action==dev.tuink.project.git.RepositoryPatch.Action.STAGE?"Stage ":"Unstage ")+suffix+"...",!rows.isEmpty(),
+                        ()->confirmGitPatch(diff,mark,new dev.tuink.project.git.RepositoryPatch.Request(snapshot,rows,action,!range))));
+                    if(snapshot.request().kind()==RepositoryComparison.Kind.UNSTAGED)actions.add(new GitSelectionActions.ContentAction("restore-"+(range?"lines":"hunk"),"Restore "+suffix+"...",!rows.isEmpty(),
+                        ()->confirmGitPatch(diff,mark,new dev.tuink.project.git.RepositoryPatch.Request(snapshot,rows,dev.tuink.project.git.RepositoryPatch.Action.RESTORE,!range))));
+                }
+            } else {
+                var input=diff.diffFiles().input(diff.selectedIndex());
+                RepositoryBranches.Change change=null;RepositorySnapshot.Location location=null;RepositorySnapshot.Head head=null;
+                if(input instanceof GitDiffFiles.Commit commit) {change=commit.request().change();var context=commit.request().files().request().target().context();location=context.location();head=context.head();}
+                else if(input instanceof GitDiffFiles.Branch branch) {change=branch.request().change();var context=branch.request().comparison().request().context();location=context.location();head=context.head();}
+                if(change!=null) {
+                    selected=GitSelectionActions.Selection.action("File: "+change.path().label(),"Open Diff",location,
+                        ()->!disposed&&sessionContext.activePresentation()==diff&&diff.contextCurrent&&mark.equals(diff.textMark()),null,null);
+                    var request=gitContentRequest(location,head,change.path());
+                    addGitVersionActions(actions,request,change.beforeObject(),change.beforeMode(),"before");
+                    addGitVersionActions(actions,request,change.afterObject(),change.afterMode(),"after");
+                }
+            }
+        }
+        if(selected==null)return null;
+        if(selected.file()!=null) {
+            var file=selected.file();var current=selected.current();
+            for(var source:List.of(dev.tuink.project.git.RepositoryRestore.Source.INDEX,dev.tuink.project.git.RepositoryRestore.Source.HEAD))
+                actions.add(new GitSelectionActions.ContentAction("restore-"+source.name().toLowerCase(java.util.Locale.ROOT),"Restore working file from "+source+"...",true,
+                    ()->gitWorkflow.restore(file,source,"","",current)));
+        }
+        return selected.withActions(actions);
+    }
+    private void addHistoryRestoreAction(java.util.List<GitSelectionActions.ContentAction> actions,FileVersion version,String side) {
+        var target=gitHistoryVersions.restoreTarget(version);if(target==null)return;
+        actions.add(new GitSelectionActions.ContentAction("restore-"+side,"Restore working file from "+side+" version...",true,
+            ()->gitWorkflow.restore(target.file(),dev.tuink.project.git.RepositoryRestore.Source.COMMIT,target.objectId(),target.mode(),()->!disposed)));
+    }
+    private void confirmGitPatch(DiffTab diff,GitTextTab.TextMark mark,dev.tuink.project.git.RepositoryPatch.Request request) {
+        if(sessionContext.activePresentation()!=diff||!diff.contextCurrent||!mark.equals(diff.textMark())) {notice().warning("Diff selection changed; reopen Actions");return;}
+        gitWorkflow.confirm(request);
+    }
+    private static RepositoryComparison.Request gitContentRequest(RepositorySnapshot.Location location,RepositorySnapshot.Head head,GitPath path) {
+        return new RepositoryComparison.Request(location,head,new RepositorySnapshot.Entry(path,null,RepositorySnapshot.Change.NONE,RepositorySnapshot.Change.NONE,false,RepositorySnapshot.Submodule.NONE),RepositoryComparison.Kind.UNSTAGED);
+    }
+    private void addGitVersionActions(java.util.List<GitSelectionActions.ContentAction> actions,RepositoryComparison.Request file,String oid,String mode,String side) {
+        if(!mode.matches("100(?:644|755)")||!oid.matches("[0-9a-f]{40}|[0-9a-f]{64}"))return;
+        Path path=file.entry().path().utf8().map(Path.of(java.net.URI.create(file.location().workTree()))::resolve).orElse(null);
+        if(path==null)return;
+        actions.add(new GitSelectionActions.ContentAction("use-"+side,"Use "+side+" version in editor",true,()->{
+            var version=new FileVersion(new FileVersion.Key(FileVersion.Origin.GIT,file.location().gitDirectory(),oid),side+" @"+oid.substring(0,12),null,cancelled->{
+                var prepared=repositoryService.prepareRestore(file,dev.tuink.project.git.RepositoryRestore.Source.COMMIT,oid,mode,cancelled);
+                if(!(prepared instanceof dev.tuink.project.git.RepositoryRestore.Ready ready))throw new java.io.IOException(prepared instanceof dev.tuink.project.git.RepositoryRestore.Failure failure?failure.message():"Cannot prepare the version");
+                var result=repositoryService.restoreContent(ready.request(),cancelled);
+                if(!(result instanceof dev.tuink.project.git.RepositoryRestore.Content content))throw new java.io.IOException(result instanceof dev.tuink.project.git.RepositoryRestore.Failure failure?failure.message():"Cannot read the version");
+                byte[] bytes=content.bytes();boolean utf16=bytes.length>=2&&(bytes[0]==(byte)0xff&&bytes[1]==(byte)0xfe||bytes[0]==(byte)0xfe&&bytes[1]==(byte)0xff);
+                if(!utf16)for(byte value:bytes)if(value==0)throw new java.io.IOException("Binary content cannot be used as editor text");
+                var decoded=dev.tuink.core.DocumentCodec.read(new java.io.ByteArrayInputStream(bytes),dev.tuink.editor.storage.DocumentOpenMode.DETECT,
+                    new dev.tuink.core.DocumentCodec.LoadLimits(1024*1024,32L*1024*1024),file.entry().path().label());
+                return new FileVersion.Content(dev.tuink.editor.document.ImmutableLineSources.fromStringBacked(decoded.lines()),decoded.metadata(),
+                    new dev.tuink.editor.storage.ContentFingerprint(decoded.fingerprint().sha256(),decoded.fingerprint().byteSize()));
+            },null,null);
+            useFileVersion(version,path,null);
+        }));
+        actions.add(new GitSelectionActions.ContentAction("restore-"+side,"Restore working file from "+side+" version...",true,
+            ()->gitWorkflow.restore(file,dev.tuink.project.git.RepositoryRestore.Source.COMMIT,oid,mode,()->!disposed)));
+    }
+    private record PendingVersionUse(Path path,FileVersion.Content content,long intent) {}
+    private PendingVersionUse pendingVersionUse;
+    private dev.tuink.editor.session.document.DocumentSaveSubject versionSubject(DocumentId id,Path path) {
+        for(var view:sessionContext.presentations()) {
+            var subject=documentSubject(view);if(subject!=null&&(id!=null&&id.equals(subject.documentId())||id==null&&path!=null&&path.equals(JvmDocumentStorage.boundPhysicalPath(subject.binding()))))return subject;
+        }
+        return null;
+    }
+    private void useFileVersion(FileVersion version,Path path,DocumentId id) {
+        if(!gitWriteAvailable()||documentIo.busy()){notice().warning("Finish the current file operation first");return;}
+        var subject=versionSubject(id,path);var captured=subject==null?null:historySource(subject);var owner=sessionContext.activePresentation();long project=uiSessionState.project.generation();long intent=inputIntentRevision;
+        gitWorkflow.version(version,()->!disposed&&!gitWrites.busy()&&!gitChangingFiles&&inputIntentRevision==intent&&modalState().isNone()&&!ui().openFileMode&&sessionContext.activePresentation()==owner&&uiSessionState.project.generation()==project
+            &&(subject==null?versionSubject(id,path)==null:liveSubject(subject)&&!subject.io().busy()&&subject.binding().equals(captured.binding())&&historySource(subject).text().revision()==captured.text().revision()),content->{
+            if(subject!=null) {applyFileVersion(subject,content);return;}
+            if(path!=null&&java.nio.file.Files.exists(path)) {
+                if(documentIo.busy()){notice().warning("Finish the current file operation first");return;}
+                pendingVersionUse=new PendingVersionUse(path,content,inputIntentRevision);
+                var result=FilePickerOpenWorkflow.apply(new OpenFileInputRouter.OpenFile(path),uiSessionState.sidebar.tree,
+                    host.toTabSessions(tabs),activeEditingIndex(),()->TuiDocumentSession.create(host.clipboard));
+                applyOpenFileResult(currentRecipient(),result,notice().revision(),new FileOpenContext(FileOpenContext.Origin.EXPLORER,inputIntentRevision));
+            } else {
+                var document=TuiDocumentSession.create(host.clipboard);
+                var editor=new TerminalEditorApp.EditorTab(document,document.newRenderPlanBuilder(host.resolveHighlighter(path,sourceSyntax())));
+                sessionContext.addAll(List.of(editor));activateTab(sessionContext.indexOf(document.viewId()));
+                applyFileVersion(document.document(),content);
+                notice().info("Version opened in an unsaved Source · Save As to restore a missing file");
+            }
+        });
+    }
+    private void applyFileVersion(dev.tuink.editor.session.document.DocumentSaveSubject subject,FileVersion.Content content) {
+        try {
+            var source=historySource(subject);if(source==null||subject.io().busy()){notice().warning("Document is busy");return;}
+            boolean accepted=subject instanceof dev.tuink.editor.session.document.EditorDocumentSession live
+                ? live.replaceContent(source.text().revision(),content.text(),content.metadata())
+                : subject instanceof dev.tuink.editor.session.document.FrozenDocumentSession frozen&&frozen.replaceContent(source.text().revision(),content.text(),content.metadata());
+            if(!accepted){notice().warning("Document changed; choose the version again");return;}
+            var editor=sourceView(subject.documentId());
+            if(editor!=null&&editor.documentSession().document()==subject)activatePresentation(sessionContext.presentations().indexOf(editor));
+            else for(var view:sessionContext.presentations())if(documentSubject(view)==subject){activatePresentation(sessionContext.presentations().indexOf(view));break;}
+            focusDocument();notice().info("Version applied to editor · Undo available · Save explicitly");eventLoop.invalidate();
+        } catch(dev.tuink.core.DocumentEditLimitException limited){notice().warning("Version exceeds the editor's edit limit; document kept");}
+    }
+    private static boolean gitChangesWorkingFiles(dev.tuink.project.git.RepositoryWrite.Request request) {
+        return request instanceof RepositoryRefs.Change refs&&refs.changesFiles()||request instanceof dev.tuink.project.git.RepositoryRestore.Request
+            ||request instanceof dev.tuink.project.git.RepositoryPatch.Request patch&&patch.action()==dev.tuink.project.git.RepositoryPatch.Action.RESTORE;
+    }
+    private static Path gitWorkingPath(dev.tuink.project.git.RepositoryWrite.Request request) {
+        var file=request instanceof dev.tuink.project.git.RepositoryRestore.Request restore?restore.comparison()
+            :request instanceof dev.tuink.project.git.RepositoryPatch.Request patch?patch.snapshot().request():null;
+        return file==null?null:Path.of(java.net.URI.create(file.location().workTree())).resolve(file.entry().path().utf8().orElseThrow()).normalize();
+    }
+    private java.util.Set<String> gitWriteDirtyPaths(dev.tuink.project.git.RepositoryWrite.Request request) {
+        var paths=gitDirtyPaths(request.location());var target=gitWorkingPath(request);
+        return target==null?paths:paths.stream().filter(p->p.equals(target.toUri().toString())).collect(java.util.stream.Collectors.toSet());
     }
     private GitSelectionActions.Selection captureGitSelectionBase() {
         var presentation = sessionContext.activePresentation();
@@ -4154,12 +4307,16 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var paths = new java.util.HashSet<String>(); Path root = Path.of(java.net.URI.create(location.workTree()));
         for (var view : sessionContext.presentations()) {
             var subject = documentSubject(view); if (subject == null || logSubject(subject)) continue;
-            boolean dirty = subject.unsavedExternalChanges() || view instanceof TerminalEditorApp.EditorTab editor && editor.state().isDirty();
-            if (!dirty) { var source = sourceView(subject.documentId()); dirty = source != null && source.state().isDirty(); }
+            boolean dirty = gitDocumentDirty(subject);
             Path path = JvmDocumentStorage.boundPhysicalPath(subject.binding());
             if (dirty && path != null && path.startsWith(root)) paths.add(path.toUri().toString());
         }
         return java.util.Set.copyOf(paths);
+    }
+    private boolean gitDocumentDirty(dev.tuink.editor.session.document.DocumentSaveSubject subject) {
+        var source=sourceView(subject.documentId());
+        return subject.unsavedExternalChanges()||subject instanceof dev.tuink.editor.session.document.FrozenDocumentSession frozen&&frozen.hasLocalEdits()
+            ||source!=null&&source.documentSession().document()==subject&&source.state().isDirty();
     }
     private TerminalEditorApp.EditorTab sourceView(DocumentId id) {
         for (var source : tabs) if (source.documentSession().document().documentId().equals(id)) return source;
@@ -4184,30 +4341,33 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (gitOperationContext() && gitOperation.view().canCheck()) { notice().warning("Check the previous Git result before retrying"); return false; }
         return !disposed && !closingFileOperations;
     }
-    private void saveBeforeGitSwitch(RepositoryRefs.Change request,boolean copy) {
+    private void saveBeforeGitSwitch(dev.tuink.project.git.RepositoryWrite.Request request,boolean copy) {
         if(!gitWriteAvailable()||documentIo.busy())return;
-        var dirty=gitDirtyPaths(request.location());
+        var dirty=gitWriteDirtyPaths(request);
         for(var view:sessionContext.presentations()) {
             var subject=documentSubject(view);if(subject==null)continue;
             Path path=JvmDocumentStorage.boundPhysicalPath(subject.binding());
-            if(path==null||!dirty.contains(path.toUri().toString()))continue;
-            var source=sourceView(subject.documentId());if(source!=null)view=source;
+            if(path==null||!dirty.contains(path.toUri().toString())||!gitDocumentDirty(subject))continue;
+            var source=sourceView(subject.documentId());if(source!=null&&source.documentSession().document()==subject)view=source;
             activatePresentation(sessionContext.presentations().indexOf(view));focusDocument();
             pendingRefSave=new PendingRefSave(request,subject.documentId(),uiSessionState.project.generation());
             executeDocumentSaveCommand(copy?TuinkCommand.DOCUMENT_SAVE_AS:TuinkCommand.DOCUMENT_SAVE);eventLoop.invalidate();return;
         }
-        gitWorkflow.continueSwitch(request);
+        resumeGitFileWrite(request);
+    }
+    private void resumeGitFileWrite(dev.tuink.project.git.RepositoryWrite.Request request) {
+        if(request instanceof RepositoryRefs.Change refs)gitWorkflow.continueSwitch(refs);else gitWorkflow.resumeWrite(request);
     }
     private void settleRefSave() {
         if(pendingRefContinuation!=null&&modalState().isNone()&&!ui().openFileMode&&!documentIo.busy()) {
-            var request=pendingRefContinuation;pendingRefContinuation=null;gitWorkflow.continueSwitch(request);
+            var request=pendingRefContinuation;pendingRefContinuation=null;resumeGitFileWrite(request);
         }
         var pending=pendingRefSave;if(pending==null||documentIo.busy())return;
         for(var view:sessionContext.presentations()) {
             var subject=documentSubject(view);if(subject==null||!subject.documentId().equals(pending.document()))continue;
             if(subject.io().busy()||!modalState().isNone())return;
         }
-        pendingRefSave=null;notice().info("Switch cancelled; document text and Undo kept");
+        pendingRefSave=null;notice().info("Git file operation cancelled; document text and Undo kept");
     }
     private void reconcileGitDocuments() {
         if(!gitChangingFiles||gitWrites.busy()||externalChanges.busy()||documentIo.busy())return;
@@ -4216,9 +4376,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if(!liveSubject(subject)||!subject.binding().equals(binding.expected()))continue;
             boolean dirty=subject.unsavedExternalChanges()||subject instanceof dev.tuink.editor.session.document.FrozenDocumentSession frozen&&frozen.hasLocalEdits();
             var source=sourceView(subject.documentId());dirty|=source!=null&&source.state().isDirty();
-            if(dirty){externalStatus(subject,"Branch changed; unsaved text kept. Use Update from disk explicitly.",true);continue;}
+            if(dirty){externalStatus(subject,"Working file changed; unsaved text kept. Use Update from disk explicitly.",true);continue;}
             if(externalChanges.start(subject,null,false))return;
-            externalStatus(subject,"Branch changed; document kept. Update from disk when file operations finish.",true);
+            externalStatus(subject,"Working file changed; document kept. Update from disk when file operations finish.",true);
         }
         gitChangingFiles=false;projectSearch.changed(System.nanoTime());eventLoop.invalidate();
     }
@@ -4236,9 +4396,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
     private void startGitWrite(dev.tuink.project.git.RepositoryWrite.Request request) {
         if (!gitWriteAvailable()) return;
-        if(request instanceof RepositoryRefs.Change change&&change.changesFiles()) {
-            if(documentIo.busy()||fileOperationBindings().stream().anyMatch(b->b.subject().io().busy())||!gitDirtyPaths(request.location()).isEmpty()) {
-                notice().warning("Documents changed; finish file operations and reopen Switch");return;
+        if(gitChangesWorkingFiles(request)) {
+            if(documentIo.busy()||fileOperationBindings().stream().anyMatch(b->b.subject().io().busy())||!gitWriteDirtyPaths(request).isEmpty()) {
+                notice().warning("Documents changed; finish file operations and reopen the Git action");return;
             }
             externalChanges.close();externalFiles.suspend();cancelPreviewReopen();cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
             gitChangingFiles=true;projectSearch.changed(System.nanoTime());
@@ -4377,12 +4537,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     &&text.repositoryDirectory.startsWith(Path.of(java.net.URI.create(run.operation().location().workTree())))) {
                 text.repositoryInvalidated=true;text.contextCurrent=false;
             }
-        if(run.operation() instanceof RepositoryRefs.Change change&&change.changesFiles()) {
+        if(gitChangesWorkingFiles(run.operation())) {
             externalFiles.suspend();
-            Path root=Path.of(java.net.URI.create(change.location().workTree()));
+            Path root=Path.of(java.net.URI.create(run.operation().location().workTree()));
             for(var binding:fileOperationBindings()) {
                 Path path=JvmDocumentStorage.boundPhysicalPath(binding.expected());
-                if(path!=null&&path.startsWith(root))gitReloads.add(binding);
+                if(path!=null&&path.startsWith(root)&&(run.operation() instanceof RepositoryRefs.Change||path.equals(gitWorkingPath(run.operation()))))gitReloads.add(binding);
             }
             if(gitOperationContext()&&(gitOperationFolderOwned||uiSessionState.project.root()==null))notes.openProject(notesDirectoryContext);
             projectSearch.changed(System.nanoTime());reconcileGitDocuments();
@@ -4688,6 +4848,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var ownerId = subject == null ? null : subject.documentId();
         cancelFileHistoryQuery(); panel.busy();
         long generation = fileHistoryRepository.observation().generation();
+        var capturedBefore=before;var capturedAfter=after;
         long query = historyComparisons.compare(before, after);
         pendingHistoryComparison = new PendingHistoryComparison(query,
             () -> !disposed && current(origin) && sessionContext.activePresentation().presentationId().equals(origin.presentationId())
@@ -4699,6 +4860,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             text -> {
                 panel.cancelled();
                 var tab = new FileHistoryDiffTab(ownerId, path, DiffContent.of(label, text), this::copyGitText);
+                tab.beforeVersion=capturedBefore;tab.afterVersion=capturedAfter;
                 tab.repositoryDirectory = directory;
                 sessionContext.addProjection(tab); activatePresentation(sessionContext.presentations().indexOf(tab)); focusDocument();
                 notice().info(label); eventLoop.invalidate();
@@ -6276,6 +6438,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 if (request != null) gitWorkflow.stage(request, false); return;
             }
             if (availability == TuinkCommand.GIT_COMMIT) { topMenu.close(); gitWorkflow.commit(); return; }
+            if(availability==TuinkCommand.GIT_CONTENT_ACTION) { topMenu.close();gitSelection.content(key.invocation());return; }
             if(availability==TuinkCommand.GIT_REF_ACTION) {
                 var target=gitSelection.refTarget(key.invocation());topMenu.close();
                 if(target!=null)try {gitWorkflow.refs(RepositoryRefs.Action.valueOf(key.invocation().argument("action").orElse("")),target);}
@@ -7181,6 +7344,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
                 sessionContext.removePresentation(deleted.presentationId()); deleted.close();
             }
+        }
+        var pendingVersion=pendingVersionUse;
+        if(pendingVersion!=null&&pendingVersion.intent()==context.intentRevision()) {
+            pendingVersionUse=null;
+            var opened=openedView==null?null:sessionContext.source(openedView);
+            if(opened!=null&&context.intentRevision()==inputIntentRevision
+                    &&pendingVersion.path().equals(JvmDocumentStorage.boundPhysicalPath(opened.documentSession().document().binding())))
+                applyFileVersion(opened.documentSession().document(),pendingVersion.content());
         }
         if (context.search() != null && openedView != null && context.intentRevision() == inputIntentRevision)
             navigateProjectSearchResult(openedView, context.search());

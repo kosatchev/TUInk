@@ -249,6 +249,32 @@ Set upstream выбирает remote-tracking ref в общем dropdown; Clear 
 Перед Switch диалог перечисляет dirty-документы и предлагает Save / Save
 copy... / Cancel. Save copy использует Save As и привязывает документ к копии.
 Исход и ошибки Git видны в общем уведомлении и Current operation.
+
+### Git: Merge и конфликты
+
+F8 → Merge & conflicts → Merge... запрашивает входящий ref/commit. Review
+показывает точный OID и затронутые пути; настоящий Merge останавливается перед
+обычным Commit. Pull (Merge) выбирается явно в Remote.
+
+Conflicts открывает список неразрешённых файлов. Enter показывает Current и
+Incoming над редактируемым Result; Base открывается отдельно. Result использует
+обычный Source с его поиском, копированием, выделением слов, Undo и Save.
+Previous/Next block и Use current/incoming/both находятся в том же меню F8;
+both сохраняет сначала текущий, затем входящий текст. Merge layout выбирает
+Auto / Side by side / Stacked независимо от режима Diff.
+
+Save Result сохраняет файл; Mark saved Result resolved... после отдельного
+подтверждения помещает сохранённый текст в индекс. Для файловых конфликтов
+доступны явные Use current/incoming file and stage и Delete file and stage.
+Подробности подтверждения прокручиваются; Save / Save copy... / Cancel остаются
+доступны при длинном описании операции. Устаревшие данные требуют Refresh conflict.
+
+Current operation → Inspect читает фактическое состояние Git, включая операции,
+начатые вне TUInk. Continue / Skip / Abort зависят от её типа. Для Merge завершение
+идёт через Commit merge..., для Stash-конфликта без владельца операции Continue
+не выдумывается. При Rebase Current — уже перебазированное дерево HEAD/onto,
+Incoming — переигрываемый коммит. Abort согласует dirty-документы через общее
+решение Save / Save copy... / Cancel.
 Create tag выбирает Lightweight / Annotated; аннотация вводится в общем
 TextArea. Tag details доступен через Actions for selection. Delete local tag
 удаляет только локальное имя. В тесном терминале используется стандартный

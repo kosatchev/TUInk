@@ -65,4 +65,18 @@ class GitDialogsTest {
         GitDialogs.place(s,viewport).handle(KeyStroke.of(KeyStroke.Key.TAB),null,this);
         assertEquals(GitDialogs.Target.APPLY,s.focus.focused().orElseThrow());assertEquals(GitDialogs.Action.APPLY,enter(s));
     }
+    @Test void longOperationReviewScrollsInsideTheDialogAndNeverDisplacesItsActions() {
+        for(var mode:List.of(GitDialogs.Mode.WRITE,GitDialogs.Mode.WRITE_DIRTY)) {
+            var s=new GitDialogs.State(mode,LOCATION);s.pendingWrite=new RepositoryCommit.Request(commit().preview,"Reviewed message\n");
+            s.confirmation=java.util.stream.IntStream.range(0,100).mapToObj(i->"Operation detail "+i).toList();
+            var p=GitDialogs.place(s,viewport);
+            for(var target:p.scope().targets()) {
+                var bounds=target.placement().bounds();assertTrue(bounds.y()>p.bounds().y());assertTrue(bounds.bottomExclusive()<p.bounds().bottomExclusive(),target.id().toString());
+            }
+            focus(s,GitDialogs.Target.FILES);p=GitDialogs.place(s,viewport);p.handle(KeyStroke.of(KeyStroke.Key.END),null,this);
+            assertNotEquals(dev.tuiframe.widget.ListView.State.initial(),s.files);
+            focus(s,mode==GitDialogs.Mode.WRITE?GitDialogs.Target.APPLY:GitDialogs.Target.SAVE_COPY);
+            assertEquals(mode==GitDialogs.Mode.WRITE?GitDialogs.Action.APPLY:GitDialogs.Action.COPY_REF,enter(s));
+        }
+    }
 }

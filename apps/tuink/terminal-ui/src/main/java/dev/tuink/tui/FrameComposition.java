@@ -76,12 +76,14 @@ record FrameComposition(
         WindowTextPainter.Layout textLayout,
         NoticeBanner.Placement deletedNotice,
         NoticeBanner.Placement externalNotice,
-        PathBar.Placement pathBar
+        PathBar.Placement pathBar,
+        GitMergeView.Placement merge
     ) {
+        Surface(TopMenuView.TopBar topBar,String bottomBar,InlinePromptBar inlinePrompt,NotificationBar notification,WindowTextPainter.Layout textLayout,NoticeBanner.Placement deletedNotice,NoticeBanner.Placement externalNotice,PathBar.Placement pathBar){this(topBar,bottomBar,inlinePrompt,notification,textLayout,deletedNotice,externalNotice,pathBar,null);}
         Surface(TopMenuView.TopBar topBar, String bottomBar, InlinePromptBar inlinePrompt,
             NotificationBar notification, WindowTextPainter.Layout textLayout,
             NoticeBanner.Placement deletedNotice, NoticeBanner.Placement externalNotice) {
-            this(topBar, bottomBar, inlinePrompt, notification, textLayout, deletedNotice, externalNotice, null);
+            this(topBar, bottomBar, inlinePrompt, notification, textLayout, deletedNotice, externalNotice, null,null);
         }
         Surface {
             Objects.requireNonNull(topBar, "topBar");

@@ -116,7 +116,7 @@ class GitHistoryActionsIntegrationTest {
     }
     @Test void milestoneM2SwitchPartialStageCommitAndAmendKeepTheRemainingHunk() throws Exception {
         try(var w=fixture()) {
-            git("branch","topic");chooseBranch(w,"topic");menuAction(w,"git-refs","SWITCH");w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading);apply(w);finished(w);
+            git("branch","topic");w.command(TuinkCommand.GIT_REFRESH);chooseBranch(w,"topic");menuAction(w,"git-refs","SWITCH");w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading);apply(w);finished(w);
             assertEquals("topic",git("branch","--show-current").strip());w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
             String saved=String.join("\n",original()).replace("line 0\n","FIRST\n").replace("line 23\n","LAST\n");Files.writeString(root.resolve("file.txt"),saved);
             w.command(TuinkCommand.GIT_OPEN);w.await(()->w.ui.sidebar.git.selection()!=null);w.event(KeyStroke.of(KeyStroke.Key.ENTER));w.await(()->w.selected() instanceof DiffTab);find(w,"FIRST");

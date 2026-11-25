@@ -59,6 +59,10 @@ public final class TextField implements InteractiveWidget<TextField.Action> {
 
     private String value = "";
     private String placeholder = "";
+    private boolean secret;
+    /** Masks painted cells and excludes the selection from clipboard export. */
+    public TextField secret(boolean value){secret=value;return this;}
+    public boolean secret(){return secret;}
     /** Presentation-only hint; it never participates in editing, selection or submission. */
     public TextField placeholder(String text) {
         placeholder = dev.tuiframe.text.TerminalPlainText.singleLine(Objects.requireNonNull(text));
@@ -188,7 +192,7 @@ public final class TextField implements InteractiveWidget<TextField.Action> {
     }
 
     public String selectedText() {
-        return text().substring(selectionStart(), selectionEnd());
+        return secret?"":text().substring(selectionStart(), selectionEnd());
     }
 
     public void selectAll() {
@@ -694,7 +698,8 @@ public final class TextField implements InteractiveWidget<TextField.Action> {
                     return;
                 }
                 canvas.fill(bounds, style);
-                CellText.draw(canvas, bounds.x(), bounds.y(), visibleText, style);
+                String displayed=owner.secret?"•".repeat(CellText.width(visibleText)):visibleText;
+                CellText.draw(canvas, bounds.x(), bounds.y(), displayed, style);
                 if (!placeholder.isEmpty())
                     CellText.drawClipped(canvas, bounds.x(), bounds.y(), placeholder, ControlStyles.placeholder(theme, state), bounds.width());
                 if (state.enabled() && selectionRight > selectionLeft) {
@@ -703,7 +708,7 @@ public final class TextField implements InteractiveWidget<TextField.Action> {
                     if (canvas.clip(new Rect(bounds.x() + selectionLeft, bounds.y(),
                         selectionRight - selectionLeft, 1))) {
                         canvas.fill(bounds, selected);
-                        CellText.draw(canvas, bounds.x(), bounds.y(), visibleText, selected);
+                        CellText.draw(canvas, bounds.x(), bounds.y(), displayed, selected);
                     }
                 }
             } finally {

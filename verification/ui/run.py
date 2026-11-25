@@ -172,11 +172,14 @@ def format5_snapshot(home, document, original, text):
 
 
 class Regressions:
-    def __init__(self, root, java, classpath):
+    def __init__(self, root, java, classpath, native_executable=None):
         self.root, self.java, self.classpath = root, java, classpath
+        self.native_executable = native_executable
         self.sessions = []
 
     def session(self, name, document=None, **kwargs):
+        if self.native_executable is not None:
+            kwargs["native_executable"] = self.native_executable
         session = Session(self.root / name, self.java, self.classpath, document, **kwargs)
         self.sessions.append(session)
         return session
@@ -2524,6 +2527,18 @@ class Regressions:
         from git_fragments import git_versions
         git_versions(self)
 
+    def git_network(self):
+        from git_network import git_network
+        git_network(self)
+
+    def git_network_auth(self):
+        from git_network import git_network_auth
+        git_network_auth(self)
+
+    def git_network_ssh(self):
+        from git_network import git_network_ssh
+        git_network_ssh(self)
+
     def git_history_actions(self):
         from git_history_actions import git_history_actions
         git_history_actions(self)
@@ -3293,7 +3308,7 @@ class Regressions:
             session.finish()
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-actions", "git-stage", "git-workflow", "git-workflow-compact", "git-batch", "git-fragments", "git-history-actions", "git-milestone-m2", "git-versions", "git-refs", "git-switch", "git-operation", "git-foundation", "git-graph", "file-history", "git-files-diff", "session-history", "palette-scrollbars", "history-views")
+SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-actions", "git-stage", "git-workflow", "git-workflow-compact", "git-batch", "git-fragments", "git-history-actions", "git-milestone-m2", "git-network", "git-network-auth", "git-versions", "git-refs", "git-switch", "git-operation", "git-foundation", "git-graph", "file-history", "git-files-diff", "session-history", "palette-scrollbars", "history-views")
 
 
 def classpath_manifest(classpath):
@@ -3315,20 +3330,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--java", default=os.environ.get("JAVA_HOME", "") + "/bin/java" if os.environ.get("JAVA_HOME") else "java")
     parser.add_argument("--classpath", default=str(repository_root / "apps/tuink/launcher/build/install/tuink/lib/*"))
+    parser.add_argument("--binary", type=Path, help="Use a built native executable instead of Java")
     parser.add_argument("--output-root", type=Path, default=repository_root / "build/ui-regression")
-    parser.add_argument("scenarios", nargs="*", choices=SCENARIOS)
+    parser.add_argument("scenarios", nargs="*", choices=SCENARIOS + ("git-network-ssh",))
     args = parser.parse_args()
     java = shutil.which(args.java)
     if not java:
         parser.error(f"Java executable not found: {args.java}")
     args.classpath = os.pathsep.join(str(Path(entry).resolve()) for entry in args.classpath.split(os.pathsep))
-    before = classpath_manifest(args.classpath)
+    if args.binary and not args.binary.is_file():
+        parser.error("Native executable does not exist: " + str(args.binary))
+    before = {str(args.binary.resolve()): hashlib.sha256(args.binary.read_bytes()).hexdigest()} if args.binary else classpath_manifest(args.classpath)
     args.output_root.mkdir(parents=True, exist_ok=True)
     report = Path(tempfile.mkdtemp(prefix="run-", dir=args.output_root.resolve()))
     # Real discovery must not mistake ordinary fixtures for TUInk's parent Git
     # repository. Keep fixtures outside the checkout and copy diagnostics back.
     root = Path(tempfile.mkdtemp(prefix="tuink-ui-", dir="/tmp"))
-    regression = Regressions(root, str(Path(java).resolve()), args.classpath)
+    regression = Regressions(root, str(Path(java).resolve()), args.classpath, args.binary)
     failed = []
     for name in args.scenarios or SCENARIOS:
         try:
@@ -3337,7 +3355,8 @@ def main():
         except Exception:
             failed.append(name)
             traceback.print_exc()
-    if before != classpath_manifest(args.classpath):
+    after = {str(args.binary.resolve()): hashlib.sha256(args.binary.read_bytes()).hexdigest()} if args.binary else classpath_manifest(args.classpath)
+    if before != after:
         failed.append("classpath-changed-during-run")
     for session in regression.sessions:
         for source in [*session.snapshots, session.root / "terminal.log", session.root / "terminal-attributes.json"]:
@@ -3348,7 +3367,7 @@ def main():
     for source in [*root.glob("*-manifest.json"), *root.glob("*-facts.json")]:
         shutil.copyfile(source, report / source.name)
     (report / "result.json").write_text(json.dumps({"failed": failed, "scenarios": args.scenarios or SCENARIOS,
-        "fixtures": str(root)}, indent=2) + "\n", encoding="utf-8")
+        "fixtures": str(root), "binary": str(args.binary.resolve()) if args.binary else None, "artifacts": before}, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"failed": failed, "logs": str(report), "fixtures": str(root)}), flush=True)
     return bool(failed)
 

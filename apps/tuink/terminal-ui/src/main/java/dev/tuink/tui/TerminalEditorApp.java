@@ -1587,6 +1587,26 @@ public class TerminalEditorApp {
             null, layers, composition.fullRedraw());
     }
 
+    private void paintLineAnnotations(Canvas canvas,FrameComposition.Document document,boolean wrap,boolean words,boolean color) {
+        var builder=document.planBuilder();int width=builder.annotationWidth();if(width==0)return;
+        var layout=document.layout();var bounds=layout.editorBounds();
+        var region=new Rect(bounds.x()-width,bounds.y(),width,layout.contentRows());
+        var coordinates=new dev.tuink.render.EditorViewCoordinates(builder.textLayout(),layout.contentColumns(),wrap,words,builder.tabWidth());
+        int top=coordinates.rowOffset(new dev.tuink.render.EditorViewCoordinates.Top(document.state().getTopLine(),document.state().getTopWrapSegment()));
+        var style=color?styles.windows().renderGutter():CellStyle.DEFAULT;
+        int saved=canvas.save();
+        try {
+            canvas.clip(region);canvas.fill(region,style);
+            for(int row=0;row<region.height();row++) {
+                if(top+row>=coordinates.totalRows())break;
+                var line=coordinates.topAtRow(top+row);
+                String label=line.segment()==0?builder.lineAnnotation(line.line()):"";
+                CellText.draw(canvas,region.x(),region.y()+row,CellText.clip(label,0,Math.max(0,width-2)),style);
+                CellText.draw(canvas,region.x()+width-1,region.y()+row,"│",style);
+            }
+        }finally{canvas.restore(saved);}
+    }
+
     private RenderFrameResult renderFrame(
         FrameComposition composition,
         RenderFrameController services
@@ -1689,6 +1709,7 @@ public class TerminalEditorApp {
             current = renderer.rasterize(plan, rows, cols, contentTopRow, surface.textLayout());
         }
         Canvas canvas = frameCanvas(current, rows, cols);
+        paintLineAnnotations(canvas,document,composition.wrapLines(),composition.wrapWords(),colorEnabled);
         paintFrameOverlays(current, canvas, rows, cols, surface, layers, searchBarPlacement, colorEnabled);
 
         EditorView.CursorPosition editorCursor = editorView.cursorFromPlan(plan, contentTopRow);

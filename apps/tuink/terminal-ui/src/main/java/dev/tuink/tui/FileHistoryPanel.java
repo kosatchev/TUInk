@@ -26,6 +26,9 @@ final class FileHistoryPanel {
         boolean selectable() { return !metadata && (entry != null || local != null || ink != null); }
 
     }
+    private dev.tuink.project.git.RepositoryHistory.Filters filters=dev.tuink.project.git.RepositoryHistory.Filters.NONE;
+    dev.tuink.project.git.RepositoryHistory.Filters filters(){return filters;}
+    void filters(dev.tuink.project.git.RepositoryHistory.Filters value){if(filters.equals(value))return;filters=value;historyEpoch++;if(target!=null){target=target.withFilters(value);resetGitHistory("",true);}else {epoch++;rebuild();}}
     private Path file;
     private dev.tuink.editor.document.DocumentId localOwner;
     private List<dev.tuink.editor.storage.DocumentCheckpoints.Entry> localEntries = List.of();
@@ -190,6 +193,8 @@ final class FileHistoryPanel {
                 c.author(), c.authoredAt(), c.subject(), c.shallowBoundary());
         }).toList();
         var graph = GitHistoryGraph.layout(graphCommits); var next = new ArrayList<Row>();
+        if(filters.active())next.add(new Row(filters.summary(),null,true,null));
+        if(pages.stream().anyMatch(Page::filterLimited))next.add(new Row("Filtered scan limited · narrow the query",null,true,null));
         var time = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss").withZone(java.time.ZoneId.systemDefault());
         for (int i = localEntries.size() - 1; i >= 0; i--) {
             var checkpoint = localEntries.get(i);

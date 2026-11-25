@@ -319,6 +319,34 @@ released by their worktree. Remote-tracking refs support creating a local
 tracking branch; local branches support Set/Clear upstream. These actions use
 the locally known refs without an implicit Fetch or server deletion.
 
+**Commit details** in **Actions for selection** opens the complete message,
+author and committer, dates, parent OIDs, refs and signature presence in the
+main text area, with ordinary Find, selection and Copy. A signature is labelled
+as unverified; opening details does not run a signature verifier. File History
+also offers **Version details** for local checkpoints, with their own identities.
+
+**Git → Inspect history → Compare trees...** compares two commit OIDs or local
+ref names. **Use as comparison A** and **Compare A to this commit...** also pick
+the sides from history. The resulting file list expands into the usual Unified
+or Parallel Diff. The sides are committed trees, including reverse comparisons.
+
+**Amend HEAD...** shows the replaced OID and offers **Message only** or
+**Message and staged changes**. Message only preserves the staged composition.
+**Create fixup commit...** uses the selected target and actual index; autosquash
+is a separate operation. Changed inputs and hook failures keep the message draft.
+
+**Blame column** in **Inspect history** toggles authorship beside the Source
+text. Working and unsaved changed lines are marked **Uncommitted**. **Show line
+commit** opens metadata; **Open previous revision** opens the immutable file,
+with a comparison to HEAD available through Actions. Authorship stays outside
+text selection and Copy. Blame supports bounded UTF-8 text (12,000 lines and
+1 MiB characters); shallow boundaries are marked explicitly.
+
+**History filters...** applies text/hash, author, author-date range and literal
+repository path to the active repository or file history. A summary and **Clear
+history filters** show and reset the query. Sorting and scope remain separate;
+local checkpoints stay visible. A limited scan is reported explicitly.
+
 **Switch branch** first resolves unsaved documents through **Save / Save
 copy... / Cancel**. Save copy uses the ordinary Save As flow and rebinds the
 document to its copy. Native Git preserves saved local changes and refuses

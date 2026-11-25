@@ -37,6 +37,8 @@ final class UiSessionState {
     boolean gitFileHistoryAvailable;
     GitSelectionActions.Menu gitSelection = GitSelectionActions.Menu.EMPTY;
     boolean gitWriteBusy;
+    boolean gitBlameAvailable,gitBlameEnabled,gitBlameLineAvailable,gitBlamePreviousAvailable;
+    boolean gitHistoryFiltersActive;
     dev.tuink.workbench.git.RepositoryOperationSession.View gitOperation = dev.tuink.workbench.git.RepositoryOperationSession.View.EMPTY;
     dev.tuink.tui.flow.GitPreferences gitPreferences = dev.tuink.tui.flow.GitPreferences.defaults();
     boolean localHistorySetting;

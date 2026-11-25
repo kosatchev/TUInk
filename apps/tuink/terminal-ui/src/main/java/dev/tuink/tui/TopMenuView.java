@@ -364,6 +364,17 @@ final class TopMenuView {
             gitSelectionEntries(ui.gitSelection, ui.gitWriteBusy, ui.gitOperation.canCheck()),
             submenu("git-prepare", "Prepare changes", gitPrepareEntries(ui)),
             item(TuinkCommand.GIT_COMMIT, "Commit...", (ui.gitAvailable || ui.gitFileHistoryAvailable) && !ui.gitWriteBusy, 'm'),
+            item(TuinkCommand.GIT_AMEND,"Amend HEAD...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
+            submenu("git-inspect","Inspect history",List.of(
+                item(TuinkCommand.GIT_COMPARE_COMMITS,"Compare trees...",ui.gitAvailable||ui.gitFileHistoryAvailable),
+                item(TuinkCommand.GIT_HISTORY_FILTERS,"History filters...",ui.gitAvailable||ui.gitFileHistoryAvailable),
+                item(TuinkCommand.GIT_CLEAR_HISTORY_FILTERS,"Clear history filters",ui.gitHistoryFiltersActive),
+                separator(),
+                marked(CommandInvocation.of(TuinkCommand.GIT_BLAME_TOGGLE.id()),"Blame column",ui.gitBlameAvailable,0,
+                    ui.gitBlameEnabled?MenuBar.Indicator.CHECKED:MenuBar.Indicator.UNCHECKED),
+                item(TuinkCommand.GIT_BLAME_DETAILS,"Show line commit",ui.gitBlameLineAvailable),
+                item(TuinkCommand.GIT_BLAME_PREVIOUS,"Open previous revision",ui.gitBlamePreviousAvailable)
+            )),
             gitRefEntries(ui.gitSelection,ui.gitWriteBusy),
             gitOperationEntries(ui.gitOperation),
             separator(),
@@ -414,15 +425,21 @@ final class TopMenuView {
             java.util.Map.of("selection",selection.token(),"action",action.id())),action.label(),action.enabled()&&!busy,0,MenuBar.Indicator.NONE));
         return entries;
     }
+    private static List<EntrySpec> filteredContentEntries(GitSelectionActions.Menu selection,boolean busy,java.util.function.Predicate<GitSelectionActions.ContentAction> predicate) {
+        var entries=new ArrayList<EntrySpec>();
+        for(var action:selection.actions())if(predicate.test(action))entries.add(marked(new CommandInvocation(TuinkCommand.GIT_CONTENT_ACTION.id(),
+            java.util.Map.of("selection",selection.token(),"action",action.id())),action.label(),action.enabled()&&!busy,0,MenuBar.Indicator.NONE));
+        return entries;
+    }
     private static List<EntrySpec> versionEntries(GitSelectionActions.Menu selection,boolean busy) {
-        if(selection.actions().stream().noneMatch(a->a.id().startsWith("use-")))return List.of();
-        return contentEntries(selection,busy);
+        return filteredContentEntries(selection,busy,a->a.id().startsWith("use-")||a.id().startsWith("restore-")||a.id().startsWith("version-details-"));
     }
     private static List<EntrySpec> gitPrepareEntries(UiSessionState ui) {
         var entries=new ArrayList<EntrySpec>();
         entries.add(item(TuinkCommand.GIT_STAGE_ALL,"Stage all saved changes...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy));
         entries.add(item(TuinkCommand.GIT_UNSTAGE_ALL,"Unstage all...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy));
-        if(!ui.gitSelection.actions().isEmpty()) {entries.add(separator());entries.addAll(contentEntries(ui.gitSelection,ui.gitWriteBusy));}
+        var prepared=filteredContentEntries(ui.gitSelection,ui.gitWriteBusy,a->a.id().startsWith("stage-")||a.id().startsWith("unstage-")||a.id().startsWith("restore-"));
+        if(!prepared.isEmpty()){entries.add(separator());entries.addAll(prepared);}
         return entries;
     }
 

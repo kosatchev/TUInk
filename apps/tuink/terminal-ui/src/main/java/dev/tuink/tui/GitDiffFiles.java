@@ -11,10 +11,15 @@ import java.util.function.Consumer;
 /** A bounded, window-local file accordion. Reads are queued for the repository worker. */
 final class GitDiffFiles {
     static final int MAX_LOADED_FILES = 16, MAX_ROWS = 40000, MAX_CHARACTERS = 8 * 1024 * 1024;
-    sealed interface Input permits Commit, Branch, Direct, Captured {
+    sealed interface Input permits Commit, Branch, Direct, Captured, Trees {
         GitPath path();
         String label();
         char marker();
+    }
+    record Trees(RepositoryInspect.TreeFile request) implements Input {
+        public GitPath path(){return request.change().path();}
+        public String label(){return pathLabel(request.change());}
+        public char marker(){return changeMarker(request.change().kind());}
     }
     record Commit(RepositoryHistory.FileRequest request) implements Input {
         public GitPath path() { return request.change().path(); }
@@ -137,6 +142,11 @@ final class GitDiffFiles {
     }
     static GitDiffFiles single(RepositoryDiff diff) {
         return new GitDiffFiles(List.of(diff.label()), List.of(new Direct(diff)));
+    }
+    static GitDiffFiles trees(RepositoryInspect.Trees value) {
+        var titles=new ArrayList<>(List.of("Commit trees · "+value.label(),"Before: "+value.before().commitId(),"After: "+value.after().commitId()));
+        if(value.truncated())titles.add("File list limited");
+        return new GitDiffFiles(titles,value.changes().stream().map(c->new Trees(new RepositoryInspect.TreeFile(value,c))).toList());
     }
     static GitDiffFiles captured(DiffContent content, GitPath path) {
         var value = new GitDiffFiles(List.of(content.label()), List.of(new Captured(content, path)));

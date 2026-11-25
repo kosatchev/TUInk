@@ -70,5 +70,25 @@ class GitWorkflowControllerTest {
             flow.stage(request,false);flow.action(GitDialogs.Action.SAVE_AND_STAGE);assertEquals(1,host.saves);assertEquals(1,host.writes.size());
             flow.identity();flow.tick();ui.gitDialog.name.set("Cancelled author");flow.cancel();assertEquals(1,host.writes.size());
         }
+    }    @Test void oldInspectionCannotPublishAfterAWorktreeOrDialogChange() {
+        var ui=new UiSessionState();var shown=new ArrayList<RepositoryInspect.Details>();var intent=new AtomicLong();
+        var host=new Host(){
+            @Override public void commitDetails(RepositoryInspect.Details details){shown.add(details);}
+            @Override public BooleanSupplier inspectionContext(){long captured=intent.get();return ()->intent.get()==captured;}
+        };
+        var service=new Service(){@Override public RepositoryInspect.DetailsResult details(RepositoryRefs.Target target,BooleanSupplier cancelled){
+            var p=new RepositoryInspect.Person("Author","author@example.invalid","2026-01-01T00:00:00Z");
+            return new RepositoryInspect.DetailsReady(new RepositoryInspect.Details(target,"b".repeat(40),List.of(),p,p,"message",List.of(),"Unsigned"));
+        }};
+        var tasks=new ArrayList<Runnable>();
+        try(var flow=new GitWorkflowController(service,ui,host,new DocumentIoController(tasks::add),()->0L)) {
+            var a=snapshot(A);flow.details(new RepositoryRefs.Target(A,a.head(),"",a.head().objectId(),a.head().objectId()));
+            host.location=B;tasks.removeFirst().run();flow.tick();assertTrue(shown.isEmpty());
+            var b=snapshot(B);flow.details(new RepositoryRefs.Target(B,b.head(),"",b.head().objectId(),b.head().objectId()));
+            flow.filters(RepositoryHistory.Filters.NONE,ignored->{});tasks.removeFirst().run();flow.tick();assertTrue(shown.isEmpty());assertEquals(GitDialogs.Mode.FILTERS,ui.gitDialog.mode);
+            flow.cancel();flow.details(new RepositoryRefs.Target(B,b.head(),"",b.head().objectId(),b.head().objectId()));
+            intent.incrementAndGet();tasks.removeFirst().run();flow.tick();assertTrue(shown.isEmpty());
+        }
     }
+
 }

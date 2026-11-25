@@ -16,6 +16,7 @@ import java.util.Objects;
 
 /** Retained controls, dialog state, and Help reflow anchor for one terminal view. */
 final class TabUiState implements AutoCloseable {
+    GitMergeView merge;
     final GitBlameState blame=new GitBlameState();
     MarkdownPreviewState preview = new MarkdownPreviewState();
     PreviewTab replacingPreview;
@@ -103,6 +104,7 @@ final class TabUiState implements AutoCloseable {
     @Override public void close() {
         if (closed) return;
         closed = true;
+        merge=null;
         searchResultTarget = null;
         replacingPreview = null;
         if (log != null) { log.close(); log = null; }

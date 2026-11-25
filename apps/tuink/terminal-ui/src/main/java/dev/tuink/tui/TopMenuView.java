@@ -379,9 +379,11 @@ final class TopMenuView {
                 item(TuinkCommand.GIT_BLAME_PREVIOUS,"Open previous revision",ui.gitBlamePreviousAvailable)
             )),
             gitRefEntries(ui.gitSelection,ui.gitWriteBusy),
+            submenu("git-merge","Merge & conflicts",gitMergeEntries(ui)),
             submenu("git-network","Remote",List.of(
                 item(TuinkCommand.GIT_FETCH,"Fetch...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
                 item(TuinkCommand.GIT_FETCH_ALL,"Fetch all...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
+                item(TuinkCommand.GIT_PULL_MERGE,"Pull (Merge)...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
                 item(TuinkCommand.GIT_PULL_FF,"Pull (Fast-forward only)...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
                 item(TuinkCommand.GIT_PUSH,"Push...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
                 item(TuinkCommand.GIT_PUSH_TAGS,"Push tags...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
@@ -394,7 +396,7 @@ final class TopMenuView {
                 item(TuinkCommand.GIT_REMOTE_EDIT,"Edit selected remote...",ui.gitRemoteEditable&&!ui.gitWriteBusy),
                 item(TuinkCommand.GIT_REMOTE_REMOVE,"Remove local remote...",ui.gitRemoteEditable&&!ui.gitWriteBusy)
             )),
-            gitOperationEntries(ui.gitOperation),
+            gitOperationEntries(ui),
             separator(),
             item(TuinkCommand.GIT_OPEN_ROOT, "Open repository in Files", ui.gitAvailable || ui.gitFileHistoryAvailable, 'o'),
             item(TuinkCommand.GIT_REFRESH, "Refresh", ui.gitAvailable || ui.gitFileHistoryAvailable, 'r')
@@ -461,8 +463,26 @@ final class TopMenuView {
         return entries;
     }
 
-    private static EntrySpec gitOperationEntries(dev.tuink.workbench.git.RepositoryOperationSession.View operation) {
+    private static EntrySpec mergeToggle(TuinkCommand command,String label,boolean enabled,boolean checked){return marked(CommandInvocation.of(command.id()),label,enabled,0,checked?MenuBar.Indicator.CHECKED:MenuBar.Indicator.UNCHECKED);}
+    private static List<EntrySpec> gitMergeEntries(UiSessionState ui){
+        boolean repo=ui.gitAvailable||ui.gitFileHistoryAvailable,write=!ui.gitWriteBusy,conflict=ui.gitMergeConflict;
+        return List.of(item(TuinkCommand.GIT_MERGE,"Merge...",repo&&write&&(ui.gitMergeState==null||!ui.gitMergeState.active())),item(TuinkCommand.GIT_CONFLICTS,"Conflicts...",repo),item(TuinkCommand.GIT_CONFLICT_REFRESH,"Refresh conflict",conflict),separator(),
+            item(TuinkCommand.GIT_MERGE_PREVIOUS,"Previous block",ui.gitMergeView&&ui.gitMergeBlocks>0),item(TuinkCommand.GIT_MERGE_NEXT,"Next block",ui.gitMergeView&&ui.gitMergeBlocks>0),
+            item(TuinkCommand.GIT_MERGE_USE_CURRENT,"Use current block",ui.gitMergeView&&ui.gitMergeBlocks>0),item(TuinkCommand.GIT_MERGE_USE_INCOMING,"Use incoming block",ui.gitMergeView&&ui.gitMergeBlocks>0),item(TuinkCommand.GIT_MERGE_USE_BOTH,"Use both · current then incoming",ui.gitMergeView&&ui.gitMergeBlocks>0),separator(),
+            item(TuinkCommand.GIT_CONFLICT_BASE,"Open Base",conflict),item(TuinkCommand.GIT_CONFLICT_CURRENT,"Open Current",conflict),item(TuinkCommand.GIT_CONFLICT_INCOMING,"Open Incoming",conflict),separator(),
+            item(TuinkCommand.DOCUMENT_SAVE,"Save Result",ui.gitMergeView),item(TuinkCommand.GIT_RESOLVE_SAVED,"Mark saved Result resolved...",conflict&&ui.gitMergeSaved&&write),item(TuinkCommand.GIT_RESOLVE_CURRENT,"Use current file and stage...",conflict&&ui.gitMergeCurrent&&write),item(TuinkCommand.GIT_RESOLVE_INCOMING,"Use incoming file and stage...",conflict&&ui.gitMergeIncoming&&write),item(TuinkCommand.GIT_RESOLVE_DELETE,"Delete file and stage...",conflict&&ui.gitMergeCanResolve&&write),separator(),
+            submenu("git-merge-layout","Merge layout",List.of(mergeToggle(TuinkCommand.GIT_MERGE_AUTO,"Auto",ui.gitMergeView,ui.gitMergeLayout==GitMergeView.Layout.AUTO),mergeToggle(TuinkCommand.GIT_MERGE_PARALLEL,"Side by side",ui.gitMergeView,ui.gitMergeLayout==GitMergeView.Layout.SIDE_BY_SIDE),mergeToggle(TuinkCommand.GIT_MERGE_STACKED,"Stacked",ui.gitMergeView,ui.gitMergeLayout==GitMergeView.Layout.STACKED))),item(TuinkCommand.GIT_MERGE_EXIT,"Close Merge inputs",ui.gitMergeView));
+    }
+    private static EntrySpec gitOperationEntries(UiSessionState ui) {
+        var operation=ui.gitOperation;var nativeState=ui.gitMergeState;boolean repo=ui.gitAvailable||ui.gitFileHistoryAvailable;
         var entries = new ArrayList<EntrySpec>();
+        entries.add(information(nativeState==null?"Repository state: Refresh to inspect":nativeState.label()+" · "+nativeState.conflicts().size()+" unresolved"));
+        entries.add(item(TuinkCommand.GIT_STATE_DETAILS,"Inspect repository operation...",repo));
+        entries.add(item(TuinkCommand.GIT_CONFLICTS,"Conflicts...",repo));
+        entries.add(item(TuinkCommand.GIT_CONTINUE,nativeState!=null&&nativeState.kind()==dev.tuink.project.git.RepositoryMerge.Kind.MERGE?"Commit merge...":"Continue...",nativeState!=null&&nativeState.canContinue()&&!ui.gitWriteBusy));
+        entries.add(item(TuinkCommand.GIT_SKIP,"Skip...",nativeState!=null&&nativeState.canSkip()&&!ui.gitWriteBusy));
+        entries.add(item(TuinkCommand.GIT_ABORT,"Abort...",nativeState!=null&&nativeState.canAbort()&&!ui.gitWriteBusy));
+        entries.add(separator());
         entries.add(information(operation.available() ? "Target: " + operation.target() : "No Git operation"));
         if (operation.available()) entries.add(information(operation.message()));
         entries.add(separator());
@@ -473,7 +493,7 @@ final class TopMenuView {
             "Stop", operation.canStop(), 's', MenuBar.Indicator.NONE));
         entries.add(marked(new CommandInvocation(TuinkCommand.GIT_OPERATION_CHECK.id(), arguments),
             "Check result", operation.canCheck(), 'c', MenuBar.Indicator.NONE));
-        return new EntrySpec(null, "Current operation", operation.available(), 'c', "git-operation", entries, MenuBar.Indicator.NONE);
+        return new EntrySpec(null, "Current operation", repo||operation.available(), 'c', "git-operation", entries, MenuBar.Indicator.NONE);
     }
 
     private static List<EntrySpec> editEntries(ActiveSurface surface) {

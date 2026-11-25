@@ -64,7 +64,7 @@ final class WindowChrome {
         SplitPane explorerSplit, Rect documentPane,
         InlinePromptBar prompt, NotificationBar notification, SaveAsBarView.Placement saveAs,
         ConfirmBarView.Placement confirm, SearchBarView.Placement search, WindowTextPainter.Layout textLayout,
-        NoticeBanner.Placement deletedNotice, NoticeBanner.Placement externalNotice, PathBar.Placement pathBar) {
+        NoticeBanner.Placement deletedNotice, NoticeBanner.Placement externalNotice, PathBar.Placement pathBar,GitMergeView.Placement merge) {
         Rect contentBounds(boolean reserveNotification) {
             return new Rect(documentPane.x(), contentTopRow, documentPane.width(), Math.max(0,
                 input.rows() - 1 - contentTopRow - prompt.height() - (reserveNotification ? notification.height() : 0)
@@ -161,6 +161,11 @@ final class WindowChrome {
                 .layout(new Rect(documentPane.x(), top, documentPane.width(), 1));
             top++;
         }
+        GitMergeView.Placement merge=null;
+        if(tab.merge!=null&&input.context().activePresentation() instanceof TerminalEditorApp.EditorTab){
+            merge=tab.merge.place(new Rect(documentPane.x(),top,documentPane.width(),Math.max(0,input.rows()-1-top-prompt.height()-notification.height()-pathNoticeRows)));
+            if(merge!=null)top+=merge.bounds().height();
+        }
         var document = workspace.child(new Rect(documentPane.x(), top - 1, documentPane.width(), Math.max(0, input.rows() - top)));
         var footerParent = windowPrompt
             ? window.child(new Rect(0, top, input.cols(), Math.max(0, input.rows() - top))) : document;
@@ -232,7 +237,7 @@ final class WindowChrome {
         } else if (!tab.searchMode && !tab.preview.searchVisible) tab.searchFocusManager.deactivate(TerminalEditorApp.SEARCH_SCOPE_ID);
         int inset = showTabs ? 2 : 0;
         return new Prepared(input, showTabs, top, new Rect(0, inset, input.cols(), Math.max(0, input.rows() - inset)),
-            explorerSplit, documentPane, prompt, notification, placedSave, placedConfirm, placedSearch, textLayout, deletedNotice, externalNotice, pathBar);
+            explorerSplit, documentPane, prompt, notification, placedSave, placedConfirm, placedSearch, textLayout, deletedNotice, externalNotice, pathBar,merge);
     }
 
     private static Result complete(Prepared prepared, Content content) {
@@ -314,7 +319,7 @@ final class WindowChrome {
             && input.modal().isNone() && !tab.openFileMode && !input.menu().state().isOpen()) {
             String detail = sidebar.gitTree.selectionStatus(sidebar.selectedEntry()); if (!detail.isEmpty()) status = detail;
         }
-        return new Result(new FrameComposition.Surface(topBar, status, prepared.prompt(), prepared.notification(), prepared.textLayout(), prepared.deletedNotice(), prepared.externalNotice(), prepared.pathBar()),
+        return new Result(new FrameComposition.Surface(topBar, status, prepared.prompt(), prepared.notification(), prepared.textLayout(), prepared.deletedNotice(), prepared.externalNotice(), prepared.pathBar(),prepared.merge()),
             new FrameComposition.Layers(tabs, menuPlacement, prepared.saveAs() != null, prepared.saveAs(), prepared.confirm(),
                 picker, help, format, focus.modalAttention.highlighted(), focus.blockingContentFocused, blocking, explorer, fileDialog, searchSettings, notesDialog, gitDialog), prepared.search());
     }

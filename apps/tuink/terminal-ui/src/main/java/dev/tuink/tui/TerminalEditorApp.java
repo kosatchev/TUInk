@@ -1349,6 +1349,7 @@ public class TerminalEditorApp {
     private void paintFrameOverlays(CellBuffer current, Canvas canvas, int rows, int cols,
         FrameComposition.Surface surface, FrameComposition.Layers layers, SearchBarView.Placement search,
         boolean colorEnabled) {
+        if(surface.merge()!=null)surface.merge().paint(canvas,popupWidgetTheme(colorEnabled));
         if (layers.explorer() != null) layers.explorer().paint(canvas,
             explorerWidgetTheme(colorEnabled));
         if (surface.pathBar() != null) surface.pathBar().paint(canvas, explorerWidgetTheme(colorEnabled));
@@ -2055,6 +2056,7 @@ public class TerminalEditorApp {
                 && index < sourceMatchFlags.length && sourceMatchFlags[index];
             String qualifier = tab instanceof PreviewTab ? "Preview"
                 : source == null ? tab.qualifier() : context.previewFor(source.documentSession().viewId()) == null ? "" : "Source";
+            if(tab.uiState().merge!=null)qualifier="Merge result";
             if (tab.uiState().log != null) qualifier = "Log";
             Path file = JvmDocumentStorage.pathOf(resource);
             if (file == null && subject == null) file = tab.captionPath();

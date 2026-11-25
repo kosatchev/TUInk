@@ -23,6 +23,8 @@ The scenarios protect the following user behavior:
 | `git-history-actions` | Commit details, tree comparison, Blame for unsaved lines and history filters through keyboard menus. |
 | `git-milestone-m2` | Switch → partial Stage → Commit → message-only Amend; native Git facts preserve the remaining working hunk. |
 | `git-network` | M3: Clone → Save/Stage/Commit → Push + tag → second Clone → Fetch and FF-only Pull, dirty Cancel/Undo, tracking and Fetch time. |
+| `git-merge` | Keyboard-only Merge review → two block decisions with Source Undo → exact saved Result → explicit stage → ordinary two-parent Commit; parallel/stacked layouts and terminal restoration. |
+| `git-merge-external` | Reopen during a native Rebase, inspect its actual state without changing stages, cancel Abort with a dirty Result, then restore the recorded original branch and file. |
 | `git-network-auth` | Trusted local smart HTTPS, sequential masked prompts, rejected credentials and cancellation, no secrets in terminal logs. |
 | `git-network-ssh` (optional) | Real OpenSSH with private ssh-agent, checked host key and encrypted-key askpass through a local SSH fixture. |
 | `git-fragments` | Keyboard-only hunk Stage/Unstage, selected-line Stage in Parallel and working-file hunk restore verify exact Index/disk/HEAD with system Git and preserve Source |

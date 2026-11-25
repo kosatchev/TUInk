@@ -9,6 +9,10 @@ import dev.tuink.project.search.SearchPreferences;
 import dev.tuink.editor.storage.ResourceMode;
 
 final class UiSessionState {
+    dev.tuink.project.git.RepositoryMerge.State gitMergeState;
+    boolean gitMergeCanResolve,gitMergeView,gitMergeConflict,gitMergeCurrent,gitMergeIncoming,gitMergeSaved;
+    int gitMergeBlocks;
+    GitMergeView.Layout gitMergeLayout=GitMergeView.Layout.AUTO;
     final ProjectContext project = new ProjectContext();
     dev.tuiframe.explorer.file.ExplorerFileService fileService = new dev.tuiframe.explorer.file.ExplorerFileService();
     dev.tuiframe.explorer.file.ExplorerOperations fileOperations = newFileOperations(fileService);

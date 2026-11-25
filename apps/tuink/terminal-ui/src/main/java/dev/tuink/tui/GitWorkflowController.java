@@ -47,7 +47,7 @@ final class GitWorkflowController implements AutoCloseable {
         this.service=service;this.ui=ui;this.host=host;this.reads=reads;this.clock=clock;
     }
     void tick(){
-        reads.collect();var state=ui.gitDialog;if(GitNetworkWorkflow.networkState(state))return;
+        reads.collect();var state=ui.gitDialog;if((GitNetworkWorkflow.networkState(state)||GitMergeWorkflow.form(state)))return;
         if(state!=null&&!host.current(state.location)){cancel();return;}
         if(state!=null&&state.mode==GitDialogs.Mode.COMMIT&&!state.busy&&!state.loading&&!reads.busy()&&clock.getAsLong()>=nextCheck){
             nextCheck=clock.getAsLong()+1_000_000_000L;load(state,false);
@@ -184,7 +184,7 @@ final class GitWorkflowController implements AutoCloseable {
         if (!host.writeAvailable() || !host.current(request.location())) return;
         RepositoryStage.Request file = request instanceof RepositoryPatch.Request patch ? patch.indexRequest()
             : request instanceof RepositoryRestore.Request restore ? new RepositoryStage.Request(restore.comparison(),restore.version()) : null;
-        boolean restore = request instanceof RepositoryNetwork.Plan plan&&plan.changesFiles()||request instanceof RepositoryRestore.Request || request instanceof RepositoryPatch.Request patch && patch.action()==RepositoryPatch.Action.RESTORE;
+        boolean restore = request instanceof RepositoryMerge.Plan||request instanceof RepositoryNetwork.Plan plan&&plan.changesFiles()||request instanceof RepositoryRestore.Request || request instanceof RepositoryPatch.Request patch && patch.action()==RepositoryPatch.Action.RESTORE;
         boolean dirty = restore && (file!=null?host.dirty(file):host.dirty(request));
         var state=new GitDialogs.State(dirty?GitDialogs.Mode.WRITE_DIRTY:GitDialogs.Mode.WRITE,request.location());
         state.pendingWrite=request;state.branch=request.head().label();
@@ -194,6 +194,14 @@ final class GitWorkflowController implements AutoCloseable {
             lines.add("Source: "+patch.snapshot().request().kind().label());
             lines.add("Target: "+(restore?"Working file on disk":"Index only"));
             lines.add("Changed lines: "+patch.changes()+" · "+(patch.hunk()?"current hunk":"selected range"));
+        } else if(request instanceof RepositoryMerge.Plan plan){
+            lines.add("Operation: "+plan.before().label()+" · HEAD @"+plan.head().objectId());
+            lines.add("Action: "+plan.label()+" · affected paths: "+plan.paths().size());
+            lines.addAll(plan.before().details());
+            if(!plan.before().message().isEmpty()){lines.add("Recorded message:");lines.addAll(plan.before().message().lines().limit(100).toList());}
+            if(plan.action()==RepositoryMerge.Action.ABORT||plan.action()==RepositoryMerge.Action.SKIP)lines.add("Saved operation results can be replaced; unsaved documents use Save/Save copy/Cancel.");
+            if(plan.conflict()!=null){lines.add("Path: "+plan.conflict().path().label());lines.add("Index stages: "+plan.conflict().base().objectId()+" / "+plan.conflict().current().objectId()+" / "+plan.conflict().incoming().objectId());lines.add("Saved bytes SHA256: "+plan.conflict().diskVersion());lines.add(plan.choice()==RepositoryMerge.Choice.DELETE?"Delete this working path and its index entries":plan.choice()==RepositoryMerge.Choice.SAVED?"Stage only the saved Result; Buffer stays separate":"Replace this working file from the selected index stage, then stage it");}
+            for(var path:plan.paths().stream().limit(100).toList())lines.add(path.label());
         } else if(request instanceof RepositoryNetwork.Plan plan){
             lines.add("Destination: "+plan.destination());for(var update:plan.updates()){lines.add(update.source()+" → "+update.destination());lines.add(update.before()+" → "+update.after());}
             lines.add("Affected files: "+plan.paths().size());
@@ -201,7 +209,7 @@ final class GitWorkflowController implements AutoCloseable {
             lines.add("Source: "+(selected.source()==RepositoryRestore.Source.COMMIT?"selected version · blob":selected.source())+" @"+selected.objectId().substring(0,Math.min(12,selected.objectId().length())));
             lines.add("Target: Working file on disk · whole file");
         }
-        lines.add(restore?"Index preserved · unsaved text must be resolved":"Working file and editor text preserved");
+        lines.add(request instanceof RepositoryMerge.Plan?"Git updates the index and working files only after confirmation":restore?"Index preserved · unsaved text must be resolved":"Working file and editor text preserved");
         state.confirmation=List.copyOf(lines);
         state.loading=request instanceof RepositoryPatch.Request&&!dirty;open(state);
         if(state.loading&&request instanceof RepositoryPatch.Request patch) {
@@ -273,6 +281,9 @@ final class GitWorkflowController implements AutoCloseable {
                                 state.summary.set((state.commitMode==RepositoryCommit.Mode.FIXUP?"fixup! ":"")+summary);state.description.set(state.commitMode==RepositoryCommit.Mode.FIXUP?"":body);state.seededCommit=state.commitTarget.commitId();}
                         }
                     }else if(state.commitMode!=RepositoryCommit.Mode.NORMAL)state.stale=true;
+                    else if(!state.preview.mergeHeads().isEmpty()&&state.summary.text().isBlank()){
+                        String message=state.preview.initialMessage();int end=message.indexOf('\n');state.summary.set(end<0?message:message.substring(0,end));state.description.set(end<0?"":message.substring(end+1).replaceFirst("^\n",""));
+                    }
                 }
             }else if(result.succeeded()&&result.value() instanceof RepositoryIdentity.Ready ready){
                 state.identity=ready.snapshot();state.name.set(state.identity.name());state.email.set(state.identity.email());state.error="";

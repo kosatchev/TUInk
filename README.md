@@ -320,12 +320,29 @@ tracking branch; local branches support Set/Clear upstream. These actions use
 the locally known refs without an implicit Fetch or server deletion.
 
 **Git → Remote** provides Fetch, Fetch all, ordinary Push, selected Push tags,
-explicit Delete remote branch/tag, and **Pull (Fast-forward only)**. Review shows
+explicit Delete remote branch/tag, **Pull (Fast-forward only)** and **Pull (Merge)**. Review shows
 remote/direction, exact before/after object IDs, commits and affected files before
 an action runs. Push sends committed objects; staged and unsaved text stay local.
-Pull uses only fast-forward, offers the shared Save/Save copy/Cancel decision for
+Pull uses the explicitly selected strategy, offers the shared Save/Save copy/Cancel decision for
 affected dirty documents, and refreshes open Source, Preview and Notes after success.
 It never chooses Merge, Rebase or autostash implicitly.
+
+**Git → Merge & conflicts** starts a Merge from a reviewed ref/commit and opens
+the repository's unresolved paths. Text conflicts show read-only Current/Incoming
+inputs above the ordinary editable Source Result; Base opens separately with
+Find/Copy. Side by side, Stacked and Auto layouts work with narrow terminals.
+Use current/incoming/both applies one block through the ordinary editor Undo.
+Save Result writes the file; **Mark saved Result resolved** explicitly stages
+those saved bytes. Binary, missing-side and other file conflicts offer explicit
+current/incoming/delete decisions. A changed conflict requires a fresh review.
+
+**Git → Current operation** reads actual Git metadata, including operations
+started outside TUInk. Inspect, Continue/Skip/Abort are available for the recorded
+operation; an unresolved Stash application has no invented continuation command.
+A true Merge stops before Commit and finishes through the ordinary Commit form
+with its recorded parents. Abort and file replacement use Save/Save copy/Cancel
+for affected unsaved documents. Starting Rebase/Cherry-pick/Revert and Stash
+management are later steps of the Git plan.
 
 **Remotes...** opens a searchable list in the main area with Fetch/Push URLs,
 configuration scope and the last known Fetch result/time. Add/Edit/Remove affect

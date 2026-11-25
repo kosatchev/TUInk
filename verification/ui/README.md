@@ -20,6 +20,8 @@ The scenarios protect the following user behavior:
 
 | Scenario | Invariant |
 |---|---|
+| `git-history-actions` | Commit details, tree comparison, Blame for unsaved lines and history filters through keyboard menus. |
+| `git-milestone-m2` | Switch → partial Stage → Commit → message-only Amend; native Git facts preserve the remaining working hunk. |
 | `git-fragments` | Keyboard-only hunk Stage/Unstage, selected-line Stage in Parallel and working-file hunk restore verify exact Index/disk/HEAD with system Git and preserve Source |
 | `git-versions` | A local version replaces dirty Source through File actions outside Git; one Undo restores the draft, a second reaches the prior savepoint, and disk bytes stay unchanged |
 | `git-refs` | Keyboard-only F8 creates, renames and deletes exact local refs, requires an explicit Force choice, sets/clears upstream and creates tracking branches without Fetch; lightweight/annotated tags, graph decoration and tag details retain dirty Source, Undo, index bytes and HEAD |

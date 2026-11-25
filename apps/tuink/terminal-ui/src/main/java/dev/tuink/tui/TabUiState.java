@@ -16,6 +16,7 @@ import java.util.Objects;
 
 /** Retained controls, dialog state, and Help reflow anchor for one terminal view. */
 final class TabUiState implements AutoCloseable {
+    final GitBlameState blame=new GitBlameState();
     MarkdownPreviewState preview = new MarkdownPreviewState();
     PreviewTab replacingPreview;
     long presentationGeneration;

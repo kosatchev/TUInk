@@ -30,6 +30,13 @@ import java.util.function.IntFunction;
  * Builds render data from current model and state.
  */
 public class RenderPlanBuilder {
+    private IntFunction<String> lineAnnotation=ignored->"";
+    private int annotationWidth;
+    /** Optional document metadata lives outside text and never participates in search/copy coordinates. */
+    public void setLineAnnotations(int width,IntFunction<String> resolver){annotationWidth=Math.max(0,width);lineAnnotation=Objects.requireNonNull(resolver);}
+    public int annotationWidth(){return annotationWidth;}
+    public int tabWidth(){return tabWidth;}
+    public String lineAnnotation(int line){return lineAnnotation.apply(line);}
     private static final AtomicLong NEXT_BASE_STYLE_OWNER_ID = new AtomicLong();
     private static final AtomicLong NEXT_STANDALONE_DOCUMENT_ID = new AtomicLong();
     private static final int MAX_SYNTAX_CACHE_ENTRIES = 1024;

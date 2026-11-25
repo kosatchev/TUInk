@@ -11,18 +11,28 @@ import java.util.*;
 
 /** Retained, repository-scoped drafts. Placements use the ordinary modal/focus/capture protocol. */
 final class GitDialogs {
-    enum Mode { COMMIT, IDENTITY, DIRTY, BATCH, REFS, REF_DIRTY, WRITE, WRITE_DIRTY }
-    enum Target { FILES, SUMMARY, DESCRIPTION, SCOPE, NAME, EMAIL, KIND, UPSTREAM, FORCE, SWITCH, APPLY, REFRESH, DETAILS, STOP, CANCEL, SAVE, SAVED, SAVE_COPY }
+    enum Mode { COMMIT, IDENTITY, DIRTY, BATCH, REFS, REF_DIRTY, WRITE, WRITE_DIRTY, COMPARE, FILTERS }
+    enum Target { FILES, SUMMARY, DESCRIPTION, SCOPE, NAME, EMAIL, KIND, UPSTREAM, FORCE, SWITCH, APPLY, REFRESH, DETAILS, STOP, CANCEL, SAVE, SAVED, SAVE_COPY, SINCE, UNTIL, PATH }
     enum Action { NONE, CANCEL, APPLY, REFRESH, OPEN_FILE, SCOPE, DETAILS, STOP, SAVE_AND_STAGE, STAGE_SAVED, SAVE_REF, COPY_REF }
     static final class State {
         final Mode mode;
         final RepositorySnapshot.Location location;
-        final TextField summary=new TextField(), name=new TextField(), email=new TextField();
+        final TextField summary=new TextField(), name=new TextField(), email=new TextField(), since=new TextField(), until=new TextField(), path=new TextField();
         final TextArea description=new TextArea();
         final FocusManager<Target> focus=new FocusManager<>();
         final DropDown<RepositoryIdentity.Scope> scopes=new DropDown<>(List.of(
             new DropDown.Option<>(RepositoryIdentity.Scope.REPOSITORY,"Repository"),
             new DropDown.Option<>(RepositoryIdentity.Scope.GLOBAL,"Global")),RepositoryIdentity.Scope.REPOSITORY);
+        RepositoryCommit.Mode commitMode=RepositoryCommit.Mode.NORMAL;
+        RepositoryRefs.Target commitTarget;
+        RepositoryInspect.Details commitDetails;
+        String seededCommit="";
+        RepositoryBranches.Request comparisonContext;
+        RepositoryRefs.Target beforeLease,afterLease;
+        java.util.function.Consumer<RepositoryHistory.Filters> acceptFilters;
+        RepositoryCommit.Mode actualCommitMode(){return commitMode==RepositoryCommit.Mode.AMEND_MESSAGE||commitMode==RepositoryCommit.Mode.AMEND_STAGED
+            ? refPicker!=null&&refPicker.value().equals("Message and staged changes")?RepositoryCommit.Mode.AMEND_STAGED:RepositoryCommit.Mode.AMEND_MESSAGE:commitMode;}
+        RepositoryHistory.Filters filters(){return new RepositoryHistory.Filters(summary.text(),name.text(),since.text(),until.text(),path.text());}
         RepositoryCommit.Preview preview;
         RepositoryIdentity.Snapshot identity;
         RepositoryStage.Request stage;
@@ -42,13 +52,15 @@ final class GitDialogs {
         String error="", branch="", operationId="";
         State(Mode mode,RepositorySnapshot.Location location){this.mode=mode;this.location=Objects.requireNonNull(location);}
         TextField field(Target target){return target==null?null:switch(target){
-            case SUMMARY->summary;case DESCRIPTION->description.buffer();case NAME->name;case EMAIL->email;default->null;};}
+            case SUMMARY->summary;case DESCRIPTION->description.buffer();case NAME->name;case EMAIL->email;case SINCE->since;case UNTIL->until;case PATH->path;default->null;};}
         TextField focusedField(){return field(focus.focused().orElse(null));}
         boolean descriptionFocused(){return focus.focused().orElse(null)==Target.DESCRIPTION;}
         String message(){return summary.text().strip()+(description.text().isBlank()?"":"\n\n"+description.text())+"\n";}
         List<RepositorySnapshot.Entry> staged(){return preview==null?List.of():preview.files();}
         RepositorySnapshot.Entry selectedFile(){int index=files.selectedIndex();return index<0||index>=staged().size()?null:staged().get(index);}
         String validation(){
+            if(mode==Mode.COMPARE)return stale?"Comparison changed · open it again":name.text().isBlank()||email.text().isBlank()?"Choose both commit trees":"";
+            if(mode==Mode.FILTERS){try{filters();return "";}catch(RuntimeException invalid){return "Invalid filter · dates use YYYY-MM-DD; path is relative";}}
             if (mode==Mode.WRITE || mode==Mode.WRITE_DIRTY) return stale ? "Inputs changed · refresh Diff and choose the action again" : "";
             if(mode==Mode.REFS) {
                 if(ref==null)return "Reading selected ref…";
@@ -67,7 +79,8 @@ final class GitDialogs {
                 if(preview==null)return "Reading staged files…";
                 if(stale)return "Index or HEAD changed · Refresh to review";
                 if(!preview.problem().isEmpty())return preview.problem();
-                if(staged().isEmpty())return "No staged changes";
+                if(actualCommitMode()!=RepositoryCommit.Mode.AMEND_MESSAGE&&staged().isEmpty())return "No staged changes";
+                if(commitMode!=RepositoryCommit.Mode.NORMAL&&commitTarget==null)return "Choose an existing commit";
                 if(summary.text().isBlank())return "Enter a Summary";
                 if(message().getBytes(StandardCharsets.UTF_8).length>64*1024)return "Commit message exceeds 64 KiB";
             }else if(mode==Mode.IDENTITY){
@@ -80,10 +93,10 @@ final class GitDialogs {
     }
     record Label(int y,String text){}
     static Placement place(State s,Rect viewport){
-        int width=Math.min(76,viewport.width()),height=Math.min(s.mode==Mode.COMMIT?24:s.mode==Mode.REFS?19:s.mode==Mode.IDENTITY?13:s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY?14:s.mode==Mode.WRITE?14:10,viewport.height());
-        int minimum=s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY||s.mode==Mode.WRITE?14:s.mode==Mode.REFS&&s.refAction==RepositoryRefs.Action.CREATE_TAG?17:s.mode==Mode.COMMIT||s.mode==Mode.REFS?12:9;
+        int width=Math.min(76,viewport.width()),height=Math.min(s.mode==Mode.COMMIT?24:s.mode==Mode.REFS?19:s.mode==Mode.IDENTITY?13:s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY?14:s.mode==Mode.WRITE||s.mode==Mode.COMPARE?14:s.mode==Mode.FILTERS?15:10,viewport.height());
+        int minimum=s.mode==Mode.FILTERS?15:s.mode==Mode.COMPARE?12:s.mode==Mode.COMMIT&&s.commitMode!=RepositoryCommit.Mode.NORMAL?16:s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY||s.mode==Mode.WRITE?14:s.mode==Mode.REFS&&s.refAction==RepositoryRefs.Action.CREATE_TAG?17:s.mode==Mode.COMMIT||s.mode==Mode.REFS?12:9;
         boolean compact=width<34||height<minimum;
-        String title=switch(s.mode){case COMMIT->"Commit";case IDENTITY->"Git identity";case DIRTY->"Stage file";case BATCH->s.batch.label();case REFS->s.refAction.label();case REF_DIRTY->"Unsaved documents · Switch";case WRITE->s.pendingWrite.label();case WRITE_DIRTY->"Unsaved document · Restore";};
+        String title=switch(s.mode){case COMMIT->s.commitMode==RepositoryCommit.Mode.NORMAL?"Commit":s.commitMode==RepositoryCommit.Mode.FIXUP?"Create fixup commit":"Amend HEAD";case IDENTITY->"Git identity";case DIRTY->"Stage file";case BATCH->s.batch.label();case REFS->s.refAction.label();case REF_DIRTY->"Unsaved documents · Switch";case WRITE->s.pendingWrite.label();case WRITE_DIRTY->"Unsaved document · Restore";case COMPARE->"Compare commit trees";case FILTERS->"History filters";};
         var small=compact?CompactDialogView.place(viewport,title):null;
         var bounds=compact?small.bounds():new Rect(viewport.x()+(viewport.width()-width)/2,viewport.y()+(viewport.height()-height)/2,width,height);
         var frame=compact?small.frame():new Modal(width,height,title).layout(bounds);
@@ -97,16 +110,34 @@ final class GitDialogs {
             String path=GitPath.display(java.nio.file.Path.of(java.net.URI.create(s.location.workTree())).toString());
             labels.add(new Label(y++,"Repository: "+CellText.ellipsizeMiddle(path,Math.max(1,w-12-CellText.width(branch)),12)+branch));
             if(s.mode==Mode.COMMIT){
-                labels.add(new Label(y++,"Staged files ("+s.staged().size()+") · Enter: Diff"));
+                if(s.commitMode!=RepositoryCommit.Mode.NORMAL){
+                    labels.add(new Label(y++,s.commitTarget==null?"Reading commit…":(s.commitMode==RepositoryCommit.Mode.FIXUP?"Fixup target: ":"Replace HEAD: ")+s.commitTarget.commitId()));
+                    if(s.commitMode!=RepositoryCommit.Mode.FIXUP&&s.refPicker!=null){
+                        labels.add(new Label(y,"Mode: "));refPicker=s.refPicker.layout(new Rect(x+6,y++,Math.max(1,Math.min(w-6,s.refPicker.width())),1),bounds);
+                        targets.add(new RoutedTarget<>(Target.KIND,refPicker.mapOutput(v->(Runnable)()->{}),space,true,editable));
+                    }
+                }
+                labels.add(new Label(y++,(s.actualCommitMode()==RepositoryCommit.Mode.AMEND_MESSAGE?"Staged files kept (":"Staged files (")+s.staged().size()+") · Enter: Diff"));
                 int count=Math.max(1,Math.min(5,height-11));
                 var list=new ListView(s.staged().size(),i->" "+s.staged().get(i).path().label(),s.files).layout(new Rect(x,y,w,count));s.files=list.state();
                 targets.add(new RoutedTarget<>(Target.FILES,list.mapOutput(a->(Runnable)()->{
                     if(a instanceof ListView.StateChanged c)s.files=c.state();else if(a instanceof ListView.ItemPressed p)s.files=p.state();
                 }),space,true,editable&&!s.staged().isEmpty()));y+=count;
-                field(targets,labels,Target.SUMMARY,s.summary,"Summary: ",x,y++,w,space,editable);
+                field(targets,labels,Target.SUMMARY,s.summary,"Summary: ",x,y++,w,space,editable&&s.commitMode!=RepositoryCommit.Mode.FIXUP);
                 labels.add(new Label(y++,"Description · Enter: new line"));
                 targets.add(new RoutedTarget<>(Target.DESCRIPTION,s.description.layout(new Rect(x,y,w,Math.max(1,bounds.bottomExclusive()-4-y)))
-                    .mapOutput(a->(Runnable)()->{if(a==TextField.Action.INPUT_REJECTED)s.error="Text input was rejected";}),space,true,editable));
+                    .mapOutput(a->(Runnable)()->{if(a==TextField.Action.INPUT_REJECTED)s.error="Text input was rejected";}),space,true,editable&&s.commitMode!=RepositoryCommit.Mode.FIXUP));
+            }else if(s.mode==Mode.COMPARE){
+                field(targets,labels,Target.NAME,s.name,"Before: ",x,++y,w,space,editable);
+                field(targets,labels,Target.EMAIL,s.email,"After:  ",x,++y,w,space,editable);
+                labels.add(new Label(y+2,"Committed trees only · OID or branch/tag name"));
+            }else if(s.mode==Mode.FILTERS){
+                field(targets,labels,Target.SUMMARY,s.summary,"Text/hash: ",x,y++,w,space,editable);
+                field(targets,labels,Target.NAME,s.name,"Author:    ",x,y++,w,space,editable);
+                field(targets,labels,Target.SINCE,s.since,"From:      ",x,y++,w,space,editable);
+                field(targets,labels,Target.UNTIL,s.until,"Through:   ",x,y++,w,space,editable);
+                field(targets,labels,Target.PATH,s.path,"Path:      ",x,y++,w,space,editable);
+                labels.add(new Label(y++,"Author dates: YYYY-MM-DD · literal relative path"));
             }else if(s.mode==Mode.IDENTITY){
                 labels.add(new Label(y,"Scope: "));
                 scopePicker=s.scopes.layout(new Rect(x+7,y++,Math.min(w-7,s.scopes.width()),1),bounds);
@@ -162,15 +193,15 @@ final class GitDialogs {
                 labels.add(new Label(++y,s.batch.action()==RepositoryStage.Action.STAGE?"Only saved bytes will be staged.":"Files and editor text stay unchanged."));
             }
             int bottom=bounds.bottomExclusive();
-            if(s.mode==Mode.COMMIT||s.mode==Mode.IDENTITY||s.mode==Mode.BATCH||s.mode==Mode.REFS||s.mode==Mode.WRITE)
-                button(targets,Target.APPLY,s.mode==Mode.COMMIT?"Commit":s.mode==Mode.IDENTITY?"Apply":s.mode==Mode.REFS&&s.force?"Force delete":"Continue",x,bottom-3,space,editable&&s.validation().isEmpty());
+            if(s.mode==Mode.COMMIT||s.mode==Mode.IDENTITY||s.mode==Mode.BATCH||s.mode==Mode.REFS||s.mode==Mode.WRITE||s.mode==Mode.COMPARE||s.mode==Mode.FILTERS)
+                button(targets,Target.APPLY,s.mode==Mode.COMMIT?s.commitMode==RepositoryCommit.Mode.NORMAL?"Commit":s.commitMode==RepositoryCommit.Mode.FIXUP?"Create fixup":"Amend":s.mode==Mode.IDENTITY?"Apply":s.mode==Mode.REFS&&s.force?"Force delete":"Continue",x,bottom-3,space,editable&&s.validation().isEmpty());
             if(s.mode==Mode.COMMIT||s.mode==Mode.IDENTITY)button(targets,Target.REFRESH,"Refresh",x+12,bottom-3,space,editable);
             button(targets,Target.CANCEL,"Cancel",Math.max(x,bounds.rightExclusive()-12),bottom-2,space,!s.busy);
             if(s.details)button(targets,Target.DETAILS,"Details",x,bottom-2,space,true);
             if(s.canStop)button(targets,Target.STOP,"Stop",x+12,bottom-2,space,true);
         }
         var ids=targets.stream().map(RoutedTarget::id).toList();var scope=new FocusScope<>(s,FocusResetPolicy.FIRST_FOCUSABLE,targets,ids,ids);
-        var preferred=compact?Target.CANCEL:s.mode==Mode.COMMIT?Target.SUMMARY:s.mode==Mode.IDENTITY?Target.SCOPE:s.mode==Mode.DIRTY||s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY?Target.SAVE:s.mode==Mode.REFS&&targets.stream().anyMatch(t->t.id()==Target.NAME)?Target.NAME:Target.APPLY;
+        var preferred=compact?Target.CANCEL:s.mode==Mode.COMMIT?s.commitMode==RepositoryCommit.Mode.FIXUP?Target.APPLY:Target.SUMMARY:s.mode==Mode.FILTERS?Target.SUMMARY:s.mode==Mode.COMPARE?Target.NAME:s.mode==Mode.IDENTITY?Target.SCOPE:s.mode==Mode.DIRTY||s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY?Target.SAVE:s.mode==Mode.REFS&&targets.stream().anyMatch(t->t.id()==Target.NAME)?Target.NAME:Target.APPLY;
         if(s.focusRequested){
             var initial=scope.target(preferred).map(RoutedTarget::focusEligible).orElse(false)?preferred:Target.CANCEL;
             s.focus.focus(scope,initial);

@@ -116,6 +116,8 @@ final class GitHistoryTab extends GitTextTab {
         moreRow = -1;
         if (files == null) {
             rows.add("History: " + target().label());
+            if(target().filters().active())rows.add(target().filters().summary());
+            if(pages.stream().anyMatch(Page::filterLimited))rows.add("Filtered scan limited · increase history limit or narrow the query");
             rows.add(target().scope() == Scope.ALL_BRANCHES ? "Roots: " + target().roots().size()
                 : "Tip: " + (target().objectId().isEmpty() ? "no commits" : target().objectId()));
             rows.add("Loaded commits: " + loaded() + (pages.getFirst().shallow() ? " · shallow history (local objects only)" : ""));

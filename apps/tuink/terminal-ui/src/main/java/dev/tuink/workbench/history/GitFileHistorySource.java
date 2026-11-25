@@ -47,6 +47,12 @@ public final class GitFileHistorySource {
             new GitContent(source.request, true, source.fallback), null, null);
     }
     public record RestoreTarget(dev.tuink.project.git.RepositoryComparison.Request file,String objectId,String mode) {}
+    public dev.tuink.project.git.RepositoryRefs.Target inspectTarget(FileVersion selected) {
+        if(!(selected.content() instanceof GitContent source))return null;
+        var commit=source.request.entry().commit();var context=source.request.target().context();
+        String oid=source.previous?commit.parents().isEmpty()?"":commit.parents().getFirst():commit.objectId();
+        return oid.isEmpty()?null:new dev.tuink.project.git.RepositoryRefs.Target(context.location(),context.head(),"",oid,oid);
+    }
     /** The immutable Git authority behind an event; local checkpoints deliberately have none. */
     public RestoreTarget restoreTarget(FileVersion selected) {
         if(!(selected.content() instanceof GitContent source))return null;

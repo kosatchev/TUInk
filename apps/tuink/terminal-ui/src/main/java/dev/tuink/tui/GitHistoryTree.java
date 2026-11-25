@@ -73,6 +73,9 @@ final class GitHistoryTree {
         firstVisible = Math.max(0, first);
         rememberPosition();
     }
+    private RepositoryHistory.Filters historyFilters=RepositoryHistory.Filters.NONE;
+    RepositoryHistory.Filters historyFilters(){return historyFilters;}
+    void historyFilters(RepositoryHistory.Filters value){if(!historyFilters.equals(value)){historyFilters=value;refresh();if(active!=null)start(active);rebuild();}}
     void refresh() { remember(); cache.clear(); pages = List.of(); requested = null; reading = false; error = ""; historyEpoch++; rebuild(); }
     void accept(Catalog value) {
         boolean initial = selected.isEmpty();
@@ -158,7 +161,7 @@ final class GitHistoryTree {
             if (ref == null && tag == null) return null;
         }
         Scope scope = source.all() ? source.group() == Group.LOCAL ? Scope.LOCAL_BRANCHES : Scope.REMOTE_BRANCHES : Scope.SELECTED;
-        return Target.captured(catalog, ref, tag, scope, order);
+        return Target.captured(catalog, ref, tag, scope, order).withFilters(historyFilters);
     }
     Ref selectedBranch() {
         Row row = selectedRow(); Source source = row == null ? null : row.source();
@@ -220,6 +223,7 @@ final class GitHistoryTree {
     private void rebuild() {
         if (catalog == null) { rows = List.of(); return; }
         var result = new ArrayList<Row>();
+        if(historyFilters.active())result.add(new Row(Kind.MESSAGE,"history-filter",historyFilters.summary(),"",null,null,null,null));
         for (Group group : Group.values()) {
             result.add(new Row(Kind.GROUP, group.key(), group.label, "", group, null, null, null));
             if (!expanded.contains(group)) continue;
@@ -259,6 +263,7 @@ final class GitHistoryTree {
         for (var page : pages) for (var commit : page.commits()) commits.add(new CommitRequest(page, commit));
         var graph = GitHistoryGraph.layout(commits.stream().map(CommitRequest::commit).toList());
         var captured = pages.getFirst().request().target();
+        if(pages.stream().anyMatch(Page::filterLimited))message(result,"Filtered scan limited · narrow the query");
         if (graph.limited()) message(result, "Graph limited to " + GitHistoryGraph.MAX_LANES + " lanes");
         if (target().refsTruncated()) message(result, "History references limited to " + MAX_REFS);
         if (pages.getFirst().shallow()) message(result, "Shallow history · ◇ boundary");

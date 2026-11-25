@@ -23,6 +23,11 @@ final class GitWorkflowController implements AutoCloseable {
         default List<String> dirtyPaths(RepositorySnapshot.Location location) { return List.of(); }
         default void saveForSwitch(RepositoryRefs.Change request,boolean copy) { warning("Save the unsaved documents first"); }
         default void refDetails(RepositoryRefs.Preview preview) {}
+        default void commitDetails(RepositoryInspect.Details details) {}
+        default void commitDetails(RepositoryInspect.Details details,List<String> prefix){commitDetails(details);}
+        default void revision(RepositoryInspect.Version version) {}
+        default BooleanSupplier inspectionContext(){return ()->true;}
+        default void trees(RepositoryInspect.Trees trees) {}
         default void saveForWrite(RepositoryWrite.Request request, boolean copy) { warning("Save unsaved text before restoring"); }
     }
     private final Host host;
@@ -30,7 +35,9 @@ final class GitWorkflowController implements AutoCloseable {
     private final UiSessionState ui;
     private final DocumentIoController reads;
     private final LongSupplier clock;
-    private final Map<RepositorySnapshot.Location,GitDialogs.State> drafts=new HashMap<>();
+    private record Draft(RepositorySnapshot.Location location,RepositoryCommit.Mode mode,String target) {}
+    private final Map<Draft,GitDialogs.State> drafts=new HashMap<>();
+    private static Draft draft(RepositorySnapshot.Location location,RepositoryCommit.Mode mode,String target){return new Draft(location,mode==RepositoryCommit.Mode.AMEND_STAGED?RepositoryCommit.Mode.AMEND_MESSAGE:mode,mode==RepositoryCommit.Mode.NORMAL?"":target);}
     private volatile long nonce;
     private long nextCheck;
     private volatile boolean closed;
@@ -49,10 +56,56 @@ final class GitWorkflowController implements AutoCloseable {
             if(before!=state.canStop)host.invalidate();
         }
     }
-    void commit(){
+    void commit(){commit(RepositoryCommit.Mode.NORMAL,null);}
+    void commit(RepositoryCommit.Mode mode,RepositoryRefs.Target target){
         if(!host.writeAvailable())return;var snapshot=host.repository();if(snapshot==null){host.warning("No Git repository in this directory");return;}
-        var state=drafts.computeIfAbsent(snapshot.location(),location->new GitDialogs.State(GitDialogs.Mode.COMMIT,location));
+        if(mode!=RepositoryCommit.Mode.NORMAL&&snapshot.head().objectId().isEmpty()){host.warning("Create a first commit before Amend or Fixup");return;}
+        String oid=mode==RepositoryCommit.Mode.FIXUP&&target!=null?target.commitId():snapshot.head().objectId();
+        var state=drafts.computeIfAbsent(draft(snapshot.location(),mode,oid),key->new GitDialogs.State(GitDialogs.Mode.COMMIT,snapshot.location()));
+        state.commitMode=mode;state.commitTarget=target;
+        if(mode==RepositoryCommit.Mode.AMEND_MESSAGE||mode==RepositoryCommit.Mode.AMEND_STAGED) {
+            if(state.refPicker==null)state.refPicker=new dev.tuiframe.widget.DropDown<>(List.of(new dev.tuiframe.widget.DropDown.Option<>("Message only","Message only"),
+                new dev.tuiframe.widget.DropDown.Option<>("Message and staged changes","Message and staged changes")),"Message only");
+        }
         state.branch=snapshot.head().label();state.busy=false;state.stale=false;state.error="";open(state);load(state,true);
+    }
+    void details(RepositoryRefs.Target target){details(target,List.of());}
+    void details(RepositoryRefs.Target target,List<String> prefix){
+        var current=host.inspectionContext();long token=++nonce;reads.cancelRead();reads.submit(()->{try{return service.details(target,()->closed||token!=nonce);}finally{host.invalidate();}},result->{
+            if(token!=nonce||!current.getAsBoolean()||!host.current(target.location()))return;
+            if(result.succeeded()&&result.value() instanceof RepositoryInspect.DetailsReady ready)host.commitDetails(ready.details(),prefix);
+            else host.warning(result.succeeded()&&result.value() instanceof RepositoryInspect.Failure failed?failed.message():"Commit details unavailable");
+        });host.invalidate();
+    }
+    void revision(RepositoryInspect.VersionRequest request){
+        var current=host.inspectionContext();long token=++nonce;reads.cancelRead();reads.submit(()->{try{return service.inspectVersion(request,()->closed||token!=nonce);}finally{host.invalidate();}},result->{
+            if(token!=nonce||!current.getAsBoolean()||!host.current(request.target().location()))return;
+            if(result.succeeded()&&result.value() instanceof RepositoryInspect.VersionReady ready)host.revision(ready.version());
+            else host.warning(result.succeeded()&&result.value() instanceof RepositoryInspect.Failure failed?failed.message():"Previous revision unavailable");
+        });host.invalidate();
+    }
+    void compare(RepositoryRefs.Target before,RepositoryRefs.Target after){
+        var snapshot=host.repository();if(snapshot==null){host.warning("No Git repository");return;}
+        var state=new GitDialogs.State(GitDialogs.Mode.COMPARE,snapshot.location());state.branch=snapshot.head().label();state.comparisonContext=new RepositoryBranches.Request(snapshot.location(),snapshot.head());
+        state.beforeLease=before;state.afterLease=after;
+        state.name.set(before==null?snapshot.head().objectId():before.commitId());state.email.set(after==null?snapshot.head().objectId():after.commitId());open(state);
+    }
+    void filters(RepositoryHistory.Filters initial,Consumer<RepositoryHistory.Filters> accept){
+        var snapshot=host.repository();if(snapshot==null){host.warning("Git filters need a repository");return;}
+        var state=new GitDialogs.State(GitDialogs.Mode.FILTERS,snapshot.location());state.branch=snapshot.head().label();state.summary.set(initial.text());state.name.set(initial.author());
+        state.since.set(initial.since());state.until.set(initial.until());state.path.set(initial.path());state.acceptFilters=accept;open(state);
+    }
+    private void compare(GitDialogs.State state){
+        state.loading=true;state.error="";long token=++nonce;
+        var before=state.beforeLease!=null&&state.name.text().equals(state.beforeLease.commitId())?state.beforeLease:null;
+        var after=state.afterLease!=null&&state.email.text().equals(state.afterLease.commitId())?state.afterLease:null;
+        var request=new RepositoryInspect.Compare(state.comparisonContext,state.name.text().strip(),state.email.text().strip(),before,after);
+        reads.submit(()->{try{return service.compareTrees(request,()->closed||token!=nonce);}finally{host.invalidate();}},result->{
+            if(token!=nonce||ui.gitDialog!=state||!host.current(state.location))return;state.loading=false;
+            if(result.succeeded()&&result.value() instanceof RepositoryInspect.TreesReady ready){cancel();host.trees(ready.trees());}
+            else state.error=result.succeeded()&&result.value() instanceof RepositoryInspect.Failure failed?failed.message():"Cannot compare these trees";
+            host.invalidate();
+        });host.invalidate();
     }
     void identity(){
         if(!host.writeAvailable())return;var snapshot=host.repository();if(snapshot==null){host.warning("No Git repository in this directory");return;}
@@ -188,15 +241,35 @@ final class GitWorkflowController implements AutoCloseable {
         if(ui.gitDialog!=null)ui.gitDialog.preview=null;
         ++nonce;reads.cancelRead();ui.gitDialog=null;host.modal(false);host.invalidate();
     }
+    private record CommitRead(RepositoryCommit.Preview preview,RepositoryInspect.Details details, String problem) {}
+    private Object readCommit(GitDialogs.State state,long token) {
+        var result=service.prepareCommit(state.location.workTree(),()->closed||token!=nonce);
+        if(!(result instanceof RepositoryCommit.Ready ready))return result;
+        if(state.commitMode==RepositoryCommit.Mode.NORMAL)return new CommitRead(ready.preview(),null,"");
+        var s=ready.preview().snapshot();var target=state.commitMode==RepositoryCommit.Mode.FIXUP?state.commitTarget:
+            s.head().objectId().isEmpty()?null:new RepositoryRefs.Target(s.location(),s.head(),"",s.head().objectId(),s.head().objectId());
+        if(target==null)return new CommitRead(ready.preview(),null,"No commit selected");
+        var details=service.details(target,()->closed||token!=nonce);
+        return new CommitRead(ready.preview(),details instanceof RepositoryInspect.DetailsReady data?data.details():null,
+            details instanceof RepositoryInspect.Failure failure?failure.message():"");
+    }
     private void load(GitDialogs.State state,boolean explicit){
         long token=++nonce;reads.cancelRead();if(explicit){state.loading=true;state.focusRequested=true;}
         var scope=state.scopes.value();
-        reads.submit(()->{try{return state.mode==GitDialogs.Mode.COMMIT?service.prepareCommit(state.location.workTree(),()->closed||token!=nonce)
-            :service.identity(state.location.workTree(),scope,()->closed||token!=nonce);}finally{host.invalidate();}},result->{
+        reads.submit(()->{try{return state.mode==GitDialogs.Mode.COMMIT?readCommit(state,token):service.identity(state.location.workTree(),scope,()->closed||token!=nonce);}finally{host.invalidate();}},result->{
             if(token!=nonce||ui.gitDialog!=state||!host.current(state.location))return;state.loading=false;
-            if(result.succeeded()&&result.value() instanceof RepositoryCommit.Ready ready){
+            if(result.succeeded()&&result.value() instanceof CommitRead ready){
                 if(!explicit&&state.preview!=null&&!state.preview.version().equals(ready.preview().version()))state.stale=true;
-                else if(explicit){state.preview=ready.preview();state.stale=false;state.error="";state.branch=state.preview.snapshot().head().label();}
+                else if(explicit){state.preview=ready.preview();state.stale=false;state.error=ready.problem();state.branch=state.preview.snapshot().head().label();
+                    if(ready.details()!=null){state.commitDetails=ready.details();state.commitTarget=ready.details().target();
+                        if(state.summary.text().isBlank()&&!state.seededCommit.equals(state.commitTarget.commitId())) {
+                            String message=ready.details().message();
+                            if(message.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>65536){state.stale=true;state.error="Original message exceeds the 64 KiB edit limit · use Details";}
+                            else {int end=message.indexOf('\n');String summary=end<0?message:message.substring(0,end);String body=end<0?"":message.substring(end+1).replaceFirst("^\n","");
+                                state.summary.set((state.commitMode==RepositoryCommit.Mode.FIXUP?"fixup! ":"")+summary);state.description.set(state.commitMode==RepositoryCommit.Mode.FIXUP?"":body);state.seededCommit=state.commitTarget.commitId();}
+                        }
+                    }else if(state.commitMode!=RepositoryCommit.Mode.NORMAL)state.stale=true;
+                }
             }else if(result.succeeded()&&result.value() instanceof RepositoryIdentity.Ready ready){
                 state.identity=ready.snapshot();state.name.set(state.identity.name());state.email.set(state.identity.email());state.error="";
             }else {
@@ -226,21 +299,23 @@ final class GitWorkflowController implements AutoCloseable {
             case APPLY->{
                 if(state.busy||state.loading||!host.writeAvailable())return;
                 state.error=state.validation();if(!state.error.isEmpty())return;
-                if(state.mode==GitDialogs.Mode.WRITE){host.write(state.pendingWrite);}
+                if(state.mode==GitDialogs.Mode.FILTERS){var value=state.filters();var accept=state.acceptFilters;cancel();accept.accept(value);}
+                else if(state.mode==GitDialogs.Mode.COMPARE){compare(state);}
+                else if(state.mode==GitDialogs.Mode.WRITE){host.write(state.pendingWrite);}
                 else if(state.mode==GitDialogs.Mode.BATCH){var request=state.batch;cancel();host.write(request);}
                 else if(state.mode==GitDialogs.Mode.REFS) {
                     var upstream=state.refPicker==null?null:state.upstreams.stream().filter(ref->ref.ref().equals(state.refPicker.value())).findFirst().orElse(null);
                     var request=new RepositoryRefs.Change(state.ref,state.refAction,state.name.text(),upstream,
                         state.refPicker!=null&&state.refPicker.value().equals("Annotated"),state.description.text(),state.force,state.switchAfter);
                     if(request.changesFiles()) {cancel();continueSwitch(request);}else host.write(request);
-                }else host.write(state.mode==GitDialogs.Mode.COMMIT?new RepositoryCommit.Request(state.preview,state.message()):new RepositoryIdentity.Change(state.identity,state.name.text(),state.email.text()));
+                }else host.write(state.mode==GitDialogs.Mode.COMMIT?new RepositoryCommit.Request(state.preview,state.message(),state.actualCommitMode(),state.commitMode==RepositoryCommit.Mode.FIXUP?state.commitTarget:null):new RepositoryIdentity.Change(state.identity,state.name.text(),state.email.text()));
             }
             default->{}
         }host.invalidate();
     }
     void started(String id){var state=ui.gitDialog;if(state!=null){state.busy=true;state.loading=false;state.details=true;state.operationId=id;++nonce;reads.cancelRead();}}
     void finished(RepositoryWrite.Request request,RepositoryWrite.Result result){
-        var draft=request instanceof RepositoryCommit.Request commit?drafts.get(request.location()):null;
+        var draft=request instanceof RepositoryCommit.Request commit?drafts.get(draft(request.location(),commit.mode(),commit.mode()==RepositoryCommit.Mode.FIXUP?commit.fixupTarget().commitId():commit.head().objectId())):null;
         if(draft!=null&&result.succeeded()&&draft.message().equals(((RepositoryCommit.Request)request).message())){draft.summary.clear();draft.description.set("");}
         if(draft!=null&&ui.gitDialog!=draft)draft.preview=null;
         var state=ui.gitDialog;if(state==null||!state.location.equals(request.location()))return;

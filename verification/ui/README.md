@@ -22,6 +22,9 @@ The scenarios protect the following user behavior:
 |---|---|
 | `git-history-actions` | Commit details, tree comparison, Blame for unsaved lines and history filters through keyboard menus. |
 | `git-milestone-m2` | Switch → partial Stage → Commit → message-only Amend; native Git facts preserve the remaining working hunk. |
+| `git-network` | M3: Clone → Save/Stage/Commit → Push + tag → second Clone → Fetch and FF-only Pull, dirty Cancel/Undo, tracking and Fetch time. |
+| `git-network-auth` | Trusted local smart HTTPS, sequential masked prompts, rejected credentials and cancellation, no secrets in terminal logs. |
+| `git-network-ssh` (optional) | Real OpenSSH with private ssh-agent, checked host key and encrypted-key askpass through a local SSH fixture. |
 | `git-fragments` | Keyboard-only hunk Stage/Unstage, selected-line Stage in Parallel and working-file hunk restore verify exact Index/disk/HEAD with system Git and preserve Source |
 | `git-versions` | A local version replaces dirty Source through File actions outside Git; one Undo restores the draft, a second reaches the prior savepoint, and disk bytes stay unchanged |
 | `git-refs` | Keyboard-only F8 creates, renames and deletes exact local refs, requires an explicit Force choice, sets/clears upstream and creates tracking branches without Fetch; lightweight/annotated tags, graph decoration and tag details retain dirty Source, Undo, index bytes and HEAD |
@@ -316,3 +319,20 @@ receipt in Operation details, and unstages them all. It checks the exact index,
 unchanged HEAD/disk and retained Undo with keyboard input only.
 
 Итог всего шага: [приёмка G2.1 и M1](git-commit-results-20261121.md).
+
+The network scenarios use isolated repositories and HOME directories. They never
+contact the owner's remotes. HTTPS uses a fixture CA verified by Git, with test
+credentials supplied through the same masked UI as normal requests. Their measured
+PTY termios state must be restored after normal exit.
+
+```sh
+python3 -B verification/ui/run.py --java "$JAVA_HOME/bin/java" git-network git-network-auth
+python3 -B verification/ui/run.py --binary build/native-dist/glibc/tuink git-network git-network-auth
+```
+
+The optional SSH fixture needs Paramiko in the Python environment (the application
+has no Paramiko dependency). For example, install it into an isolated virtualenv,
+then use that interpreter for `git-network-ssh`. The client side is the installed
+OpenSSH executable and a private ssh-agent; host verification stays enabled. SSH
+is available by explicit scenario name and is excluded from the default suite.
+Use `--binary` with this scenario to check the same path in the native image.

@@ -123,6 +123,8 @@ import java.util.function.Supplier;
  * JLine terminal application wiring core + render + highlighter.
  */
 public class TerminalEditorApp {
+    /** Internal helper entry point, without constructing a terminal or an editor. */
+    public static int gitAskpass(String[] args){return dev.tuink.project.git.jvm.GitAskpass.client(args);}
     static final Object SAVE_AS_SCOPE_ID = new Object();
     static final Object SEARCH_SCOPE_ID = new Object();
     static final Object OPEN_FILE_SCOPE_ID = new Object();

@@ -108,8 +108,9 @@ def git_workflow(regressions):
         document.write_text("working second\n", encoding="utf-8")
         menus.activate(s, GIT, "Refresh")
         s.send(b"\x1bg")
-        s.expect(lambda: "Staged (1)" in s.screen.text and "Unstaged (1)" in s.screen.text,
-                 "two rows for a partially staged file", timeout=12)
+        s.expect(lambda: "Staged (1)" in s.screen.text and "Unstaged (1)" in s.screen.text
+                 and "Refreshing" not in s.screen.text,
+                 "fresh rows for a partially staged file", timeout=12)
         # Home, then Down selects the first file row after metadata and Staged header.
         s.send(b"\x1b[H")
         for _ in range(3): s.send(b"\x1b[B")

@@ -319,6 +319,37 @@ released by their worktree. Remote-tracking refs support creating a local
 tracking branch; local branches support Set/Clear upstream. These actions use
 the locally known refs without an implicit Fetch or server deletion.
 
+**Git → Remote** provides Fetch, Fetch all, ordinary Push, selected Push tags,
+explicit Delete remote branch/tag, and **Pull (Fast-forward only)**. Review shows
+remote/direction, exact before/after object IDs, commits and affected files before
+an action runs. Push sends committed objects; staged and unsaved text stay local.
+Pull uses only fast-forward, offers the shared Save/Save copy/Cancel decision for
+affected dirty documents, and refreshes open Source, Preview and Notes after success.
+It never chooses Merge, Rebase or autostash implicitly.
+
+**Remotes...** opens a searchable list in the main area with Fetch/Push URLs,
+configuration scope and the last known Fetch result/time. Add/Edit/Remove affect
+only the selected repository-local remote configuration. Inherited rows are read
+only; server branches and local refs are kept when removing a remote. Multiple
+Push URLs require separate remotes. Failed or interrupted transfers expose the
+observed per-ref result; an unconfirmed write blocks further writes until
+**Check result** establishes the server state. A new Review revalidates inputs.
+
+Existing Git credential helpers and SSH agent remain in use. Supported Git/SSH
+askpass requests open **Git authentication** with masked input; responses are kept
+only for the active operation. **System prompt** opens a separate system terminal
+for a configured interactive helper/pinentry or hidden response. Closing or
+cancelling ends its pending request. Unsupported mechanisms need an externally
+configured helper/agent. Use clean remote URLs and configure credentials through
+Git helpers; URLs containing HTTP passwords/tokens are refused in Add/Edit/Clone.
+TUInk does not save authentication responses in settings or operation logs.
+
+**File → Clone repository... / Create repository...** work outside Git too. Choose
+the directory, optional Clone branch or initial branch, and **Open after**. A
+successful operation opens the folder through the ordinary workspace flow and
+keeps document focus. Clone refuses nonempty destinations; failed/interrupted
+clones keep their partial directory and report its observed state.
+
 **Commit details** in **Actions for selection** opens the complete message,
 author and committer, dates, parent OIDs, refs and signature presence in the
 main text area, with ordinary Find, selection and Copy. A signature is labelled

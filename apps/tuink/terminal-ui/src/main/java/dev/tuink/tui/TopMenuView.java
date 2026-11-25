@@ -348,6 +348,9 @@ final class TopMenuView {
             item(TuinkCommand.DOCUMENT_FORMAT, "Encoding & line endings...", !surface.preview()),
             item(TuinkCommand.DOCUMENT_REOPEN_ENCODING, "Reopen with encoding...", !surface.preview()),
             separator(),
+            item(TuinkCommand.GIT_CLONE,"Clone repository...",!ui.gitWriteBusy),
+            item(TuinkCommand.GIT_INIT,"Create repository...",!ui.gitWriteBusy),
+            separator(),
             item(TuinkCommand.DOCUMENT_RECOVER_DRAFTS, "Recover drafts..."),
             separator(),
             item(APP_QUIT, "Quit")
@@ -376,6 +379,21 @@ final class TopMenuView {
                 item(TuinkCommand.GIT_BLAME_PREVIOUS,"Open previous revision",ui.gitBlamePreviousAvailable)
             )),
             gitRefEntries(ui.gitSelection,ui.gitWriteBusy),
+            submenu("git-network","Remote",List.of(
+                item(TuinkCommand.GIT_FETCH,"Fetch...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
+                item(TuinkCommand.GIT_FETCH_ALL,"Fetch all...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
+                item(TuinkCommand.GIT_PULL_FF,"Pull (Fast-forward only)...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
+                item(TuinkCommand.GIT_PUSH,"Push...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
+                item(TuinkCommand.GIT_PUSH_TAGS,"Push tags...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
+                separator(),
+                item(TuinkCommand.GIT_DELETE_REMOTE_BRANCH,"Delete remote branch...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
+                item(TuinkCommand.GIT_DELETE_REMOTE_TAG,"Delete remote tag...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
+                separator(),
+                item(TuinkCommand.GIT_REMOTES,"Remotes...",ui.gitAvailable||ui.gitFileHistoryAvailable),
+                item(TuinkCommand.GIT_REMOTE_ADD,"Add remote...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
+                item(TuinkCommand.GIT_REMOTE_EDIT,"Edit selected remote...",ui.gitRemoteEditable&&!ui.gitWriteBusy),
+                item(TuinkCommand.GIT_REMOTE_REMOVE,"Remove local remote...",ui.gitRemoteEditable&&!ui.gitWriteBusy)
+            )),
             gitOperationEntries(ui.gitOperation),
             separator(),
             item(TuinkCommand.GIT_OPEN_ROOT, "Open repository in Files", ui.gitAvailable || ui.gitFileHistoryAvailable, 'o'),

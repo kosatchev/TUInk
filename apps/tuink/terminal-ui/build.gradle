@@ -9,6 +9,8 @@ tasks.named('test') {
     def cacheRoot = layout.buildDirectory.dir('tmp/test-cache').get().asFile.absolutePath
     environment 'XDG_CACHE_HOME', cacheRoot
     inputs.property('isolatedEditorCache', cacheRoot)
+    inputs.file(rootProject.file('verification/ui/git_network_fixture.py'))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 dependencies {

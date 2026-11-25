@@ -10,6 +10,7 @@ final class GitWorkflowController implements AutoCloseable {
         RepositorySnapshot repository();
         boolean current(RepositorySnapshot.Location location);
         boolean dirty(RepositoryStage.Request request);
+        default boolean dirty(RepositoryWrite.Request request){return false;}
         int dirtyCount(RepositorySnapshot.Location location);
         boolean writeAvailable();
         void write(RepositoryWrite.Request request);
@@ -46,7 +47,7 @@ final class GitWorkflowController implements AutoCloseable {
         this.service=service;this.ui=ui;this.host=host;this.reads=reads;this.clock=clock;
     }
     void tick(){
-        reads.collect();var state=ui.gitDialog;
+        reads.collect();var state=ui.gitDialog;if(GitNetworkWorkflow.networkState(state))return;
         if(state!=null&&!host.current(state.location)){cancel();return;}
         if(state!=null&&state.mode==GitDialogs.Mode.COMMIT&&!state.busy&&!state.loading&&!reads.busy()&&clock.getAsLong()>=nextCheck){
             nextCheck=clock.getAsLong()+1_000_000_000L;load(state,false);
@@ -183,8 +184,8 @@ final class GitWorkflowController implements AutoCloseable {
         if (!host.writeAvailable() || !host.current(request.location())) return;
         RepositoryStage.Request file = request instanceof RepositoryPatch.Request patch ? patch.indexRequest()
             : request instanceof RepositoryRestore.Request restore ? new RepositoryStage.Request(restore.comparison(),restore.version()) : null;
-        boolean restore = request instanceof RepositoryRestore.Request || request instanceof RepositoryPatch.Request patch && patch.action()==RepositoryPatch.Action.RESTORE;
-        boolean dirty = restore && file!=null && host.dirty(file);
+        boolean restore = request instanceof RepositoryNetwork.Plan plan&&plan.changesFiles()||request instanceof RepositoryRestore.Request || request instanceof RepositoryPatch.Request patch && patch.action()==RepositoryPatch.Action.RESTORE;
+        boolean dirty = restore && (file!=null?host.dirty(file):host.dirty(request));
         var state=new GitDialogs.State(dirty?GitDialogs.Mode.WRITE_DIRTY:GitDialogs.Mode.WRITE,request.location());
         state.pendingWrite=request;state.branch=request.head().label();
         var lines=new ArrayList<String>();
@@ -193,6 +194,9 @@ final class GitWorkflowController implements AutoCloseable {
             lines.add("Source: "+patch.snapshot().request().kind().label());
             lines.add("Target: "+(restore?"Working file on disk":"Index only"));
             lines.add("Changed lines: "+patch.changes()+" · "+(patch.hunk()?"current hunk":"selected range"));
+        } else if(request instanceof RepositoryNetwork.Plan plan){
+            lines.add("Destination: "+plan.destination());for(var update:plan.updates()){lines.add(update.source()+" → "+update.destination());lines.add(update.before()+" → "+update.after());}
+            lines.add("Affected files: "+plan.paths().size());
         } else if(request instanceof RepositoryRestore.Request selected) {
             lines.add("Source: "+(selected.source()==RepositoryRestore.Source.COMMIT?"selected version · blob":selected.source())+" @"+selected.objectId().substring(0,Math.min(12,selected.objectId().length())));
             lines.add("Target: Working file on disk · whole file");

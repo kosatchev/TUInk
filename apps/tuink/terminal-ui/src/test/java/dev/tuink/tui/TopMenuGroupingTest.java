@@ -21,7 +21,7 @@ class TopMenuGroupingTest {
             List.of(DOCUMENT_SAVE, DOCUMENT_SAVE_AS),
             List.of(DOCUMENT_UPDATE_EXTERNAL, DOCUMENT_RESTORE_DELETED, DOCUMENT_DISMISS_DELETED_NOTICE),
             List.of(DOCUMENT_FORMAT, DOCUMENT_REOPEN_ENCODING),
-            List.of(DOCUMENT_RECOVER_DRAFTS), List.of(APP_QUIT)), groups(ui, TopMenuController.FILE_INDEX));
+            List.of(GIT_CLONE,GIT_INIT),List.of(DOCUMENT_RECOVER_DRAFTS), List.of(APP_QUIT)), groups(ui, TopMenuController.FILE_INDEX));
         assertEquals(List.of(
             List.of(EDIT_UNDO, EDIT_REDO),
             List.of(EDIT_CUT, EDIT_COPY, EDIT_PASTE, VIEW_PREVIEW_COPY_SOURCE, VIEW_PREVIEW_COPY_TABLE_TSV),

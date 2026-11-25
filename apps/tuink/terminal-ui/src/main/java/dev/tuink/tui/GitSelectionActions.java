@@ -16,18 +16,24 @@ import java.util.function.Supplier;
 
 /** One menu's immutable selection and bounded, cancellable saved-input preparation. */
 final class GitSelectionActions implements AutoCloseable {
+    record ContentAction(String id, String label, boolean enabled, Runnable run) {}
     static final String MENU_KEY = "git-selection";
     static final String STALE = "Git selection changed; refresh and reopen Actions";
 
     record Selection(String label, String openLabel, RepositorySnapshot.Location location, BooleanSupplier current,
                      RepositoryComparison.Request file, RepositoryComparison.Snapshot snapshot, Consumer<RepositoryComparison.Snapshot> diff,
-                     Runnable open, Runnable mergeBase, RepositoryRefs.Target refTarget) {
+                     Runnable open, Runnable mergeBase, RepositoryRefs.Target refTarget, java.util.List<ContentAction> actions) {
+        Selection(String label,String openLabel,RepositorySnapshot.Location location,BooleanSupplier current,RepositoryComparison.Request file,RepositoryComparison.Snapshot snapshot,Consumer<RepositoryComparison.Snapshot> diff,Runnable open,Runnable mergeBase,RepositoryRefs.Target refTarget) {
+            this(label,openLabel,location,current,file,snapshot,diff,open,mergeBase,refTarget,java.util.List.of());
+        }
         Selection(String label,String openLabel,RepositorySnapshot.Location location,BooleanSupplier current,
                   RepositoryComparison.Request file,RepositoryComparison.Snapshot snapshot,Consumer<RepositoryComparison.Snapshot> diff,Runnable open,Runnable mergeBase) {
             this(label,openLabel,location,current,file,snapshot,diff,open,mergeBase,null);
         }
-        Selection withRef(RepositoryRefs.Target target) { return new Selection(label,openLabel,location,current,file,snapshot,diff,open,mergeBase,target); }
+        Selection withRef(RepositoryRefs.Target target) { return new Selection(label,openLabel,location,current,file,snapshot,diff,open,mergeBase,target,actions); }
+        Selection withActions(java.util.List<ContentAction> extra) { return new Selection(label,openLabel,location,current,file,snapshot,diff,open,mergeBase,refTarget,java.util.List.copyOf(extra)); }
         Selection {
+            actions=java.util.List.copyOf(actions);
             Objects.requireNonNull(label);
             Objects.requireNonNull(openLabel);
             Objects.requireNonNull(current);
@@ -50,7 +56,11 @@ final class GitSelectionActions implements AutoCloseable {
 
     record Menu(String target, String repository, String status, String token, String openLabel, boolean openEnabled,
                 boolean mergeBaseEnabled, boolean stageVisible, boolean stageEnabled, boolean unstageVisible, boolean unstageEnabled,
-                RepositoryRefs.Target refTarget) {
+                RepositoryRefs.Target refTarget, java.util.List<ContentAction> actions) {
+        Menu(String target,String repository,String status,String token,String openLabel,boolean openEnabled,boolean mergeBaseEnabled,
+             boolean stageVisible,boolean stageEnabled,boolean unstageVisible,boolean unstageEnabled,RepositoryRefs.Target refTarget) {
+            this(target,repository,status,token,openLabel,openEnabled,mergeBaseEnabled,stageVisible,stageEnabled,unstageVisible,unstageEnabled,refTarget,java.util.List.of());
+        }
         Menu(String target,String repository,String status,String token,String openLabel,boolean openEnabled,boolean mergeBaseEnabled,
              boolean stageVisible,boolean stageEnabled,boolean unstageVisible,boolean unstageEnabled) {
             this(target,repository,status,token,openLabel,openEnabled,mergeBaseEnabled,stageVisible,stageEnabled,unstageVisible,unstageEnabled,null);
@@ -130,7 +140,7 @@ final class GitSelectionActions implements AutoCloseable {
             selection.file() != null && selection.file().kind() == RepositoryComparison.Kind.UNSTAGED,
             current && preparedIndex != null && preparedIndex.action() == RepositoryStage.Action.STAGE && preparedIndex.applicable(),
             selection.file() != null && selection.file().kind() == RepositoryComparison.Kind.STAGED,
-            current && preparedIndex != null && preparedIndex.action() == RepositoryStage.Action.UNSTAGE && preparedIndex.applicable(),current?selection.refTarget():null);
+            current && preparedIndex != null && preparedIndex.action() == RepositoryStage.Action.UNSTAGE && preparedIndex.applicable(),current?selection.refTarget():null, current?selection.actions():java.util.List.of());
     }
 
     boolean ready() { return worker.ready(); }
@@ -139,6 +149,14 @@ final class GitSelectionActions implements AutoCloseable {
         if(selection==null||expired||executing||!selection.current().getAsBoolean()
                 ||!Long.toString(sequence).equals(invocation.argument("selection").orElse(""))) { warning.accept(STALE);return null; }
         var target=selection.refTarget();discard();return target;
+    }
+
+    void content(CommandInvocation invocation) {
+        if (selection == null || expired || executing || !selection.current().getAsBoolean()
+                || !Long.toString(sequence).equals(invocation.argument("selection").orElse(""))) { warning.accept(STALE); return; }
+        var action = selection.actions().stream().filter(a -> a.id().equals(invocation.argument("action").orElse(""))).findFirst().orElse(null);
+        if (action == null || !action.enabled()) { warning.accept("Select a complete hunk or text range within one file and side"); return; }
+        discard(); action.run().run();
     }
 
     /** Transfer authority to a non-cancellable write owner before closing/discarding this menu. */

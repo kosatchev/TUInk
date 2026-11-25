@@ -46,6 +46,18 @@ public final class GitFileHistorySource {
             parent.isEmpty() ? "Empty file" : "Parent @" + parent.substring(0, 7), null,
             new GitContent(source.request, true, source.fallback), null, null);
     }
+    public record RestoreTarget(dev.tuink.project.git.RepositoryComparison.Request file,String objectId,String mode) {}
+    /** The immutable Git authority behind an event; local checkpoints deliberately have none. */
+    public RestoreTarget restoreTarget(FileVersion selected) {
+        if(!(selected.content() instanceof GitContent source))return null;
+        var change=source.request.entry().change();var context=source.request.target().context();
+        String oid=source.previous?change.beforeObject():change.afterObject(),mode=source.previous?change.beforeMode():change.afterMode();
+        if(!mode.matches("100(?:644|755)")||!oid.matches("[0-9a-f]{40}|[0-9a-f]{64}"))return null;
+        var entry=new dev.tuink.project.git.RepositorySnapshot.Entry(change.path(),null,dev.tuink.project.git.RepositorySnapshot.Change.NONE,
+            dev.tuink.project.git.RepositorySnapshot.Change.NONE,false,dev.tuink.project.git.RepositorySnapshot.Submodule.NONE);
+        return new RestoreTarget(new dev.tuink.project.git.RepositoryComparison.Request(context.location(),context.head(),entry,
+            dev.tuink.project.git.RepositoryComparison.Kind.UNSTAGED),oid,mode);
+    }
     private final class GitContent implements FileVersion.ContentSource {
         private final RepositoryFileHistory.EntryRequest request;
         private final boolean previous;

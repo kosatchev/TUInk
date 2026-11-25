@@ -26,6 +26,18 @@ import org.junit.jupiter.api.Test;
 
 class CoreDocumentBackendCompositionTest {
     private static final DocumentId ID = new DocumentId("shared-document");
+    @Test void aCapturedVersionReplacesTextAndFormatInOneUndoWithoutChangingTheBinding() {
+        var composition=composition(List.of("before", "text"));var session=composition.session();
+        var binding=session.binding();var before=session.snapshot();var metadata=session.metadata();
+        var version=dev.tuink.editor.document.ImmutableLineSources.fromStringBacked(List.of("version", ""));
+        var format=dev.tuink.editor.storage.DocumentFileMetadata.canonical(java.nio.charset.StandardCharsets.UTF_8,
+            dev.tuink.editor.storage.BomKind.UTF_8,"\r\n",2);
+        assertTrue(session.replaceContent(before.revision(),version,format));
+        assertEquals(List.of("version",""),session.snapshot().lines());assertEquals(format,session.metadata());assertEquals(binding,session.binding());
+        assertFalse(session.replaceContent(before.revision(),version,format));
+        assertTrue(session.undo());assertEquals(before.lines(),session.snapshot().lines());assertEquals(metadata,session.metadata());assertEquals(binding,session.binding());
+        assertFalse(session.undo());assertTrue(session.redo());assertEquals(format,session.metadata());
+    }
 
     @Test
     void adoptingFromAnotherThreadCannotReassignTheDocumentMutationOwner() throws InterruptedException {

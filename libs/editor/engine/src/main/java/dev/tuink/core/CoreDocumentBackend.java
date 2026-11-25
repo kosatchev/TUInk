@@ -380,6 +380,12 @@ public final class CoreDocumentBackend implements DocumentBackend {
         requireOwnerThread();
         return defaultView.engine().undo(prepareResult);
     }
+    @Override public <T> T replaceContent(long expectedRevision, dev.tuink.editor.document.ImmutableLineSource source,
+            dev.tuink.editor.storage.DocumentFileMetadata metadata, Function<Boolean, T> prepareResult) {
+        requireOwnerThread();
+        if (document.model().revision() != expectedRevision) throw new IllegalArgumentException("Document revision changed");
+        return defaultView.engine().replaceContent(source, metadata, prepareResult);
+    }
 
     @Override
     public <T> T redo(Function<Boolean, T> prepareResult) {

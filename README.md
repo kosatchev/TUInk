@@ -342,6 +342,24 @@ filters are supported. Changed saved inputs and occupied index locks produce an
 explicit refusal. Writes from windows and linked worktrees of the same repository
 are serialized within the application.
 
+In a complete saved-file Diff, **Actions for selection** and **Prepare changes**
+offer **Stage/Unstage current hunk** and **Stage/Unstage selected lines**. The hunk
+follows the text caret; selected-line actions use whole lines from one file and
+one side. A Unified range containing both removed and added lines is ambiguous;
+select one side or use Parallel. Confirmation checks the exact original bytes,
+HEAD, Index and saved working file before enabling Continue, and checks again
+before writing. Partial operations preserve unselected changes and file modes.
+They require bounded UTF-8 text without Git text/encoding filters or automatic
+EOL conversion; use whole-file actions for unsupported conversions.
+
+**Restore current hunk/selected lines...** explicitly changes the working file
+on disk while preserving the Index. **Restore working file from Index/HEAD...**
+and historical-version restore show their source and target before writing.
+Unsaved live or retained documents require Save, Save copy or Cancel.
+**Use version in editor**, available for Git and session-history versions through
+selection actions or **File → History version actions**, changes only Source.
+Text, BOM and line endings form one Undo action; saving remains explicit.
+
 **Stage file...** offers **Save and stage / Stage saved version / Cancel** when
 the document is dirty, including a tracked file with no changes on disk. Save and
 stage uses the ordinary Save workflow, including overwrite approval, and stages

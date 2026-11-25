@@ -76,6 +76,10 @@ def git_actions(regressions):
         session.snapshot("stale-file-refused")
         session.send(b"\x1bk")
         session.expect(lambda: "main ★" in session.screen.text, "selected current branch", timeout=12)
+        # Visibility can precede catalog admission; choose the actual ref before capturing F8 authority.
+        session.send(b"\x06\x01main\r")
+        session.expect(lambda: "main" in session.screen.lines[-1] and "C compare" in session.screen.lines[-1],
+                       "current branch selected after catalog admission", timeout=12)
         menus.open_path(session, GIT, "Actions for selection", "Compare with current")
         session.expect(lambda: "Branch: main" in session.screen.text, "captured branch")
         session.snapshot("branch-actions")

@@ -343,6 +343,7 @@ final class TopMenuView {
             item(TuinkCommand.DOCUMENT_UPDATE_EXTERNAL, "Update from disk", surface.allows(TuinkCommand.DOCUMENT_UPDATE_EXTERNAL)),
             item(TuinkCommand.DOCUMENT_RESTORE_DELETED, "Restore deleted file", ui.deletedFileAvailable && ui.deletedFileRestoreEnabled, 'r'),
             item(TuinkCommand.DOCUMENT_DISMISS_DELETED_NOTICE, "Dismiss file warning", ui.deletedWarningAvailable),
+            submenu("file-versions","History version actions",versionEntries(ui.gitSelection,ui.gitWriteBusy)),
             separator(),
             item(TuinkCommand.DOCUMENT_FORMAT, "Encoding & line endings...", !surface.preview()),
             item(TuinkCommand.DOCUMENT_REOPEN_ENCODING, "Reopen with encoding...", !surface.preview()),
@@ -361,9 +362,7 @@ final class TopMenuView {
             item(TuinkCommand.FILE_HISTORY, "File history", ui.gitFileHistoryAvailable, 'f'),
             separator(),
             gitSelectionEntries(ui.gitSelection, ui.gitWriteBusy, ui.gitOperation.canCheck()),
-            submenu("git-prepare", "Prepare changes", List.of(
-                item(TuinkCommand.GIT_STAGE_ALL, "Stage all saved changes...", (ui.gitAvailable || ui.gitFileHistoryAvailable) && !ui.gitWriteBusy),
-                item(TuinkCommand.GIT_UNSTAGE_ALL, "Unstage all...", (ui.gitAvailable || ui.gitFileHistoryAvailable) && !ui.gitWriteBusy))),
+            submenu("git-prepare", "Prepare changes", gitPrepareEntries(ui)),
             item(TuinkCommand.GIT_COMMIT, "Commit...", (ui.gitAvailable || ui.gitFileHistoryAvailable) && !ui.gitWriteBusy, 'm'),
             gitRefEntries(ui.gitSelection,ui.gitWriteBusy),
             gitOperationEntries(ui.gitOperation),
@@ -404,8 +403,27 @@ final class TopMenuView {
             "Unstage file", selection.unstageEnabled() && !writeBusy, 'u', MenuBar.Indicator.NONE));
         if (selection.stageVisible()) entries.add(marked(selection.invocation(TuinkCommand.GIT_STAGE_SAVED),
             "Stage saved version", selection.stageEnabled() && !writeBusy, 'v', MenuBar.Indicator.NONE));
+        entries.addAll(contentEntries(selection,writeBusy));
         return new EntrySpec(null, "Actions for selection", selection.available(), 'a',
             GitSelectionActions.MENU_KEY, entries, MenuBar.Indicator.NONE);
+    }
+
+    private static List<EntrySpec> contentEntries(GitSelectionActions.Menu selection,boolean busy) {
+        var entries=new ArrayList<EntrySpec>();
+        for(var action:selection.actions()) entries.add(marked(new CommandInvocation(TuinkCommand.GIT_CONTENT_ACTION.id(),
+            java.util.Map.of("selection",selection.token(),"action",action.id())),action.label(),action.enabled()&&!busy,0,MenuBar.Indicator.NONE));
+        return entries;
+    }
+    private static List<EntrySpec> versionEntries(GitSelectionActions.Menu selection,boolean busy) {
+        if(selection.actions().stream().noneMatch(a->a.id().startsWith("use-")))return List.of();
+        return contentEntries(selection,busy);
+    }
+    private static List<EntrySpec> gitPrepareEntries(UiSessionState ui) {
+        var entries=new ArrayList<EntrySpec>();
+        entries.add(item(TuinkCommand.GIT_STAGE_ALL,"Stage all saved changes...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy));
+        entries.add(item(TuinkCommand.GIT_UNSTAGE_ALL,"Unstage all...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy));
+        if(!ui.gitSelection.actions().isEmpty()) {entries.add(separator());entries.addAll(contentEntries(ui.gitSelection,ui.gitWriteBusy));}
+        return entries;
     }
 
     private static EntrySpec gitOperationEntries(dev.tuink.workbench.git.RepositoryOperationSession.View operation) {

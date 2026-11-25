@@ -211,6 +211,39 @@ abstract class GitTextTab implements WindowTab, AutoCloseable {
         }, null, null, sourcePort(), canActivate() ? () -> activate(selectedIndex()) : null, null);
     }
     private boolean beforeSelected() { return diffFiles() != null && diffFiles().beforeSelected(); }
+    record TextMark(String row, int file, boolean parallel, boolean before, Object anchor, Object caret) {}
+    TextMark textMark() {
+        var files=diffFiles();var row=files==null?null:files.row(selectedIndex());
+        return new TextMark(row==null?Integer.toString(selectedIndex()):row.key(),row==null?-1:row.file(),files!=null&&files.parallel(),beforeSelected(),
+            textSelection==null?null:textSelection.anchor,textSelection==null?null:textSelection.caret);
+    }
+    /** Original comparison row coordinates, independent of gutter width and Unified/Parallel layout. */
+    List<Integer> patchRows(dev.tuink.project.git.RepositoryComparison.Snapshot snapshot, boolean selected) {
+        var files = diffFiles();
+        if (files == null || snapshot.detailLimited() || !contextCurrent) return List.of();
+        var content = textContent(selectedIndex(), beforeSelected());
+        if (content == null || content.diff == null) return List.of();
+        var result = new java.util.ArrayList<Integer>();
+        if (selected) {
+            if (textSelection == null || !textSelection.valid() || !textSelection.range() || textSelection.content != content) return List.of();
+            var start = textSelection.start(); var end = textSelection.end();
+            int last = end.line() - (end.offset() == 0 ? 1 : 0);
+            for (int i = start.line(); i <= last; i++) result.add(content.sources[i]);
+            if (!content.parallel) {
+                boolean plus = result.stream().anyMatch(i -> snapshot.rows().get(i).marker() == '+');
+                boolean minus = result.stream().anyMatch(i -> snapshot.rows().get(i).marker() == '-');
+                if (plus && minus) return List.of();
+            }
+        } else {
+            int source = content.sources[textLine(content, selectedIndex())], first = -1, last = snapshot.rows().size();
+            for (int i = source; i >= 0; i--) if (snapshot.rows().get(i).marker() == '@') { first = i + 1; break; }
+            if (first < 0) return List.of();
+            for (int i = source + 1; i < snapshot.rows().size(); i++) if (snapshot.rows().get(i).marker() == '@') { last = i; break; }
+            for (int i = first; i < last; i++) if (snapshot.rows().get(i).marker() == '+' || snapshot.rows().get(i).marker() == '-') result.add(i);
+        }
+        if (result.stream().noneMatch(i -> snapshot.rows().get(i).marker() == '+' || snapshot.rows().get(i).marker() == '-')) return List.of();
+        return List.copyOf(result);
+    }
     private GitTextContent selectedContent() {
         var content = textContent(selectedIndex(), beforeSelected());
         if (content != null) return content;

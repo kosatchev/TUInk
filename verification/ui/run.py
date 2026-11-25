@@ -2520,6 +2520,14 @@ class Regressions:
         from git_batch import git_batch
         git_batch(self)
 
+    def git_versions(self):
+        from git_fragments import git_versions
+        git_versions(self)
+
+    def git_fragments(self):
+        from git_fragments import git_fragments
+        git_fragments(self)
+
     def git_refs(self):
         from git_refs import git_refs
         git_refs(self)
@@ -3277,7 +3285,7 @@ class Regressions:
             session.finish()
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-actions", "git-stage", "git-workflow", "git-workflow-compact", "git-batch", "git-refs", "git-switch", "git-operation", "git-foundation", "git-graph", "file-history", "git-files-diff", "session-history", "palette-scrollbars", "history-views")
+SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-actions", "git-stage", "git-workflow", "git-workflow-compact", "git-batch", "git-fragments", "git-versions", "git-refs", "git-switch", "git-operation", "git-foundation", "git-graph", "file-history", "git-files-diff", "session-history", "palette-scrollbars", "history-views")
 
 
 def classpath_manifest(classpath):

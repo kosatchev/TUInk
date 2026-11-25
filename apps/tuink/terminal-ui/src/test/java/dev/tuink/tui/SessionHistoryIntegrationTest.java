@@ -25,6 +25,22 @@ class SessionHistoryIntegrationTest {
             assertEquals(dev.tuink.workbench.history.FileVersion.CompareMode.PREVIOUS,panel.mode());
         }
     }
+    @Test void aLocalVersionCanReplaceTheDirtySourceInOneUndoWithoutSaving() throws Exception {
+        try(var window=window()) {
+            var source=window.active();window.command(TuinkCommand.SETTINGS_TOGGLE_LOCAL_HISTORY);
+            window.event(new TextInput("saved "));save(window);window.event(new TextInput("draft "));
+            var dirty=source.tabSession().model().snapshotLines();var binding=source.documentSession().document().binding();
+            window.command(TuinkCommand.FILE_HISTORY);select(window,1);window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            window.await(()->window.selected() instanceof FileHistoryDiffTab);
+            assertNotNull(((FileHistoryDiffTab)window.selected()).beforeVersion);
+            window.command(TuinkCommand.MENU_FILE);window.openMenuSubmenu("file-versions");window.selectMenuCommand(TuinkCommand.GIT_CONTENT_ACTION);
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            window.await(()->window.selected()==source&&source.tabSession().model().getLine(0).equals("original"));
+            assertEquals("saved original\n",Files.readString(window.document));assertEquals(binding,source.documentSession().document().binding());
+            window.command(TuinkCommand.EDIT_UNDO);assertEquals(dirty,source.tabSession().model().snapshotLines());
+            window.command(TuinkCommand.EDIT_UNDO);assertEquals("saved original",source.tabSession().model().getLine(0));
+        }
+    }
     @Test void localHistoryIsOptInAndOffersHistoryOutsideGitWithoutEnablingTheGitMenu() throws Exception {
         try (var window = window()) {
             var history = history(window);

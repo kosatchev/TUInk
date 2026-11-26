@@ -11,8 +11,8 @@ import java.util.*;
 
 /** Retained, repository-scoped drafts. Placements use the ordinary modal/focus/capture protocol. */
 final class GitDialogs {
-    enum Mode { COMMIT, IDENTITY, DIRTY, BATCH, REFS, REF_DIRTY, WRITE, WRITE_DIRTY, COMPARE, FILTERS, REMOTE, NETWORK, CREATE, AUTH, MERGE }
-    enum Target { FILES, SUMMARY, DESCRIPTION, SCOPE, NAME, EMAIL, KIND, UPSTREAM, FORCE, SWITCH, APPLY, REFRESH, DETAILS, STOP, CANCEL, SAVE, SAVED, SAVE_COPY, SINCE, UNTIL, PATH, SECRET, EXTERNAL, UPSTREAM_NETWORK, OPEN_AFTER, SOURCE_PICKER, ALL_TAGS }
+    enum Mode { COMMIT, IDENTITY, DIRTY, BATCH, REFS, REF_DIRTY, WRITE, WRITE_DIRTY, COMPARE, FILTERS, REMOTE, NETWORK, CREATE, AUTH, MERGE, STASH }
+    enum Target { FILES, SUMMARY, DESCRIPTION, SCOPE, NAME, EMAIL, KIND, UPSTREAM, FORCE, SWITCH, APPLY, REFRESH, DETAILS, STOP, CANCEL, SAVE, SAVED, SAVE_COPY, SINCE, UNTIL, PATH, SECRET, EXTERNAL, UPSTREAM_NETWORK, OPEN_AFTER, SOURCE_PICKER, ALL_TAGS, STASH_UNTRACKED, STASH_KEEP_INDEX, STASH_RESTORE_INDEX }
     enum Action { NONE, CANCEL, APPLY, REFRESH, OPEN_FILE, SCOPE, DETAILS, STOP, SAVE_AND_STAGE, STAGE_SAVED, SAVE_REF, COPY_REF, EXTERNAL }
     static final class State {
         final Mode mode;
@@ -25,6 +25,13 @@ final class GitDialogs {
             new DropDown.Option<>(RepositoryIdentity.Scope.GLOBAL,"Global")),RepositoryIdentity.Scope.REPOSITORY);
         dev.tuink.project.git.RepositoryMerge.State mergeState;
         dev.tuink.project.git.RepositoryMerge.Plan mergePlan;
+        RepositoryStash.Catalog stashCatalog;
+        RepositoryStash.Entry stashEntry;
+        RepositoryStash.Action stashAction;
+        RepositoryStash.Plan stashPlan;
+        void discardStashPlan(){if(stashPlan!=null){stashPlan.close();stashPlan=null;}}
+        GitPath stashFile;
+        boolean stashUntracked, stashKeepIndex, stashRestoreIndex;
         RepositoryCommit.Mode commitMode=RepositoryCommit.Mode.NORMAL;
         RepositoryRefs.Target commitTarget;
         RepositoryInspect.Details commitDetails;
@@ -76,6 +83,13 @@ final class GitDialogs {
         List<RepositorySnapshot.Entry> staged(){return preview==null?List.of():preview.files();}
         RepositorySnapshot.Entry selectedFile(){int index=files.selectedIndex();return index<0||index>=staged().size()?null:staged().get(index);}
         String validation(){
+            if(mode==Mode.STASH) {
+                if(stashCatalog==null)return "Reading Stash…";
+                if(stashAction!=RepositoryStash.Action.CREATE&&stashEntry==null)return "Select a stash entry";
+                if(stashAction==RepositoryStash.Action.BRANCH&&!RepositoryRefs.validName(name.text()))return "Enter a valid new branch name";
+                if(stashAction==RepositoryStash.Action.CREATE&&refPicker!=null&&refPicker.value().equals("Selected file")&&stashFile==null)return "No file selected in this repository";
+                return "";
+            }
             if(mode==Mode.MERGE)return mergeState==null?"Reading operation…":mergeState.active()?"Finish the current operation before Merge":name.text().isBlank()?"Choose the incoming ref or commit":"";
             if(mode==Mode.COMPARE)return stale?"Comparison changed · open it again":name.text().isBlank()||email.text().isBlank()?"Choose both commit trees":"";
             if(mode==Mode.FILTERS){try{filters();return "";}catch(RuntimeException invalid){return "Invalid filter · dates use YYYY-MM-DD; path is relative";}}
@@ -133,10 +147,10 @@ final class GitDialogs {
     }
     record Label(int y,String text){}
     static Placement place(State s,Rect viewport){
-        int width=Math.min(76,viewport.width()),height=Math.min(s.mode==Mode.NETWORK||s.mode==Mode.MERGE?24:s.mode==Mode.REMOTE?15:s.mode==Mode.CREATE?15:s.mode==Mode.AUTH?17:s.mode==Mode.COMMIT?24:s.mode==Mode.REFS?19:s.mode==Mode.IDENTITY?13:s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY?14:s.mode==Mode.WRITE||s.mode==Mode.COMPARE?14:s.mode==Mode.FILTERS?15:10,viewport.height());
-        int minimum=s.mode==Mode.NETWORK||s.mode==Mode.MERGE?17:s.mode==Mode.REMOTE||s.mode==Mode.CREATE?13:s.mode==Mode.AUTH?14:s.mode==Mode.FILTERS?15:s.mode==Mode.COMPARE?12:s.mode==Mode.COMMIT&&s.commitMode!=RepositoryCommit.Mode.NORMAL?16:s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY||s.mode==Mode.WRITE?14:s.mode==Mode.REFS&&s.refAction==RepositoryRefs.Action.CREATE_TAG?17:s.mode==Mode.COMMIT||s.mode==Mode.REFS?12:9;
+        int width=Math.min(76,viewport.width()),height=Math.min(s.mode==Mode.NETWORK||s.mode==Mode.MERGE||s.mode==Mode.STASH?24:s.mode==Mode.REMOTE?15:s.mode==Mode.CREATE?15:s.mode==Mode.AUTH?17:s.mode==Mode.COMMIT?24:s.mode==Mode.REFS?19:s.mode==Mode.IDENTITY?13:s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY?14:s.mode==Mode.WRITE||s.mode==Mode.COMPARE?14:s.mode==Mode.FILTERS?15:10,viewport.height());
+        int minimum=s.mode==Mode.NETWORK||s.mode==Mode.MERGE||s.mode==Mode.STASH?17:s.mode==Mode.REMOTE||s.mode==Mode.CREATE?13:s.mode==Mode.AUTH?14:s.mode==Mode.FILTERS?15:s.mode==Mode.COMPARE?12:s.mode==Mode.COMMIT&&s.commitMode!=RepositoryCommit.Mode.NORMAL?16:s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY||s.mode==Mode.WRITE?14:s.mode==Mode.REFS&&s.refAction==RepositoryRefs.Action.CREATE_TAG?17:s.mode==Mode.COMMIT||s.mode==Mode.REFS?12:9;
         boolean compact=width<34||height<minimum;
-        String title=switch(s.mode){case COMMIT->s.commitMode==RepositoryCommit.Mode.NORMAL?"Commit":s.commitMode==RepositoryCommit.Mode.FIXUP?"Create fixup commit":"Amend HEAD";case IDENTITY->"Git identity";case DIRTY->"Stage file";case BATCH->s.batch.label();case REFS->s.refAction.label();case REF_DIRTY->"Unsaved documents · Switch";case WRITE->s.pendingWrite.label();case WRITE_DIRTY->"Unsaved documents · "+(s.pendingWrite==null?"Git":s.pendingWrite.label());case COMPARE->"Compare commit trees";case FILTERS->"History filters";case REMOTE->s.remoteAction==null?"Remote":s.remoteAction.name()+" remote";case NETWORK->s.networkAction.label();case CREATE->s.creationKind==dev.tuink.project.git.RepositoryNetwork.CreationKind.CLONE?"Clone repository":"Create repository";case AUTH->"Git authentication";case MERGE->"Merge";};
+        String title=switch(s.mode){case COMMIT->s.commitMode==RepositoryCommit.Mode.NORMAL?"Commit":s.commitMode==RepositoryCommit.Mode.FIXUP?"Create fixup commit":"Amend HEAD";case IDENTITY->"Git identity";case DIRTY->"Stage file";case BATCH->s.batch.label();case REFS->s.refAction.label();case REF_DIRTY->"Unsaved documents · Switch";case WRITE->s.pendingWrite.label();case WRITE_DIRTY->"Unsaved documents · "+(s.pendingWrite==null?"Git":s.pendingWrite.label());case COMPARE->"Compare commit trees";case FILTERS->"History filters";case REMOTE->s.remoteAction==null?"Remote":s.remoteAction.name()+" remote";case NETWORK->s.networkAction.label();case CREATE->s.creationKind==dev.tuink.project.git.RepositoryNetwork.CreationKind.CLONE?"Clone repository":"Create repository";case AUTH->"Git authentication";case MERGE->"Merge";case STASH->s.stashAction==null?"Stash":switch(s.stashAction){case CREATE->"Create stash";case APPLY->"Apply stash";case APPLY_DROP->"Apply and drop stash";case DROP->"Drop stash";case BRANCH->"Create branch from stash";};};
         var small=compact?CompactDialogView.place(viewport,title):null;
         var bounds=compact?small.bounds():new Rect(viewport.x()+(viewport.width()-width)/2,viewport.y()+(viewport.height()-height)/2,width,height);
         var frame=compact?small.frame():new Modal(width,height,title).layout(bounds);
@@ -149,7 +163,40 @@ final class GitDialogs {
             String branch=" · "+CellText.ellipsizeMiddle(s.branch,Math.min(18,Math.max(5,w/3)),6);
             String path=GitPath.display(java.nio.file.Path.of(java.net.URI.create(s.location.workTree())).toString());
             if(s.mode!=Mode.CREATE&&s.mode!=Mode.AUTH)labels.add(new Label(y++,"Repository: "+CellText.ellipsizeMiddle(path,Math.max(1,w-12-CellText.width(branch)),12)+branch));
-            if(s.mode==Mode.MERGE){
+            if(s.mode==Mode.STASH){
+                if(s.stashEntry!=null) {
+                    labels.add(new Label(y++,s.stashEntry.selector()+" · "+GitPath.display(s.stashEntry.message())));
+                    labels.add(new Label(y++,"OID: "+s.stashEntry.objectId()));
+                }
+                if(s.stashAction==RepositoryStash.Action.CREATE) {
+                    field(targets,labels,Target.SUMMARY,s.summary,"Message: ",x,y++,w,space,editable);
+                    labels.add(new Label(y,"Scope:"));
+                    refPicker=s.refPicker.layout(new Rect(x+7,y++,Math.max(1,Math.min(w-7,s.refPicker.width())),1),bounds);
+                    targets.add(new RoutedTarget<>(Target.KIND,refPicker.mapOutput(v->(Runnable)s::discardStashPlan),space,true,editable));
+                    check(targets,Target.STASH_UNTRACKED,"Include untracked",s.stashUntracked,v->{s.stashUntracked=v;s.discardStashPlan();},x,y++,w,space,editable);
+                    check(targets,Target.STASH_KEEP_INDEX,"Keep index",s.stashKeepIndex,v->{s.stashKeepIndex=v;s.discardStashPlan();},x,y++,w,space,editable);
+                    if(s.stashFile!=null&&s.refPicker.value().equals("Selected file"))labels.add(new Label(y++,s.stashFile.label()));
+                }else if(s.stashAction==RepositoryStash.Action.BRANCH) {
+                    field(targets,labels,Target.NAME,s.name,"New branch: ",x,y++,w,space,editable);
+                    labels.add(new Label(y++,"Start at the recorded base · restore the saved index"));
+                }else if(s.stashAction!=RepositoryStash.Action.DROP) {
+                    check(targets,Target.STASH_RESTORE_INDEX,"Restore index",s.stashRestoreIndex,v->{s.stashRestoreIndex=v;s.discardStashPlan();},x,y++,w,space,editable);
+                    labels.add(new Label(y++,s.stashAction==RepositoryStash.Action.APPLY_DROP?"Drop only after successful application":"Keep the stash entry after application"));
+                }
+                var info=new ArrayList<String>();
+                if(s.stashAction==RepositoryStash.Action.CREATE&&s.refPicker.value().equals("Selected file"))
+                    info.add("Only reviewed paths enter the stash; other working files and index entries stay unchanged.");
+                if(s.stashPlan==null)info.add(s.stashAction==RepositoryStash.Action.DROP?"Review the exact entry · working files and index stay unchanged":"Review checks the saved files, index, HEAD and stash list.");
+                else {
+                    info.add("HEAD: "+s.stashPlan.head().objectId());
+                    if(!s.stashPlan.baseObject().isEmpty())info.add("Base: "+s.stashPlan.baseObject());
+                    if(s.stashPlan.preparation()!=null&&!s.stashPlan.preparation().notice().isEmpty())info.add(s.stashPlan.preparation().notice());
+                    info.add("Affected paths: "+s.stashPlan.paths().size());
+                    for(var affected:s.stashPlan.paths().stream().limit(100).toList())info.add(affected.label());
+                }
+                var list=ListView.text(info.size(),info::get,s.files).layout(new Rect(x,y,w,Math.max(1,bounds.bottomExclusive()-4-y)));s.files=list.state();
+                targets.add(new RoutedTarget<>(Target.FILES,list.mapOutput(a->(Runnable)()->{if(a instanceof ListView.StateChanged c)s.files=c.state();}),space,true,editable));
+            }else if(s.mode==Mode.MERGE){
                 field(targets,labels,Target.NAME,s.name,"Incoming ref/commit: ",x,y++,w,space,editable);
                 labels.add(new Label(y++,"Fast-forward allowed · true merges stop before the ordinary Commit"));
                 var info=new ArrayList<String>();
@@ -283,15 +330,15 @@ final class GitDialogs {
                 labels.add(new Label(++y,s.batch.action()==RepositoryStage.Action.STAGE?"Only saved bytes will be staged.":"Files and editor text stay unchanged."));
             }
             int bottom=bounds.bottomExclusive();
-            if(s.mode==Mode.COMMIT||s.mode==Mode.IDENTITY||s.mode==Mode.BATCH||s.mode==Mode.REFS||s.mode==Mode.WRITE||s.mode==Mode.COMPARE||s.mode==Mode.FILTERS||s.mode==Mode.NETWORK||s.mode==Mode.REMOTE||s.mode==Mode.CREATE||s.mode==Mode.AUTH||s.mode==Mode.MERGE)
-                button(targets,Target.APPLY,s.mode==Mode.COMMIT?s.commitMode==RepositoryCommit.Mode.NORMAL?"Commit":s.commitMode==RepositoryCommit.Mode.FIXUP?"Create fixup":"Amend":s.mode==Mode.MERGE?s.mergePlan==null?"Review":"Merge":s.mode==Mode.AUTH?"Continue":s.mode==Mode.CREATE?"Create":s.mode==Mode.NETWORK?s.networkPlan==null?"Review":s.networkAction.label():s.mode==Mode.REMOTE?"Apply":s.mode==Mode.IDENTITY?"Apply":s.mode==Mode.REFS&&s.force?"Force delete":"Continue",x,bottom-3,space,editable&&s.validation().isEmpty());
-            if(s.mode==Mode.COMMIT||s.mode==Mode.IDENTITY||s.mode==Mode.NETWORK||s.mode==Mode.REMOTE||s.mode==Mode.MERGE)button(targets,Target.REFRESH,"Refresh",x+12,bottom-3,space,editable);
+            if(s.mode==Mode.COMMIT||s.mode==Mode.IDENTITY||s.mode==Mode.BATCH||s.mode==Mode.REFS||s.mode==Mode.WRITE||s.mode==Mode.COMPARE||s.mode==Mode.FILTERS||s.mode==Mode.NETWORK||s.mode==Mode.REMOTE||s.mode==Mode.CREATE||s.mode==Mode.AUTH||s.mode==Mode.MERGE||s.mode==Mode.STASH)
+                button(targets,Target.APPLY,s.mode==Mode.COMMIT?s.commitMode==RepositoryCommit.Mode.NORMAL?"Commit":s.commitMode==RepositoryCommit.Mode.FIXUP?"Create fixup":"Amend":s.mode==Mode.STASH?s.stashPlan==null?"Review":switch(s.stashAction){case CREATE->"Create";case APPLY->"Apply";case APPLY_DROP->"Apply and drop";case DROP->"Drop";case BRANCH->"Create branch";}:s.mode==Mode.MERGE?s.mergePlan==null?"Review":"Merge":s.mode==Mode.AUTH?"Continue":s.mode==Mode.CREATE?"Create":s.mode==Mode.NETWORK?s.networkPlan==null?"Review":s.networkAction.label():s.mode==Mode.REMOTE?"Apply":s.mode==Mode.IDENTITY?"Apply":s.mode==Mode.REFS&&s.force?"Force delete":"Continue",x,bottom-3,space,editable&&s.validation().isEmpty());
+            if(s.mode==Mode.COMMIT||s.mode==Mode.IDENTITY||s.mode==Mode.NETWORK||s.mode==Mode.REMOTE||s.mode==Mode.MERGE||s.mode==Mode.STASH)button(targets,Target.REFRESH,"Refresh",x+(s.mode==Mode.STASH?18:12),bottom-3,space,editable);
             button(targets,Target.CANCEL,"Cancel",Math.max(x,bounds.rightExclusive()-12),bottom-2,space,!s.busy);
             if(s.details)button(targets,Target.DETAILS,"Details",x,bottom-2,space,true);
             if(s.canStop)button(targets,Target.STOP,"Stop",x+12,bottom-2,space,true);
         }
         var ids=targets.stream().map(RoutedTarget::id).toList();var scope=new FocusScope<>(s,FocusResetPolicy.FIRST_FOCUSABLE,targets,ids,ids);
-        var preferred=compact?Target.CANCEL:s.mode==Mode.MERGE?s.mergePlan==null?Target.NAME:Target.APPLY:s.mode==Mode.AUTH?Target.SECRET:s.mode==Mode.CREATE?s.creationKind==dev.tuink.project.git.RepositoryNetwork.CreationKind.CLONE?Target.SUMMARY:Target.PATH:s.mode==Mode.REMOTE?s.remoteAction==dev.tuink.project.git.RepositoryNetwork.ConfigAction.ADD?Target.NAME:s.remoteAction==dev.tuink.project.git.RepositoryNetwork.ConfigAction.EDIT?Target.SUMMARY:Target.APPLY:s.mode==Mode.NETWORK?s.networkPlan!=null||s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.FETCH_ALL?Target.APPLY:Target.KIND:s.mode==Mode.COMMIT?s.commitMode==RepositoryCommit.Mode.FIXUP?Target.APPLY:Target.SUMMARY:s.mode==Mode.FILTERS?Target.SUMMARY:s.mode==Mode.COMPARE?Target.NAME:s.mode==Mode.IDENTITY?Target.SCOPE:s.mode==Mode.DIRTY||s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY?Target.SAVE:s.mode==Mode.REFS&&targets.stream().anyMatch(t->t.id()==Target.NAME)?Target.NAME:Target.APPLY;
+        var preferred=compact?Target.CANCEL:s.mode==Mode.STASH?s.stashPlan!=null?Target.APPLY:s.stashAction==RepositoryStash.Action.CREATE?Target.SUMMARY:s.stashAction==RepositoryStash.Action.BRANCH?Target.NAME:s.stashAction==RepositoryStash.Action.DROP?Target.APPLY:Target.STASH_RESTORE_INDEX:s.mode==Mode.MERGE?s.mergePlan==null?Target.NAME:Target.APPLY:s.mode==Mode.AUTH?Target.SECRET:s.mode==Mode.CREATE?s.creationKind==dev.tuink.project.git.RepositoryNetwork.CreationKind.CLONE?Target.SUMMARY:Target.PATH:s.mode==Mode.REMOTE?s.remoteAction==dev.tuink.project.git.RepositoryNetwork.ConfigAction.ADD?Target.NAME:s.remoteAction==dev.tuink.project.git.RepositoryNetwork.ConfigAction.EDIT?Target.SUMMARY:Target.APPLY:s.mode==Mode.NETWORK?s.networkPlan!=null||s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.FETCH_ALL?Target.APPLY:Target.KIND:s.mode==Mode.COMMIT?s.commitMode==RepositoryCommit.Mode.FIXUP?Target.APPLY:Target.SUMMARY:s.mode==Mode.FILTERS?Target.SUMMARY:s.mode==Mode.COMPARE?Target.NAME:s.mode==Mode.IDENTITY?Target.SCOPE:s.mode==Mode.DIRTY||s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY?Target.SAVE:s.mode==Mode.REFS&&targets.stream().anyMatch(t->t.id()==Target.NAME)?Target.NAME:Target.APPLY;
         if(s.focusRequested){
             var initial=scope.target(preferred).map(RoutedTarget::focusEligible).orElse(false)?preferred:Target.CANCEL;
             s.focus.focus(scope,initial);
@@ -325,7 +372,7 @@ final class GitDialogs {
         Action handle(TuiInputEvent event,WindowPointerCapture capture,Object surface){
             if(popupOpen()){
                 if(sourcePicker!=null&&sourcePicker.popupOpen()){sourcePicker.handle(event,new FocusContext(true,true,FocusSpace.root(bounds())));state.networkPlan=null;if(state.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH)state.name.set(state.sourcePicker.value());else state.path.set(state.sourcePicker.value());return Action.NONE;}
-                if(refPicker!=null&&refPicker.popupOpen()){refPicker.handle(event,new FocusContext(true,true,FocusSpace.root(bounds())));if(state.mode==Mode.NETWORK)state.networkPlan=null;return Action.NONE;}
+                if(refPicker!=null&&refPicker.popupOpen()){refPicker.handle(event,new FocusContext(true,true,FocusSpace.root(bounds())));if(state.mode==Mode.NETWORK)state.networkPlan=null;if(state.mode==Mode.STASH)state.discardStashPlan();return Action.NONE;}
                 var result=picker.handle(event,new FocusContext(true,true,FocusSpace.root(bounds())));
                 return result.output().orElse(null)==DropDown.Action.VALUE_CHANGED?Action.SCOPE:Action.NONE;
             }
@@ -336,7 +383,7 @@ final class GitDialogs {
             var result=FieldInputDispatcher.event(state.field(target.id()),event,64*1024,input->target.placement().handle(input,route.context().orElseThrow()),(Runnable)()->state.error="Text input exceeds 64 KiB");
             state.focus.apply(scope,target.id(),result.focusRequest());result.output().ifPresent(Runnable::run);
             if(capture!=null)capture.observe(surface,scope,target.id(),result);
-            if(!before.equals(state.focusedField()==null?"":state.focusedField().text())){state.error="";state.networkPlan=null;state.mergePlan=null;}
+            if(!before.equals(state.focusedField()==null?"":state.focusedField().text())){state.error="";state.networkPlan=null;state.mergePlan=null;state.discardStashPlan();}
             if(result.output().isPresent())return switch(target.id()){
                 case APPLY->Action.APPLY;case EXTERNAL->Action.EXTERNAL;case SECRET->event instanceof KeyStroke key&&key.key()==KeyStroke.Key.ENTER?Action.APPLY:Action.NONE;case CANCEL->Action.CANCEL;case REFRESH->Action.REFRESH;case DETAILS->Action.DETAILS;case STOP->Action.STOP;
                 case SAVE->state.mode==Mode.REF_DIRTY||state.mode==Mode.WRITE_DIRTY?Action.SAVE_REF:Action.SAVE_AND_STAGE;case SAVED->Action.STAGE_SAVED;case SAVE_COPY->Action.COPY_REF;

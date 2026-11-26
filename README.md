@@ -341,8 +341,26 @@ started outside TUInk. Inspect, Continue/Skip/Abort are available for the record
 operation; an unresolved Stash application has no invented continuation command.
 A true Merge stops before Commit and finishes through the ordinary Commit form
 with its recorded parents. Abort and file replacement use Save/Save copy/Cancel
-for affected unsaved documents. Starting Rebase/Cherry-pick/Revert and Stash
-management are later steps of the Git plan.
+for affected unsaved documents. Starting Rebase/Cherry-pick/Revert remains a later step of the Git plan.
+
+**Git → Stash** lists saved entries in the main area and in the collapsible
+**Stashes** group of Git Changes. Enter opens separate Index, Working tree and
+Untracked sections in the ordinary expandable Unified/Parallel Diff, with
+Find/Copy. The list shows the message, creation time, original branch and OID.
+The workspace palette retains its repository while Stash tabs retain their own.
+
+Create offers a message, All saved changes / Selected file + saved index,
+Include untracked and Keep index. Git also captures the prepared index when
+selecting a file; other working files stay in place. Unsaved documents use the
+shared Save / Save copy / Cancel decision. A new saved copy stays outside the
+pending Stash scope; unsaved Buffer text is never silently treated as saved data.
+
+Apply retains the entry; Restore index additionally restores the prepared state.
+Apply and drop removes the reviewed entry only after successful application.
+Conflicts retain the entry and use the shared Merge Result. Create branch from
+stash reviews the recorded base and new name, restores the saved index and
+working tree, and then drops the selected entry after success. Drop changes only
+the selected stash record. Changed lists, files or index require a fresh review.
 
 **Remotes...** opens a searchable list in the main area with Fetch/Push URLs,
 configuration scope and the last known Fetch result/time. Add/Edit/Remove affect

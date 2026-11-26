@@ -17,7 +17,12 @@ public final class RepositoryCoordinator implements AutoCloseable {
     private record Request(String folder, long generation, AtomicBoolean cancelled) {}
     private record Completion(Request request, RepositoryService.Result result) {}
     public record ComparisonObservation(long id, long generation, boolean loading, RepositoryComparison.Result result) {}
-    public sealed interface Reply permits DiffReply, BranchesReply, ChangesReply, BranchFileReply, HistoryReply, CommitFilesReply, CommitDiffReply, HistoricalFileReply, FileHistoryReply, DeletedFileReply, CapabilitiesReply,TreeFileReply {}
+    public sealed interface Reply permits DiffReply, BranchesReply, ChangesReply, BranchFileReply, HistoryReply, CommitFilesReply, CommitDiffReply, HistoricalFileReply, FileHistoryReply, DeletedFileReply, CapabilitiesReply,TreeFileReply,StashFileReply {}
+    public record StashFileReply(dev.tuink.project.git.RepositoryStash.FileResult result) implements Reply {}
+    public long stashFile(dev.tuink.project.git.RepositoryStash.FileRequest request) {
+        return submit((service,token)->new StashFileReply(service.stashFile(request,token)),
+            (problem,text)->new StashFileReply(new dev.tuink.project.git.RepositoryStash.Failure(problem,text)),true);
+    }
     public record TreeFileReply(dev.tuink.project.git.RepositoryInspect.FileResult result) implements Reply {}
     public long compareTreeFile(dev.tuink.project.git.RepositoryInspect.TreeFile request){
         return submit((service,token)->new TreeFileReply(service.compareTreeFile(request,token)),

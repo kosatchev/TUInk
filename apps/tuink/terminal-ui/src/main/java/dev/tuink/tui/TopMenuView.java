@@ -379,6 +379,7 @@ final class TopMenuView {
                 item(TuinkCommand.GIT_BLAME_PREVIOUS,"Open previous revision",ui.gitBlamePreviousAvailable)
             )),
             gitRefEntries(ui.gitSelection,ui.gitWriteBusy),
+            submenu("git-stash","Stash",gitStashEntries(ui)),
             submenu("git-merge","Merge & conflicts",gitMergeEntries(ui)),
             submenu("git-network","Remote",List.of(
                 item(TuinkCommand.GIT_FETCH,"Fetch...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
@@ -464,6 +465,14 @@ final class TopMenuView {
     }
 
     private static EntrySpec mergeToggle(TuinkCommand command,String label,boolean enabled,boolean checked){return marked(CommandInvocation.of(command.id()),label,enabled,0,checked?MenuBar.Indicator.CHECKED:MenuBar.Indicator.UNCHECKED);}
+    private static List<EntrySpec> gitStashEntries(UiSessionState ui) {
+        boolean repo=ui.gitAvailable||ui.gitFileHistoryAvailable,write=repo&&!ui.gitWriteBusy&&!ui.gitOperation.canCheck();
+        boolean apply=write&&(ui.gitMergeState==null||!ui.gitMergeState.active());
+        return List.of(item(TuinkCommand.GIT_STASH_LIST,"Stashes...",repo),item(TuinkCommand.GIT_STASH_CREATE,"Create...",apply),separator(),
+            item(TuinkCommand.GIT_STASH_VIEW,"View selected",ui.gitStashSelected),item(TuinkCommand.GIT_STASH_APPLY,"Apply...",ui.gitStashSelected&&apply),
+            item(TuinkCommand.GIT_STASH_APPLY_DROP,"Apply and drop...",ui.gitStashSelected&&apply),item(TuinkCommand.GIT_STASH_BRANCH,"Create branch from stash...",ui.gitStashSelected&&apply),
+            separator(),item(TuinkCommand.GIT_STASH_DROP,"Drop...",ui.gitStashSelected&&write));
+    }
     private static List<EntrySpec> gitMergeEntries(UiSessionState ui){
         boolean repo=ui.gitAvailable||ui.gitFileHistoryAvailable,write=!ui.gitWriteBusy,conflict=ui.gitMergeConflict;
         return List.of(item(TuinkCommand.GIT_MERGE,"Merge...",repo&&write&&(ui.gitMergeState==null||!ui.gitMergeState.active())),item(TuinkCommand.GIT_CONFLICTS,"Conflicts...",repo),item(TuinkCommand.GIT_CONFLICT_REFRESH,"Refresh conflict",conflict),separator(),

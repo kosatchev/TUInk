@@ -25,6 +25,9 @@ The scenarios protect the following user behavior:
 | `git-network` | M3: Clone → Save/Stage/Commit → Push + tag → second Clone → Fetch and FF-only Pull, dirty Cancel/Undo, tracking and Fetch time. |
 | `git-merge` | Keyboard-only Merge review → two block decisions with Source Undo → exact saved Result → explicit stage → ordinary two-parent Commit; parallel/stacked layouts and terminal restoration. |
 | `git-merge-external` | Reopen during a native Rebase, inspect its actual state without changing stages, cancel Abort with a dirty Result, then restore the recorded original branch and file. |
+| `git-stash` | Keyboard-only Create with Index/Working tree/Untracked, ignored preservation, shared Parallel Diff/Find, Restore index, Drop Cancel and exact Drop; termios restoration. |
+| `git-stash-branch` | Create branch from the reviewed stash base; exact saved index/working tree, unchanged original branch and selected entry removal. |
+| `git-milestone-m4` | Real Merge conflict → shared Result/Save/Stage → two-parent Commit → Create Stash → external advance → conflicting Apply and drop retains the entry → shared resolution → one-parent Commit. |
 | `git-network-auth` | Trusted local smart HTTPS, sequential masked prompts, rejected credentials and cancellation, no secrets in terminal logs. |
 | `git-network-ssh` (optional) | Real OpenSSH with private ssh-agent, checked host key and encrypted-key askpass through a local SSH fixture. |
 | `git-fragments` | Keyboard-only hunk Stage/Unstage, selected-line Stage in Parallel and working-file hunk restore verify exact Index/disk/HEAD with system Git and preserve Source |

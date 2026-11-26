@@ -1,128 +1,111 @@
 #!/usr/bin/env python3
-"""Exercise the release workflow's actual ref guard and frozen-commit checks."""
-
+"""Verify source selection against real Git repositories without GitHub access."""
 import os
 from pathlib import Path
 import subprocess
 import tempfile
-import textwrap
 import unittest
+from unittest.mock import patch
 
-
-ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-
-
-def step_script(name):
-    marker = "      - name: " + name + "\n"
-    start = WORKFLOW.index(marker)
-    end = WORKFLOW.find("\n      - name:", start + len(marker))
-    block = WORKFLOW[start:end if end >= 0 else len(WORKFLOW)]
-    return textwrap.dedent(block.split("        run: |\n", 1)[1])
-
-
-GUARD_NAME = "Require a release tag from this workflow version"
-GUARD = step_script(GUARD_NAME)
-METADATA = step_script("Verify tag, version, commit, and release notes")
+import release_ci
 
 
 class ReleaseDispatchTest(unittest.TestCase):
-    def run_guard(self, ref, workflow_ref=None, event="workflow_dispatch"):
-        environment = dict(os.environ, GITHUB_REF=ref, GITHUB_EVENT_NAME=event,
-                           GITHUB_WORKFLOW_REF=workflow_ref if workflow_ref is not None else
-                           "owner/tuink/.github/workflows/release.yml@" + ref)
-        return subprocess.run(["bash", "-c", GUARD], env=environment,
-                              capture_output=True, text=True)
-
-    def test_stable_tags_work_for_push_and_manual_dispatch(self):
-        for event in ("push", "workflow_dispatch"):
-            for tag in ("v0.0.0", "v0.13.1", "v0.16.0", "v1.0.0", "v10.20.300"):
-                with self.subTest(event=event, tag=tag):
-                    self.assertEqual(0, self.run_guard("refs/tags/" + tag, event=event).returncode)
-
-    def test_branch_missing_and_noncanonical_refs_stop_before_checkout(self):
-        for ref in ("", "refs/heads/main", "refs/heads/v0.16.0", "v0.16.0",
-                    "refs/tags/v0.16", "refs/tags/v0.16.0-rc.1", "refs/tags/v00.16.0",
-                    "refs/tags/tuinvoke-v0.1.0", "refs/tags/v0.16.0\n"):
-            with self.subTest(ref=ref):
-                result = self.run_guard(ref)
-                self.assertNotEqual(0, result.returncode)
-                self.assertIn("gh workflow run release.yml --ref v0.13.1", result.stderr)
-
-    def test_workflow_from_another_branch_or_tag_is_rejected(self):
-        for workflow_ref in ("", "owner/tuink/.github/workflows/release.yml@refs/heads/main",
-                             "owner/tuink/.github/workflows/release.yml@refs/tags/v0.15.0"):
-            with self.subTest(workflow_ref=workflow_ref):
-                self.assertNotEqual(0, self.run_guard("refs/tags/v0.16.0", workflow_ref).returncode)
-
-    def test_tag_is_the_only_checkout_and_dispatch_source(self):
-        self.assertNotIn("inputs.tag", WORKFLOW)
-        self.assertNotIn("      tag:", WORKFLOW.split("permissions:", 1)[0])
-        checkout = WORKFLOW.split("      - name: Check out the release tag\n", 1)[1]
-        checkout = checkout.split("\n      - name:", 1)[0]
-        self.assertIn("ref: ${{ github.ref }}", checkout)
-        steps = WORKFLOW.split("    steps:\n", 1)[1]
-        self.assertTrue(steps.startswith("      - name: " + GUARD_NAME + "\n"))
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.source = self.fixture('source', '0.25.0')
+        self.controller = self.fixture('controller', '0.28.0')
+        self.commit = self.git(self.source, 'rev-parse', 'HEAD')
+        self.git(self.source, 'tag', '-a', 'v0.25.0', '-m', 'Release fixture')
+        environment = patch.dict(os.environ, {'GITHUB_REF': 'refs/tags/v0.25.0'})
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def git(self, root, *arguments):
-        return subprocess.run(["git", *arguments], cwd=root, check=True,
-                              capture_output=True, text=True).stdout.strip()
+        return subprocess.check_output(['git', '-C', str(root), *arguments],
+                                       text=True, stderr=subprocess.PIPE).strip()
 
-    def checkout_fixture(self, root):
+    def fixture(self, name, version):
+        root = self.directory / name
         root.mkdir()
-        self.git(root, "init", "-q")
-        self.git(root, "config", "user.name", "Release workflow test")
-        self.git(root, "config", "user.email", "release@example.invalid")
-        (root / "gradle.properties").write_text("version=0.13.1\n", encoding="utf-8")
-        notes = root / "docs/releases/0.13.1.md"
+        self.git(root, 'init', '-q')
+        self.git(root, 'config', 'user.name', 'Release workflow test')
+        self.git(root, 'config', 'user.email', 'release@example.invalid')
+        (root / 'gradle.properties').write_text('version=' + version + '\n')
+        notes = root / 'docs/releases' / (version + '.md')
         notes.parent.mkdir(parents=True)
-        notes.write_text("Release notes\n", encoding="utf-8")
-        self.git(root, "add", ".")
-        self.git(root, "commit", "-qm", "Release fixture")
-        self.git(root, "tag", "-a", "v0.13.1", "-m", "Release fixture")
-        return self.git(root, "rev-parse", "HEAD")
+        notes.write_text('Release fixture\n')
+        self.git(root, 'add', '.')
+        self.git(root, 'commit', '-qm', 'Release fixture')
+        return root
 
-    def run_metadata(self, root, event, event_sha, output_root):
-        environment = dict(os.environ, RELEASE_TAG="v0.13.1", GITHUB_EVENT_NAME=event,
-                           GITHUB_SHA=event_sha, GITHUB_OUTPUT=str(output_root / "output"),
-                           GITHUB_ENV=str(output_root / "environment"))
-        return subprocess.run(["bash", "-c", METADATA], cwd=root, env=environment,
-                              capture_output=True, text=True)
+    def describe(self, **kwargs):
+        return release_ci.metadata(self.source, self.controller, tag='v0.25.0', **kwargs)
 
-    def test_metadata_matches_the_frozen_event_commit_for_both_events(self):
-        for event in ("push", "workflow_dispatch"):
-            with self.subTest(event=event), tempfile.TemporaryDirectory() as temporary:
-                temporary = Path(temporary)
-                root = temporary / "checkout"
-                commit = self.checkout_fixture(root)
-                result = self.run_metadata(root, event, commit, temporary)
-                self.assertEqual(0, result.returncode, result.stderr)
-                self.assertIn("commit=" + commit, (temporary / "output").read_text())
+    def advance(self, retag=False):
+        (self.source / 'new-source.txt').write_text('Changed source\n')
+        self.git(self.source, 'add', '.')
+        self.git(self.source, 'commit', '-qm', 'Changed source fixture')
+        if retag:
+            self.git(self.source, 'tag', '-fa', 'v0.25.0', '-m', 'Retargeted fixture')
 
-    def test_annotated_tag_event_object_is_peeled_to_its_commit(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            temporary = Path(temporary)
-            root = temporary / "checkout"
-            self.checkout_fixture(root)
-            tag_object = self.git(root, "rev-parse", "refs/tags/v0.13.1")
-            result = self.run_metadata(root, "push", tag_object, temporary)
-            self.assertEqual(0, result.returncode, result.stderr)
+    def test_manual_build_selects_source_and_controller_independently(self):
+        controller = self.git(self.controller, 'rev-parse', 'HEAD')
+        data = self.describe(event='workflow_dispatch', event_sha=controller)
+        self.assertEqual('0.25.0', data['version'])
+        self.assertEqual(self.commit, data['source_commit'])
+        self.assertEqual(controller, data['controller_commit'])
+        self.assertNotEqual(self.commit, controller)
 
-    def test_retargeted_tag_cannot_replace_the_event_commit_for_either_event(self):
-        for event in ("push", "workflow_dispatch"):
-            with self.subTest(event=event), tempfile.TemporaryDirectory() as temporary:
-                temporary = Path(temporary)
-                root = temporary / "checkout"
-                event_commit = self.checkout_fixture(root)
-                (root / "different-source.txt").write_text("A later commit\n", encoding="utf-8")
-                self.git(root, "add", ".")
-                self.git(root, "commit", "-qm", "Different source fixture")
-                self.git(root, "tag", "-fa", "v0.13.1", "-m", "Retargeted fixture")
-                result = self.run_metadata(root, event, event_commit, temporary)
-                self.assertNotEqual(0, result.returncode)
-                self.assertFalse((temporary / "output").exists())
-                self.assertFalse((temporary / "environment").exists())
+    def test_push_accepts_commit_or_annotated_tag_event(self):
+        for sha in [self.commit, self.git(self.source, 'rev-parse', 'v0.25.0')]:
+            with self.subTest(sha=sha):
+                self.assertEqual(self.commit, self.describe(event='push', event_sha=sha)['source_commit'])
+
+    def test_push_rejects_retargeted_source_after_the_event(self):
+        self.advance(retag=True)
+        with self.assertRaisesRegex(ValueError, 'frozen'):
+            self.describe(event='push', event_sha=self.commit)
+
+    def test_tag_must_point_to_checked_out_source(self):
+        self.advance()
+        with self.assertRaisesRegex(ValueError, 'selected source commit'):
+            self.describe(event='workflow_dispatch')
+
+    def test_tag_version_must_match_source(self):
+        self.git(self.source, 'tag', 'v0.26.0')
+        with self.assertRaisesRegex(ValueError, 'version differ'):
+            release_ci.metadata(self.source, self.controller, tag='v0.26.0')
+
+    def test_dirty_source_cannot_be_reported_as_verified(self):
+        for name in ['gradle.properties', 'untracked.txt']:
+            path = self.source / name
+            original = path.read_text() if path.exists() else None
+            path.write_text((original or '') + '# Dirty fixture\n')
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'changes'):
+                self.describe()
+            if original is None:
+                path.unlink()
+            else:
+                path.write_text(original)
+
+    def test_missing_notes_cannot_be_released(self):
+        self.git(self.source, 'rm', 'docs/releases/0.25.0.md')
+        self.git(self.source, 'commit', '-qm', 'Remove notes fixture')
+        self.git(self.source, 'tag', '-fa', 'v0.25.0', '-m', 'Fixture without notes')
+        with self.assertRaisesRegex(ValueError, 'notes'):
+            self.describe()
+
+    def test_noncanonical_and_unrelated_push_refs_are_rejected(self):
+        for tag in ['', 'main', 'v0.25', 'v00.25.0', 'v0.25.0-rc.1', 'v0.25.0\n', '../tag']:
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                release_ci.validate_tag(tag)
+        with self.assertRaises(ValueError):
+            release_ci.validate_tag('v0.25.0', 'push', 'refs/heads/main')
+        self.assertEqual('v0.25.0', release_ci.validate_tag('v0.25.0', 'workflow_dispatch', 'refs/heads/main'))
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

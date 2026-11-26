@@ -25,7 +25,11 @@ class GitNetworkIntegrationTest {
     void loaded(EditorWindowFixture w)throws Exception {w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading);}
     void apply(EditorWindowFixture w){w.frame();var s=w.ui.gitDialog;assertNotNull(s);assertEquals("",s.validation());var scope=GitDialogs.place(s,new Rect(0,0,w.width,w.height)).scope();assertTrue(scope.target(GitDialogs.Target.APPLY).orElseThrow().focusEligible());s.focus.focus(scope,GitDialogs.Target.APPLY);w.frame();w.event(KeyStroke.of(KeyStroke.Key.ENTER));}
     void review(EditorWindowFixture w)throws Exception {loaded(w);apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading&&w.ui.gitDialog.networkPlan!=null);}
-    void finished(EditorWindowFixture w)throws Exception {w.await(()->!w.ui.gitWriteBusy&&w.ui.gitDialog==null);}
+    void finished(EditorWindowFixture w)throws Exception {
+        // Native writes include several result probes (and HTTPS authentication).
+        // Keep the UI deadline separate from the five-second read/layout fixture wait.
+        w.await(()->!w.ui.gitWriteBusy&&w.ui.gitDialog==null,30_000L);
+    }
     @Test void remotesListAndScopedAddEditRemoveUseTheStandardGitDialog()throws Exception {
         try(var w=fixture()){
             global(w,TuinkCommand.GIT_REMOTES);w.await(()->w.selected() instanceof GitRemotesTab);assertTrue(((GitRemotesTab)w.selected()).copyAll().contains("origin"));

@@ -558,7 +558,11 @@ final class EditorWindowFixture implements AutoCloseable {
     }
 
     void await(BooleanSupplier ready) throws InterruptedException {
-        long deadline = System.nanoTime() + 5_000_000_000L;
+        await(ready, 5_000L);
+    }
+
+    void await(BooleanSupplier ready, long timeoutMillis) throws InterruptedException {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
         do {
             frame();
             // A worker can complete after painting. Give its receipt an owner

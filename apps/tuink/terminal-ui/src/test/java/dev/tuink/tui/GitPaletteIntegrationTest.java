@@ -76,6 +76,7 @@ class GitPaletteIntegrationTest {
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
             assertFalse(java.util.stream.IntStream.range(0, window.height)
                 .anyMatch(row -> window.screenRow(row).contains("Open File")));
+            window.await(() -> sidebar.git.rows().stream().noneMatch(row -> row.startsWith("Refreshing")));
             assertEquals(rows, statusRows(sidebar.git.rows()));
             assertEquals(selected, branches ? sidebar.branches.selectionStatus() : sidebar.git.selectionStatus());
             assertEquals(filterFocused, sidebar.branches.filterFocused);

@@ -11,10 +11,15 @@ import java.util.function.Consumer;
 /** A bounded, window-local file accordion. Reads are queued for the repository worker. */
 final class GitDiffFiles {
     static final int MAX_LOADED_FILES = 16, MAX_ROWS = 40000, MAX_CHARACTERS = 8 * 1024 * 1024;
-    sealed interface Input permits Commit, Branch, Direct, Captured, Trees {
+    sealed interface Input permits Commit, Branch, Direct, Captured, Trees, Stash {
         GitPath path();
         String label();
         char marker();
+    }
+    record Stash(RepositoryStash.FileRequest request) implements Input {
+        public GitPath path(){return request.change().path();}
+        public String label(){return request.section().part().label()+" · "+pathLabel(request.change());}
+        public char marker(){return changeMarker(request.change().kind());}
     }
     record Trees(RepositoryInspect.TreeFile request) implements Input {
         public GitPath path(){return request.change().path();}
@@ -142,6 +147,17 @@ final class GitDiffFiles {
     }
     static GitDiffFiles single(RepositoryDiff diff) {
         return new GitDiffFiles(List.of(diff.label()), List.of(new Direct(diff)));
+    }
+    static GitDiffFiles stash(RepositoryStash.View value) {
+        var titles=new ArrayList<>(List.of(value.entry().selector()+" · "+GitPath.display(value.entry().message()),
+            "Created: "+java.time.Instant.ofEpochSecond(value.entry().timestamp())+" · branch: "+GitPath.display(value.entry().branch()),
+            "OID: "+value.entry().objectId(),"Base: "+value.base()+" · Index: "+value.index()));
+        var inputs=new ArrayList<Input>();
+        for(var section:value.sections()) {
+            titles.add(section.part().label()+": "+section.changes().size()+" file(s)"+(section.truncated()?" · limited":""));
+            for(var change:section.changes())inputs.add(new Stash(new RepositoryStash.FileRequest(value,section,change)));
+        }
+        return new GitDiffFiles(titles,inputs);
     }
     static GitDiffFiles trees(RepositoryInspect.Trees value) {
         var titles=new ArrayList<>(List.of("Commit trees · "+value.label(),"Before: "+value.before().commitId(),"After: "+value.after().commitId()));

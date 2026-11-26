@@ -58,6 +58,43 @@ class StartupObservationTest(unittest.TestCase):
         self.assertTrue(startup_ready(self.screen("File | --no name--", "▾ Files", "▼ project/"), "/tmp/project", True))
 
 
+class StashObservationTest(unittest.TestCase):
+    def test_completion_waits_for_dialog_before_querying_stash_reference(self):
+        import subprocess
+        from git_stash import _apply
+
+        case = self
+        observations = []
+
+        class ScreenState:
+            text = "┌─Drop stash"
+
+        class PendingSession:
+            screen = ScreenState()
+            sent = []
+
+            def send(self, value):
+                self.sent.append(value)
+
+            def expect(self, predicate, message, timeout):
+                case.assertFalse(predicate())
+                self.screen.text = "Git Changes"
+                case.assertTrue(predicate())
+
+        session = PendingSession()
+
+        def stash_removed():
+            pending = "┌─Drop stash" in session.screen.text
+            observations.append(pending)
+            if pending:
+                raise subprocess.CalledProcessError(128, ["git", "stash", "list"])
+            return True
+
+        _apply(session, stash_removed, "Drop stash")
+        self.assertEqual([False], observations)
+        self.assertEqual([b"\r"], session.sent)
+
+
 class ReorderingObservationTest(unittest.TestCase):
     @staticmethod
     def session(*lines):

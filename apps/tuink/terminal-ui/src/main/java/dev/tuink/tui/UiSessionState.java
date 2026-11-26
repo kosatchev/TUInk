@@ -10,6 +10,8 @@ import dev.tuink.editor.storage.ResourceMode;
 
 final class UiSessionState {
     dev.tuink.project.git.RepositoryMerge.State gitMergeState;
+    dev.tuink.project.git.RepositoryStash.Catalog gitStashes;
+    boolean gitStashSelected;
     boolean gitMergeCanResolve,gitMergeView,gitMergeConflict,gitMergeCurrent,gitMergeIncoming,gitMergeSaved;
     int gitMergeBlocks;
     GitMergeView.Layout gitMergeLayout=GitMergeView.Layout.AUTO;

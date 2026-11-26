@@ -21,7 +21,10 @@ class GitHistoryActionsIntegrationTest {
         git("init","-b","main");git("config","user.name","Fixture");git("config","user.email","fixture@example.invalid");git("config","core.autocrlf","false");
         git("add","file.txt");git("commit","-m","BASE\n\nFull body with α and a searchable needle");
         w.ui.autoReloadUnmodifiedFilesSetting=false;w.resize(42,120);w.controller.openFolder(root);
-        w.await(()->w.ui.gitFileHistoryAvailable&&w.ui.gitAvailable);w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));return w;
+        w.await(()->w.ui.gitFileHistoryAvailable&&w.ui.gitAvailable
+            &&w.ui.sidebar.branches.selectionStatus().startsWith("main ·")
+            &&w.ui.sidebar.git.rows().stream().noneMatch(row->row.startsWith("Refreshing")));
+        w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));return w;
     }
     void content(EditorWindowFixture w,String id) throws Exception {menuAction(w,GitSelectionActions.MENU_KEY,id);}
     void menuAction(EditorWindowFixture w,String submenu,String id) throws Exception {

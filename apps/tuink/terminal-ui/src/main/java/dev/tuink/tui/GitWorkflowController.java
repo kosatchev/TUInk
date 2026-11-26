@@ -47,7 +47,7 @@ final class GitWorkflowController implements AutoCloseable {
         this.service=service;this.ui=ui;this.host=host;this.reads=reads;this.clock=clock;
     }
     void tick(){
-        reads.collect();var state=ui.gitDialog;if((GitNetworkWorkflow.networkState(state)||GitMergeWorkflow.form(state)))return;
+        reads.collect();var state=ui.gitDialog;if((GitNetworkWorkflow.networkState(state)||GitMergeWorkflow.form(state)||GitStashWorkflow.form(state)))return;
         if(state!=null&&!host.current(state.location)){cancel();return;}
         if(state!=null&&state.mode==GitDialogs.Mode.COMMIT&&!state.busy&&!state.loading&&!reads.busy()&&clock.getAsLong()>=nextCheck){
             nextCheck=clock.getAsLong()+1_000_000_000L;load(state,false);
@@ -181,10 +181,10 @@ final class GitWorkflowController implements AutoCloseable {
         }else host.write(request);
     }
     void confirm(RepositoryWrite.Request request) {
-        if (!host.writeAvailable() || !host.current(request.location())) return;
+        if (!host.writeAvailable() || !host.current(request.location())) {request.close();return;}
         RepositoryStage.Request file = request instanceof RepositoryPatch.Request patch ? patch.indexRequest()
             : request instanceof RepositoryRestore.Request restore ? new RepositoryStage.Request(restore.comparison(),restore.version()) : null;
-        boolean restore = request instanceof RepositoryMerge.Plan||request instanceof RepositoryNetwork.Plan plan&&plan.changesFiles()||request instanceof RepositoryRestore.Request || request instanceof RepositoryPatch.Request patch && patch.action()==RepositoryPatch.Action.RESTORE;
+        boolean restore = request instanceof RepositoryStash.Plan stash&&stash.changesFiles()||request instanceof RepositoryMerge.Plan||request instanceof RepositoryNetwork.Plan plan&&plan.changesFiles()||request instanceof RepositoryRestore.Request || request instanceof RepositoryPatch.Request patch && patch.action()==RepositoryPatch.Action.RESTORE;
         boolean dirty = restore && (file!=null?host.dirty(file):host.dirty(request));
         var state=new GitDialogs.State(dirty?GitDialogs.Mode.WRITE_DIRTY:GitDialogs.Mode.WRITE,request.location());
         state.pendingWrite=request;state.branch=request.head().label();
@@ -202,6 +202,15 @@ final class GitWorkflowController implements AutoCloseable {
             if(plan.action()==RepositoryMerge.Action.ABORT||plan.action()==RepositoryMerge.Action.SKIP)lines.add("Saved operation results can be replaced; unsaved documents use Save/Save copy/Cancel.");
             if(plan.conflict()!=null){lines.add("Path: "+plan.conflict().path().label());lines.add("Index stages: "+plan.conflict().base().objectId()+" / "+plan.conflict().current().objectId()+" / "+plan.conflict().incoming().objectId());lines.add("Saved bytes SHA256: "+plan.conflict().diskVersion());lines.add(plan.choice()==RepositoryMerge.Choice.DELETE?"Delete this working path and its index entries":plan.choice()==RepositoryMerge.Choice.SAVED?"Stage only the saved Result; Buffer stays separate":"Replace this working file from the selected index stage, then stage it");}
             for(var path:plan.paths().stream().limit(100).toList())lines.add(path.label());
+        } else if(request instanceof RepositoryStash.Plan plan){
+            lines.add("HEAD: "+plan.head().objectId());
+            if(plan.selection().entry()!=null)lines.add("Stash: "+plan.selection().entry().selector()+" @"+plan.selection().entry().objectId());
+            if(!plan.baseObject().isEmpty())lines.add("Base: "+plan.baseObject());
+            lines.add("Affected paths: "+plan.paths().size());
+            lines.add("Include untracked: "+plan.selection().includeUntracked()+" · Keep index: "+plan.selection().keepIndex()+" · Restore index: "+plan.selection().restoreIndex());
+            if(!plan.selection().branch().isEmpty())lines.add("New branch: "+plan.selection().branch());
+            if(!plan.selection().message().isEmpty())lines.add("Message: "+plan.selection().message());
+            for(var path:plan.paths().stream().limit(100).toList())lines.add(path.label());
         } else if(request instanceof RepositoryNetwork.Plan plan){
             lines.add("Destination: "+plan.destination());for(var update:plan.updates()){lines.add(update.source()+" → "+update.destination());lines.add(update.before()+" → "+update.after());}
             lines.add("Affected files: "+plan.paths().size());
@@ -209,7 +218,7 @@ final class GitWorkflowController implements AutoCloseable {
             lines.add("Source: "+(selected.source()==RepositoryRestore.Source.COMMIT?"selected version · blob":selected.source())+" @"+selected.objectId().substring(0,Math.min(12,selected.objectId().length())));
             lines.add("Target: Working file on disk · whole file");
         }
-        lines.add(request instanceof RepositoryMerge.Plan?"Git updates the index and working files only after confirmation":restore?"Index preserved · unsaved text must be resolved":"Working file and editor text preserved");
+        lines.add(request instanceof RepositoryStash.Plan stash?(stash.changesFiles()?"Saved files and index can change; unsaved text uses Save / Save copy / Cancel":"Only the selected stash entry is removed"):request instanceof RepositoryMerge.Plan?"Git updates the index and working files only after confirmation":restore?"Index preserved · unsaved text must be resolved":"Working file and editor text preserved");
         state.confirmation=List.copyOf(lines);
         state.loading=request instanceof RepositoryPatch.Request&&!dirty;open(state);
         if(state.loading&&request instanceof RepositoryPatch.Request patch) {
@@ -250,6 +259,7 @@ final class GitWorkflowController implements AutoCloseable {
     private void open(GitDialogs.State state){++nonce;reads.cancelRead();ui.gitDialog=state;state.focusRequested=true;host.modal(true);nextCheck=clock.getAsLong()+1_000_000_000L;host.invalidate();}
     void cancel(){
         if(ui.gitDialog!=null&&ui.gitDialog.busy)return;
+        if(ui.gitDialog!=null&&ui.gitDialog.pendingWrite!=null)ui.gitDialog.pendingWrite.close();
         if(ui.gitDialog!=null)ui.gitDialog.preview=null;
         ++nonce;reads.cancelRead();ui.gitDialog=null;host.modal(false);host.invalidate();
     }
@@ -310,7 +320,7 @@ final class GitWorkflowController implements AutoCloseable {
             }
             case SAVE_AND_STAGE->{var request=state.stage;cancel();host.saveAndStage(request);}
             case STAGE_SAVED->{var request=state.stage;cancel();host.write(request);}
-            case SAVE_REF,COPY_REF->{var request=state.pendingWrite;var ref=state.pendingRef;cancel();if(request!=null)host.saveForWrite(request,action==GitDialogs.Action.COPY_REF);else host.saveForSwitch(ref,action==GitDialogs.Action.COPY_REF);}
+            case SAVE_REF,COPY_REF->{var request=state.pendingWrite;state.pendingWrite=null;var ref=state.pendingRef;cancel();if(request!=null)host.saveForWrite(request,action==GitDialogs.Action.COPY_REF);else host.saveForSwitch(ref,action==GitDialogs.Action.COPY_REF);}
             case APPLY->{
                 if(state.busy||state.loading||!host.writeAvailable())return;
                 state.error=state.validation();if(!state.error.isEmpty())return;
@@ -343,5 +353,5 @@ final class GitWorkflowController implements AutoCloseable {
         host.invalidate();
     }
     boolean ready(){return reads.ready();}
-    @Override public void close(){closed=true;++nonce;reads.close(0);drafts.clear();}
+    @Override public void close(){closed=true;++nonce;reads.close(0);if(ui.gitDialog!=null&&!ui.gitDialog.busy&&ui.gitDialog.pendingWrite!=null)ui.gitDialog.pendingWrite.close();drafts.clear();}
 }

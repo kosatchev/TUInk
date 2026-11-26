@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import menus
 
 
 def _click(session, label, *, palette=False):
@@ -15,8 +16,7 @@ def _click(session, label, *, palette=False):
 
 
 def _toggle(session):
-    session.send(b"\x1b[15~")
-    _click(session, "Local history (session)")
+    menus.activate(session, menus.SETTINGS, "Documents", "Local history (session)")
     session.expect(lambda: "Session local history" in session.screen.text, "local history setting acknowledged")
 
 

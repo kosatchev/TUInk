@@ -79,4 +79,16 @@ class GitDialogsTest {
             assertEquals(mode==GitDialogs.Mode.WRITE?GitDialogs.Action.APPLY:GitDialogs.Action.COPY_REF,enter(s));
         }
     }
+    @Test void stashActionsKeepTheirControlsInsideTheSmallestUsableDialog() {
+        for(var action:RepositoryStash.Action.values()) {
+            var s=new GitDialogs.State(GitDialogs.Mode.STASH,LOCATION);s.stashAction=action;
+            s.stashCatalog=new RepositoryStash.Catalog(new RepositorySnapshot(LOCATION,HEAD,List.of(),false),List.of(),"list",false);
+            if(action!=RepositoryStash.Action.CREATE)s.stashEntry=new RepositoryStash.Entry("stash@{0}","b".repeat(40),1,"On main: saved work","main");
+            s.refPicker=new dev.tuiframe.widget.DropDown<>(List.of(new dev.tuiframe.widget.DropDown.Option<>("All saved changes","All saved changes")),"All saved changes");s.name.set("restored");
+            var p=GitDialogs.place(s,new Rect(0,0,38,17));assertNull(p.compact());
+            for(var target:p.scope().targets()){var b=target.placement().bounds();assertTrue(b.y()>p.bounds().y());assertTrue(b.bottomExclusive()<p.bounds().bottomExclusive(),action+" "+target.id());assertTrue(b.rightExclusive()<p.bounds().rightExclusive(),action+" "+target.id());}
+            p.paint(new Canvas(new CellBuffer(17,38)),role->CellStyle.DEFAULT);
+            var compact=GitDialogs.place(s,new Rect(0,0,24,8));assertNotNull(compact.compact());assertEquals(GitDialogs.Action.CANCEL,compact.handle(KeyStroke.of(KeyStroke.Key.ESCAPE),null,this));
+        }
+    }
 }

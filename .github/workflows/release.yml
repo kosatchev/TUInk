@@ -1,15 +1,25 @@
 name: Release
+run-name: "Release · ${{ inputs.tag || github.ref_name }}${{ github.event_name == 'workflow_dispatch' && !inputs.publish && ' · build only' || '' }}"
 
 on:
   push:
-    tags: ["v*"]
+    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag, for example v0.25.0
+        required: true
+        type: string
+      publish:
+        description: Publish the verified GitHub Release
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref_name }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
   queue: max
 
@@ -17,57 +27,54 @@ defaults:
   run:
     shell: bash
 
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  TUINK_SOURCE_DIRECTORY: ${{ github.workspace }}/release-source
+
 jobs:
   build:
+    name: Check, build and verify
     runs-on: ubuntu-22.04
     timeout-minutes: 180
     outputs:
       tag: ${{ steps.metadata.outputs.tag }}
       version: ${{ steps.metadata.outputs.version }}
-      commit: ${{ steps.metadata.outputs.commit }}
+      commit: ${{ steps.metadata.outputs.source_commit }}
+      controller_commit: ${{ steps.metadata.outputs.controller_commit }}
       manifest-sha256: ${{ steps.assets.outputs.manifest-sha256 }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
-
     steps:
-      - name: Require a release tag from this workflow version
-        run: |
-          set -euo pipefail
-          release_ref="${GITHUB_REF:-}"
-          if [[ ! "$release_ref" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
-            || [[ "${GITHUB_WORKFLOW_REF:-}" != *"@$release_ref" ]]; then
-            echo '::error::Run Release from the release tag: gh workflow run release.yml --ref v0.13.1' >&2
-            exit 1
-          fi
-
-      - name: Check out the release tag
+      - name: Check out current release controller
+        id: controller
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Verify tag, version, commit, and release notes
+      - name: Validate requested release tag
+        run: python3 -B .github/scripts/release_ci.py validate-tag "$RELEASE_TAG"
+      - name: Check out selected release sources
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          path: release-source
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tag, version and exact sources
         id: metadata
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          version="$(sed -n 's/^version=//p' gradle.properties)"
-          [[ "$RELEASE_TAG" == "v$version" ]]
-          commit="$(git rev-parse HEAD)"
-          [[ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" == "$commit" ]]
-          [[ "$(git rev-parse "$GITHUB_SHA^{commit}")" == "$commit" ]]
-          test -s "docs/releases/$version.md"
-          test -z "$(git status --porcelain)"
-          printf 'tag=%s\nversion=%s\ncommit=%s\n' "$RELEASE_TAG" "$version" "$commit" >> "$GITHUB_OUTPUT"
-          printf 'SOURCE_DATE_EPOCH=%s\n' "$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
-
+        run: python3 -B .github/scripts/release_ci.py describe --tag "$RELEASE_TAG"
       - name: Validate official Gradle wrapper
         uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
-
       - name: Validate Gradle wrapper JAR
+        working-directory: ${{ env.TUINK_SOURCE_DIRECTORY }}
         run: sha256sum --check gradle/wrapper/gradle-wrapper.jar.sha256
+      - name: Set up the pinned Oracle GraalVM SDK
+        uses: ./.github/actions/setup-graalvm
+      - name: Set up the Gradle cache
+        uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
+      - name: Check sources before native compilation
+        id: checks
+        run: python3 -B .github/scripts/release_ci.py checks --mode release
 
       - name: Install native and packaging prerequisites
         run: |
@@ -75,8 +82,6 @@ jobs:
           sudo apt-get install --no-install-recommends --yes \
             build-essential zlib1g-dev binutils gzip unzip curl python3 lintian
 
-      - name: Set up the pinned Oracle GraalVM SDK
-        uses: ./.github/actions/setup-graalvm
 
       - name: Build pinned musl and static zlib
         # Source recipe: https://www.graalvm.org/jdk25/reference-manual/native-image/guides/build-static-executables/
@@ -113,70 +118,35 @@ jobs:
           test -s "$musl_home/lib/libz.a"
           printf '%s\n' "$musl_home/bin" >> "$GITHUB_PATH"
 
-      - name: Validate archive scripts and installation behavior
-        run: |
-          bash -n apps/tuink/packaging/archive/install.sh apps/tuink/packaging/archive/uninstall.sh
-          python3 -B apps/tuink/packaging/archive/test_archive_install.py
-          python3 -B apps/tuink/packaging/debian/test_native_dependencies.py
-          python3 -B apps/tuink/packaging/debian/test_render_docs.py
-          python3 -B apps/tuink/packaging/test_repackage_release.py
-          python3 -B .github/scripts/test_release_notes.py
-          python3 -B .github/scripts/test_publish_release.py
-          python3 -B .github/scripts/test_release_dispatch.py
 
       - name: Train separate Oracle GraalVM PGO profiles for glibc and musl
-        # Profiles live in .local/pgo/<target>, so the release clean preserves them.
+        working-directory: ${{ env.TUINK_SOURCE_DIRECTORY }}
+        id: pgo
         run: |
           ./gradlew --no-daemon --no-parallel --max-workers=1 \
             --stacktrace --warning-mode=fail \
             '-Dorg.gradle.jvmargs=-Xmx768m -XX:MaxMetaspaceSize=384m' \
             :app:nativeProfileTrain -Ptarget=all -Ppgo
 
+
       - name: Build and verify the complete release
+        working-directory: ${{ env.TUINK_SOURCE_DIRECTORY }}
+        id: build
         run: |
           ./gradlew --no-daemon --no-parallel --max-workers=1 \
             --stacktrace --warning-mode=fail \
             '-Dorg.gradle.jvmargs=-Xmx768m -XX:MaxMetaspaceSize=384m' \
-            clean :app:release :app:nativeAclCheck -Ptarget=all -Ppgo
+            :app:release :app:nativeAclCheck -Ptarget=all -Ppgo
+
 
       - name: Verify the complete asset set and checksums
         id: assets
-        env:
-          RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
-        run: |
-          set -euo pipefail
-          python3 - "$RELEASE_VERSION" <<'PY'
-          import pathlib
-          import re
-          import sys
-
-          version = sys.argv[1]
-          directory = pathlib.Path("build/releases")
-          artifacts = {
-              f"tuink-{version}.zip",
-              f"tuink-{version}-linux-x86_64.tar.gz",
-              f"tuink-{version}-linux-x86_64-musl.tar.gz",
-              f"tuink-{version}-linux-x86_64-pgo.tar.gz",
-              f"tuink-{version}-linux-x86_64-musl-pgo.tar.gz",
-              f"tuink_{version}_amd64.deb",
-          }
-          actual = {entry.name for entry in directory.iterdir()}
-          if actual != artifacts | {"SHA256SUMS"}:
-              raise SystemExit(f"Unexpected release assets: {sorted(actual)}")
-          rows = (directory / "SHA256SUMS").read_text().splitlines()
-          matches = [re.fullmatch(r"[0-9a-f]{64}  (.+)", row) for row in rows]
-          if len(matches) != len(artifacts) or not all(matches):
-              raise SystemExit("Invalid checksum manifest")
-          if {match.group(1) for match in matches} != artifacts:
-              raise SystemExit("Checksum manifest does not cover all release artifacts")
-          PY
-          cd build/releases
-          sha256sum --check --strict SHA256SUMS
-          printf 'manifest-sha256=%s\n' "$(sha256sum SHA256SUMS | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: python3 -B .github/scripts/release_ci.py assets --version "${{ steps.metadata.outputs.version }}"
 
       - name: Inspect and lint the Debian package
         env:
           RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
+        working-directory: ${{ env.TUINK_SOURCE_DIRECTORY }}
         run: |
           package="build/releases/tuink_${RELEASE_VERSION}_amd64.deb"
           dpkg-deb --info "$package"
@@ -185,9 +155,11 @@ jobs:
           [[ "$(dpkg-deb --field "$package" Architecture)" == amd64 ]]
           lintian --fail-on error "$package"
 
+
       - name: Smoke test packaged launchers and verify both static musl binaries
         env:
           RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
+        working-directory: ${{ env.TUINK_SOURCE_DIRECTORY }}
         run: |
           set -euo pipefail
           smoke="$RUNNER_TEMP/tuink-release-smoke"
@@ -219,28 +191,56 @@ jobs:
             grep -F 'Usage: tuink' "$output"
           done
 
+
       - name: Preserve native smoke results
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-smoke-${{ steps.metadata.outputs.tag }}
-          path: build/performance/
+          path: release-source/build/performance/
           if-no-files-found: error
           retention-days: 14
-
       - name: Transfer verified release assets to the publishing job
         id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-assets-${{ steps.metadata.outputs.tag }}
-          path: build/releases/*
+          path: release-source/build/releases/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      - name: Preserve verification reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-checks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/ci-reports/
+            release-source/apps/**/build/test-results/
+            release-source/apps/**/build/reports/tests/
+            release-source/libs/**/build/test-results/
+            release-source/libs/**/build/reports/tests/
+            release-source/build/ui-regression/
+            release-source/build/performance/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Summarize release build
+        if: ${{ always() && steps.controller.outcome == 'success' }}
+        env:
+          RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
+          RELEASE_SOURCE_COMMIT: ${{ steps.metadata.outputs.source_commit }}
+          RELEASE_CONTROLLER_COMMIT: ${{ steps.metadata.outputs.controller_commit }}
+          RELEASE_PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+          SUMMARY_CHECKS: ${{ steps.checks.outcome }}
+          SUMMARY_PGO: ${{ steps.pgo.outcome }}
+          SUMMARY_BUILD: ${{ steps.build.outcome }}
+          SUMMARY_ASSETS: ${{ steps.assets.outcome }}
+          SUMMARY_JOB: ${{ job.status }}
+        run: python3 -B .github/scripts/release_ci.py summary --phase build
 
   publish:
+    name: Publish verified release
+    if: ${{ github.event_name == 'push' || inputs.publish }}
     needs: build
-    # Serialize the release listing and Latest update across all tags.
-    # Keep every completed build queued when several tags are backfilled.
     concurrency:
       group: release-publication
       cancel-in-progress: false
@@ -249,23 +249,30 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
-
     steps:
-      - name: Check out the verified release commit
+      - name: Check out verified controller
+        id: controller
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.build.outputs.controller_commit }}
+          persist-credentials: false
+      - name: Check out verified source commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ needs.build.outputs.commit }}
+          path: release-source
           fetch-depth: 0
           persist-credentials: false
-
       - name: Download this build's verified assets
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           artifact-ids: ${{ needs.build.outputs.artifact-id }}
-          path: build/releases
+          path: release-source/build/releases
           merge-multiple: true
 
       - name: Create, verify, and publish the release
+        id: publish
+        working-directory: ${{ env.TUINK_SOURCE_DIRECTORY }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -289,11 +296,13 @@ jobs:
             exit 1
           fi
           notes="$RUNNER_TEMP/tuink-release-notes-$RELEASE_VERSION.md"
-          python3 -B .github/scripts/render_release_notes.py \
+          python3 -B "$GITHUB_WORKSPACE/.github/scripts/render_release_notes.py" \
             --repo "$GH_REPO" --ref "$RELEASE_COMMIT" \
-            --source "docs/releases/$RELEASE_VERSION.md" --output "$notes"
+            --source "docs/releases/$RELEASE_VERSION.md" --root "$PWD" --output "$notes"
+          # The existing tag was verified above. An explicit historical API target
+          # can require workflow-write rights unavailable to GITHUB_TOKEN.
           gh release create "$RELEASE_TAG" --repo "$GH_REPO" --verify-tag \
-            --target "$RELEASE_COMMIT" --draft --prerelease=false \
+            --draft --prerelease=false \
             --title "TUInk $RELEASE_TAG" --notes-file "$notes"
           gh release upload "$RELEASE_TAG" build/releases/* --repo "$GH_REPO"
           gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json assets,isDraft,isPrerelease,tagName > "$RUNNER_TEMP/release.json"
@@ -315,10 +324,23 @@ jobs:
           (cd "$downloaded" && sha256sum --check --strict SHA256SUMS)
           git fetch --no-tags origin "refs/tags/$RELEASE_TAG"
           [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" == "$RELEASE_COMMIT" ]]
-          python3 -B .github/scripts/publish_release.py --repo "$GH_REPO" --tag "$RELEASE_TAG"
+          python3 -B "$GITHUB_WORKSPACE/.github/scripts/publish_release.py" --repo "$GH_REPO" --tag "$RELEASE_TAG"
           gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/published-release.json"
           jq --exit-status --arg tag "$RELEASE_TAG" \
             --arg url "https://github.com/$GH_REPO/releases/tag/$RELEASE_TAG" \
             '.tag_name == $tag and .draft == false and .prerelease == false and .html_url == $url' \
             "$RUNNER_TEMP/published-release.json"
           jq --raw-output .html_url "$RUNNER_TEMP/published-release.json"
+
+          printf 'release-url=%s\n' "$(jq --raw-output .html_url "$RUNNER_TEMP/published-release.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Summarize publication
+        if: ${{ always() && steps.controller.outcome == 'success' }}
+        env:
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          RELEASE_SOURCE_COMMIT: ${{ needs.build.outputs.commit }}
+          RELEASE_CONTROLLER_COMMIT: ${{ needs.build.outputs.controller_commit }}
+          SUMMARY_PUBLISH: ${{ steps.publish.outcome }}
+          SUMMARY_JOB: ${{ job.status }}
+          RELEASE_URL: ${{ steps.publish.outputs.release-url }}
+        run: python3 -B .github/scripts/release_ci.py summary --phase publish

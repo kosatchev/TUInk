@@ -121,41 +121,51 @@ editor from an interactive terminal.
 
 ## Publishing on GitHub
 
-Tagged snapshots that include `.github/workflows/release.yml` can publish the
-complete release through GitHub Actions. The workflow first appears in
-`v0.13.1`; earlier tags have no automated publisher. Each tag must match
-`version` in `gradle.properties` and include `docs/releases/<version>.md`.
-Pushing such a tag starts its own release workflow.
+Starting with 0.25.0, Release checks out the current default branch as its
+controller and the selected tag separately under `release-source/`. The summary
+records both immutable commit IDs. The source version must match the tag and
+include `docs/releases/<version>.md`. Tag pushes also verify the frozen event
+commit, so moving a tag after the event cannot silently substitute new sources.
 
-To publish an existing tag that has no GitHub release yet, select that tag as
-the workflow ref:
+Push `main` and the new release tag together to start CI and Release. CI checks
+the branch and prepares a JVM ZIP; Release performs its own verification of the
+selected source, builds all packages and publishes them. These runs have
+separate purposes and do not share a verified-check receipt.
+
+To build and publish an existing supported tag with no GitHub Release, use the
+controller on `main` and specify the source tag explicitly:
 
 ```bash
-gh workflow run release.yml --ref v0.13.1
+gh workflow run release.yml --ref main -f tag=v0.25.0
 ```
 
-The equivalent REST request through GitHub CLI is:
+To verify and build the same packages without publication:
 
 ```bash
-gh api --method POST repos/kosatchev/tuink/actions/workflows/release.yml/dispatches \
-  -f ref=v0.13.1
+gh workflow run release.yml --ref main -f tag=v0.25.0 -F publish=false
 ```
 
-Both commands run the workflow stored at the release tag. There is no separate
-`tag` input. Running from `main` or another branch is rejected before checkout;
-a tag moved after the run started is rejected before building. This keeps each
-release's build steps and verification gates together with its source version.
-GitHub also requires the workflow to be present on the repository's default
-branch before it accepts manual dispatches. See the
-[GitHub CLI ref option](https://cli.github.com/manual/gh_workflow_run) and
-[workflow dispatch API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event).
+Select `main`, the tag and the publication checkbox in **Actions → Release →
+Run workflow** for the equivalent browser operation. Older tags retain their
+original workflow when dispatched from that old tag. The new controller expects
+the source packaging tasks and complete variant contract used by 0.25; it does
+not promise compatibility with every earlier release.
 
-Publication refuses to replace an existing release, including a draft. It
-verifies every uploaded artifact before making the draft public; the highest
-published stable TUInk version remains Latest when older tags are published.
-The current workflow trains separate glibc and musl PGO profiles, then publishes
-all five application archives, one glibc PGO Debian package and `SHA256SUMS`.
-Older tags retain the artifact set defined by their own workflow.
+Controller and packaging tests, JVM checks and PTY regressions run before PGO
+training and Native Image compilation. The final build does not run `clean`
+again, retaining successful checks and their reports. Both CI and Release upload
+verification reports even on failure and provide stage outcomes in the job
+summary. A build-only run leaves packages in Actions artifacts and creates no
+GitHub Release. Build jobs have read-only repository permissions and do not
+retain checkout credentials; only the publication job can write a release.
+
+Publication receives the verified artifact by its numeric ID and pins both
+controller and source commits from the build. It refuses to replace an existing
+release, including a draft, and verifies every uploaded artifact before making
+the draft public. The highest published stable TUInk version remains Latest
+when older tags are published. The package set remains five application archives
+(JVM, glibc, musl and both PGO variants), one glibc PGO Debian package and
+`SHA256SUMS`. Toolchain versions remain pinned in the repository.
 
 Release-note links and image URLs are rendered against the exact release
 commit before publication. The versioned Markdown keeps relative links for

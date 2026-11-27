@@ -33,8 +33,11 @@ def startup_ready(screen, document=None, directory=False):
         root = Path(document).name
         root_caption = "▼ " + (root + "/" if root else "/")
         sidebar = screen.lines[1:5]
+        root_rows = sidebar + [
+            re.sub(r"^([▼▾-] )\[[^]]+\] ", r"\1", row) for row in sidebar
+        ]
         return (any("▾ Files" in row or "Folders" in row for row in sidebar)
-                and any(row.startswith(root_caption) for row in sidebar))
+                and any(row.startswith(root_caption) for row in root_rows))
     _, separator, caption = header.partition(" | ")
     caption = caption.strip().lstrip("?* ")
     position = re.search(r"\bLn \d+/\d+, Col \d+", text)

@@ -183,7 +183,10 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
 
     public boolean select(Path path) {
         Path target = Objects.requireNonNull(path).toAbsolutePath().normalize();
-        var snapshot = model.snapshot();
+        return select(target, model.snapshot());
+    }
+
+    private boolean select(Path target, FileTreeModel.Snapshot snapshot) {
         for (int index = 0; index < snapshot.entries().size(); index++) {
             var entry = snapshot.entries().get(index);
             if (entry.path().equals(target) && entry.kind() != FileTreeModel.Kind.ERROR) {
@@ -220,7 +223,8 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
         allocation = bounds;
         interactionClip = clip;
         var snapshot = model.snapshot();
-        if (pendingSelection != null && select(pendingSelection)) pendingSelection = null;
+        // Selection and layout must use the same snapshot when the loader publishes mid-frame.
+        if (pendingSelection != null && select(pendingSelection, snapshot)) pendingSelection = null;
         if (pendingSelection != null && !snapshot.loading()) pendingSelection = null;
         if (presentation == null || presentedSnapshot != snapshot) {
             presentation = FileTreeView.fromSnapshot(snapshot, model.showSizeColumn(), model.showDateColumn(),

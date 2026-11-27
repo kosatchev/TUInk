@@ -163,6 +163,20 @@ class ArchiveInstallTest(unittest.TestCase):
         self.assertEqual(0o644, (self.install_dir / "README.md").stat().st_mode & 0o777)
         self.assertEqual([], list((self.root / "tmp").iterdir()))
 
+    def test_bilingual_readme_installation_and_removal(self):
+        russian = self.archive / 'README_RU.md'
+        russian.write_text('[English](README.md)\n[Сборка](docs/building.md)\n', encoding='utf-8')
+        original = russian.read_bytes()
+        self.run_script('install.sh')
+        installed = self.install_dir / 'README_RU.md'
+        self.assertEqual(original, russian.read_bytes())
+        self.assertIn('](README.md)', installed.read_text())
+        self.assertIn('/' + self.documentation_ref + '/docs/building.md', installed.read_text())
+        self.assertEqual(0o644, installed.stat().st_mode & 0o777)
+        self.assertEqual([], list((self.root / 'tmp').iterdir()))
+        self.run_script('uninstall.sh')
+        self.assertFalse(self.install_dir.exists())
+
     def test_release_document_link_does_not_depend_on_main(self):
         # Model a release-only document which does not exist on the default branch.
         remote = self.root / "remote"

@@ -294,7 +294,8 @@ public final class JvmDocumentStorage implements DocumentStorage, LogDocumentSto
         if (maximum <= 256L * 1024 * 1024 && bytes > limits.maximumBytes()
             && bytes <= Math.min(MAX_LOAD_BYTES, maximum / 16)) {
             long used = runtime.totalMemory() - runtime.freeMemory();
-            if (used > maximum / 4 && used <= maximum / 2) {
+            // Bootstrap garbage can exceed half the heap; recheck live usage after collection.
+            if (used > maximum / 4) {
                 runtime.gc();
                 used = runtime.totalMemory() - runtime.freeMemory();
                 limits = DocumentCodec.currentLoadLimits();

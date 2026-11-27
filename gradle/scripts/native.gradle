@@ -36,6 +36,7 @@ def baseNativeBuildArgs = {
         '--parallelism=2',
         '-J-Xmx3g',
         '-J-XX:ActiveProcessorCount=2',
+        '-J-XX:NewRatio=16',
         '-H:+UnlockExperimentalVMOptions'
     ] + jlineNativeExcludes + jlineNativeManualArgs + [
         '-H:-UnlockExperimentalVMOptions'

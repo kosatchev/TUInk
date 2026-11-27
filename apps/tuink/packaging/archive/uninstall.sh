@@ -9,7 +9,7 @@ MARKER_VALUE="tuink-archive-install-v1"
 LICENSE_INSTALL_DIR="${INSTALL_DIR}/licenses"
 LICENSE_MANIFEST_PATH="${INSTALL_DIR}/.tuink-license-files"
 LICENSE_MANIFEST_VALUE="# tuink-license-files-v1"
-MANAGED_FILES=(tuink install.sh uninstall.sh README.md LICENSE THIRD_PARTY_NOTICES.md)
+MANAGED_FILES=(tuink install.sh uninstall.sh README.md README_RU.md LICENSE THIRD_PARTY_NOTICES.md)
 
 refuse() {
   echo "Refusing to uninstall: $*" >&2
@@ -95,6 +95,7 @@ UNEXPECTED_ENTRY="$(
     ! -name 'install.sh' \
     ! -name 'uninstall.sh' \
     ! -name 'README.md' \
+    ! -name 'README_RU.md' \
     ! -name 'LICENSE' \
     ! -name 'THIRD_PARTY_NOTICES.md' \
     ! -name 'licenses' \

@@ -88,6 +88,35 @@ class PagedDocumentMemoryTest {
     }
 
     @Test
+    void garbageAboveHalfTheHeapDoesNotRejectASupportedResidentLine() throws Exception {
+        verifyResidentPressure("garbage");
+    }
+
+    @Test
+    void liveDataAboveHalfTheHeapStillPreventsResidentAdmission() throws Exception {
+        verifyResidentPressure("live");
+    }
+
+    private void verifyResidentPressure(String pressure) throws Exception {
+        Path input = directory.resolve("resident-pressure.csv");
+        byte[] block = "1,".repeat(4096).getBytes(StandardCharsets.US_ASCII);
+        try (var output = Files.newOutputStream(input)) {
+            for (int count = 0; count < 3 * 128; count++) output.write(block);
+        }
+        String before = fingerprint(input);
+        ProcessBuilder command = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-Xms64m", "-Xmx64m", "-XX:+UseSerialGC", "-cp", classpath(),
+            ResidentPressureProbe.class.getName(), input.toString(), pressure);
+        command.environment().put("XDG_CACHE_HOME", directory.resolve("pressure-cache").toString());
+        Process process = command.redirectErrorStream(true).start();
+        try {
+            assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Resident admission probe exceeded its deadline");
+            assertEquals(0, process.exitValue(), new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+            assertEquals(before, fingerprint(input));
+        } finally { process.destroyForcibly(); }
+    }
+
+    @Test
     void filesBeyondResidentLimitsPageWhilePreviouslyAdmittedLongLinesKeepTheirStorage() throws Exception {
         Path shortLines = directory.resolve("medium.txt"), longLine = directory.resolve("long-line.txt");
         byte[] shortBlock = ("x".repeat(99) + "\n").repeat(1024).getBytes(StandardCharsets.US_ASCII);
@@ -173,6 +202,41 @@ class PagedDocumentMemoryTest {
             if (loaded.source() instanceof PagedFileText || loaded.source().lineCount() != 1) {
                 throw new AssertionError("Bootstrap garbage changed resident long-line admission");
             }
+        }
+    }
+
+    public static final class ResidentPressureProbe {
+        private static volatile byte[] pressure;
+
+        public static void main(String[] args) throws Exception {
+            Path input = Path.of(args[0]), warmup = input.resolveSibling("warmup.txt");
+            Files.writeString(warmup, "warmup");
+            var warmResource = JvmDocumentStorage.resource(warmup);
+            warmResource.storage().load(warmResource, dev.tuink.editor.storage.DocumentOpenMode.UTF_8, false);
+            Runtime runtime = Runtime.getRuntime();
+            runtime.gc();
+            long used = runtime.totalMemory() - runtime.freeMemory();
+            pressure = new byte[(int) (runtime.maxMemory() * 3 / 5 - used)];
+            pressure[0] = 42;
+            if (runtime.totalMemory() - runtime.freeMemory() <= runtime.maxMemory() / 2) {
+                throw new AssertionError("The fixture must occupy more than half of the heap");
+            }
+            boolean live = args[1].equals("live");
+            if (!live) pressure = null;
+            var resource = JvmDocumentStorage.resource(input);
+            try {
+                var loaded = resource.storage().load(resource, dev.tuink.editor.storage.DocumentOpenMode.UTF_8, false);
+                if (live) throw new AssertionError("Resident admission ignored live heap pressure");
+                if (loaded.source() instanceof PagedFileText || loaded.source().lineCount() != 1
+                    || loaded.source().lineText(0).length() != Files.size(input)) {
+                    throw new AssertionError("Reclaimable garbage changed resident long-line admission");
+                }
+            } catch (java.io.IOException refusal) {
+                if (!live || !refusal.getMessage().startsWith("File too large to open with available memory:")) {
+                    throw refusal;
+                }
+            }
+            if (live && pressure[0] != 42) throw new AssertionError("Live data was lost");
         }
     }
 

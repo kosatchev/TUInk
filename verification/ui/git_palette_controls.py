@@ -42,7 +42,7 @@ def _dropdown(session, caption, choice):
 
 def palette_scrollbars(regressions):
     from run import maximize_palette
-    root = regressions.root / "palette-scrollbars-project"
+    root = regressions.root / "scrollbars"
     root.mkdir(); (root / ".tuink").mkdir(); (root / "notes").mkdir(); (root / "attachments").mkdir()
     (root / ".tuink/vault.json").write_text(json.dumps(dict(format=1, notesDirectory="notes",
         attachmentsDirectory="attachments", automatic=True)) + "\n", encoding="utf-8")

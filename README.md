@@ -1,5 +1,7 @@
 # TUInk
 
+English | [Русский](README_RU.md)
+
 > **A familiar text editor that lives in your terminal.**
 
 TUInk is a non-modal editor for people who want to stay in the terminal
@@ -1354,6 +1356,12 @@ Long lines wrap to the available width when the window is resized.
 
 ## Install a packaged release
 
+Download matching files from [GitHub Releases](https://github.com/kosatchev/TUInk/releases)
+and verify them against `SHA256SUMS`. Use the same installation method when updating;
+avoid mixing a Debian installation and an archive installation under one `tuink` command.
+The musl archives are fully static; PGO variants use profile-guided optimization.
+The GitHub Debian package uses glibc PGO.
+
 ### Debian package
 
 The native Debian package requires glibc 2.34 or newer and zlib 1.2.2 or newer.
@@ -1545,6 +1553,11 @@ Packaging requires existing profiles and never starts training automatically.
 the selected native variants. See the [build reference](docs/building.md) for
 training, checksums and advanced settings.
 
+Starting with 0.25, GitHub Release selects a source tag while using the current
+`main` controller. Checks run before PGO; summaries record both commits and
+reports remain available on failure. Manual runs can build without publication:
+see [Publishing on GitHub](docs/packaging.md#publishing-on-github).
+
 ## Project family
 
 | Project | Purpose | Status |
@@ -1632,6 +1645,7 @@ diagnostic material. These local directories are outside the source layout.
 - [Build, test, and native targets](docs/building.md)
 - [Release archives and Debian packaging](docs/packaging.md)
 - [README GIF recording instructions](docs/gif-recording.md)
+- [TUInk 0.25.0 release notes](docs/releases/0.25.0.md)
 - [TUInk 0.24.0 release notes](docs/releases/0.24.0.md)
 - [TUInk 0.23.0 release notes](docs/releases/0.23.0.md)
 - [TUInk 0.22.0 release notes](docs/releases/0.22.0.md)
@@ -1647,6 +1661,8 @@ diagnostic material. These local directories are outside the source layout.
 - [Render benchmarks](verification/performance/README.md)
 - [Security policy](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)
+
+Report bugs and suggestions through [Issues](https://github.com/kosatchev/TUInk/issues).
 
 ## License
 

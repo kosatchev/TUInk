@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 import errno
 import hashlib
+import io
 import os
 from pathlib import Path
 import signal
@@ -13,13 +14,60 @@ import test_monochrome_theme
 import test_search_paint
 from unittest.mock import patch
 
-from run import expect_field_line, recovery_snapshot_present
+from run import SCENARIOS, expect_field_line, parse_arguments, recovery_snapshot_present
 from terminal import Session, startup_ready
 from vt import Screen
 from markdown_preview import (EDITING_CLASSES, editing_instance_counts, paired_captions_present,
                               rendered_preview_present, preview_selected, source_selected, single_presentation)
 from search_unification import PaintScreen, painted_token_cells, result_preview_selected
 from reordering import _palette_order, _tab_order
+
+
+class ScenarioArgumentsTest(unittest.TestCase):
+    @staticmethod
+    def arguments(*values):
+        return parse_arguments(Path("/checkout"), list(values))[1]
+
+    def test_no_scenarios_selects_the_default_suite(self):
+        args = self.arguments()
+        self.assertEqual([], args.scenarios)
+        self.assertEqual(SCENARIOS, args.scenarios or SCENARIOS)
+
+    def test_gradle_options_without_scenarios_select_the_default_suite(self):
+        args = self.arguments("--java", "/sdk/bin/java", "--classpath", "/install/lib/*",
+                              "--output-root", "/reports/ui")
+        self.assertEqual(SCENARIOS, args.scenarios or SCENARIOS)
+        self.assertEqual("/sdk/bin/java", args.java)
+        self.assertEqual("/install/lib/*", args.classpath)
+        self.assertEqual(Path("/reports/ui"), args.output_root)
+
+    def test_each_supported_scenario_can_be_selected_on_its_own(self):
+        for name in SCENARIOS + ("git-network-ssh",):
+            with self.subTest(scenario=name):
+                self.assertEqual([name], self.arguments(name).scenarios)
+
+    def test_explicit_subset_preserves_order_and_native_option(self):
+        args = self.arguments("--binary", "/install/tuink", "focus", "reading", "git-network-ssh")
+        self.assertEqual(["focus", "reading", "git-network-ssh"], args.scenarios)
+        self.assertEqual(Path("/install/tuink"), args.binary)
+
+    def test_unknown_scenarios_are_rejected_before_running_the_editor(self):
+        for values in (("typo",), ("reading", "typo"), ("first-typo", "second-typo")):
+            with self.subTest(arguments=values), patch("sys.stderr", new_callable=io.StringIO) as error:
+                with self.assertRaises(SystemExit) as raised:
+                    self.arguments(*values)
+                self.assertEqual(2, raised.exception.code)
+                self.assertIn("Unknown scenario:", error.getvalue())
+                for name in values:
+                    if name != "reading":
+                        self.assertIn(name, error.getvalue())
+
+    def test_help_does_not_require_java_or_built_jars(self):
+        with patch("sys.stdout", new_callable=io.StringIO) as output:
+            with self.assertRaises(SystemExit) as raised:
+                self.arguments("--help")
+        self.assertEqual(0, raised.exception.code)
+        self.assertIn("omit to run the default suite", output.getvalue())
 
 
 class StartupObservationTest(unittest.TestCase):
@@ -56,6 +104,22 @@ class StartupObservationTest(unittest.TestCase):
         self.assertFalse(startup_ready(self.screen("File | --no name--", "Ln 1/1, Col 1/0"), "/tmp/project", True))
         self.assertFalse(startup_ready(self.screen("File | --no name--", "▾ Files", "▼ another/"), "/tmp/project", True))
         self.assertTrue(startup_ready(self.screen("File | --no name--", "▾ Files", "▼ project/"), "/tmp/project", True))
+
+    def test_cli_directory_git_badges_preserve_the_requested_root_identity(self):
+        for badge in ("[?]", "[M]", "[M?]"):
+            with self.subTest(badge=badge):
+                self.assertTrue(startup_ready(self.screen("File | --no name--", "▾ Files",
+                    "▼ " + badge + " project/"), "/tmp/project", True))
+                self.assertFalse(startup_ready(self.screen("File | --no name--", "▾ Files",
+                    "▼ " + badge + " another/"), "/tmp/project", True))
+
+    def test_cli_directory_still_requires_a_complete_root_name(self):
+        self.assertFalse(startup_ready(self.screen("File | --no name--", "▾ Files",
+            "▼ [?] palette-scrollbars-proj█"), "/tmp/palette-scrollbars-project", True))
+
+    def test_cli_directory_keeps_literal_brackets_in_the_root_name(self):
+        self.assertTrue(startup_ready(self.screen("File | --no name--", "▾ Files",
+            "▼ [?] project/"), "/tmp/[?] project", True))
 
 
 class StashObservationTest(unittest.TestCase):

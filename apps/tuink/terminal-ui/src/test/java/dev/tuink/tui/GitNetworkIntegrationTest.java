@@ -16,9 +16,10 @@ class GitNetworkIntegrationTest {
     @TempDir Path root;
     Path bare(){return root.resolve("server.git");}
     EditorWindowFixture fixture()throws Exception {
-        var w=new EditorWindowFixture(root,"file.txt",false,List.of("base",""));
+        Files.writeString(root.resolve("file.txt"),"base\n");
         git(root,"init","-b","main");git(root,"config","core.hooksPath",root.resolve("no-hooks").toString());git(root,"config","user.name","Fixture");git(root,"config","user.email","fixture@example.invalid");
         git(root,"add","file.txt");git(root,"commit","-m","BASE");git(root,"init","--bare","--initial-branch=main",bare().toString());git(root,"remote","add","origin",bare().toString());git(root,"push","-u","origin","main");
+        var w=new EditorWindowFixture(root,"file.txt",false,List.of("base",""));
         w.resize(42,120);w.controller.openFolder(root);w.await(()->w.ui.gitAvailable&&w.ui.gitFileHistoryAvailable);w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));return w;
     }
     void global(EditorWindowFixture w,TuinkCommand command){w.event(KeyStroke.of(command==TuinkCommand.GIT_CLONE||command==TuinkCommand.GIT_INIT?KeyStroke.Key.F1:KeyStroke.Key.F8));w.selectMenuCommand(command);w.event(KeyStroke.of(KeyStroke.Key.ENTER));}

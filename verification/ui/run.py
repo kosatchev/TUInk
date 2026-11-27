@@ -3349,16 +3349,25 @@ def classpath_manifest(classpath):
     return {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
 
 
-def main():
-    repository_root = next(parent for parent in Path(__file__).resolve().parents
-                           if (parent / 'settings.gradle').is_file() and (parent / 'gradlew').is_file())
+def parse_arguments(repository_root, argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--java", default=os.environ.get("JAVA_HOME", "") + "/bin/java" if os.environ.get("JAVA_HOME") else "java")
     parser.add_argument("--classpath", default=str(repository_root / "apps/tuink/launcher/build/install/tuink/lib/*"))
     parser.add_argument("--binary", type=Path, help="Use a built native executable instead of Java")
     parser.add_argument("--output-root", type=Path, default=repository_root / "build/ui-regression")
-    parser.add_argument("scenarios", nargs="*", choices=SCENARIOS + ("git-network-ssh",))
-    args = parser.parse_args()
+    parser.add_argument("scenarios", nargs="*", metavar="SCENARIO",
+                        help="Scenarios to run; omit to run the default suite")
+    args = parser.parse_args(argv)
+    unknown = [name for name in args.scenarios if name not in SCENARIOS + ("git-network-ssh",)]
+    if unknown:
+        parser.error("Unknown scenario: " + ", ".join(unknown))
+    return parser, args
+
+
+def main():
+    repository_root = next(parent for parent in Path(__file__).resolve().parents
+                           if (parent / 'settings.gradle').is_file() and (parent / 'gradlew').is_file())
+    parser, args = parse_arguments(repository_root)
     java = shutil.which(args.java)
     if not java:
         parser.error(f"Java executable not found: {args.java}")

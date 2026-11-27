@@ -76,7 +76,7 @@ nativeLicenseBundles.each { String target, List<String> licenseBundles ->
     documentationStages[target] = tasks.register("stage${target.capitalize()}DistributionDocumentation", Sync) {
         description = "Stage ${target} user documentation and runtime notices without compiling an application."
         into(layout.buildDirectory.dir("verification/distribution-documentation/${target}"))
-        from(rootProject.files('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SECURITY.md'))
+        from(rootProject.files('README.md', 'README_RU.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SECURITY.md'))
         from(rootProject.file('docs/assets')) {
             include('tuink-menus.gif', 'tuink-tabs.gif')
             into('docs/assets')
@@ -100,7 +100,7 @@ nativeLicenseBundles.each { String target, List<String> licenseBundles ->
                     sourceOnly[path] = entry.directory
                 }
             }
-            ['README.md', 'THIRD_PARTY_NOTICES.md'].each { name ->
+            ['README.md', 'README_RU.md', 'THIRD_PARTY_NOTICES.md'].each { name ->
                 String original = rootProject.file(name).getText('UTF-8')
                 new File(destinationDir, name).setText(
                     renderDocumentation.call(original, name, sourceOnly, archiveDocumentationRef.get()), 'UTF-8')

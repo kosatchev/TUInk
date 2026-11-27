@@ -14,7 +14,7 @@ LICENSE_SOURCE_DIR="${SCRIPT_DIR}/licenses"
 LICENSE_INSTALL_DIR="${INSTALL_DIR}/licenses"
 LICENSE_MANIFEST_PATH="${INSTALL_DIR}/.tuink-license-files"
 LICENSE_MANIFEST_VALUE="# tuink-license-files-v1"
-MANAGED_FILES=("${LINK_NAME}" install.sh uninstall.sh README.md LICENSE THIRD_PARTY_NOTICES.md)
+MANAGED_FILES=("${LINK_NAME}" install.sh uninstall.sh README.md README_RU.md LICENSE THIRD_PARTY_NOTICES.md)
 
 refuse() {
   echo "Refusing to install: $*" >&2
@@ -137,10 +137,12 @@ if [[ -e "${LICENSE_INSTALL_DIR}" || -e "${LICENSE_MANIFEST_PATH}" || -L "${LICE
   [[ ${#PREVIOUS_LICENSE_FILES[@]} -gt 0 ]] || refuse "license ownership manifest has no files"
 fi
 
-README_TEMP=""
+README_TEMPS=()
 LICENSE_FILES_TEMP="$(mktemp)"
 cleanup() {
-  [[ -z "${README_TEMP}" ]] || rm -f -- "${README_TEMP}"
+  if [[ ${#README_TEMPS[@]} -gt 0 ]]; then
+    rm -f -- "${README_TEMPS[@]}"
+  fi
   rm -f -- "${LICENSE_FILES_TEMP}"
 }
 trap cleanup EXIT
@@ -159,18 +161,21 @@ done < <(find "${LICENSE_SOURCE_DIR}" -type f -printf '%P\0')
 [[ ${LICENSE_FILE_COUNT} -gt 0 ]] || refuse "archive licenses directory is empty"
 LC_ALL=C sort -o "${LICENSE_FILES_TEMP}" "${LICENSE_FILES_TEMP}"
 
-README_INSTALL_SOURCE="${SCRIPT_DIR}/README.md"
-if [[ -f "${README_INSTALL_SOURCE}" ]]; then
-  README_TEMP="$(mktemp)"
-  # The system installation contains the executable, top-level docs, and licenses.
-  # Keep its README links usable after the extracted archive is removed.
+declare -A README_INSTALL_SOURCES=()
+for readme in README.md README_RU.md; do
+  README_INSTALL_SOURCE="${SCRIPT_DIR}/${readme}"
+  if [[ -f "${README_INSTALL_SOURCE}" ]]; then
+    README_TEMP="$(mktemp)"
+    README_TEMPS+=("${README_TEMP}")
+    # Keep both installed languages usable after the extracted archive is removed.
   sed -E \
     -e "s@(\]\()(docs/assets/[^)]*)(\))@\1https://raw.githubusercontent.com/kosatchev/tuink/${DOCUMENTATION_REF}/\2\3@g" \
     -e "s@(\]\()(docs/[^)]*/|apps/[^)]*/|verification/[^)]*/)(\))@\1https://github.com/kosatchev/tuink/tree/${DOCUMENTATION_REF}/\2\3@g" \
     -e "s@(\]\()(docs/[^)]*|apps/[^)]*|verification/[^)]*|CONTRIBUTING[.]md|SECURITY[.]md)(\))@\1https://github.com/kosatchev/tuink/blob/${DOCUMENTATION_REF}/\2\3@g" \
     "${README_INSTALL_SOURCE}" > "${README_TEMP}"
-  README_INSTALL_SOURCE="${README_TEMP}"
-fi
+    README_INSTALL_SOURCES["${readme}"]="${README_TEMP}"
+  fi
+done
 
 sudo mkdir -p "${INSTALL_DIR}"
 if [[ "${NEW_INSTALL}" == true ]]; then
@@ -213,10 +218,10 @@ declare -A LICENSE_PARENTS=()
 } < "${LICENSE_FILES_TEMP}"
 sudo install -m 0644 -T -- "${LICENSE_FILES_TEMP}" "${LICENSE_MANIFEST_PATH}"
 
-for doc in README.md LICENSE THIRD_PARTY_NOTICES.md; do
+for doc in README.md README_RU.md LICENSE THIRD_PARTY_NOTICES.md; do
   DOC_SOURCE="${SCRIPT_DIR}/${doc}"
-  if [[ "${doc}" == 'README.md' ]]; then
-    DOC_SOURCE="${README_INSTALL_SOURCE}"
+  if [[ -n "${README_INSTALL_SOURCES[${doc}]+present}" ]]; then
+    DOC_SOURCE="${README_INSTALL_SOURCES[${doc}]}"
   fi
   if [[ -f "${DOC_SOURCE}" ]]; then
     sudo install -m 0644 -T "${DOC_SOURCE}" "${INSTALL_DIR}/${doc}"

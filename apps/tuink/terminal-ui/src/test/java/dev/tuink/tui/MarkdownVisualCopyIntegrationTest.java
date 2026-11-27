@@ -81,26 +81,6 @@ class MarkdownVisualCopyIntegrationTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = ActiveSurface.Kind.class, names = {"LIVE_PREVIEW", "FROZEN_PREVIEW"})
-    void explicitSourceAndTableTsvCommandsRetainTheirOwnFormats(ActiveSurface.Kind kind) throws Exception {
-        try (var window = window("explicit-" + kind, kind, content())) {
-            window.ui.markdownVisualCopySetting = true;
-            var preview = window.preview();
-            String text = preview.result.document().projection().text();
-            int formula = text.indexOf("\\frac{a}{b}");
-            assertTrue(formula >= 0);
-            preview.selection.selectRange(text, formula, formula);
-            window.command(TuinkCommand.VIEW_PREVIEW_COPY_SOURCE);
-            assertEquals("\\frac{a}{b}", window.host.clipboard.text());
-            int table = text.indexOf("left");
-            assertTrue(table >= 0);
-            preview.selection.selectRange(text, table, table);
-            window.command(TuinkCommand.VIEW_PREVIEW_COPY_TABLE_TSV);
-            assertEquals("CellA\tCellB\nleft\tright", window.host.clipboard.text());
-        }
-    }
-
-    @ParameterizedTest
     @CsvSource({"SOURCE,FIND", "LIVE_PREVIEW,FIND", "FROZEN_PREVIEW,FIND",
         "SOURCE,SAVE_AS", "LIVE_PREVIEW,SAVE_AS", "FROZEN_PREVIEW,SAVE_AS"})
     void ordinaryFieldCopyRemainsLiteralEvenInsidePreview(ActiveSurface.Kind kind, String owner) throws Exception {

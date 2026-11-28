@@ -376,6 +376,37 @@ review. Git receives the fully specified `--force-with-lease=ref:OID`; ordinary
 Push remains non-force. The preview includes outgoing commits and server commits
 removed from the selected branch.
 
+**Git → Worktrees → List / Open...** shows the native path, branch, full HEAD,
+lock reason and missing/prunable state in the main text area. Enter opens the
+selected folder through the ordinary Files/Notes workspace. The submenu and F8
+selection actions offer Create, Move, Lock/Unlock, Remove, Repair and Prune
+preview. Move/Remove require a clean inactive linked worktree, including ignored
+and untracked files; open Source/Preview bindings and active Git locks are refused.
+Remove keeps the branch and shared objects. Prune shows missing unlocked records
+before confirmation; Repair takes the actual relocated linked folder.
+
+**Git → Patches** exports exact native patch bytes or a linear commit mailbox.
+Import chooses Working tree, Index or Both, then Review checks applicability and
+pins the input. Preview Diff uses the existing expandable Unified/Parallel view
+with Find and source-text Copy; F8 applies or exports that reviewed plan. For
+export, Working tree compares Index to saved files, Index compares HEAD to Index,
+and Both compares HEAD to saved files. Unsaved editor text is kept separate. Export
+creates a new file without replacing an existing destination. Commit series keep
+authors, dates, messages and order; conflicts, Continue/Skip/Abort and reopening
+use Current operation and the shared Result editor. Remaining messages and their
+destinations are checked again before continuation, including ignored paths.
+
+**Git → Add to .gitignore...** reviews a literal escaped path and the chosen
+ancestor rules file. Edit document inserts the rule into the ordinary Source as
+one Undo step; Save remains explicit. An already open dirty rules document keeps
+its edits and file format. Ignoring a tracked path does not untrack it.
+
+**Git → Bisect** offers manual Start with good/bad revisions, Status, Good, Bad,
+Skip and Reset. Review shows the current candidate and return point; saved tracked
+changes must be committed or stashed, while unsaved documents use the common
+Save / Save copy / Cancel decision. Reset returns to the original branch or
+recorded detached revision. Tests are run manually in this mode.
+
 **Git → Stash** lists saved entries in the main area and in the collapsible
 **Stashes** group of Git Changes. Enter opens separate Index, Working tree and
 Untracked sections in the ordinary expandable Unified/Parallel Diff, with

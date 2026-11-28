@@ -21,6 +21,8 @@ def _ready(s, title):
 def _open(s, label, title, source):
     menus.activate(s, GIT, "Replay history", label)
     _ready(s, title)
+    s.expect(lambda: s.screen.cursor_visible and any(label in s.screen.lines[s.screen.row] for label in ("Upstream:", "Commit/ref:")) and "Reading Git…" not in s.screen.text,
+             "the loaded replay source field owns keyboard input", timeout=25)
     if "Source @" + source[:12] in s.screen.text:
         s.send(b"\t")  # The initial source already matches; Name -> Files.
         return

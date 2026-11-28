@@ -20,6 +20,11 @@ The scenarios protect the following user behavior:
 
 | Scenario | Invariant |
 |---|---|
+| `git-worktrees` | Native Create, lock refusal, index.lock refusal, Unlock, Move, Repair, Remove and read-only Prune preview; branches, objects and original files remain intact. |
+| `git-patches` | Exact export bytes, all three import scopes, shared expandable Diff, stale input refusal and native index/working-file oracles. |
+| `git-commit-series` | Reviewed range export, exact authors/dates/messages/trees on import, native AM conflicts, restart, ignored future-path refusal, Continue and Abort. |
+| `git-ignore` | Literal nested rules through ordinary Undo/Redo/Save, exact BOM/CRLF, native check-ignore and metadata-path refusal. |
+| `git-bisect` | Dirty Source Cancel, manual marks against a known faulty commit, native state and original-branch Reset; no automatic test command. |
 | `git-history-actions` | Commit details, tree comparison, Blame for unsaved lines and history filters through keyboard menus. |
 | `git-milestone-m2` | Switch → partial Stage → Commit → message-only Amend; native Git facts preserve the remaining working hunk. |
 | `git-network` | M3: Clone → Save/Stage/Commit → Push + tag → second Clone → Fetch and FF-only Pull, dirty Cancel/Undo, tracking and Fetch time. |

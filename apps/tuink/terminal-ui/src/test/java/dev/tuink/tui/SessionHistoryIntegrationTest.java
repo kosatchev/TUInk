@@ -41,6 +41,18 @@ class SessionHistoryIntegrationTest {
             window.command(TuinkCommand.EDIT_UNDO);assertEquals("saved original",source.tabSession().model().getLine(0));
         }
     }
+    @Test void repositoryDiscoveryDoesNotRevokeAnInFlightRetainedLocalComparison() throws Exception {
+        var entered=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
+        try(var window=window()) {
+            window.command(TuinkCommand.SETTINGS_TOGGLE_LOCAL_HISTORY);window.event(new TextInput("draft "));window.command(TuinkCommand.FILE_HISTORY);select(window,1);
+            var source=window.active();var subject=source.documentSession().document();var retained=dev.tuink.workbench.history.CheckpointHistorySource.version(subject.documentId(),subject.localHistory().entries().getFirst());
+            var blocked=new dev.tuink.workbench.history.FileVersion(retained.key(),retained.label(),retained.createdAt(),token->{entered.countDown();try{if(!release.await(10,java.util.concurrent.TimeUnit.SECONDS))throw new java.io.IOException("Test comparison not released");}catch(InterruptedException e){Thread.currentThread().interrupt();throw new java.io.IOException(e);}return retained.content().read(token);},retained.previousSave(),retained.derivedFrom());
+            var frozen=subject.freezeSource();var current=dev.tuink.workbench.history.FileVersion.captured(new dev.tuink.workbench.history.FileVersion.Key(dev.tuink.workbench.history.FileVersion.Origin.CURRENT,subject.documentId().value(),"captured"),"Current buffer",null,new dev.tuink.workbench.history.FileVersion.Content(frozen.text().source(),frozen.metadata(),null),null,null);
+            var compare=EditorWindowController.class.getDeclaredMethod("compareHistoryVersions",dev.tuink.editor.session.document.DocumentSaveSubject.class,dev.tuink.workbench.history.FileVersion.class,dev.tuink.workbench.history.FileVersion.class,String.class);compare.setAccessible(true);compare.invoke(window.controller,subject,blocked,current,"");assertTrue(entered.await(5,java.util.concurrent.TimeUnit.SECONDS));
+            var field=EditorWindowController.class.getDeclaredField("fileHistoryRepository");field.setAccessible(true);var repository=(dev.tuink.workbench.git.RepositoryCoordinator)field.get(window.controller);long before=repository.observation().generation();repository.context(directory.toUri().toString(),42);window.frame();assertTrue(repository.observation().generation()>before);release.countDown();
+            window.await(()->window.selected() instanceof FileHistoryDiffTab);assertEquals("draft original",source.tabSession().model().getLine(0));assertEquals("original\n",Files.readString(window.document));
+        }finally{release.countDown();}
+    }
     @Test void localHistoryIsOptInAndOffersHistoryOutsideGitWithoutEnablingTheGitMenu() throws Exception {
         try (var window = window()) {
             var history = history(window);

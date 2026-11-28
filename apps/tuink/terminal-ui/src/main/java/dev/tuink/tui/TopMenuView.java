@@ -357,6 +357,30 @@ final class TopMenuView {
         );
     }
 
+    private static boolean localGitRead(UiSessionState ui){return (ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy;}
+    private static boolean localGitIdle(UiSessionState ui){return localGitRead(ui)&&(ui.gitMergeState==null||!ui.gitMergeState.active());}
+    private static List<EntrySpec> gitWorktreeEntries(UiSessionState ui){return List.of(
+        item(TuinkCommand.GIT_WORKTREES,"List / Open...",localGitRead(ui)),
+        item(TuinkCommand.GIT_WORKTREE_CREATE,"Create...",localGitIdle(ui)),
+        separator(),
+        item(TuinkCommand.GIT_WORKTREE_MOVE,"Move...",localGitIdle(ui)),
+        item(TuinkCommand.GIT_WORKTREE_LOCK,"Lock...",localGitIdle(ui)),
+        item(TuinkCommand.GIT_WORKTREE_UNLOCK,"Unlock...",localGitIdle(ui)),
+        item(TuinkCommand.GIT_WORKTREE_REMOVE,"Remove...",localGitIdle(ui)),
+        separator(),
+        item(TuinkCommand.GIT_WORKTREE_REPAIR,"Repair...",localGitIdle(ui)),
+        item(TuinkCommand.GIT_WORKTREE_PRUNE,"Prune preview...",localGitIdle(ui))
+    );}
+    private static List<EntrySpec> gitBisectEntries(UiSessionState ui){boolean active=localGitRead(ui)&&ui.gitMergeState!=null&&ui.gitMergeState.kind()==dev.tuink.project.git.RepositoryMerge.Kind.BISECT;return List.of(
+        item(TuinkCommand.GIT_BISECT_STATUS,"Status...",localGitRead(ui)),
+        item(TuinkCommand.GIT_BISECT_START,"Start...",localGitIdle(ui)),
+        separator(),
+        item(TuinkCommand.GIT_BISECT_GOOD,"Good...",active),
+        item(TuinkCommand.GIT_BISECT_BAD,"Bad...",active),
+        item(TuinkCommand.GIT_BISECT_SKIP,"Skip...",active),
+        separator(),
+        item(TuinkCommand.GIT_BISECT_RESET,"Reset...",active)
+    );}
     private static List<EntrySpec> gitEntries(UiSessionState ui) {
         return List.of(
             item(TuinkCommand.GIT_OPEN, "Changes", ui.gitAvailable, 's'),
@@ -391,6 +415,16 @@ final class TopMenuView {
                 item(TuinkCommand.GIT_REFLOG,"Reflog...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
                 item(TuinkCommand.GIT_RESET,"Reset HEAD...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy&&(ui.gitMergeState==null||!ui.gitMergeState.active()))
             )),
+            submenu("git-worktrees","Worktrees",gitWorktreeEntries(ui)),
+            submenu("git-patches","Patches",List.of(
+                item(TuinkCommand.GIT_EXPORT_PATCH,"Export patch...",localGitRead(ui)),
+                item(TuinkCommand.GIT_IMPORT_PATCH,"Import patch...",localGitIdle(ui)),
+                separator(),
+                item(TuinkCommand.GIT_EXPORT_COMMITS,"Export commits...",localGitRead(ui)),
+                item(TuinkCommand.GIT_APPLY_SERIES,"Apply commit series...",localGitIdle(ui))
+            )),
+            item(TuinkCommand.GIT_IGNORE,"Add to .gitignore...",localGitRead(ui)),
+            submenu("git-bisect","Bisect",gitBisectEntries(ui)),
             submenu("git-merge","Merge & conflicts",gitMergeEntries(ui)),
             submenu("git-network","Remote",List.of(
                 item(TuinkCommand.GIT_FETCH,"Fetch...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),

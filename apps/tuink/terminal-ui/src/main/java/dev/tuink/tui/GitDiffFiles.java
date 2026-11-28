@@ -39,11 +39,14 @@ final class GitDiffFiles {
     record Direct(RepositoryDiff diff) implements Input {
         public GitPath path() { return diff.path(); }
         public String label() {
+            if(diff instanceof RepositoryPatchTransfer.FileDiff patch&&patch.originalPath()!=null&&!patch.originalPath().equals(patch.path()))
+                return patch.originalPath().label()+" → "+patch.path().label();
             if (diff instanceof RepositoryFileHistory.Diff history && history.request().mode() == RepositoryFileHistory.CompareMode.PREVIOUS)
                 return pathLabel(history.request().selected().entry().change());
             return path().label();
         }
         public char marker() {
+            if(diff instanceof RepositoryPatchTransfer.FileDiff patch)return patch.marker();
             if (diff instanceof RepositoryComparison.Snapshot saved) {
                 var entry = saved.request().entry();
                 var change = saved.request().kind() == RepositoryComparison.Kind.STAGED ? entry.index() : entry.workTree();

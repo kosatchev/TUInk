@@ -184,13 +184,17 @@ final class GitWorkflowController implements AutoCloseable {
         if (!host.writeAvailable() || !host.current(request.location())) {request.close();return;}
         RepositoryStage.Request file = request instanceof RepositoryPatch.Request patch ? patch.indexRequest()
             : request instanceof RepositoryRestore.Request restore ? new RepositoryStage.Request(restore.comparison(),restore.version()) : null;
-        boolean restore = request instanceof RepositoryRecovery.Plan reset&&reset.changesFiles()||request instanceof RepositoryRewrite.Plan||request instanceof RepositoryStash.Plan stash&&stash.changesFiles()||request instanceof RepositoryMerge.Plan||request instanceof RepositoryNetwork.Plan plan&&plan.changesFiles()||request instanceof RepositoryRestore.Request || request instanceof RepositoryPatch.Request patch && patch.action()==RepositoryPatch.Action.RESTORE;
+        boolean restore = request instanceof RepositoryLocal.Request local&&local.changesFiles()||request instanceof RepositoryRecovery.Plan reset&&reset.changesFiles()||request instanceof RepositoryRewrite.Plan||request instanceof RepositoryStash.Plan stash&&stash.changesFiles()||request instanceof RepositoryMerge.Plan||request instanceof RepositoryNetwork.Plan plan&&plan.changesFiles()||request instanceof RepositoryRestore.Request || request instanceof RepositoryPatch.Request patch && patch.action()==RepositoryPatch.Action.RESTORE;
         boolean dirty = restore && (file!=null?host.dirty(file):host.dirty(request));
         var state=new GitDialogs.State(dirty?GitDialogs.Mode.WRITE_DIRTY:GitDialogs.Mode.WRITE,request.location());
         state.pendingWrite=request;state.branch=request.head().label();
         var lines=new ArrayList<String>();
         lines.add((request instanceof RepositoryRewrite.Plan||request instanceof RepositoryRecovery.Plan?"Target: ":"File: ")+request.target());
-        if(request instanceof RepositoryPatch.Request patch) {
+        if(request instanceof RepositoryLocal.Request local){
+            if(local instanceof RepositoryWorktrees.Plan plan)lines.addAll(plan.details());
+            else if(local instanceof RepositoryPatchTransfer.Plan plan){lines.addAll(plan.details().stream().limit(100).toList());lines.add("Target: "+plan.spec().scope());}
+            else if(local instanceof RepositoryBisect.Plan plan)lines.addAll(plan.details());
+        } else if(request instanceof RepositoryPatch.Request patch) {
             lines.add("Source: "+patch.snapshot().request().kind().label());
             lines.add("Target: "+(restore?"Working file on disk":"Index only"));
             lines.add("Changed lines: "+patch.changes()+" · "+(patch.hunk()?"current hunk":"selected range"));

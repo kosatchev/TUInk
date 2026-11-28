@@ -2544,6 +2544,26 @@ class Regressions:
         from git_rewrite import git_rebase_pull
         git_rebase_pull(self)
 
+    def git_worktrees(self):
+        from git_local_tools import git_worktrees
+        git_worktrees(self)
+
+    def git_patches(self):
+        from git_local_tools import git_patches
+        git_patches(self)
+
+    def git_commit_series(self):
+        from git_local_tools import git_commit_series
+        git_commit_series(self)
+
+    def git_ignore(self):
+        from git_local_tools import git_ignore
+        git_ignore(self)
+
+    def git_bisect(self):
+        from git_local_tools import git_bisect
+        git_bisect(self)
+
     def git_reset(self):
         from git_recovery import git_reset
         git_reset(self)
@@ -3365,7 +3385,7 @@ class Regressions:
             session.finish()
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-actions", "git-stage", "git-workflow", "git-workflow-compact", "git-batch", "git-fragments", "git-history-actions", "git-milestone-m2", "git-network", "git-network-auth", "git-merge", "git-merge-external", "git-stash", "git-stash-branch", "git-milestone-m4", "git-versions", "git-refs", "git-switch", "git-operation", "git-foundation", "git-graph", "file-history", "git-files-diff", "session-history", "palette-scrollbars", "history-views", "git-rewrite", "git-interactive-rebase", "git-replay-resume", "git-rebase-pull", "git-reset", "git-reflog", "git-push-lease", "git-milestone-m5")
+SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-actions", "git-stage", "git-workflow", "git-workflow-compact", "git-batch", "git-fragments", "git-history-actions", "git-milestone-m2", "git-network", "git-network-auth", "git-merge", "git-merge-external", "git-stash", "git-stash-branch", "git-milestone-m4", "git-versions", "git-refs", "git-switch", "git-operation", "git-foundation", "git-graph", "file-history", "git-files-diff", "session-history", "palette-scrollbars", "history-views", "git-rewrite", "git-interactive-rebase", "git-replay-resume", "git-rebase-pull", "git-reset", "git-reflog", "git-push-lease", "git-milestone-m5", "git-worktrees", "git-patches", "git-commit-series", "git-ignore", "git-bisect")
 
 
 def classpath_manifest(classpath):

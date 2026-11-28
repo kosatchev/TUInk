@@ -1,0 +1,57 @@
+package dev.tuink.tui;
+
+import static dev.tuink.tui.GitDialogs.*;
+import dev.tuink.project.git.*;
+import dev.tuiframe.cell.CellText;
+import dev.tuiframe.geometry.Rect;
+import dev.tuiframe.input.*;
+import dev.tuiframe.widget.*;
+import java.util.*;
+
+/** Local tools compose the existing modal, dropdown, list and field widgets. */
+final class GitLocalToolsDialog {
+    private GitLocalToolsDialog(){}
+    static String validation(State s){
+        var d=s.local;
+        if(d.tool==GitLocalToolsWorkflow.Tool.WORKTREE){if(d.catalog==null)return "Reading worktrees…";if(d.action!=RepositoryWorktrees.Action.CREATE&&d.action!=RepositoryWorktrees.Action.PRUNE&&(s.sourcePicker==null||s.sourcePicker.value().isBlank()))return "Select a linked worktree";if(d.action==RepositoryWorktrees.Action.CREATE&&s.name.text().isBlank())return "Choose the source branch or commit";}
+        boolean path=d.tool==GitLocalToolsWorkflow.Tool.PATCH||d.tool==GitLocalToolsWorkflow.Tool.IGNORE||d.tool==GitLocalToolsWorkflow.Tool.WORKTREE&&Set.of(RepositoryWorktrees.Action.CREATE,RepositoryWorktrees.Action.MOVE,RepositoryWorktrees.Action.REPAIR).contains(d.action);
+        if(path){if(s.path.text().isBlank())return "Choose the path";try{GitLocalToolsWorkflow.uri(s);}catch(RuntimeException invalid){return "Invalid path";}}
+        if(d.tool==GitLocalToolsWorkflow.Tool.IGNORE&&s.name.text().isBlank())return "Choose the repository-relative path to ignore";
+        if(d.tool==GitLocalToolsWorkflow.Tool.BISECT&&d.action==RepositoryBisect.Action.START&&(s.name.text().isBlank()||s.email.text().isBlank()))return "Choose good and bad revisions";
+        if(d.tool==GitLocalToolsWorkflow.Tool.PATCH&&d.action==RepositoryPatchTransfer.Action.EXPORT_COMMITS&&(s.name.text().isBlank()||s.email.text().isBlank()))return "Choose the exclusive start and inclusive end of the series";
+        return "";
+    }
+    static Action popup(Placement p,TuiInputEvent event){var s=p.state();var context=new FocusContext(true,true,FocusSpace.root(p.bounds()));String previous=GitLocalToolsWorkflow.key(s);if(p.sourcePicker()!=null&&p.sourcePicker().popupOpen())p.sourcePicker().handle(event,context);else if(p.refPicker()!=null)p.refPicker().handle(event,context);if(!previous.equals(GitLocalToolsWorkflow.key(s)))s.local.edited();return Action.NONE;}
+    static Placement place(State s,Rect viewport){
+        int width=Math.min(84,viewport.width()),height=Math.min(24,viewport.height());boolean compact=width<56||height<18;var d=s.local;String title=d.title();
+        var small=compact?CompactDialogView.place(viewport,title):null;var bounds=compact?small.bounds():new Rect(viewport.x()+(viewport.width()-width)/2,viewport.y()+(viewport.height()-height)/2,width,height);
+        var frame=compact?small.frame():new Modal(width,height,title).layout(bounds);var space=FocusSpace.root(viewport);var targets=new ArrayList<RoutedTarget<Target,Runnable>>();var labels=new ArrayList<Label>();DropDown<String>.Placement modes=null,entries=null;
+        boolean editable=!s.loading&&!s.busy;int x=bounds.x()+2,y=bounds.y()+1,w=Math.max(0,width-4),bottom=bounds.bottomExclusive();
+        if(compact){button(targets,Target.CANCEL,small.closeButton(),CompactDialogView.closeBounds(small.closeButton()),space,!s.busy);if(s.refPicker!=null)s.refPicker.dismissPopup();if(s.sourcePicker!=null)s.sourcePicker.dismissPopup();}
+        else {
+            labels.add(new Label(y++,CellText.ellipsizeMiddle(GitPath.display(java.nio.file.Path.of(java.net.URI.create(s.location.workTree())).toString())+" · "+s.branch,w,12)));
+            if(d.tool==GitLocalToolsWorkflow.Tool.WORKTREE){
+                if(s.sourcePicker!=null){labels.add(new Label(y,"Worktree:"));entries=s.sourcePicker.layout(new Rect(x+10,y++,w-10,1),bounds);targets.add(new RoutedTarget<>(Target.SOURCE_PICKER,entries.mapOutput(a->(Runnable)d::edited),space,true,editable));}
+                if(Set.of(RepositoryWorktrees.Action.CREATE,RepositoryWorktrees.Action.MOVE,RepositoryWorktrees.Action.REPAIR).contains(d.action))field(targets,labels,Target.PATH,s.path,d.action==RepositoryWorktrees.Action.REPAIR?"Actual folder: ":"Destination: ",x,y++,w,space,editable);
+                if(d.action==RepositoryWorktrees.Action.CREATE){field(targets,labels,Target.NAME,s.name,"Source: ",x,y++,w,space,editable);field(targets,labels,Target.EMAIL,s.email,"New branch: ",x,y++,w,space,editable);labels.add(new Label(y++,"Leave New branch empty to use an existing local branch."));}
+                if(d.action==RepositoryWorktrees.Action.LOCK)field(targets,labels,Target.SUMMARY,s.summary,"Reason: ",x,y++,w,space,editable);
+            } else if(d.tool==GitLocalToolsWorkflow.Tool.PATCH){
+                field(targets,labels,Target.PATH,s.path,"Patch file: ",x,y++,w,space,editable);
+                boolean series=d.action==RepositoryPatchTransfer.Action.EXPORT_COMMITS||d.action==RepositoryPatchTransfer.Action.APPLY_SERIES;
+                if(!series){labels.add(new Label(y,"Target:"));modes=s.refPicker.layout(new Rect(x+9,y++,Math.min(24,w-9),1),bounds);targets.add(new RoutedTarget<>(Target.KIND,modes.mapOutput(a->(Runnable)d::edited),space,true,editable));}
+                if(d.action==RepositoryPatchTransfer.Action.EXPORT_DIFF)field(targets,labels,Target.SUMMARY,s.summary,"Only path: ",x,y++,w,space,editable);
+                if(d.action==RepositoryPatchTransfer.Action.EXPORT_COMMITS){field(targets,labels,Target.NAME,s.name,"After: ",x,y++,w,space,editable);field(targets,labels,Target.EMAIL,s.email,"Through: ",x,y++,w,space,editable);labels.add(new Label(y++,"Linear series · start excluded · end included"));}
+                if(d.action==RepositoryPatchTransfer.Action.APPLY_SERIES)labels.add(new Label(y++,"Mailbox commits · authors/messages retained · conflicts use Current operation"));
+            } else if(d.tool==GitLocalToolsWorkflow.Tool.IGNORE){field(targets,labels,Target.NAME,s.name,"Ignore path: ",x,y++,w,space,editable);field(targets,labels,Target.PATH,s.path,"Rules file: ",x,y++,w,space,editable);labels.add(new Label(y++,"Literal path relative to the repository · chosen .gitignore in an ancestor"));}
+            else if(d.action==RepositoryBisect.Action.START){field(targets,labels,Target.NAME,s.name,"Good: ",x,y++,w,space,editable);field(targets,labels,Target.EMAIL,s.email,"Bad: ",x,y++,w,space,editable);}
+            var details=d.details();var list=new ListView(details.size(),i->GitPath.display(details.get(i)),s.files).layout(new Rect(x,y,w,Math.max(1,bottom-6-y)));s.files=list.state();targets.add(new RoutedTarget<>(Target.FILES,list.mapOutput(a->(Runnable)()->{if(a instanceof ListView.StateChanged c)s.files=c.state();}),space,true,editable));
+            boolean reviewed=d.plan!=null||d.rule!=null;button(targets,Target.APPLY,reviewed?d.rule!=null?"Edit document":d.plan instanceof RepositoryPatchTransfer.Plan p&&p.export()?"Export":"Apply":"Review",x,bottom-3,space,editable&&validation(s).isEmpty());
+            button(targets,Target.REFRESH,"Refresh",x+19,bottom-3,space,editable);
+            if(d.plan instanceof RepositoryPatchTransfer.Plan)button(targets,Target.EXTERNAL,"Preview Diff",x+33,bottom-3,space,editable);
+            button(targets,Target.CANCEL,"Cancel",bounds.rightExclusive()-10,bottom-2,space,!s.busy);if(s.details)button(targets,Target.DETAILS,"Details",x,bottom-2,space,true);if(s.canStop)button(targets,Target.STOP,"Stop",x+12,bottom-2,space,true);
+        }
+        var ids=targets.stream().map(RoutedTarget::id).toList();var scope=new FocusScope<>(s,FocusResetPolicy.FIRST_FOCUSABLE,targets,ids,ids);Target preferred=compact?Target.CANCEL:d.plan!=null||d.rule!=null?Target.APPLY:targets.stream().map(RoutedTarget::id).filter(t->t!=Target.FILES).findFirst().orElse(Target.APPLY);
+        if(s.focusRequested){s.focus.context(scope,preferred);s.focus.focus(scope,preferred);if(!s.loading)s.focusRequested=false;}else s.focus.context(scope,preferred);
+        return new Placement(s,frame,scope,List.copyOf(labels),small,null,modes,entries);
+    }
+}

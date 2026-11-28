@@ -19,7 +19,7 @@ class GitMenuTest {
             var git = view.menus().get(TopMenuController.GIT_INDEX);
             assertEquals(" Git", git.label());
             assertEquals(available, git.enabled());
-            assertEquals(List.of(GIT_OPEN.id(), GIT_BRANCHES.id(), GIT_HISTORY.id(), FILE_HISTORY.id(), GIT_COMMIT.id(), GIT_AMEND.id(), GIT_OPEN_ROOT.id(), GIT_REFRESH.id()),
+            assertEquals(List.of(GIT_OPEN.id(), GIT_BRANCHES.id(), GIT_HISTORY.id(), FILE_HISTORY.id(), GIT_COMMIT.id(), GIT_AMEND.id(), GIT_IGNORE.id(), GIT_OPEN_ROOT.id(), GIT_REFRESH.id()),
                 git.entries().stream().filter(e -> e instanceof MenuBar.Item<?>)
                     .map(e -> ((CommandInvocation) ((MenuBar.Item<?>) e).value()).id()).toList());
         }

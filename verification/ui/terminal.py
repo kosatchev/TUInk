@@ -213,6 +213,33 @@ class Session:
         self._write_input(data)
         self.drain(wait)
 
+    def expect_source_after_git(self, timeout=10):
+        """Acknowledge Source input after native effects and document reconciliation.
+
+        Git can publish its files before the UI unlocks the open document.
+        Idempotent Ctrl+Home/End probes do not edit text or accumulate steps;
+        these isolated Git fixtures finish with the cursor at document start.
+        """
+        def position():
+            match = re.search(r"\bLn (\d+)/(\d+), Col (\d+)/(\d+)", self.screen.lines[-1])
+            return tuple(map(int, match.groups())) if match else None
+        current = position()
+        if current is None or current[1] == 1 and current[3] == 0:
+            raise AssertionError("Git Source readiness requires a nonempty Source fixture")
+        def at_start():
+            value = position()
+            return value is not None and value[0] == value[2] == 1
+        def goes_to_start():
+            self.send(b"\x1b[1;5H", wait=0.03)
+            return at_start()
+        self.expect(goes_to_start, "Source accepts Home after Git reconciliation", timeout=timeout)
+        def goes_to_end():
+            self.send(b"\x1b[1;5F", wait=0.03)
+            return position() is not None and not at_start()
+        self.expect(goes_to_end, "Source accepts End after Git reconciliation", timeout=timeout)
+        self.send(b"\x1b[1;5H")
+        self.expect(at_start, "Git Source cursor restored", timeout=timeout)
+
     def _write_input(self, data):
         # A large blocking write can fill the input queue while the child is
         # blocked redrawing into its full output queue. Service both directions
@@ -286,7 +313,11 @@ class Session:
         if path not in self.snapshots:
             self.snapshots.append(path)
 
-    def finish(self):
+    def finish(self, *, after_git=False):
+        # Git text/catalog projections have no Source footer and remain
+        # navigable during reconciliation; only an open Source needs a barrier.
+        if after_git and re.search(r"\bLn \d+/\d+, Col \d+/\d+", self.screen.lines[-1]):
+            self.expect_source_after_git()
         self.send(b"\x11")
         self.expect(lambda: self.poll() is not None, "normal Ctrl+Q exit", timeout=5)
         if self.status != 0:

@@ -106,7 +106,7 @@ def git_merge_external(regressions):
         assert git("ls-files", "--unmerged") == stages and document.read_bytes() == saved
         s.expect_document_focus("dirty Result after cancel"); s.send(b"\x1a")
         _operation(s, "Abort...")
-        s.expect(lambda: "Recorded message:" in s.screen.text or "affected paths:" in s.screen.text, "Abort reviews captured native state", timeout=20)
+        s.expect(lambda: "Action: Abort Rebase" in s.screen.text and "ORIG_HEAD: " + before.decode() in s.screen.text, "Abort reviews the actual native operation and original HEAD", timeout=20)
         s.send(b"\r")
         s.expect(lambda: not (repo / ".git/rebase-merge").exists() and git("branch", "--show-current").strip() == b"topic" and "┌─Abort Rebase" not in s.screen.text and "incoming zero" in "\n".join(s.screen.lines[12:]), "Abort restored original branch", timeout=25)
         assert git("rev-parse", "HEAD").strip() == before and document.read_text() == incoming

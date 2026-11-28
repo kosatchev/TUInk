@@ -25,6 +25,10 @@ The scenarios protect the following user behavior:
 | `git-network` | M3: Clone → Save/Stage/Commit → Push + tag → second Clone → Fetch and FF-only Pull, dirty Cancel/Undo, tracking and Fetch time. |
 | `git-merge` | Keyboard-only Merge review → two block decisions with Source Undo → exact saved Result → explicit stage → ordinary two-parent Commit; parallel/stacked layouts and terminal restoration. |
 | `git-merge-external` | Reopen during a native Rebase, inspect its actual state without changing stages, cancel Abort with a dirty Result, then restore the recorded original branch and file. |
+| `git-rewrite` | Keyboard Cherry-pick review/cancel/apply and Revert; exact parents, index and Source bytes, terminal restoration. |
+| `git-interactive-rebase` | Reorder with Alt arrows, all five actions, shared multiline message, compact resize, exact native tree/parents/messages and explicit autosquash. |
+| `git-replay-resume` | Real close/reopen during Rebase, Cherry-pick and Revert; shared conflict Result/Save/Stage and edited Continue messages with native Git facts. |
+| `git-rebase-pull` | Ordinary Rebase and explicit Pull Rebase against a local remote, reviewed local series and unchanged server branch. |
 | `git-stash` | Keyboard-only Create with Index/Working tree/Untracked, ignored preservation, shared Parallel Diff/Find, Restore index, Drop Cancel and exact Drop; termios restoration. |
 | `git-stash-branch` | Create branch from the reviewed stash base; exact saved index/working tree, unchanged original branch and selected entry removal. |
 | `git-milestone-m4` | Real Merge conflict → shared Result/Save/Stage → two-parent Commit → Create Stash → external advance → conflicting Apply and drop retains the entry → shared resolution → one-parent Commit. |
@@ -337,3 +341,8 @@ then use that interpreter for `git-network-ssh`. The client side is the installe
 OpenSSH executable and a private ssh-agent; host verification stays enabled. SSH
 is available by explicit scenario name and is excluded from the default suite.
 Use `--binary` with this scenario to check the same path in the native image.
+
+The four `git-rewrite`, `git-interactive-rebase`, `git-rebase-pull` and `git-replay-resume`
+scenarios use isolated real repositories, assert native parents/trees/messages and
+restore termios. Use `--binary build/native-dist/glibc/tuink` to check the native editor
+helpers and actual restart during a pending operation.

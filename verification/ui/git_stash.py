@@ -93,7 +93,7 @@ def git_stash_branch(regressions):
         _apply(s, lambda: git("branch", "--show-current").strip() == b"restored-stash" and not git("stash", "list"), "Create branch from stash")
         assert git("rev-parse", "HEAD").strip() == base and git("rev-parse", "main").strip() == main
         assert git("show", ":code.txt") == b"branch index\n" and document.read_text() == "branch working\n"
-        assert not (repo / "later.txt").exists(); s.finish(); s.expect_terminal_restored()
+        assert not (repo / "later.txt").exists(); s.finish(after_git=True); s.expect_terminal_restored()
     (regressions.root / "git-stash-branch-facts.json").write_text(json.dumps({"base": base.decode(), "original_branch_head": main.decode(), "new_branch": "restored-stash", "index_and_working_restored": True}, indent=2))
 
 

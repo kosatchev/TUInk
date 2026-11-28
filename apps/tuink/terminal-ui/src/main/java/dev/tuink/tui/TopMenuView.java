@@ -380,11 +380,19 @@ final class TopMenuView {
             )),
             gitRefEntries(ui.gitSelection,ui.gitWriteBusy),
             submenu("git-stash","Stash",gitStashEntries(ui)),
+            submenu("git-replay","Replay history",List.of(
+                item(TuinkCommand.GIT_CHERRY_PICK,"Cherry-pick...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy&&(ui.gitMergeState==null||!ui.gitMergeState.active())),
+                item(TuinkCommand.GIT_REVERT,"Revert...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy&&(ui.gitMergeState==null||!ui.gitMergeState.active())),
+                separator(),
+                item(TuinkCommand.GIT_REBASE,"Rebase...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy&&(ui.gitMergeState==null||!ui.gitMergeState.active())),
+                item(TuinkCommand.GIT_INTERACTIVE_REBASE,"Interactive rebase...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy&&(ui.gitMergeState==null||!ui.gitMergeState.active()))
+            )),
             submenu("git-merge","Merge & conflicts",gitMergeEntries(ui)),
             submenu("git-network","Remote",List.of(
                 item(TuinkCommand.GIT_FETCH,"Fetch...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
                 item(TuinkCommand.GIT_FETCH_ALL,"Fetch all...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
                 item(TuinkCommand.GIT_PULL_MERGE,"Pull (Merge)...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
+                item(TuinkCommand.GIT_PULL_REBASE,"Pull (Rebase)...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
                 item(TuinkCommand.GIT_PULL_FF,"Pull (Fast-forward only)...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
                 item(TuinkCommand.GIT_PUSH,"Push...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
                 item(TuinkCommand.GIT_PUSH_TAGS,"Push tags...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),

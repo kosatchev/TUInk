@@ -91,4 +91,16 @@ class GitDialogsTest {
             var compact=GitDialogs.place(s,new Rect(0,0,24,8));assertNotNull(compact.compact());assertEquals(GitDialogs.Action.CANCEL,compact.handle(KeyStroke.of(KeyStroke.Key.ESCAPE),null,this));
         }
     }
+    @Test void replayControlsAndMessagesStayInsideTheDialogAndCompactResizeKeepsThePlan() {
+        var snapshot=new RepositorySnapshot(LOCATION,HEAD,List.of(),false);
+        var before=new RepositoryMerge.State(snapshot,RepositoryMerge.Kind.NONE,"state","metadata","index",List.of(),"",HEAD.objectId(),"refs/heads/main","",List.of(),List.of());
+        for(var mode:RepositoryRewrite.Mode.values()) {
+            var s=new GitDialogs.State(GitDialogs.Mode.REWRITE,LOCATION);s.rewriteMode=mode;s.rewriteContext=new RepositoryBranches.Request(LOCATION,HEAD);s.name.set(mode.rebase()?"main":"b".repeat(40));
+            var commits=List.of(new RepositoryRewrite.Commit("b".repeat(40),List.of(HEAD.objectId()),"ONE\n"),new RepositoryRewrite.Commit("c".repeat(40),List.of("b".repeat(40)),"TWO\n"));
+            var spec=new RepositoryRewrite.Spec(s.rewriteContext,mode,mode.rebase()?"":"b".repeat(40),mode.rebase()?"main":"","",0,false);
+            var draft=new RepositoryRewrite.Draft(spec,before,mode.rebase()?"":"b".repeat(40),mode.rebase()?HEAD.objectId():"",mode.rebase()?HEAD.objectId():"",mode==RepositoryRewrite.Mode.INTERACTIVE?commits:commits.subList(0,1),List.of(),"history");GitRewriteDialog.seed(s,draft,false);
+            var p=GitDialogs.place(s,new Rect(0,0,38,20));assertNull(p.compact());for(var target:p.scope().targets()){var b=target.placement().bounds();assertTrue(b.y()>p.bounds().y(),target.id().toString());assertTrue(b.bottomExclusive()<p.bounds().bottomExclusive(),target.id().toString());assertTrue(b.rightExclusive()<p.bounds().rightExclusive(),target.id().toString());}p.paint(new Canvas(new CellBuffer(20,38)),role->CellStyle.DEFAULT);
+            var retained=s.rewriteSteps;var small=GitDialogs.place(s,new Rect(0,0,24,8));assertNotNull(small.compact());small.paint(new Canvas(new CellBuffer(8,24)),role->CellStyle.DEFAULT);assertEquals(retained,s.rewriteSteps);assertEquals(GitDialogs.Action.CANCEL,small.handle(KeyStroke.of(KeyStroke.Key.ESCAPE),null,this));
+        }
+    }
 }

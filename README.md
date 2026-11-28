@@ -343,7 +343,17 @@ started outside TUInk. Inspect, Continue/Skip/Abort are available for the record
 operation; an unresolved Stash application has no invented continuation command.
 A true Merge stops before Commit and finishes through the ordinary Commit form
 with its recorded parents. Abort and file replacement use Save/Save copy/Cancel
-for affected unsaved documents. Starting Rebase/Cherry-pick/Revert remains a later step of the Git plan.
+for affected unsaved documents. Cherry-pick, Revert and Rebase use the same operation and conflict owners.
+
+**Git → Replay history** provides Cherry-pick, Revert, ordinary Rebase and
+Interactive rebase. A merge source needs an explicit mainline parent. Rebase
+shows upstream/onto and the exact execution series; merge flattening requires
+an explicit choice. The interactive dialog uses Pick/Reword/Squash/Fixup/Drop,
+Move up/down (Alt+↑/↓), multiline messages and explicit Autosquash. Review
+pins the source commits, refs, index and saved files before Start. Current
+operation Continue edits the pending message and reuses the common conflict
+Result. Native operations and prepared Reword/Squash input survive an application
+restart. Pull (Rebase) first fetches and reviews the local replay series.
 
 **Git → Stash** lists saved entries in the main area and in the collapsible
 **Stashes** group of Git Changes. Enter opens separate Index, Working tree and

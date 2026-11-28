@@ -159,6 +159,96 @@ class StashObservationTest(unittest.TestCase):
         self.assertEqual([b"\r"], session.sent)
 
 
+class GitSourceReadinessTest(unittest.TestCase):
+    @staticmethod
+    def session(blocked=0, position=(1, 25, 1, 15)):
+        from types import SimpleNamespace
+        from terminal import Session
+
+        class PendingSource:
+            def __init__(self):
+                self.sent = []
+                self.navigation = 0
+                self.position = position
+                self.status = None
+                self.waits = []
+                self.screen = SimpleNamespace(lines=[""])
+                self.paint()
+
+            def paint(self):
+                self.screen.lines[-1] = ("Git operation details" if self.position is None else
+                    "Ln %d/%d, Col %d/%d" % self.position)
+
+            def send(self, key, wait=0.18):
+                self.sent.append(key)
+                if key in (b"\x1b[1;5H", b"\x1b[1;5F"):
+                    self.navigation += 1
+                    if self.navigation > blocked:
+                        self.position = ((1, 25, 1, 15) if key.endswith(b"H") else (25, 25, 1, 0))
+                        self.paint()
+                elif key == b"\x11" and (self.position is None or self.navigation >= blocked):
+                    self.status = 0
+
+            def poll(self):
+                return self.status
+
+            def expect_source_after_git(self):
+                Session.expect_source_after_git(self)
+
+            def expect(self, predicate, message, timeout=3):
+                self.waits.append((message, timeout))
+                for _ in range(6):
+                    if predicate():
+                        return
+                raise AssertionError(message)
+
+        return PendingSource()
+
+    def test_disk_completion_does_not_acknowledge_blocked_source_input(self):
+        from terminal import Session
+        session = self.session(blocked=3)
+        Session.expect_source_after_git(session)
+        self.assertGreater(session.navigation, 3)
+        self.assertEqual({b"\x1b[1;5H", b"\x1b[1;5F"}, set(session.sent))
+        self.assertEqual("Ln 1/25, Col 1/15", session.screen.lines[-1])
+
+    def test_source_that_never_accepts_input_is_a_failure(self):
+        from terminal import Session
+        session = self.session(blocked=100)
+        with self.assertRaisesRegex(AssertionError, "Source accepts End"):
+            Session.expect_source_after_git(session)
+        self.assertNotIn(b"\x11", session.sent)
+
+    def test_an_eof_cursor_still_requires_routed_navigation(self):
+        from terminal import Session
+        session = self.session(blocked=2, position=(25, 25, 1, 0))
+        Session.expect_source_after_git(session)
+        self.assertEqual([b"\x1b[1;5H"] * 3 + [b"\x1b[1;5F", b"\x1b[1;5H"], session.sent)
+        self.assertEqual("Ln 1/25, Col 1/15", session.screen.lines[-1])
+
+    def test_git_finish_waits_then_sends_quit_once_with_the_original_timeout(self):
+        from terminal import Session
+        session = self.session(blocked=3)
+        Session.finish(session, after_git=True)
+        self.assertEqual(1, session.sent.count(b"\x11"))
+        self.assertEqual(b"\x11", session.sent[-1])
+        self.assertEqual(("normal Ctrl+Q exit", 5), session.waits[-1])
+
+    def test_git_catalog_and_regular_exits_do_not_probe_a_source(self):
+        from terminal import Session
+        for session, after_git in ((self.session(position=None), True), (self.session(), False)):
+            with self.subTest(after_git=after_git):
+                Session.finish(session, after_git=after_git)
+                self.assertEqual([b"\x11"], session.sent)
+
+    def test_an_empty_source_cannot_supply_a_navigation_acknowledgement(self):
+        from terminal import Session
+        session = self.session(position=(1, 1, 1, 0))
+        with self.assertRaisesRegex(AssertionError, "nonempty Source"):
+            Session.expect_source_after_git(session)
+        self.assertEqual([], session.sent)
+
+
 class ReorderingObservationTest(unittest.TestCase):
     @staticmethod
     def session(*lines):

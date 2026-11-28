@@ -47,7 +47,7 @@ final class GitWorkflowController implements AutoCloseable {
         this.service=service;this.ui=ui;this.host=host;this.reads=reads;this.clock=clock;
     }
     void tick(){
-        reads.collect();var state=ui.gitDialog;if((GitNetworkWorkflow.networkState(state)||GitMergeWorkflow.form(state)||GitStashWorkflow.form(state)||GitRewriteWorkflow.form(state)))return;
+        reads.collect();var state=ui.gitDialog;if((GitNetworkWorkflow.networkState(state)||GitMergeWorkflow.form(state)||GitStashWorkflow.form(state)||GitRewriteWorkflow.form(state)||GitRecoveryWorkflow.form(state)))return;
         if(state!=null&&!host.current(state.location)){cancel();return;}
         if(state!=null&&state.mode==GitDialogs.Mode.COMMIT&&!state.busy&&!state.loading&&!reads.busy()&&clock.getAsLong()>=nextCheck){
             nextCheck=clock.getAsLong()+1_000_000_000L;load(state,false);
@@ -184,16 +184,21 @@ final class GitWorkflowController implements AutoCloseable {
         if (!host.writeAvailable() || !host.current(request.location())) {request.close();return;}
         RepositoryStage.Request file = request instanceof RepositoryPatch.Request patch ? patch.indexRequest()
             : request instanceof RepositoryRestore.Request restore ? new RepositoryStage.Request(restore.comparison(),restore.version()) : null;
-        boolean restore = request instanceof RepositoryRewrite.Plan||request instanceof RepositoryStash.Plan stash&&stash.changesFiles()||request instanceof RepositoryMerge.Plan||request instanceof RepositoryNetwork.Plan plan&&plan.changesFiles()||request instanceof RepositoryRestore.Request || request instanceof RepositoryPatch.Request patch && patch.action()==RepositoryPatch.Action.RESTORE;
+        boolean restore = request instanceof RepositoryRecovery.Plan reset&&reset.changesFiles()||request instanceof RepositoryRewrite.Plan||request instanceof RepositoryStash.Plan stash&&stash.changesFiles()||request instanceof RepositoryMerge.Plan||request instanceof RepositoryNetwork.Plan plan&&plan.changesFiles()||request instanceof RepositoryRestore.Request || request instanceof RepositoryPatch.Request patch && patch.action()==RepositoryPatch.Action.RESTORE;
         boolean dirty = restore && (file!=null?host.dirty(file):host.dirty(request));
         var state=new GitDialogs.State(dirty?GitDialogs.Mode.WRITE_DIRTY:GitDialogs.Mode.WRITE,request.location());
         state.pendingWrite=request;state.branch=request.head().label();
         var lines=new ArrayList<String>();
-        lines.add((request instanceof RepositoryRewrite.Plan?"Target: ":"File: ")+request.target());
+        lines.add((request instanceof RepositoryRewrite.Plan||request instanceof RepositoryRecovery.Plan?"Target: ":"File: ")+request.target());
         if(request instanceof RepositoryPatch.Request patch) {
             lines.add("Source: "+patch.snapshot().request().kind().label());
             lines.add("Target: "+(restore?"Working file on disk":"Index only"));
             lines.add("Changed lines: "+patch.changes()+" · "+(patch.hunk()?"current hunk":"selected range"));
+        } else if(request instanceof RepositoryRecovery.Plan plan){
+            lines.add("HEAD: "+plan.head().objectId()+" → "+plan.targetId());
+            lines.add("Index: "+(plan.spec().mode()==RepositoryRecovery.Mode.SOFT?"preserved":"selected commit tree"));
+            lines.add("Working files: "+(plan.changesFiles()?"selected commit tree · unsaved documents use Save / Save copy / Cancel":"preserved"));
+            lines.add("Affected paths: "+plan.paths().size());for(var path:plan.paths().stream().limit(100).toList())lines.add(path.label());
         } else if(request instanceof RepositoryRewrite.Plan plan){
             lines.add("HEAD: "+plan.head().objectId());lines.add("Action: "+plan.label());
             if(plan.control()!=null){lines.addAll(plan.draft().before().details());lines.add("Original HEAD: "+plan.draft().before().originalHead());}
@@ -223,7 +228,7 @@ final class GitWorkflowController implements AutoCloseable {
             lines.add("Source: "+(selected.source()==RepositoryRestore.Source.COMMIT?"selected version · blob":selected.source())+" @"+selected.objectId().substring(0,Math.min(12,selected.objectId().length())));
             lines.add("Target: Working file on disk · whole file");
         }
-        lines.add(request instanceof RepositoryStash.Plan stash?(stash.changesFiles()?"Saved files and index can change; unsaved text uses Save / Save copy / Cancel":"Only the selected stash entry is removed"):request instanceof RepositoryMerge.Plan||request instanceof RepositoryRewrite.Plan||request instanceof RepositoryNetwork.Plan network&&network.changesFiles()?"Git updates the index and working files only after confirmation":restore?"Index preserved · unsaved text must be resolved":"Working file and editor text preserved");
+        lines.add(request instanceof RepositoryStash.Plan stash?(stash.changesFiles()?"Saved files and index can change; unsaved text uses Save / Save copy / Cancel":"Only the selected stash entry is removed"):request instanceof RepositoryRecovery.Plan reset&&reset.changesFiles()||request instanceof RepositoryMerge.Plan||request instanceof RepositoryRewrite.Plan||request instanceof RepositoryNetwork.Plan network&&network.changesFiles()?"Git updates the index and working files only after confirmation":restore?"Index preserved · unsaved text must be resolved":"Working file and editor text preserved");
         state.confirmation=List.copyOf(lines);
         state.loading=request instanceof RepositoryPatch.Request&&!dirty;open(state);
         if(state.loading&&request instanceof RepositoryPatch.Request patch) {

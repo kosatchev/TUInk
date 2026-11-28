@@ -69,6 +69,31 @@ class GitHistoryTreeTest {
         tree.accept(page(chronological, 2, false));
         tree.open(source(GitHistoryTree.Group.REMOTE, "")); assertEquals(Order.CHRONOLOGICAL, tree.takeRequest().target().order());
     }
+    @Test void aRefCreatedWhileTheFilterIsActiveBecomesSelectedWhenItsCatalogArrives() {
+        var tree = tree(); var before = catalog(); tree.filter("new-tag");
+        assertFalse(tree.expanded(GitHistoryTree.Group.TAGS));
+        var tags = new ArrayList<>(before.tags()); tags.add(new Tag("refs/tags/new-tag", "new-tag", oid(5), oid(5)));
+        tree.accept(new Catalog(before.request(), before.refs(), tags, false, 0));
+        assertTrue(tree.expanded(GitHistoryTree.Group.TAGS));
+        assertEquals(source(GitHistoryTree.Group.TAGS, "refs/tags/new-tag"), tree.selectedRow().source());
+
+        tree.filter("main");
+        var selected = source(GitHistoryTree.Group.REMOTE, "refs/remotes/origin/main");
+        int index = java.util.stream.IntStream.range(0, tree.rows().size()).filter(i -> selected.equals(tree.rows().get(i).source())).findFirst().orElseThrow();
+        tree.position(index, 1); tags.add(new Tag("refs/tags/another", "another", oid(5), oid(5)));
+        tree.accept(new Catalog(before.request(), before.refs(), tags, false, 0));
+        assertEquals(selected, tree.selectedRow().source()); assertEquals(1, tree.firstVisible());
+    }
+    @Test void aCatalogRefreshKeepsTheSelectedCommitAndViewportWhileItsBranchFilterIsActive() {
+        var tree = tree(); var before = catalog(); tree.filter("main");
+        tree.open(source(GitHistoryTree.Group.LOCAL, "refs/heads/main")); tree.accept(page(tree.takeRequest(), 6, false));
+        int at = java.util.stream.IntStream.range(0, tree.rows().size()).filter(i -> tree.rows().get(i).kind() == GitHistoryTree.Kind.COMMIT
+            && tree.rows().get(i).commit().commit().objectId().equals(oid(4))).findFirst().orElseThrow();
+        tree.position(at, at - 2);
+        var tags = new ArrayList<>(before.tags()); tags.add(new Tag("refs/tags/new-tag", "new-tag", oid(5), oid(5)));
+        tree.accept(new Catalog(before.request(), before.refs(), tags, false, 0)); tree.accept(page(tree.takeRequest(), 6, false));
+        assertEquals(oid(4), tree.selectedRow().commit().commit().objectId()); assertEquals(at - 2, tree.firstVisible());
+    }
     @Test void tagsDecorateTheirCommitWithoutChangingItsMetadataColumn() {
         var tree = tree(); tree.open(source(GitHistoryTree.Group.TAGS, "refs/tags/v1")); var request = tree.takeRequest();
         var commit = new Commit(oid(5), List.of(), "Author", "Date", "Tagged commit");

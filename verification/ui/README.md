@@ -29,6 +29,10 @@ The scenarios protect the following user behavior:
 | `git-interactive-rebase` | Reorder with Alt arrows, all five actions, shared multiline message, compact resize, exact native tree/parents/messages and explicit autosquash. |
 | `git-replay-resume` | Real close/reopen during Rebase, Cherry-pick and Revert; shared conflict Result/Save/Stage and edited Continue messages with native Git facts. |
 | `git-rebase-pull` | Ordinary Rebase and explicit Pull Rebase against a local remote, reviewed local series and unchanged server branch. |
+| `git-reset` | Soft/Mixed/Hard verify HEAD, Index, working files and live Source/Undo; dirty Hard Cancel, compact resize and untracked preservation. |
+| `git-reflog` | Load older entries, Find/View/Compare a lost object and restore it as a new branch while retaining HEAD, index, Source and termios. |
+| `git-push-lease` | A displayed server OID remains pinned across Fetch and rejection; only explicit Refresh permits a newly reviewed update. |
+| `git-milestone-m5` | Rebase → Reset → recover a branch from Reflog → leased Push, then a foreign server update and background Fetch preserve both writers on rejection. |
 | `git-stash` | Keyboard-only Create with Index/Working tree/Untracked, ignored preservation, shared Parallel Diff/Find, Restore index, Drop Cancel and exact Drop; termios restoration. |
 | `git-stash-branch` | Create branch from the reviewed stash base; exact saved index/working tree, unchanged original branch and selected entry removal. |
 | `git-milestone-m4` | Real Merge conflict → shared Result/Save/Stage → two-parent Commit → Create Stash → external advance → conflicting Apply and drop retains the entry → shared resolution → one-parent Commit. |

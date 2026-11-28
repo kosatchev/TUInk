@@ -79,12 +79,14 @@ final class GitHistoryTree {
     void refresh() { remember(); cache.clear(); pages = List.of(); requested = null; reading = false; error = ""; historyEpoch++; rebuild(); }
     void accept(Catalog value) {
         boolean initial = selected.isEmpty();
+        boolean awaitingMatch = !query.isEmpty() && rows.stream().noneMatch(row -> row.selectable() && row.kind() != Kind.GROUP && matches(row));
         remember(); boolean same = Objects.equals(catalog, value);
         catalog = value; if (!same) cache.clear();
         if (active != null && target(active) == null) { active = null; pages = List.of(); }
         if (active != null) start(active);
         rebuild();
         if (initial) { if (query.isEmpty()) selectCurrent(); else filter(query); }
+        else if (!same && awaitingMatch) filter(query);
         if (openSelection) { openSelection = false; openSelected(); }
     }
     void showSelection() { if (catalog == null) openSelection = true; else openSelected(); }

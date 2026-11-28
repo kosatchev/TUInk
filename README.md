@@ -355,6 +355,27 @@ operation Continue edits the pending message and reuses the common conflict
 Result. Native operations and prepared Reword/Squash input survive an application
 restart. Pull (Rebase) first fetches and reviews the local replay series.
 
+**Git → Recover history → Reflog...** opens a captured ref/HEAD history with
+native event times and immutable commit OIDs. Enter views a commit; selection
+actions compare it to HEAD or create a branch at that object. Load older entries
+at the end of the list expands the bounded snapshot by 200 entries, up to 5000.
+Find and Copy use the common readonly text surface.
+
+**Reset HEAD...** reviews the exact target and offers Soft (HEAD), Mixed
+(HEAD and Index), or Hard (HEAD, Index and saved working files). Unsaved Source
+uses the shared Save / Save copy / Cancel decision for Hard. Untracked or ignored
+paths that would obstruct checkout are refused, including directory contents;
+other untracked files remain. Changed refs, index or saved inputs require a new
+Review. Reset during an active operation and unsupported nested-repository or
+directory/symlink transitions are refused before writing.
+
+**Git → Remote → Push with lease...** is a separate advanced action. Review
+captures the exact server ref and OID directly from the server; background Fetch
+and a rejected attempt keep that expectation. Explicit Refresh prepares a new
+review. Git receives the fully specified `--force-with-lease=ref:OID`; ordinary
+Push remains non-force. The preview includes outgoing commits and server commits
+removed from the selected branch.
+
 **Git → Stash** lists saved entries in the main area and in the collapsible
 **Stashes** group of Git Changes. Enter opens separate Index, Working tree and
 Untracked sections in the ordinary expandable Unified/Parallel Diff, with

@@ -11,7 +11,7 @@ import java.util.*;
 
 /** Retained, repository-scoped drafts. Placements use the ordinary modal/focus/capture protocol. */
 final class GitDialogs {
-    enum Mode { COMMIT, IDENTITY, DIRTY, BATCH, REFS, REF_DIRTY, WRITE, WRITE_DIRTY, COMPARE, FILTERS, REMOTE, NETWORK, CREATE, AUTH, MERGE, STASH, REWRITE }
+    enum Mode { COMMIT, IDENTITY, DIRTY, BATCH, REFS, REF_DIRTY, WRITE, WRITE_DIRTY, COMPARE, FILTERS, REMOTE, NETWORK, CREATE, AUTH, MERGE, STASH, REWRITE, RECOVERY }
     enum Target { FILES, SUMMARY, DESCRIPTION, SCOPE, NAME, EMAIL, KIND, UPSTREAM, FORCE, SWITCH, APPLY, REFRESH, DETAILS, STOP, CANCEL, SAVE, SAVED, SAVE_COPY, SINCE, UNTIL, PATH, SECRET, EXTERNAL, UPSTREAM_NETWORK, OPEN_AFTER, SOURCE_PICKER, ALL_TAGS, STASH_UNTRACKED, STASH_KEEP_INDEX, STASH_RESTORE_INDEX, REWRITE_UP, REWRITE_DOWN, REWRITE_AUTOSQUASH, REWRITE_FLATTEN }
     enum Action { NONE, CANCEL, APPLY, REFRESH, OPEN_FILE, SCOPE, DETAILS, STOP, SAVE_AND_STAGE, STAGE_SAVED, SAVE_REF, COPY_REF, EXTERNAL, MOVE_UP, MOVE_DOWN, AUTOSQUASH }
     static final class State {
@@ -19,6 +19,9 @@ final class GitDialogs {
         final RepositorySnapshot.Location location;
         final TextField summary=new TextField(), name=new TextField(), email=new TextField(), since=new TextField(), until=new TextField(), path=new TextField();
         final TextArea description=new TextArea();
+        boolean recoveryReflog;
+        RepositoryBranches.Request recoveryContext;
+        RepositoryRecovery.Plan recoveryPlan;
         RepositoryRewrite.Mode rewriteMode;
         RepositoryMerge.Action rewriteControl;
         RepositoryMerge.State rewriteBefore;
@@ -93,6 +96,7 @@ final class GitDialogs {
         List<RepositorySnapshot.Entry> staged(){return preview==null?List.of():preview.files();}
         RepositorySnapshot.Entry selectedFile(){int index=files.selectedIndex();return index<0||index>=staged().size()?null:staged().get(index);}
         String validation(){
+            if(mode==Mode.RECOVERY)return GitRecoveryDialog.validation(this);
             if(mode==Mode.REWRITE)return GitRewriteDialog.validation(this);
             if(mode==Mode.STASH) {
                 if(stashCatalog==null)return "Reading Stash…";
@@ -121,8 +125,8 @@ final class GitDialogs {
             if(mode==Mode.NETWORK){
                 if(networkCatalog==null)return "Reading remotes…";
                 if(networkAction!=dev.tuink.project.git.RepositoryNetwork.Action.FETCH_ALL&&(refPicker==null||refPicker.value().isEmpty()))return "Add a local remote first";
-                if(networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH&&!RepositoryRefs.validName(name.text().replaceFirst("^refs/heads/","")))return "Choose a local branch";
-                if((networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_FF||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_MERGE||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_REBASE||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.DELETE_BRANCH||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.DELETE_TAG)&&!RepositoryRefs.validName(email.text().replaceFirst("^refs/(heads|tags)/","")))return "Enter the destination branch or tag";
+                if((networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE)&&!RepositoryRefs.validName(name.text().replaceFirst("^refs/heads/","")))return "Choose a local branch";
+                if((networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_FF||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_MERGE||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_REBASE||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.DELETE_BRANCH||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.DELETE_TAG)&&!RepositoryRefs.validName(email.text().replaceFirst("^refs/(heads|tags)/","")))return "Enter the destination branch or tag";
                 if(networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_TAGS&&allTags&&(availableTags.isEmpty()||tagsLimited))return "Select one tag · the complete tag list is unavailable";
                 if(networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_TAGS&&!allTags&&!RepositoryRefs.validName(path.text().replaceFirst("^refs/tags/","")))return "Choose a local tag";
                 return "";
@@ -160,17 +164,19 @@ final class GitDialogs {
     private static String networkButtonLabel(State s) {
         if(s.networkPlan==null)return "Review";
         return switch(s.networkAction) {
+            case PUSH_LEASE->"Push";
             case PULL_FF,PULL_MERGE,PULL_REBASE->"Pull";
             case DELETE_BRANCH,DELETE_TAG->"Delete";
             default->s.networkAction.label();
         };
     }
     static Placement place(State s,Rect viewport){
+        if(s.mode==Mode.RECOVERY)return GitRecoveryDialog.place(s,viewport);
         if(s.mode==Mode.REWRITE)return GitRewriteDialog.place(s,viewport);
         int width=Math.min(76,viewport.width()),height=Math.min(s.mode==Mode.NETWORK||s.mode==Mode.MERGE||s.mode==Mode.STASH?24:s.mode==Mode.REMOTE?15:s.mode==Mode.CREATE?15:s.mode==Mode.AUTH?17:s.mode==Mode.COMMIT?24:s.mode==Mode.REFS?19:s.mode==Mode.IDENTITY?13:s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY?14:s.mode==Mode.WRITE||s.mode==Mode.COMPARE?14:s.mode==Mode.FILTERS?15:10,viewport.height());
         int minimum=s.mode==Mode.NETWORK||s.mode==Mode.MERGE||s.mode==Mode.STASH?17:s.mode==Mode.REMOTE||s.mode==Mode.CREATE?13:s.mode==Mode.AUTH?14:s.mode==Mode.FILTERS?15:s.mode==Mode.COMPARE?12:s.mode==Mode.COMMIT&&s.commitMode!=RepositoryCommit.Mode.NORMAL?16:s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY||s.mode==Mode.WRITE?14:s.mode==Mode.REFS&&s.refAction==RepositoryRefs.Action.CREATE_TAG?17:s.mode==Mode.COMMIT||s.mode==Mode.REFS?12:9;
         boolean compact=width<34||height<minimum;
-        String title=switch(s.mode){case COMMIT->s.commitMode==RepositoryCommit.Mode.NORMAL?"Commit":s.commitMode==RepositoryCommit.Mode.FIXUP?"Create fixup commit":"Amend HEAD";case IDENTITY->"Git identity";case DIRTY->"Stage file";case BATCH->s.batch.label();case REFS->s.refAction.label();case REF_DIRTY->"Unsaved documents · Switch";case WRITE->s.pendingWrite.label();case WRITE_DIRTY->"Unsaved documents · "+(s.pendingWrite==null?"Git":s.pendingWrite.label());case COMPARE->"Compare commit trees";case FILTERS->"History filters";case REMOTE->s.remoteAction==null?"Remote":s.remoteAction.name()+" remote";case NETWORK->s.networkAction.label();case CREATE->s.creationKind==dev.tuink.project.git.RepositoryNetwork.CreationKind.CLONE?"Clone repository":"Create repository";case AUTH->"Git authentication";case REWRITE->"History replay";case MERGE->"Merge";case STASH->s.stashAction==null?"Stash":switch(s.stashAction){case CREATE->"Create stash";case APPLY->"Apply stash";case APPLY_DROP->"Apply and drop stash";case DROP->"Drop stash";case BRANCH->"Create branch from stash";};};
+        String title=switch(s.mode){case COMMIT->s.commitMode==RepositoryCommit.Mode.NORMAL?"Commit":s.commitMode==RepositoryCommit.Mode.FIXUP?"Create fixup commit":"Amend HEAD";case IDENTITY->"Git identity";case DIRTY->"Stage file";case BATCH->s.batch.label();case REFS->s.refAction.label();case REF_DIRTY->"Unsaved documents · Switch";case WRITE->s.pendingWrite.label();case WRITE_DIRTY->"Unsaved documents · "+(s.pendingWrite==null?"Git":s.pendingWrite.label());case COMPARE->"Compare commit trees";case FILTERS->"History filters";case REMOTE->s.remoteAction==null?"Remote":s.remoteAction.name()+" remote";case NETWORK->s.networkAction.label();case CREATE->s.creationKind==dev.tuink.project.git.RepositoryNetwork.CreationKind.CLONE?"Clone repository":"Create repository";case AUTH->"Git authentication";case RECOVERY->"History recovery";case REWRITE->"History replay";case MERGE->"Merge";case STASH->s.stashAction==null?"Stash":switch(s.stashAction){case CREATE->"Create stash";case APPLY->"Apply stash";case APPLY_DROP->"Apply and drop stash";case DROP->"Drop stash";case BRANCH->"Create branch from stash";};};
         var small=compact?CompactDialogView.place(viewport,title):null;
         var bounds=compact?small.bounds():new Rect(viewport.x()+(viewport.width()-width)/2,viewport.y()+(viewport.height()-height)/2,width,height);
         var frame=compact?small.frame():new Modal(width,height,title).layout(bounds);
@@ -247,7 +253,7 @@ final class GitDialogs {
                     labels.add(new Label(y,"Remote: "));refPicker=s.refPicker.layout(new Rect(x+8,y++,Math.max(1,Math.min(w-8,s.refPicker.width())),1),bounds);
                     targets.add(new RoutedTarget<>(Target.KIND,refPicker.mapOutput(v->(Runnable)()->s.networkPlan=null),space,true,editable));
                 }
-                if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH){
+                if((s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH||s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE)){
                     if(s.sourcePicker!=null){labels.add(new Label(y,"Local branch: "));sourcePicker=s.sourcePicker.layout(new Rect(x+14,y++,Math.max(1,Math.min(w-14,s.sourcePicker.width())),1),bounds);targets.add(new RoutedTarget<>(Target.SOURCE_PICKER,sourcePicker.mapOutput(v->(Runnable)()->{s.name.set(s.sourcePicker.value());s.networkPlan=null;}),space,true,editable));}
                     else field(targets,labels,Target.NAME,s.name,"Local branch:  ",x,y++,w,space,editable);field(targets,labels,Target.EMAIL,s.email,"Server branch: ",x,y++,w,space,editable);check(targets,Target.UPSTREAM_NETWORK,"Set upstream",s.networkUpstream,v->{s.networkUpstream=v;s.networkPlan=null;},x,y++,w,space,editable);}
                 else if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_TAGS){
@@ -256,11 +262,13 @@ final class GitDialogs {
                     check(targets,Target.ALL_TAGS,"All local tags",s.allTags,v->{s.allTags=v;s.networkPlan=null;},x,y++,w,space,editable&&!s.tagsLimited&&!s.availableTags.isEmpty());
                 }
                 else if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_FF||s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_MERGE||s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_REBASE||s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.DELETE_BRANCH||s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.DELETE_TAG)field(targets,labels,Target.EMAIL,s.email,s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.DELETE_TAG?"Server tag:    ":"Server branch: ",x,y++,w,space,editable);
+                if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE)labels.add(new Label(y++,"Advanced: replace history only at the reviewed server OID."));
+                if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE)labels.add(new Label(y++,"Refresh captures a new expectation; Fetch keeps the reviewed OID."));
                 if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_FF)labels.add(new Label(y++,"Strategy: Fast-forward only · preview first fetches the upstream"));
                 if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_REBASE)labels.add(new Label(y++,"Strategy: Rebase · preview fetches upstream, then shows local replay order"));
                 var info=new ArrayList<String>();
                 if(s.networkPlan==null)info.add("Review prepares the exact destination and OIDs.");
-                else {info.add("Destination: "+s.networkPlan.destination());for(var update:s.networkPlan.updates()){info.add(update.source().isEmpty()?update.destination():update.source()+" → "+update.destination());info.add("  "+(update.before().isEmpty()?"absent":update.before())+" → "+(update.after().isEmpty()?"delete":update.after()));}info.addAll(s.networkPlan.commits());if(!s.networkPlan.paths().isEmpty())info.add("Affected files: "+s.networkPlan.paths().size());}
+                else {if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE&&!s.networkPlan.updates().isEmpty())info.add("Expected server OID: "+(s.networkPlan.updates().getFirst().before().isEmpty()?"absent":s.networkPlan.updates().getFirst().before()));info.add("Destination: "+s.networkPlan.destination());for(var update:s.networkPlan.updates()){info.add(update.source().isEmpty()?update.destination():update.source()+" → "+update.destination());info.add("  "+(update.before().isEmpty()?"absent":update.before())+" → "+(update.after().isEmpty()?"delete":update.after()));}info.addAll(s.networkPlan.commits());if(!s.networkPlan.paths().isEmpty())info.add("Affected files: "+s.networkPlan.paths().size());}
                 int count=Math.max(1,bounds.bottomExclusive()-4-y);var list=new ListView(info.size(),info::get,s.files).layout(new Rect(x,y,w,count));s.files=list.state();
                 targets.add(new RoutedTarget<>(Target.FILES,list.mapOutput(a->(Runnable)()->{if(a instanceof ListView.StateChanged c)s.files=c.state();else if(a instanceof ListView.ItemPressed p)s.files=p.state();}),space,true,!s.busy));
             }else if(s.mode==Mode.COMMIT){
@@ -392,8 +400,9 @@ final class GitDialogs {
         }
         Action handle(TuiInputEvent event,WindowPointerCapture capture,Object surface){
             if(popupOpen()){
+                if(state.mode==Mode.RECOVERY)return GitRecoveryDialog.popup(this,event);
                 if(state.mode==Mode.REWRITE)return GitRewriteDialog.popup(this,event);
-                if(sourcePicker!=null&&sourcePicker.popupOpen()){sourcePicker.handle(event,new FocusContext(true,true,FocusSpace.root(bounds())));state.networkPlan=null;if(state.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH)state.name.set(state.sourcePicker.value());else state.path.set(state.sourcePicker.value());return Action.NONE;}
+                if(sourcePicker!=null&&sourcePicker.popupOpen()){sourcePicker.handle(event,new FocusContext(true,true,FocusSpace.root(bounds())));state.networkPlan=null;if((state.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH||state.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE))state.name.set(state.sourcePicker.value());else state.path.set(state.sourcePicker.value());return Action.NONE;}
                 if(refPicker!=null&&refPicker.popupOpen()){refPicker.handle(event,new FocusContext(true,true,FocusSpace.root(bounds())));if(state.mode==Mode.NETWORK)state.networkPlan=null;if(state.mode==Mode.STASH)state.discardStashPlan();return Action.NONE;}
                 var result=picker.handle(event,new FocusContext(true,true,FocusSpace.root(bounds())));
                 return result.output().orElse(null)==DropDown.Action.VALUE_CHANGED?Action.SCOPE:Action.NONE;
@@ -409,14 +418,14 @@ final class GitDialogs {
             var result=FieldInputDispatcher.event(state.field(target.id()),event,64*1024,input->target.placement().handle(input,route.context().orElseThrow()),(Runnable)()->state.error="Text input exceeds 64 KiB");
             state.focus.apply(scope,target.id(),result.focusRequest());result.output().ifPresent(Runnable::run);
             if(capture!=null)capture.observe(surface,scope,target.id(),result);
-            if(!before.equals(state.focusedField()==null?"":state.focusedField().text())){state.error="";state.networkPlan=null;state.mergePlan=null;state.discardStashPlan();state.rewritePlan=null;if(state.mode==Mode.REWRITE)GitRewriteDialog.edited(state,target.id());}
+            if(!before.equals(state.focusedField()==null?"":state.focusedField().text())){state.error="";state.networkPlan=null;state.mergePlan=null;state.discardStashPlan();state.rewritePlan=null;state.recoveryPlan=null;if(state.mode==Mode.REWRITE)GitRewriteDialog.edited(state,target.id());}
             if(result.output().isPresent())return switch(target.id()){
                 case APPLY->Action.APPLY;case EXTERNAL->Action.EXTERNAL;case SECRET->event instanceof KeyStroke key&&key.key()==KeyStroke.Key.ENTER?Action.APPLY:Action.NONE;case CANCEL->Action.CANCEL;case REFRESH->Action.REFRESH;case DETAILS->Action.DETAILS;case STOP->Action.STOP;
                 case SAVE->state.mode==Mode.REF_DIRTY||state.mode==Mode.WRITE_DIRTY?Action.SAVE_REF:Action.SAVE_AND_STAGE;case SAVED->Action.STAGE_SAVED;case SAVE_COPY->Action.COPY_REF;
                 case SCOPE->state.identity!=null&&state.identity.scope()!=state.scopes.value()?Action.SCOPE:Action.NONE;
                 case FILES->event instanceof KeyStroke key&&key.key()==KeyStroke.Key.ENTER?Action.OPEN_FILE:Action.NONE;
                 case REWRITE_UP->Action.MOVE_UP;case REWRITE_DOWN->Action.MOVE_DOWN;case REWRITE_AUTOSQUASH->Action.AUTOSQUASH;
-                case NAME,EMAIL->state.mode==Mode.REWRITE&&event instanceof KeyStroke key&&key.key()==KeyStroke.Key.ENTER?Action.APPLY:Action.NONE;
+                case NAME,EMAIL->(state.mode==Mode.REWRITE||state.mode==Mode.RECOVERY)&&event instanceof KeyStroke key&&key.key()==KeyStroke.Key.ENTER?Action.APPLY:Action.NONE;
                 default->Action.NONE;
             };return Action.NONE;
         }

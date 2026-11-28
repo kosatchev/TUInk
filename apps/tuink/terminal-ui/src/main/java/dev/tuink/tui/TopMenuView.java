@@ -387,6 +387,10 @@ final class TopMenuView {
                 item(TuinkCommand.GIT_REBASE,"Rebase...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy&&(ui.gitMergeState==null||!ui.gitMergeState.active())),
                 item(TuinkCommand.GIT_INTERACTIVE_REBASE,"Interactive rebase...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy&&(ui.gitMergeState==null||!ui.gitMergeState.active()))
             )),
+            submenu("git-recovery","Recover history",List.of(
+                item(TuinkCommand.GIT_REFLOG,"Reflog...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
+                item(TuinkCommand.GIT_RESET,"Reset HEAD...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy&&(ui.gitMergeState==null||!ui.gitMergeState.active()))
+            )),
             submenu("git-merge","Merge & conflicts",gitMergeEntries(ui)),
             submenu("git-network","Remote",List.of(
                 item(TuinkCommand.GIT_FETCH,"Fetch...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
@@ -395,6 +399,7 @@ final class TopMenuView {
                 item(TuinkCommand.GIT_PULL_REBASE,"Pull (Rebase)...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
                 item(TuinkCommand.GIT_PULL_FF,"Pull (Fast-forward only)...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
                 item(TuinkCommand.GIT_PUSH,"Push...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
+                item(TuinkCommand.GIT_PUSH_LEASE,"Push with lease...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
                 item(TuinkCommand.GIT_PUSH_TAGS,"Push tags...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
                 separator(),
                 item(TuinkCommand.GIT_DELETE_REMOTE_BRANCH,"Delete remote branch...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),

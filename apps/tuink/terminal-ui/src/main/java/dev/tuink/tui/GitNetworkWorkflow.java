@@ -85,9 +85,9 @@ final class GitNetworkWorkflow implements AutoCloseable {
                 if(result.value()[1] instanceof RepositoryBranches.CatalogReady branches){
                     state.availableTags=branches.catalog().tags().stream().map(RepositoryBranches.Tag::name).toList();state.tagsLimited=branches.catalog().truncated();
                     var names=state.networkAction==Action.PUSH_TAGS?state.availableTags:branches.catalog().refs().stream().filter(r->r.scope()==RepositoryBranches.Scope.LOCAL).map(RepositoryBranches.Ref::name).toList();
-                    if(!names.isEmpty()&&(state.networkAction==Action.PUSH||state.networkAction==Action.PUSH_TAGS)){String value=state.networkAction==Action.PUSH?state.name.text():state.path.text();if(!names.contains(value))value=names.getFirst();state.sourcePicker=new DropDown<>(names.stream().map(n->new DropDown.Option<>(n,n)).toList(),value);if(state.networkAction==Action.PUSH)state.name.set(value);else state.path.set(value);}
+                    if(!names.isEmpty()&&((state.networkAction==Action.PUSH||state.networkAction==Action.PUSH_LEASE)||state.networkAction==Action.PUSH_TAGS)){String value=(state.networkAction==Action.PUSH||state.networkAction==Action.PUSH_LEASE)?state.name.text():state.path.text();if(!names.contains(value))value=names.getFirst();state.sourcePicker=new DropDown<>(names.stream().map(n->new DropDown.Option<>(n,n)).toList(),value);if((state.networkAction==Action.PUSH||state.networkAction==Action.PUSH_LEASE))state.name.set(value);else state.path.set(value);}
                 }
-                if(resumeSelection!=null){var resume=resumeSelection;resumeSelection=null;state.refPicker.setValue(resume.remote());state.name.set(resume.sourceRef().replaceFirst("^refs/heads/",""));state.email.set(resume.destinationRef().replaceFirst("^refs/(heads|tags)/",""));state.networkUpstream=resume.setUpstream();if(!resume.tags().isEmpty())state.path.set(resume.tags().getFirst());if(state.sourcePicker!=null)state.sourcePicker.setValue(state.networkAction==Action.PUSH?state.name.text():state.path.text());}
+                if(resumeSelection!=null){var resume=resumeSelection;resumeSelection=null;state.refPicker.setValue(resume.remote());state.name.set(resume.sourceRef().replaceFirst("^refs/heads/",""));state.email.set(resume.destinationRef().replaceFirst("^refs/(heads|tags)/",""));state.networkUpstream=resume.setUpstream();if(!resume.tags().isEmpty())state.path.set(resume.tags().getFirst());if(state.sourcePicker!=null)state.sourcePicker.setValue((state.networkAction==Action.PUSH||state.networkAction==Action.PUSH_LEASE)?state.name.text():state.path.text());}
                 state.focusRequested=true;}
 
             else state.error=failure(result.succeeded()?result.value()[0]:null,result.failure());host.invalidate();
@@ -126,7 +126,7 @@ final class GitNetworkWorkflow implements AutoCloseable {
     void started(String id){if(form!=null){form.busy=true;form.loading=false;form.operationId=id;++nonce;reads.cancelRead();}}
     void finished(RepositoryWrite.Request request,RepositoryWrite.Result result){
         if(!(request instanceof Plan||request instanceof Change||request instanceof Creation))return;
-        broker.cancel();broker.clear();if(auth!=null)restoreAuth();var state=form;if(state!=null){state.busy=false;state.canStop=false;state.loading=false;state.error=result.message();state.networkPlan=null;}
+        broker.cancel();broker.clear();if(auth!=null)restoreAuth();var state=form;if(state!=null){state.busy=false;state.canStop=false;state.loading=false;state.error=result.message();if(state.networkAction!=Action.PUSH_LEASE||result.succeeded())state.networkPlan=null;}
         if(result.succeeded()){
             closeForm();if(request instanceof Creation creation&&creation.openAfter())host.openFolder(Path.of(URI.create(creation.directory())));
         }host.invalidate();

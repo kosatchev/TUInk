@@ -1,6 +1,6 @@
 # Полное ручное тестирование Git в TUInk
 
-Актуально для версии 0.20.0 и завершённых G1, G2.0–G2.11. Это инструкция
+Актуально для версии 0.26.0 и завершённых G1, G2.0–G2.11. Это инструкция
 для нового ручного прогона, а не запись о том, что все перечисленные действия
 уже выполнены человеком. Автоматические сценарии и команды запуска описаны в
 [руководстве терминальных проверок](../verification/ui/README.md).
@@ -26,7 +26,7 @@ Helpers автоматизируют только подготовку и све
 
 ~~~bash
 export TUINK_TEST_BIN="/absolute/path/to/unpacked-release/tuink"
-# Для JVM: /absolute/path/to/tuink-0.20.0/bin/tuink
+# Для JVM: /absolute/path/to/tuink-0.26.0/bin/tuink
 # Для извлечённого DEB: /absolute/path/to/deb-root/usr/bin/tuink
 export TUINK_SOURCE="/absolute/path/to/tuink-sources"
 export TUINK_GIT_LAB="$(mktemp -d /tmp/tuink-git-manual.XXXXXX)"
@@ -1680,13 +1680,13 @@ git lfs version: если оно всё же успешно из другого 
 | DEB | Сначала извлечь dpkg-deb -x в LAB/deb-root; запускать usr/bin/tuink |
 
 ~~~bash
-unzip /absolute/path/to/tuink-0.20.0.zip -d "$TUINK_GIT_LAB/jvm-release"
-tar -xzf /absolute/path/to/tuink-0.20.0-linux-x86_64.tar.gz \
+unzip /absolute/path/to/tuink-0.26.0.zip -d "$TUINK_GIT_LAB/jvm-release"
+tar -xzf /absolute/path/to/tuink-0.26.0-linux-x86_64.tar.gz \
   -C "$TUINK_GIT_LAB"
-tar -xzf /absolute/path/to/tuink-0.20.0-linux-x86_64-musl.tar.gz \
+tar -xzf /absolute/path/to/tuink-0.26.0-linux-x86_64-musl.tar.gz \
   -C "$TUINK_GIT_LAB"
-dpkg-deb --info /absolute/path/to/tuink_0.20.0_amd64.deb
-dpkg-deb -x /absolute/path/to/tuink_0.20.0_amd64.deb "$TUINK_GIT_LAB/deb-root"
+dpkg-deb --info /absolute/path/to/tuink_0.26.0_amd64.deb
+dpkg-deb -x /absolute/path/to/tuink_0.26.0_amd64.deb "$TUINK_GIT_LAB/deb-root"
 ~~~
 
 Перед распаковкой вариантов с совпадающими именами выбирать разные папки

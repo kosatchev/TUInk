@@ -213,7 +213,7 @@ Switch branch сначала предлагает Save/Save copy/Cancel; коп�
 Source, живой/замороженный Preview, Files, Notes, история согласуются с результатом;
 Undo остаётся. Enter ветки раскрывает граф.
 Локальные теги бывают лёгкими/аннотированными, Tag details читает аннотацию,
-удаляется только выбранный тег. Аннотированный наследует подпись Git,
+удаляется только выбранный тег. Аннотированный предлагает Inherit Git / Sign / Unsigned,
 лёгкий не подписывается. Rename сохраняет config/reflog до 4 MiB;
 больше требует внешнего Git. Switch/Rename/leases исходных refs тегов
 пока требуют файловое хранилище refs Git.
@@ -243,7 +243,7 @@ HTTP-пароли/токены в Add/Edit/Clone URL запрещены; исп�
 File → Clone repository / Create repository доступны вне Git:
 каталог, необязательная ветка Clone/начальная ветка, Open after.
 Успех открывает папку, сохраняя фокус. Clone отказывает непустой цели;
-ошибка/остановка оставляет частичный каталог с наблюдаемым состоянием.
+ошибка/остановка оставляет частичную загрузку в указанном recovery-каталоге.
 
 ### Merge, конфликты, Stash
 
@@ -258,15 +258,15 @@ Current operation читает реальные метаданные, включ
 Inspect/Continue/Skip/Abort соответствуют ей; у конфликтного Stash нет выдуманного Continue.
 Настоящий Merge останавливается перед Commit и заканчивается обычной формой
 с записанными родителями. Abort/замена использует Save/Save copy/Cancel.
-Запуск Rebase/Cherry-pick/Revert относится к следующему этапу плана.
+Cherry-pick/Revert/Rebase используют те же операции и редактор конфликтов.
 
 Stash показывает записи в основной области и группе Stashes Git Changes:
 сообщение, время, исходную ветку, OID. Enter открывает Index/Working tree/Untracked
 в общем раскрываемом Unified/Parallel Diff с Find/Copy.
 Палитра остаётся с рабочим репозиторием, вкладки — со своим.
-Create: сообщение, All saved changes / Selected file + saved index,
-Include untracked, Keep index. Выбор файла также захватывает подготовленный индекс;
-остальные рабочие файлы остаются. Несохранённые документы — Save/Save copy/Cancel.
+Create: сообщение, All saved changes / Selected file,
+Include untracked, Keep index. Выбор файла захватывает только его индекс/диск;
+остальные рабочие файлы и записи индекса остаются. Несохранённые документы — Save/Save copy/Cancel.
 Новая копия вне текущей области Stash, буфер не выдаётся за сохранённые данные.
 Apply сохраняет запись; Restore index восстанавливает индекс.
 Apply and drop удаляет только после успеха; конфликты сохраняют запись и общий Result.
@@ -528,6 +528,98 @@ Save/Alt+R/30 секунд при видимом Files/Git обновляет;
 Текстовые значки читаемы без цвета.
 Планы: [G1](docs/03-git-support-plan.md), [Git workflows](docs/git-workflow-and-interface-plan.md).
 Порядок/размер/раскрытие/подсказки/максимизация палитр сохраняются при выходе.
+
+### Расширенные сценарии Git
+
+Git → Replay history: Cherry-pick, Revert, обычный/интерактивный Rebase.
+Для Merge нужен явный mainline parent. Rebase показывает upstream/onto
+и точную серию; превращение merge в линейную историю выбирается явно.
+Pick/Reword/Squash/Fixup/Drop, Move up/down (Alt+↑/↓), многострочные сообщения,
+явный Autosquash. Review фиксирует коммиты/refs/индекс/сохранённые файлы до Start.
+Continue редактирует ожидающее сообщение и использует общий Result;
+операции Git и подготовленные Reword/Squash переживают перезапуск.
+Pull (Rebase) сначала Fetch и просмотр локальной серии.
+
+Recover history → Reflog показывает снимок событий ref/HEAD с настоящими временами/OID.
+Enter открывает коммит; действия сравнивают с HEAD/создают ветку.
+Load older добавляет по 200, до 5000. Общие Find/Copy.
+Reset HEAD: Soft (HEAD), Mixed (HEAD/Index), Hard (HEAD/Index/диск).
+Hard предлагает Save/Save copy/Cancel для несохранённого.
+Untracked/ignored-помехи, включая содержимое папок, отклоняются; прочие сохраняются.
+Проверяется физический индекс/дерево, скрытые assume-unchanged/skip-worktree байты
+и флаги. Смена refs/индекса/данных требует Review.
+Активная операция, неподдерживаемые вложенные репозитории и directory/symlink-переходы
+отклоняются до записи.
+Push with lease — отдельное действие: Review читает точный server ref/OID с сервера.
+Фоновый Fetch/ошибка не меняет ожидание; Refresh даёт новый просмотр.
+Используется полный --force-with-lease=ref:OID, обычный Push остаётся обычным.
+Видны отправляемые и удаляемые с ветки серверные коммиты.
+
+Worktrees → List/Open показывает путь, ветку, HEAD, lock reason, missing/prunable.
+Enter открывает обычную папку Files/Notes; доступны Create/Move/Lock/Unlock/Remove/Repair/Prune.
+Move/Remove требует чистый неактивный linked worktree, включая ignored/untracked;
+привязки Source/Preview и Git locks дают отказ. Remove сохраняет ветку/общие объекты.
+Prune показывает отсутствующие unlocked-записи, Repair принимает фактическую новую папку.
+Patches экспортирует точные patch bytes/линейную серию mailbox.
+Import выбирает Working tree/Index/Both, проверяет применимость и фиксирует данные.
+Diff общий; F8 применяет/экспортирует просмотренное.
+Экспорт: Index→диск, HEAD→Index, HEAD→диск соответственно; unsaved отдельно.
+Создаётся новый файл без перезаписи. Серия сохраняет авторов/даты/сообщения/порядок;
+конфликты/Continue/Skip/Abort используют Current operation/Result.
+Оставшиеся сообщения/цели, включая ignored, перепроверяются перед продолжением.
+Add to .gitignore проверяет буквальный экранированный путь и выбранный файл правил.
+Edit document добавляет правило одним Undo в Source; Save явный.
+Открытый dirty-документ сохраняет правки/формат; tracked-путь не перестаёт отслеживаться.
+Bisect: ручные Start good/bad, Status/Good/Bad/Skip/Reset.
+Review показывает кандидата/возврат; saved tracked-правки нужно commit/stash,
+unsaved проходит Save/Save copy/Cancel. Reset возвращает исходную ветку/detached OID.
+
+Submodules показывает staged gitlink OID, child HEAD, инициализацию, dirty/conflict.
+Enter открывает папку; Initialize регистрирует URL, Update получает reviewed gitlink
+с общей авторизацией/Stop. Dirty child/conflict/помехи требуют явного решения.
+Parent gitlink не добавляется в индекс и parent commit не создаётся.
+Git LFS показывает наличие расширения, patterns, pointer/content/локальные объекты.
+Track/Untrack правит корневой .gitattributes, не мигрирует историю.
+Fetch загружает объекты без гидратации, Pull заменяет просмотренные неизменённые pointers.
+Нужно настоящее расширение Git LFS; ошибки видны, hashes потоковые и для больших объектов.
+Signing настраивает repository overrides OpenPGP/SSH/X.509, key ID, политики commit/tag.
+Inherit Git сохраняет приоритет config. Commit/annotated Tag имеют Inherit Git/Sign/Unsigned.
+Verify signature показывает unsigned/valid/invalid/unverified, signer/fingerprint/trust.
+Валидная криптография не означает универсальное доверие; ключи/агенты/pinentry внешние,
+секретные ключи TUInk не хранит.
+Rebase preserving merges проверяет upstream/onto/родителей, сохраняет поддержанные
+двухродительские merge; octopus/cousins/внешние родители требуют внешнего сценария.
+Смена refs отзывает Review, итоговый граф проверяется до сообщения об успехе.
+Bisect → Run tests после Start показывает shell command, физическую папку worktree,
+таймаут 1–600 секунд, 1–256 шагов. Только Run tests выполняет команду.
+0=good, 1–127=bad кроме 125=skip; инфраструктурный исход приостанавливает без метки.
+Stop/таймаут завершает свою группу процессов. Tracked writes/помехи останавливают,
+не заменяя данные; Details/Status показывают прогресс, Reset остаётся отдельным.
+Search changed text ищет буквальный added/removed text, отдельно от сообщений/текущего файла.
+Начало исключено, конец включён, путь необязателен; до 2000 commits/500 results,
+лимиты помечены. Enter открывает общий Diff, запрос однострочный до 1024 символов.
+
+Selected file в Stash захватывает только индекс/диск этого файла, включая оба конца
+Rename, без чужих staged-изменений. Деревья проверяются до записи/очистки.
+Временный индекс учитывает canonical modes/blobs, raw symlink, core.symlinks/filemode;
+чтение использует временное хранилище, настоящий индекс/объекты/дерево не меняет.
+Raw fingerprints отделены от clean-конверсий; intent-to-add требует Stage/внешнего Git.
+Review включает скрытые байты/flags skip-worktree/assume-unchanged; вне scope всё сохраняется.
+Результат готовит Git в отдельном gitdir/worktree; общий исполнитель сверяет raw files,
+индекс/refs перед Drop. Каждая запись имеет устойчивую локальную recovery-запись.
+Внешние filters/custom merge drivers требуют внешнего Git;
+вызванные hooks отключают автоматическое удаление stash, несвязанные — нет.
+Явный Drop публикует только метаданные без hooks.
+Switch/Reset/Merge/replay/AM/Pull/Bisect/submodule/LFS тоже готовят защищённый checkout,
+создают файлы исключительно: поздний файл сохраняется, неполная запись требует recovery.
+Clone/Init/worktree creation используют собственные каталоги;
+Remove удерживает всю физическую папку, отменённый Clone оставляет загрузку
+в указанной recovery-папке без публикации destination.
+Сомнительный результат/внешние изменения сохраняют recovery-запись.
+Stash отказывает перезаписи untracked/ignored при применении и создании ветки,
+с повторной проверкой перед запуском. [Подготовленные Git-изменения](docs/prepared-git-changes.md).
+Правила Git insteadOf/pushInsteadOf действуют, URL поддерживают IPv6 в скобках.
+Git Changes сохраняет выбранный заголовок группы при перемещении строк Refresh.
 
 ## Безопасность файлов
 
@@ -1132,6 +1224,7 @@ Gradle paths независимы от физических каталогов �
 - [Перенос, сборка, запуск](docs/setup-ru.md)
 - [Сборка/тесты/native](docs/building.md), [упаковка](docs/packaging.md)
 - [Запись README GIF](docs/gif-recording.md)
+- [0.26.0](docs/releases/0.26.0.md)
 - [0.25.0](docs/releases/0.25.0.md), [0.24.0](docs/releases/0.24.0.md), [0.23.0](docs/releases/0.23.0.md)
 - [0.22.0](docs/releases/0.22.0.md), [0.21.0](docs/releases/0.21.0.md), [0.20.0](docs/releases/0.20.0.md)
 - [0.19.0](docs/releases/0.19.0.md), [0.18.0](docs/releases/0.18.0.md)

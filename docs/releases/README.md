@@ -2,6 +2,7 @@
 
 Each release documents changes since its predecessor. Screenshots show actual terminal output captured from that release's JVM build.
 
+- [TUInk 0.26.0](0.26.0.md) — Advanced Git and recovery.
 - [TUInk 0.25.0](0.25.0.md) — Git remotes, conflicts and stash.
 - [TUInk 0.24.0](0.24.0.md) — Local Git workflows.
 - [TUInk 0.23.0](0.23.0.md) — Git browsing and file versions.

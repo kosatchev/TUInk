@@ -75,7 +75,8 @@ def git_worktrees(regressions):
         admin = Path(git("-C", str(linked), "rev-parse", "--absolute-git-dir").strip().decode()); lock = admin / "index.lock"
         lock.write_bytes(b"external operation\n")
         title = _worktree(s, "remove"); _click(s, "[Review]")
-        s.expect(lambda: "active Git lock" in s.screen.text, "linked index lock refuses deletion", timeout=25)
+        s.expect(lambda: "Worktree administration is locked" in s.screen.text,
+                 "linked index lock refuses deletion", timeout=25)
         assert linked.is_dir() and lock.read_bytes() == b"external operation\n"
         s.snapshot("external-index-lock-refused"); s.send(b"\x1b"); lock.unlink()
         title = _worktree(s, "lock", reason="Retain folder"); _review(s, title)
@@ -163,8 +164,11 @@ def git_ignore(regressions):
         s.send(b"\x19"); s.save(rules, expected.encode(), "Redo and Save use the existing format")
         assert rules.read_bytes() == expected.encode()
         assert git("check-ignore", "nested/[draft] !.txt").strip() == b"nested/[draft] !.txt"
+        config = (repo / ".git/config").read_bytes()
         menus.activate(s, GIT, "Add to .gitignore..."); _ready(s, "Add to .gitignore"); _field(s, "Ignore path:", ".git/config")
-        _click(s, "[Review]"); s.expect(lambda: "[Edit document]" not in s.screen.text and "Reading Git…" not in s.screen.text and "metadata" in s.screen.text.lower(), "metadata ignore refused", timeout=25)
+        _click(s, "[Review]"); s.expect(lambda: "[Edit document]" not in s.screen.text and "Reading Git…" not in s.screen.text
+            and any(word in s.screen.text.lower() for word in ("metadata", "administration")), "metadata ignore refused", timeout=25)
+        assert (repo / ".git/config").read_bytes() == config
         s.snapshot("unsafe-ignore-refused"); s.send(b"\x1b"); s.expect(lambda: "┌─Add to .gitignore" not in s.screen.text, "ignore dialog closed before quit"); assert rules.read_bytes() == expected.encode()
         s.finish(); s.expect_terminal_restored()
     (regressions.root / "git-ignore-facts.json").write_text(json.dumps({"literal_native_match": True, "undo_redo_save_preserved_bom_crlf": True, "unsafe_rule_refused": True}, indent=2))

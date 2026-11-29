@@ -76,7 +76,7 @@ def click(session, row, column):
 
 def focus(session, label):
     """Navigate through the real menu even when mouse reporting is disabled."""
-    session.send(b"\x1b[H")
+    session.expect(lambda: menu_open(session) and bool(_selection(session)), "visible command menu selection")
     for _ in range(48):
         found = _find(session, label)
         if found is not None:
@@ -112,7 +112,9 @@ def open_path(session, menu_key, *labels):
         session.send(menu_key)
     for label in labels[:-1]:
         focus(session, label)
+        before = _selection(session)
         session.send(b"\x1b[C")
+        session.expect(lambda: _selection(session) != before, "opened submenu " + label)
     return item(session, labels[-1])
 
 

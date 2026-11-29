@@ -90,13 +90,29 @@ def git_operation(regressions):
         operation(session, "Stop")
         session.resize(12, 38)
         session.expect(lambda: "‹ Back" in session.screen.text, "compact operation menu")
+        # Resize retains the viewport; reveal keyboard selection before navigating.
+        session.send(b"\x1b[H")
         menus.focus(session, "Stop")
         session.expect(lambda: "Stop" in session.screen.text, "compact operation controls")
         session.snapshot("compact-stop")
         session.send(b"\r")
         session.resize(42, 120)
-        session.expect(lambda: "Stopped" in session.screen.text and "index entry unchanged" in session.screen.text,
-                       "Stop verifies the actual index", timeout=15)
+        # Details is a frozen log snapshot. Reopen it, then explicitly refresh
+        # until reconciliation has produced a completed verification snapshot.
+        session.send(b"\x17")
+        session.expect(lambda: "draft more working" in session.screen.text and "Output snapshot" not in session.screen.text,
+                       "live Source after stopping from operation details")
+        operation(session, "Operation details")
+        session.send(b"\r")
+        session.expect(lambda: "Output snapshot" in session.screen.text, "reopened completed operation log")
+
+        def stopped_snapshot():
+            if "Stopped" in session.screen.text and "index entry unchanged" in session.screen.text:
+                return True
+            session.send(b"\x1br")
+            return False
+
+        session.expect(stopped_snapshot, "Stop verifies the actual index", timeout=15)
         assert (repository / ".git/index").read_bytes() == index
         assert git("rev-parse", "HEAD") == head
         assert document.read_bytes() == b"working\n"
@@ -108,10 +124,17 @@ def git_operation(regressions):
         session.expect(lambda: "draft more working" in session.screen.text, "original dirty Source retained")
         mode.write_text("fail\n", encoding="utf-8")
         stage(session)
-        session.expect(lambda: "CONTROLLED_REFUSAL" in session.screen.text and "unchanged" in session.screen.text,
+        session.expect(lambda: "Selected index entry unchanged" in session.screen.text,
                        "ordinary Git refusal keeps its error and known outcome", timeout=15)
-        session.snapshot("failed-and-verified")
         assert (repository / ".git/index").read_bytes() == index
+        operation(session, "Operation details")
+        session.send(b"\r")
+        session.expect(lambda: "Output snapshot" in session.screen.text, "complete refusal diagnostics")
+        session.send(b"\x06CONTROLLED_REFUSAL\r")
+        session.expect(lambda: sum("CONTROLLED_REFUSAL" in row for row in session.screen.lines) >= 2,
+                       "full diagnostic remains searchable when the Source status is truncated")
+        session.snapshot("failed-and-verified")
+        session.send(b"\x17")
         mode.write_text("pass\n", encoding="utf-8")
         stage(session)
         session.expect(lambda: "Staged saved version" in session.screen.text and "draft more working" in session.screen.text,

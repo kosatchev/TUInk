@@ -75,6 +75,19 @@ configuration is preserved for manual correction. This format adds no reader
 or migration for older Notes layouts. YAML frontmatter belongs to ordinary
 document text: unknown YAML fields are retained by supported metadata edits.
 
+## Git operation recovery
+
+Git operation journals are independent of editor snapshot schemas. Independently
+prepared mutations write exact format-1 records; protected native checkouts and
+worktree directory operations write format 2 with `protocol: native-checkout`.
+Neither is an automatic replay/migration format. Native records retain raw
+before/expected files, complete index artifacts and canonical blob packs, and
+original/result native metadata. An unresolved `tuink/checkout-pending` marker
+refuses further application mutations and successful result checks until explicit
+manual recovery. Clone/Init retain owned sibling directory artifacts and use
+receipts bound to the published state. See [Git publication and recovery](prepared-git-changes.md)
+for admission limits, artifact interpretation and marker removal after recovery.
+
 ## Default rule
 
 Outside the documented recovery-reading exception, do not add compatibility
@@ -814,6 +827,19 @@ are removed. No historical manifest readers or directory-name ownership
 fallbacks are supported.
 
 ## Safe rejection
+
+Filesystem access policies are shared by document replacement and Git directory
+publication through `file-attributes-jvm`. Linux access/default ACLs and Unix
+mode bits are captured as data and verified after publication. Unsupported
+attribute access fails without discarding the owned recovery copy. The Linux
+provider keeps its existing Java/service/native substitution names after its
+physical extraction from `editor-storage-jvm`.
+
+Worktree Remove/Prune retain whole administration stores, including child Git
+objects, rather than treating a clean working tree as permission to delete them.
+Manual native-operation records remain `format: 2`; retirement records add an
+explicit `retiredDirectories` artifact map. Application settings and document
+recovery snapshot formats do not change.
 
 When current code encounters incompatible data or state, it must:
 

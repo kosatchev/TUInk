@@ -13,8 +13,9 @@ import org.junit.jupiter.api.io.TempDir;
 class GitStashIntegrationTest {
     @TempDir Path root;
     GitNetworkIntegrationTest support;
-    EditorWindowFixture fixture() throws Exception {
-        support=new GitNetworkIntegrationTest();support.root=root;var w=support.fixture();
+    EditorWindowFixture fixture() throws Exception {return fixture(()->{});}
+    EditorWindowFixture fixture(GitNetworkIntegrationTest.FixtureSetup setup) throws Exception {
+        support=new GitNetworkIntegrationTest();support.root=root;var w=support.fixture(setup);
         Files.writeString(root.resolve(".git/info/exclude"),"server.git/\n");
         git("config","commit.gpgsign","false");w.ui.autoReloadUnmodifiedFilesSetting=false;return w;
     }

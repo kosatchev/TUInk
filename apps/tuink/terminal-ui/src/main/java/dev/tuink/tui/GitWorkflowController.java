@@ -345,9 +345,9 @@ final class GitWorkflowController implements AutoCloseable {
                 else if(state.mode==GitDialogs.Mode.REFS) {
                     var upstream=state.refPicker==null?null:state.upstreams.stream().filter(ref->ref.ref().equals(state.refPicker.value())).findFirst().orElse(null);
                     var request=new RepositoryRefs.Change(state.ref,state.refAction,state.name.text(),upstream,
-                        state.refPicker!=null&&state.refPicker.value().equals("Annotated"),state.description.text(),state.force,state.switchAfter);
+                        state.refPicker!=null&&state.refPicker.value().equals("Annotated"),state.description.text(),state.force,state.switchAfter,state.signingOptions());
                     if(request.changesFiles()) {cancel();continueSwitch(request);}else host.write(request);
-                }else host.write(state.mode==GitDialogs.Mode.COMMIT?new RepositoryCommit.Request(state.preview,state.message(),state.actualCommitMode(),state.commitMode==RepositoryCommit.Mode.FIXUP?state.commitTarget:null):new RepositoryIdentity.Change(state.identity,state.name.text(),state.email.text()));
+                }else host.write(state.mode==GitDialogs.Mode.COMMIT?new RepositoryCommit.Request(state.preview,state.message(),state.actualCommitMode(),state.commitMode==RepositoryCommit.Mode.FIXUP?state.commitTarget:null,state.signingOptions()):new RepositoryIdentity.Change(state.identity,state.name.text(),state.email.text()));
             }
             default->{}
         }host.invalidate();

@@ -11,8 +11,8 @@ import java.util.*;
 
 /** Retained, repository-scoped drafts. Placements use the ordinary modal/focus/capture protocol. */
 final class GitDialogs {
-    enum Mode { COMMIT, IDENTITY, DIRTY, BATCH, REFS, REF_DIRTY, WRITE, WRITE_DIRTY, COMPARE, FILTERS, REMOTE, NETWORK, CREATE, AUTH, MERGE, STASH, REWRITE, RECOVERY, LOCAL_TOOLS }
-    enum Target { FILES, SUMMARY, DESCRIPTION, SCOPE, NAME, EMAIL, KIND, UPSTREAM, FORCE, SWITCH, APPLY, REFRESH, DETAILS, STOP, CANCEL, SAVE, SAVED, SAVE_COPY, SINCE, UNTIL, PATH, SECRET, EXTERNAL, UPSTREAM_NETWORK, OPEN_AFTER, SOURCE_PICKER, ALL_TAGS, STASH_UNTRACKED, STASH_KEEP_INDEX, STASH_RESTORE_INDEX, REWRITE_UP, REWRITE_DOWN, REWRITE_AUTOSQUASH, REWRITE_FLATTEN }
+    enum Mode { COMMIT, IDENTITY, DIRTY, BATCH, REFS, REF_DIRTY, WRITE, WRITE_DIRTY, COMPARE, FILTERS, REMOTE, NETWORK, CREATE, AUTH, MERGE, STASH, REWRITE, RECOVERY, LOCAL_TOOLS, ADVANCED }
+    enum Target { FILES, SUMMARY, DESCRIPTION, SCOPE, NAME, EMAIL, KIND, UPSTREAM, FORCE, SWITCH, APPLY, REFRESH, DETAILS, STOP, CANCEL, SAVE, SAVED, SAVE_COPY, SINCE, UNTIL, PATH, SECRET, EXTERNAL, UPSTREAM_NETWORK, OPEN_AFTER, SOURCE_PICKER, ALL_TAGS, STASH_UNTRACKED, STASH_KEEP_INDEX, STASH_RESTORE_INDEX, REWRITE_UP, REWRITE_DOWN, REWRITE_AUTOSQUASH, REWRITE_FLATTEN, ADVANCED_OPTION }
     enum Action { NONE, CANCEL, APPLY, REFRESH, OPEN_FILE, SCOPE, DETAILS, STOP, SAVE_AND_STAGE, STAGE_SAVED, SAVE_REF, COPY_REF, EXTERNAL, MOVE_UP, MOVE_DOWN, AUTOSQUASH }
     static final class State {
         final Mode mode;
@@ -20,6 +20,8 @@ final class GitDialogs {
         final TextField summary=new TextField(), name=new TextField(), email=new TextField(), since=new TextField(), until=new TextField(), path=new TextField();
         final TextArea description=new TextArea();
         GitLocalToolsWorkflow.Draft local;
+        GitAdvancedWorkflow.Draft advanced;
+        DropDown<String> extraPicker;
         boolean recoveryReflog;
         RepositoryBranches.Request recoveryContext;
         RepositoryRecovery.Plan recoveryPlan;
@@ -88,7 +90,8 @@ final class GitDialogs {
         boolean loading, busy, stale, canStop, details, focusRequested=true;
         int dirtyCount;
         String error="", branch="", operationId="";
-        State(Mode mode,RepositorySnapshot.Location location){this.mode=mode;this.location=Objects.requireNonNull(location);}
+        State(Mode mode,RepositorySnapshot.Location location){this.mode=mode;this.location=Objects.requireNonNull(location);if(mode==Mode.COMMIT||mode==Mode.REFS)sourcePicker=GitAdvancedWorkflow.policyPicker("INHERIT");}
+        RepositorySigning.Options signingOptions(){return mode==Mode.REFS&&refAction!=RepositoryRefs.Action.CREATE_TAG?RepositorySigning.Options.INHERIT:new RepositorySigning.Options(sourcePicker==null?RepositorySigning.Policy.INHERIT:RepositorySigning.Policy.valueOf(sourcePicker.value()),email.text());}
         TextField field(Target target){return target==null?null:switch(target){
             case SUMMARY->summary;case DESCRIPTION->description.buffer();case NAME->name;case EMAIL->email;case SINCE->since;case UNTIL->until;case PATH->path;case SECRET->secret;default->null;};}
         TextField focusedField(){return field(focus.focused().orElse(null));}
@@ -97,6 +100,8 @@ final class GitDialogs {
         List<RepositorySnapshot.Entry> staged(){return preview==null?List.of():preview.files();}
         RepositorySnapshot.Entry selectedFile(){int index=files.selectedIndex();return index<0||index>=staged().size()?null:staged().get(index);}
         String validation(){
+            if(mode==Mode.COMMIT||mode==Mode.REFS&&refAction==RepositoryRefs.Action.CREATE_TAG){try{var options=signingOptions();if(mode==Mode.REFS&&options.policy()==RepositorySigning.Policy.SIGN&&refPicker!=null&&!refPicker.value().equals("Annotated"))return "Signed tags must be annotated";}catch(IllegalArgumentException invalid){return invalid.getMessage();}}
+            if(mode==Mode.ADVANCED)return GitAdvancedDialog.validation(this);
             if(mode==Mode.LOCAL_TOOLS)return GitLocalToolsDialog.validation(this);
             if(mode==Mode.RECOVERY)return GitRecoveryDialog.validation(this);
             if(mode==Mode.REWRITE)return GitRewriteDialog.validation(this);
@@ -173,13 +178,14 @@ final class GitDialogs {
         };
     }
     static Placement place(State s,Rect viewport){
+        if(s.mode==Mode.ADVANCED)return GitAdvancedDialog.place(s,viewport);
         if(s.mode==Mode.LOCAL_TOOLS)return GitLocalToolsDialog.place(s,viewport);
         if(s.mode==Mode.RECOVERY)return GitRecoveryDialog.place(s,viewport);
         if(s.mode==Mode.REWRITE)return GitRewriteDialog.place(s,viewport);
         int width=Math.min(76,viewport.width()),height=Math.min(s.mode==Mode.NETWORK||s.mode==Mode.MERGE||s.mode==Mode.STASH?24:s.mode==Mode.REMOTE?15:s.mode==Mode.CREATE?15:s.mode==Mode.AUTH?17:s.mode==Mode.COMMIT?24:s.mode==Mode.REFS?19:s.mode==Mode.IDENTITY?13:s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY?14:s.mode==Mode.WRITE||s.mode==Mode.COMPARE?14:s.mode==Mode.FILTERS?15:10,viewport.height());
         int minimum=s.mode==Mode.NETWORK||s.mode==Mode.MERGE||s.mode==Mode.STASH?17:s.mode==Mode.REMOTE||s.mode==Mode.CREATE?13:s.mode==Mode.AUTH?14:s.mode==Mode.FILTERS?15:s.mode==Mode.COMPARE?12:s.mode==Mode.COMMIT&&s.commitMode!=RepositoryCommit.Mode.NORMAL?16:s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY||s.mode==Mode.WRITE?14:s.mode==Mode.REFS&&s.refAction==RepositoryRefs.Action.CREATE_TAG?17:s.mode==Mode.COMMIT||s.mode==Mode.REFS?12:9;
         boolean compact=width<34||height<minimum;
-        String title=switch(s.mode){case COMMIT->s.commitMode==RepositoryCommit.Mode.NORMAL?"Commit":s.commitMode==RepositoryCommit.Mode.FIXUP?"Create fixup commit":"Amend HEAD";case IDENTITY->"Git identity";case DIRTY->"Stage file";case BATCH->s.batch.label();case REFS->s.refAction.label();case REF_DIRTY->"Unsaved documents · Switch";case WRITE->s.pendingWrite.label();case WRITE_DIRTY->"Unsaved documents · "+(s.pendingWrite==null?"Git":s.pendingWrite.label());case COMPARE->"Compare commit trees";case FILTERS->"History filters";case REMOTE->s.remoteAction==null?"Remote":s.remoteAction.name()+" remote";case NETWORK->s.networkAction.label();case CREATE->s.creationKind==dev.tuink.project.git.RepositoryNetwork.CreationKind.CLONE?"Clone repository":"Create repository";case AUTH->"Git authentication";case LOCAL_TOOLS->"Local Git tools";case RECOVERY->"History recovery";case REWRITE->"History replay";case MERGE->"Merge";case STASH->s.stashAction==null?"Stash":switch(s.stashAction){case CREATE->"Create stash";case APPLY->"Apply stash";case APPLY_DROP->"Apply and drop stash";case DROP->"Drop stash";case BRANCH->"Create branch from stash";};};
+        String title=switch(s.mode){case COMMIT->s.commitMode==RepositoryCommit.Mode.NORMAL?"Commit":s.commitMode==RepositoryCommit.Mode.FIXUP?"Create fixup commit":"Amend HEAD";case IDENTITY->"Git identity";case DIRTY->"Stage file";case BATCH->s.batch.label();case REFS->s.refAction.label();case REF_DIRTY->"Unsaved documents · Switch";case WRITE->s.pendingWrite.label();case WRITE_DIRTY->"Unsaved documents · "+(s.pendingWrite==null?"Git":s.pendingWrite.label());case COMPARE->"Compare commit trees";case FILTERS->"History filters";case REMOTE->s.remoteAction==null?"Remote":s.remoteAction.name()+" remote";case NETWORK->s.networkAction.label();case CREATE->s.creationKind==dev.tuink.project.git.RepositoryNetwork.CreationKind.CLONE?"Clone repository":"Create repository";case AUTH->"Git authentication";case ADVANCED->"Advanced Git tools";case LOCAL_TOOLS->"Local Git tools";case RECOVERY->"History recovery";case REWRITE->"History replay";case MERGE->"Merge";case STASH->s.stashAction==null?"Stash":switch(s.stashAction){case CREATE->"Create stash";case APPLY->"Apply stash";case APPLY_DROP->"Apply and drop stash";case DROP->"Drop stash";case BRANCH->"Create branch from stash";};};
         var small=compact?CompactDialogView.place(viewport,title):null;
         var bounds=compact?small.bounds():new Rect(viewport.x()+(viewport.width()-width)/2,viewport.y()+(viewport.height()-height)/2,width,height);
         var frame=compact?small.frame():new Modal(width,height,title).layout(bounds);
@@ -187,7 +193,7 @@ final class GitDialogs {
         DropDown<RepositoryIdentity.Scope>.Placement scopePicker=null;
         DropDown<String>.Placement refPicker=null,sourcePicker=null;
         boolean editable=!s.loading&&!s.busy;int x=bounds.x()+2,y=bounds.y()+1,w=Math.max(0,width-4);
-        if(compact){button(targets,Target.CANCEL,small.closeButton(),CompactDialogView.closeBounds(small.closeButton()),space,true);s.scopes.dismissPopup();if(s.refPicker!=null)s.refPicker.dismissPopup();}
+        if(compact){button(targets,Target.CANCEL,small.closeButton(),CompactDialogView.closeBounds(small.closeButton()),space,true);s.scopes.dismissPopup();if(s.refPicker!=null)s.refPicker.dismissPopup();if(s.sourcePicker!=null)s.sourcePicker.dismissPopup();}
         else {
             String branch=" · "+CellText.ellipsizeMiddle(s.branch,Math.min(18,Math.max(5,w/3)),6);
             String path=GitPath.display(java.nio.file.Path.of(java.net.URI.create(s.location.workTree())).toString());
@@ -275,6 +281,8 @@ final class GitDialogs {
                 int count=Math.max(1,bounds.bottomExclusive()-4-y);var list=new ListView(info.size(),info::get,s.files).layout(new Rect(x,y,w,count));s.files=list.state();
                 targets.add(new RoutedTarget<>(Target.FILES,list.mapOutput(a->(Runnable)()->{if(a instanceof ListView.StateChanged c)s.files=c.state();else if(a instanceof ListView.ItemPressed p)s.files=p.state();}),space,true,!s.busy));
             }else if(s.mode==Mode.COMMIT){
+                labels.add(new Label(y,"Signing:"));sourcePicker=s.sourcePicker.layout(new Rect(x+10,y++,Math.min(w-10,22),1),bounds);targets.add(new RoutedTarget<>(Target.SOURCE_PICKER,sourcePicker.mapOutput(v->(Runnable)()->{}),space,true,editable));
+                if(s.sourcePicker.value().equals("SIGN"))field(targets,labels,Target.EMAIL,s.email,"Key (blank = default): ",x,y++,w,space,editable);
                 if(s.commitMode!=RepositoryCommit.Mode.NORMAL){
                     labels.add(new Label(y++,s.commitTarget==null?"Reading commit…":(s.commitMode==RepositoryCommit.Mode.FIXUP?"Fixup target: ":"Replace HEAD: ")+s.commitTarget.commitId()));
                     if(s.commitMode!=RepositoryCommit.Mode.FIXUP&&s.refPicker!=null){
@@ -330,7 +338,9 @@ final class GitDialogs {
                         targets.add(new RoutedTarget<>(a==RepositoryRefs.Action.UPSTREAM?Target.UPSTREAM:Target.KIND,refPicker.mapOutput(v->(Runnable)()->{}),space,true,editable));
                     }
                     if(a==RepositoryRefs.Action.CREATE_TAG) {
-                        labels.add(new Label(y++,"Annotation · configured Git signing is inherited"));
+                        labels.add(new Label(y,"Signing:"));sourcePicker=s.sourcePicker.layout(new Rect(x+10,y++,Math.min(w-10,22),1),bounds);targets.add(new RoutedTarget<>(Target.SOURCE_PICKER,sourcePicker.mapOutput(v->(Runnable)()->{}),space,true,editable));
+                        if(s.sourcePicker.value().equals("SIGN"))field(targets,labels,Target.EMAIL,s.email,"Key (blank = default): ",x,y++,w,space,editable);
+                        labels.add(new Label(y++,"Annotation message:"));
                         targets.add(new RoutedTarget<>(Target.DESCRIPTION,s.description.layout(new Rect(x,y,w,Math.max(1,bounds.bottomExclusive()-5-y))).mapOutput(v->(Runnable)()->{}),space,true,editable&&s.refPicker.value().equals("Annotated")));
                     }else if(a==RepositoryRefs.Action.DELETE_BRANCH) {
                         labels.add(new Label(y++,s.ref.merged()?"Merged into current HEAD":"Not merged into current HEAD"));
@@ -393,9 +403,10 @@ final class GitDialogs {
         var button=new CheckButton(label,value);targets.add(new RoutedTarget<>(id,button.layout(new Rect(x,y,Math.min(w,button.width()),1)).mapOutput(v->(Runnable)()->changed.accept(v)),space,true,enabled));
     }
     record Placement(State state,PlacedModal frame,FocusScope<Target,Runnable> scope,List<Label> labels,
-                     CompactDialogView.Placement compact,DropDown<RepositoryIdentity.Scope>.Placement picker,DropDown<String>.Placement refPicker,DropDown<String>.Placement sourcePicker){
+                     CompactDialogView.Placement compact,DropDown<RepositoryIdentity.Scope>.Placement picker,DropDown<String>.Placement refPicker,DropDown<String>.Placement sourcePicker,DropDown<String>.Placement extraPicker){
+        Placement(State state,PlacedModal frame,FocusScope<Target,Runnable> scope,List<Label> labels,CompactDialogView.Placement compact,DropDown<RepositoryIdentity.Scope>.Placement picker,DropDown<String>.Placement refPicker,DropDown<String>.Placement sourcePicker){this(state,frame,scope,labels,compact,picker,refPicker,sourcePicker,null);}
         Rect bounds(){return frame.bounds();}
-        boolean popupOpen(){return picker!=null&&picker.popupOpen()||refPicker!=null&&refPicker.popupOpen()||sourcePicker!=null&&sourcePicker.popupOpen();}
+        boolean popupOpen(){return picker!=null&&picker.popupOpen()||refPicker!=null&&refPicker.popupOpen()||sourcePicker!=null&&sourcePicker.popupOpen()||extraPicker!=null&&extraPicker.popupOpen();}
         Optional<Point> cursor(){
             if(popupOpen())return Optional.empty();var id=state.focus.focused().orElse(null);if(id==null)return Optional.empty();
             var target=scope.target(id).orElse(null);var context=state.focus.peekContext(scope,id).orElse(null);
@@ -403,10 +414,11 @@ final class GitDialogs {
         }
         Action handle(TuiInputEvent event,WindowPointerCapture capture,Object surface){
             if(popupOpen()){
+                if(state.mode==Mode.ADVANCED)return GitAdvancedDialog.popup(this,event);
                 if(state.mode==Mode.LOCAL_TOOLS)return GitLocalToolsDialog.popup(this,event);
                 if(state.mode==Mode.RECOVERY)return GitRecoveryDialog.popup(this,event);
                 if(state.mode==Mode.REWRITE)return GitRewriteDialog.popup(this,event);
-                if(sourcePicker!=null&&sourcePicker.popupOpen()){sourcePicker.handle(event,new FocusContext(true,true,FocusSpace.root(bounds())));state.networkPlan=null;if((state.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH||state.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE))state.name.set(state.sourcePicker.value());else state.path.set(state.sourcePicker.value());return Action.NONE;}
+                if(sourcePicker!=null&&sourcePicker.popupOpen()){sourcePicker.handle(event,new FocusContext(true,true,FocusSpace.root(bounds())));state.networkPlan=null;if(state.mode==Mode.COMMIT||state.mode==Mode.REFS)return Action.NONE;if((state.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH||state.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE))state.name.set(state.sourcePicker.value());else state.path.set(state.sourcePicker.value());return Action.NONE;}
                 if(refPicker!=null&&refPicker.popupOpen()){refPicker.handle(event,new FocusContext(true,true,FocusSpace.root(bounds())));if(state.mode==Mode.NETWORK)state.networkPlan=null;if(state.mode==Mode.STASH)state.discardStashPlan();return Action.NONE;}
                 var result=picker.handle(event,new FocusContext(true,true,FocusSpace.root(bounds())));
                 return result.output().orElse(null)==DropDown.Action.VALUE_CHANGED?Action.SCOPE:Action.NONE;
@@ -422,7 +434,7 @@ final class GitDialogs {
             var result=FieldInputDispatcher.event(state.field(target.id()),event,64*1024,input->target.placement().handle(input,route.context().orElseThrow()),(Runnable)()->state.error="Text input exceeds 64 KiB");
             state.focus.apply(scope,target.id(),result.focusRequest());result.output().ifPresent(Runnable::run);
             if(capture!=null)capture.observe(surface,scope,target.id(),result);
-            if(!before.equals(state.focusedField()==null?"":state.focusedField().text())){state.error="";state.networkPlan=null;state.mergePlan=null;state.discardStashPlan();state.rewritePlan=null;state.recoveryPlan=null;if(state.local!=null)state.local.edited();if(state.mode==Mode.REWRITE)GitRewriteDialog.edited(state,target.id());}
+            if(!before.equals(state.focusedField()==null?"":state.focusedField().text())){state.error="";state.networkPlan=null;state.mergePlan=null;state.discardStashPlan();state.rewritePlan=null;state.recoveryPlan=null;if(state.local!=null)state.local.edited();if(state.advanced!=null)state.advanced.edited();if(state.mode==Mode.REWRITE)GitRewriteDialog.edited(state,target.id());}
             if(result.output().isPresent())return switch(target.id()){
                 case APPLY->Action.APPLY;case EXTERNAL->Action.EXTERNAL;case SECRET->event instanceof KeyStroke key&&key.key()==KeyStroke.Key.ENTER?Action.APPLY:Action.NONE;case CANCEL->Action.CANCEL;case REFRESH->Action.REFRESH;case DETAILS->Action.DETAILS;case STOP->Action.STOP;
                 case SAVE->state.mode==Mode.REF_DIRTY||state.mode==Mode.WRITE_DIRTY?Action.SAVE_REF:Action.SAVE_AND_STAGE;case SAVED->Action.STAGE_SAVED;case SAVE_COPY->Action.COPY_REF;
@@ -443,6 +455,7 @@ final class GitDialogs {
             if(picker!=null)picker.paintPopup(canvas,theme,WidgetState.FOCUSED);
             if(refPicker!=null)refPicker.paintPopup(canvas,theme,WidgetState.FOCUSED);
             if(sourcePicker!=null)sourcePicker.paintPopup(canvas,theme,WidgetState.FOCUSED);
+            if(extraPicker!=null)extraPicker.paintPopup(canvas,theme,WidgetState.FOCUSED);
         }
     }
 }

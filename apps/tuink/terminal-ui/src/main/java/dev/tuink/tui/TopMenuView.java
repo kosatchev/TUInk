@@ -378,6 +378,7 @@ final class TopMenuView {
         item(TuinkCommand.GIT_BISECT_GOOD,"Good...",active),
         item(TuinkCommand.GIT_BISECT_BAD,"Bad...",active),
         item(TuinkCommand.GIT_BISECT_SKIP,"Skip...",active),
+        item(TuinkCommand.GIT_BISECT_RUN,"Run tests...",active),
         separator(),
         item(TuinkCommand.GIT_BISECT_RESET,"Reset...",active)
     );}
@@ -396,6 +397,8 @@ final class TopMenuView {
                 item(TuinkCommand.GIT_COMPARE_COMMITS,"Compare trees...",ui.gitAvailable||ui.gitFileHistoryAvailable),
                 item(TuinkCommand.GIT_HISTORY_FILTERS,"History filters...",ui.gitAvailable||ui.gitFileHistoryAvailable),
                 item(TuinkCommand.GIT_CLEAR_HISTORY_FILTERS,"Clear history filters",ui.gitHistoryFiltersActive),
+                item(TuinkCommand.GIT_SEARCH_CHANGED_TEXT,"Search changed text...",localGitRead(ui)),
+                item(TuinkCommand.GIT_VERIFY_SIGNATURE,"Verify signature...",localGitRead(ui)),
                 separator(),
                 marked(CommandInvocation.of(TuinkCommand.GIT_BLAME_TOGGLE.id()),"Blame column",ui.gitBlameAvailable,0,
                     ui.gitBlameEnabled?MenuBar.Indicator.CHECKED:MenuBar.Indicator.UNCHECKED),
@@ -409,7 +412,8 @@ final class TopMenuView {
                 item(TuinkCommand.GIT_REVERT,"Revert...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy&&(ui.gitMergeState==null||!ui.gitMergeState.active())),
                 separator(),
                 item(TuinkCommand.GIT_REBASE,"Rebase...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy&&(ui.gitMergeState==null||!ui.gitMergeState.active())),
-                item(TuinkCommand.GIT_INTERACTIVE_REBASE,"Interactive rebase...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy&&(ui.gitMergeState==null||!ui.gitMergeState.active()))
+                item(TuinkCommand.GIT_INTERACTIVE_REBASE,"Interactive rebase...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy&&(ui.gitMergeState==null||!ui.gitMergeState.active())),
+                item(TuinkCommand.GIT_REBASE_PRESERVE,"Rebase preserving merges...",localGitIdle(ui))
             )),
             submenu("git-recovery","Recover history",List.of(
                 item(TuinkCommand.GIT_REFLOG,"Reflog...",(ui.gitAvailable||ui.gitFileHistoryAvailable)&&!ui.gitWriteBusy),
@@ -424,6 +428,17 @@ final class TopMenuView {
                 item(TuinkCommand.GIT_APPLY_SERIES,"Apply commit series...",localGitIdle(ui))
             )),
             item(TuinkCommand.GIT_IGNORE,"Add to .gitignore...",localGitRead(ui)),
+            submenu("git-submodules","Submodules",List.of(
+                item(TuinkCommand.GIT_SUBMODULES,"List / Open...",localGitRead(ui)),
+                item(TuinkCommand.GIT_SUBMODULE_INIT,"Initialize...",localGitIdle(ui)),
+                item(TuinkCommand.GIT_SUBMODULE_UPDATE,"Update...",localGitIdle(ui)),
+                item(TuinkCommand.GIT_SUBMODULE_OPEN,"Open selected folder",localGitRead(ui)&&ui.gitSubmoduleSelected))),
+            submenu("git-lfs","Git LFS",List.of(
+                item(TuinkCommand.GIT_LFS_STATUS,"Status...",localGitRead(ui)),
+                item(TuinkCommand.GIT_LFS_TRACK,"Track...",localGitIdle(ui)),
+                item(TuinkCommand.GIT_LFS_UNTRACK,"Untrack...",localGitIdle(ui)),
+                separator(),item(TuinkCommand.GIT_LFS_FETCH,"Fetch...",localGitIdle(ui)),
+                item(TuinkCommand.GIT_LFS_PULL,"Pull...",localGitIdle(ui)))),
             submenu("git-bisect","Bisect",gitBisectEntries(ui)),
             submenu("git-merge","Merge & conflicts",gitMergeEntries(ui)),
             submenu("git-network","Remote",List.of(
@@ -786,6 +801,7 @@ final class TopMenuView {
         var git = ui.gitPreferences;
         return List.of(
             item(TuinkCommand.SETTINGS_GIT_IDENTITY, "Identity...", ui.gitAvailable || ui.gitFileHistoryAvailable),
+            item(TuinkCommand.SETTINGS_GIT_SIGNING,"Signing...",localGitRead(ui)),
             submenu("git-refresh", "Refresh", List.of(
                 item(TuinkCommand.GIT_REFRESH, "Refresh now"), separator(),
                 valueChoice(TuinkCommand.SETTINGS_GIT_REFRESH, "Manual only", "0", git.refreshSeconds() == 0),

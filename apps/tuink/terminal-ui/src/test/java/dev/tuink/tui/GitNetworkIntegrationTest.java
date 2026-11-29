@@ -15,10 +15,14 @@ import org.junit.jupiter.api.io.TempDir;
 class GitNetworkIntegrationTest {
     @TempDir Path root;
     Path bare(){return root.resolve("server.git");}
-    EditorWindowFixture fixture()throws Exception {
+    @FunctionalInterface interface FixtureSetup { void prepare() throws Exception; }
+    EditorWindowFixture fixture()throws Exception {return fixture(()->{});}
+    EditorWindowFixture fixture(FixtureSetup setup)throws Exception {
         Files.writeString(root.resolve("file.txt"),"base\n");
         git(root,"init","-b","main");git(root,"config","core.hooksPath",root.resolve("no-hooks").toString());git(root,"config","user.name","Fixture");git(root,"config","user.email","fixture@example.invalid");
         git(root,"add","file.txt");git(root,"commit","-m","BASE");git(root,"init","--bare","--initial-branch=main",bare().toString());git(root,"remote","add","origin",bare().toString());git(root,"push","-u","origin","main");
+        // Seed fixture commits before the window starts observing HEAD.
+        setup.prepare();
         var w=new EditorWindowFixture(root,"file.txt",false,List.of("base",""));
         w.resize(42,120);w.controller.openFolder(root);w.await(()->w.ui.gitAvailable&&w.ui.gitFileHistoryAvailable);w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));return w;
     }

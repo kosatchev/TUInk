@@ -8,6 +8,13 @@ Native command-menu helpers traverse submenus with keyboard input so CLI
 `--no-mouse` overrides remain testable; mouse-specific scenarios still click
 actual visible items. Source-focus checks use reversible Shift navigation and
 footer positions rather than requiring a visible terminal hardware cursor.
+The default scenario set requires `git-lfs` on PATH; the runner checks this
+before starting the matrix. Individual scenarios can be selected as positional
+arguments to `verification/ui/run.py`.
+
+Shared control selectors check labels and selected values independently of caret
+size. Operation results are verified through explicitly refreshed log snapshots
+and native Git state; the Source footer may truncate diagnostics.
 
 `./gradlew :app:uiHarnessTest` validates the screen parser, delayed field
 observations and process cleanup. It does not start Java. The parser observes
@@ -20,6 +27,12 @@ The scenarios protect the following user behavior:
 
 | Scenario | Invariant |
 |---|---|
+| `git-submodules` | Dirty child refusal, staged gitlink Update, actual child HEAD and unchanged parent index, ordinary Open folder and retained parent buffer/Undo. |
+| `git-lfs` | Real local LFS store: pointer versus missing object, Fetch then Pull exact content, Track/Untrack and retained staged pointers. Requires git-lfs on PATH. |
+| `git-signing` | Native SSH signature/trust, reviewed local defaults, missing-key failure, explicit Unsigned override, signed annotated tag and termios restoration. Requires ssh-keygen. |
+| `git-rebase-merges` | Reviewed parent links, moved-onto refusal, native two-parent graph and contents after preserving rebase. |
+| `git-bisect-run` | No command before Run tests, Stop without marks and terminated descendant, known first bad commit, explicit original-branch Reset. |
+| `git-changed-text` | Literal add/replace/remove hits, path/range and bounds, no results, shared expanded Diff, Source Undo and HEAD/refs/index/disk preservation. |
 | `git-worktrees` | Native Create, lock refusal, index.lock refusal, Unlock, Move, Repair, Remove and read-only Prune preview; branches, objects and original files remain intact. |
 | `git-patches` | Exact export bytes, all three import scopes, shared expandable Diff, stale input refusal and native index/working-file oracles. |
 | `git-commit-series` | Reviewed range export, exact authors/dates/messages/trees on import, native AM conflicts, restart, ignored future-path refusal, Continue and Abort. |

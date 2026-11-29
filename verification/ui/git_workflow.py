@@ -49,10 +49,18 @@ def git_workflow(regressions):
         assert git("config", "--local", "user.name").strip() == b"M1 Author"
         assert git("config", "--local", "user.email").strip() == b"m1@example.invalid"
         s.expect_document_focus("Source after Identity")
-        s.send(b"\x1b[Hsaved \x13")
-        s.expect(lambda: document.read_bytes() == b"saved base\n", "saved edited document", timeout=12)
+        s.send(b"\x1b[Hsaved ")
+        s.save(document,b"saved base\n","saved document acknowledged before Git selection",timeout=12)
         menus.activate(s, GIT, "Refresh")
-        menus.activate(s, GIT, "Actions for selection", "Open Diff")
+        menus.open_path(s,GIT,"Actions for selection","Open Diff")
+        s.expect(lambda:"Reading saved inputs…" not in s.screen.text,"saved inputs prepared before selecting Diff",timeout=15)
+        s.send(b"\x1b[H")
+        def diff_focused():
+            found=menus._find(s,"Open Diff")
+            if found is None:return False
+            row,column,_=found;line=s.screen.lines[row];return "›" in line[line.rfind("│",0,column)+1:column]
+        s.expect(diff_focused,"prepared Diff receives keyboard focus",timeout=15)
+        s.send(b"\r")
         s.expect(lambda: "Index → Working tree" in s.screen.text and "saved base" in s.screen.text,
                  "saved Diff before Stage", timeout=12)
         s.snapshot("saved-diff")
@@ -107,13 +115,18 @@ def git_workflow(regressions):
         document.write_text("staged second\n", encoding="utf-8"); git("add", "code.txt")
         document.write_text("working second\n", encoding="utf-8")
         menus.activate(s, GIT, "Refresh")
-        s.send(b"\x1bg")
+        s.send(b"\x1bg",0.7)
         s.expect(lambda: "Staged (1)" in s.screen.text and "Unstaged (1)" in s.screen.text
                  and "Refreshing" not in s.screen.text,
                  "fresh rows for a partially staged file", timeout=12)
-        # Home, then Down selects the first file row after metadata and Staged header.
         s.send(b"\x1b[H")
-        for _ in range(3): s.send(b"\x1b[B")
+        header=next(i for i,line in enumerate(s.screen.lines) if line.startswith("▾ Git Changes"))
+        group=next(i for i,line in enumerate(s.screen.lines) if line.startswith("▾ Staged"))
+        target=next(i for i,line in enumerate(s.screen.lines) if i>group and "code.txt" in line[:30])
+        for _ in range(target-header-1):s.send(b"\x1b[B")
+        menus.open_path(s,GIT,"Actions for selection","Open Diff")
+        s.expect(lambda:menus._find(s,"Unstage file") is not None,"staged file selected before Space")
+        menus.dismiss(s)
         s.send(b" ")
         s.expect(lambda: git("diff", "--cached", "--name-only") == b"", "Space unstages only Index", timeout=12)
         assert document.read_bytes() == b"working second\n"

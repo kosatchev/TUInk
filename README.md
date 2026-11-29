@@ -294,6 +294,7 @@ including directories nested inside a repository. Opening a folder separately
 is unnecessary. **Git Changes**, **Git Branches & Tags**, and **History** have
 independent headers and state. They coexist with Files, File Search, Notes and
 Note Search when the directory contains both a repository and a Notes vault.
+Git Changes retains its selected group header when a status refresh moves rows.
 Discovery keeps document focus and the saved dock visibility. With a working
 folder, Git and Notes remain attached to that folder when external documents
 are selected; without one they follow the active file. Closing a folder hides
@@ -365,7 +366,9 @@ Find and Copy use the common readonly text surface.
 (HEAD and Index), or Hard (HEAD, Index and saved working files). Unsaved Source
 uses the shared Save / Save copy / Cancel decision for Hard. Untracked or ignored
 paths that would obstruct checkout are refused, including directory contents;
-other untracked files remain. Changed refs, index or saved inputs require a new
+other untracked files remain. This check covers the complete physical index/tree,
+including paths hidden by `assume-unchanged` or `skip-worktree`; hidden saved bytes
+and index-flag changes participate in Review validation. Changed refs, index or saved inputs require a new
 Review. Reset during an active operation and unsupported nested-repository or
 directory/symlink transitions are refused before writing.
 
@@ -407,24 +410,102 @@ changes must be committed or stashed, while unsaved documents use the common
 Save / Save copy / Cancel decision. Reset returns to the original branch or
 recorded detached revision. Tests are run manually in this mode.
 
+**Git → Submodules → List / Open...** shows each staged gitlink's target OID,
+actual child HEAD, initialization and dirty/conflict state. Enter opens its
+ordinary Files folder. Initialize registers the selected URL; Update checks out
+the reviewed gitlink, with the existing authentication and Stop controls.
+Dirty children, conflicting gitlinks and checkout obstructions require an
+explicit resolution. Updating a child neither stages the parent gitlink nor
+creates a parent commit.
+
+**Git → Git LFS** shows extension availability, tracking patterns, pointer versus
+content and local object availability. Track/Untrack edits the root
+`.gitattributes`; it does not migrate existing commits. Fetch downloads objects
+from the selected configured remote without hydrating files. Pull hydrates
+reviewed, unchanged pointers. The real Git LFS extension must be installed;
+missing objects and authentication failures remain visible. Object checks use
+streaming hashes, including objects larger than the editor's text limit.
+
+**Settings → Git → Signing...** reviews repository overrides for OpenPGP, SSH or
+X.509, a key identifier, and independent commit/tag policies. Inherit Git keeps
+normal Git configuration precedence. Commit and annotated Tag also offer an
+explicit Inherit Git / Sign / Unsigned choice without changing defaults.
+**Git → Inspect history → Verify signature...** shows unsigned, valid, invalid
+or unverified together with the native signer's identity, fingerprint and trust.
+A valid cryptographic signature does not imply a universal trust decision.
+Keys, agents and pinentry remain managed by Git's configured external provider;
+TUInk does not store secret key material.
+
+**Git → Replay history → Rebase preserving merges...** reviews upstream/onto
+and the original parent links. Native rebase retains supported two-parent merge
+structure; conflict resolution and Continue/Skip/Abort use Current operation.
+Octopus merges, cousins and merge parents outside the reviewed series require
+an explicitly different external workflow. Moved refs invalidate Review.
+The completed ordered parent graph is checked before reporting success.
+
+**Git → Bisect → Run tests...** works after explicit good/bad Start. Review
+shows a shell command, a physical folder inside the worktree, per-test timeout
+(1–600 seconds) and maximum steps (1–256). Only Run tests executes the command.
+Exit 0 marks good, 1–127 marks bad except 125 (skip); infrastructure exits pause
+without a mark. Stop/timeouts terminate the owned process group. Tracked writes
+and checkout obstructions pause instead of replacing data. Details and Status
+show progress and native Bisect history. Reset remains a separate explicit action.
+
+**Git → Inspect history → Search changed text...** searches literal added or
+removed text, separately from searching commit messages or the current file.
+Choose an excluded start, included end and optional repository-relative path.
+The scan examines at most 2000 commits and returns at most 500 results; reached
+limits are labelled. Enter opens the same expandable Unified/Parallel Diff with
+Find and Copy. The query accepts one line, up to 1024 characters.
+
 **Git → Stash** lists saved entries in the main area and in the collapsible
 **Stashes** group of Git Changes. Enter opens separate Index, Working tree and
 Untracked sections in the ordinary expandable Unified/Parallel Diff, with
 Find/Copy. The list shows the message, creation time, original branch and OID.
 The workspace palette retains its repository while Stash tabs retain their own.
 
-Create offers a message, All saved changes / Selected file + saved index,
-Include untracked and Keep index. Git also captures the prepared index when
-selecting a file; other working files stay in place. Unsaved documents use the
+Create offers a message, All saved changes / Selected file,
+Include untracked and Keep index. Selected file captures only that file’s index
+and working versions; unrelated prepared index entries are excluded. Candidate
+Index, Working tree and Untracked trees are verified before publication and
+working-file cleanup. A selected rename reviews both endpoints. Other working
+files and index entries stay in place. Unsaved documents use the
 shared Save / Save copy / Cancel decision. A new saved copy stays outside the
 pending Stash scope; unsaved Buffer text is never silently treated as saved data.
+Git captures canonical file modes and blobs through an owned temporary index,
+including raw symlink targets and `core.symlinks` / `core.filemode` behavior.
+Read-only capture uses a separate temporary object store and leaves the real
+index, objects and worktree unchanged. Raw file fingerprints are separate from
+Git's clean conversions. Intent-to-add entries require staging or external Git
+because Stash cannot restore their index flags exactly.
+Review also captures `skip-worktree` / `assume-unchanged` flags and the saved
+bytes they hide from status. Changes outside the selected scope must remain intact.
 
 Apply retains the entry; Restore index additionally restores the prepared state.
 Apply and drop removes the reviewed entry only after successful application.
+Native Git prepares the result in a separate gitdir/worktree. A shared executor
+publishes those artifacts and compares complete raw file, index and ref state
+before permitting a drop. Each mutation retains a durable local recovery record.
+External filters and custom merge drivers require external Git; hooks invoked by
+the reviewed operation disable automatic stash removal. Unrelated hooks do not
+block it; explicit Drop publishes only the prepared stash metadata without hooks.
+See [prepared Git changes](docs/prepared-git-changes.md)
+for scope, admission limits and recovery instructions.
+Switch, Reset, Merge, replay/AM, Pull, Bisect, submodule checkout and LFS writes
+also compute working files in a protected checkout and publish with exclusive
+creation. A late file is retained and an incomplete native publication requires
+recovery before another write or a successful result check. Clone/Init and
+worktree creation use owned directory artifacts; worktree removal retains the
+entire physical directory. A cancelled clone retains its partial download in the
+reported recovery folder without publishing the requested destination.
+Unexpected file/index changes or an inconclusive check retain the recovery entry.
 Conflicts retain the entry and use the shared Merge Result. Create branch from
 stash reviews the recorded base and new name, restores the saved index and
 working tree, and then drops the selected entry after success. Drop changes only
 the selected stash record. Changed lists, files or index require a fresh review.
+Stash checkout refuses untracked or ignored local paths that would be overwritten;
+the local files and stash entry are kept. This protection is checked again before
+dispatch, including when creating a branch from an older stash base.
 
 **Remotes...** opens a searchable list in the main area with Fetch/Push URLs,
 configuration scope and the last known Fetch result/time. Add/Edit/Remove affect
@@ -433,6 +514,9 @@ only; server branches and local refs are kept when removing a remote. Multiple
 Push URLs require separate remotes. Failed or interrupted transfers expose the
 observed per-ref result; an unconfirmed write blocks further writes until
 **Check result** establishes the server state. A new Review revalidates inputs.
+
+Git's `insteadOf` and `pushInsteadOf` URL rules remain active. HTTPS, SSH and Git
+URLs may use bracketed IPv6 addresses.
 
 Existing Git credential helpers and SSH agent remain in use. Supported Git/SSH
 askpass requests open **Git authentication** with masked input; responses are kept
@@ -485,7 +569,7 @@ live/frozen Preview, Files, Notes discovery and histories reconcile with the
 actual result; Undo remains available. Enter on a branch still expands its
 graph. Create lightweight or annotated local tags, inspect annotations through
 **Actions for selection → Tag details**, and delete only the selected local
-tag. Annotated tags inherit configured Git signing; lightweight tags remain
+tag. Annotated tags offer Inherit Git / Sign / Unsigned; lightweight tags remain
 unsigned. Rename preserves the branch configuration and a reflog up to 4 MiB;
 larger reflogs require external Git. Switch, Rename and source-ref tag leases
 currently require Git's files ref storage.
@@ -1667,6 +1751,7 @@ libs/
     model/                  # :notes — Java 17 metadata, grouping and search
     jvm/                    # :notes-jvm — configuration, inventory and publication
   files/
+    attributes-jvm/         # :file-attributes-jvm — access policies and Linux ACL provider
     operations-jvm/         # :file-operations-jvm — guarded operations and history
   markdown/
     preview/                # :markdown-preview — portable models and contracts

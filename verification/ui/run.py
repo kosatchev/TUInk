@@ -1110,7 +1110,9 @@ class Regressions:
         # must preserve the text, clean state and Undo history.
         original = "z" * 2_700_000 + "a" * 66 + "\n" + "z" * 2_700_000
         document = self.fixture("identical-replace-budget", original)
-        with self.session("identical-replace-budget", document) as session:
+        with self.session("identical-replace-budget", document, wait_for_startup=False) as session:
+            from terminal import startup_ready
+            session.expect(lambda: startup_ready(session.screen, document, False), "long document ready", timeout=30)
             session.send(b"\x06\x1b[200~" + b"a" * 64 + b"?a\x1b[201~")
             session.send(b"\t" * 3 + b" \x1b[B\r")
             session.expect(lambda: "[Wildcard ▾]" in session.screen.text, "wildcard search enabled")
@@ -1121,7 +1123,7 @@ class Regressions:
             session.send(b"\x12")
             session.expect(lambda: "Search is too complex" in session.screen.text
                            or "Match found; text unchanged" in session.screen.text,
-                           "bounded identical replacement outcome")
+                           "bounded identical replacement outcome", timeout=15)
             if "Search is too complex" in session.screen.text:
                 assert status(session) == before, session.screen.text
             assert "*" not in session.screen.lines[0], "an identical replacement made the document dirty"
@@ -1313,7 +1315,9 @@ class Regressions:
         # row-count indices instead of every offscreen line's wrap-start list.
         original = "word\n" * 400_000
         document = self.fixture("large-wrap", original)
-        with self.session("large-wrap", document) as session:
+        with self.session("large-wrap", document, wait_for_startup=False) as session:
+            from terminal import startup_ready
+            session.expect(lambda: startup_ready(session.screen, document, False), "large document ready", timeout=30)
             activate_menu_item(session, b"\x1bOR", "Wrap Lines", b"w")
             session.expect(lambda: "Wrap lines enabled" in session.screen.text, "enabled wrapping")
             for columns in (81, 82, 83, 84):
@@ -1327,7 +1331,10 @@ class Regressions:
         document = self.fixture("tabs", original)
         with self.session("tabs", document) as session:
             for _ in range(3):
+                top = re.search(r"ROW\d{4}\|", document_rows(session)[0])[0]
                 session.mouse(65, 10, 15)
+                session.expect(lambda: re.search(r"ROW\d{4}\|", document_rows(session)[0])[0] != top,
+                               "wheel scroll rendered before capturing the viewport")
             before = document_rows(session)
             session.save(document, original)
             # Notifications reserve their own row. Once it expires, the full
@@ -1917,13 +1924,9 @@ class Regressions:
             session.expect(lambda: recovery_prompt(session, 1), "draft survives recovery Quit and the next launch")
             session.send(b"n", 0.7)
             session.expect(lambda: "Unsaved drafts:" not in session.screen.text, "postponed recovery before reopening File")
-            session.send(b"\x1bOP")
-            session.expect(lambda: "Recover drafts" in session.screen.text, "File recovery action")
-            row, column = next((row, line.index("Recover drafts"))
-                               for row, line in enumerate(session.screen.lines) if "Recover drafts" in line)
-            session.mouse(0, row, column + 2)
-            session.mouse(0, row, column + 2, release=True)
-            session.expect(lambda: recovery_prompt(session, 1), "postponed draft reopened from File")
+            session.expect_document_focus("document admission completed before reopening recovery",timeout=12)
+            menus.activate(session,b"\x1bOP","Recover drafts...")
+            session.expect(lambda: recovery_prompt(session, 1), "postponed draft reopened from File",timeout=12)
             session.send(b"\x11")
             session.expect(lambda: session.poll() is not None, "Ctrl+Q quits from reopened recovery", timeout=5)
             assert session.status == 0, "reopened recovery quit exited with an error"
@@ -2544,6 +2547,30 @@ class Regressions:
         from git_rewrite import git_rebase_pull
         git_rebase_pull(self)
 
+    def git_submodules(self):
+        from git_advanced_tools import git_submodules
+        git_submodules(self)
+
+    def git_lfs(self):
+        from git_advanced_tools import git_lfs
+        git_lfs(self)
+
+    def git_signing(self):
+        from git_advanced_tools import git_signing
+        git_signing(self)
+
+    def git_rebase_merges(self):
+        from git_advanced_tools import git_rebase_merges
+        git_rebase_merges(self)
+
+    def git_bisect_run(self):
+        from git_advanced_tools import git_bisect_run
+        git_bisect_run(self)
+
+    def git_changed_text(self):
+        from git_advanced_tools import git_changed_text
+        git_changed_text(self)
+
     def git_worktrees(self):
         from git_local_tools import git_worktrees
         git_worktrees(self)
@@ -2750,6 +2777,7 @@ class Regressions:
         with self.session("git-tree", repository, timeout=90) as session:
             session.resize(40, 120)
             session.send(b"\x05")
+            session.expect(lambda: any(text.startswith("▾ Files") for text in session.screen.lines), "Files palette focus rendered")
             row = next(i for i, text in enumerate(session.screen.lines) if text.startswith("▾ Files"))
             dots = session.screen.lines[row].index("⋮")
             session.mouse(0, row, dots); session.mouse(0, row, dots, release=True)
@@ -2766,6 +2794,7 @@ class Regressions:
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~\x1bg")
             session.expect(lambda: "Conflicts (1)" in session.screen.text and "Staged (" in session.screen.text, "saved status with separate dirty Source")
             session.send(b"\x05")
+            session.expect(lambda: any(text.startswith("▾ Files") for text in session.screen.lines), "return to Files palette rendered")
             files_row = next(i for i, row in enumerate(session.screen.lines) if row.startswith("▾ Files"))
             dots = session.screen.lines[files_row].index("⋮")
             session.mouse(0, files_row, dots); session.mouse(0, files_row, dots, release=True)
@@ -2949,7 +2978,8 @@ class Regressions:
                            and "▸ M b.txt" in body(session), "one comparison contains the commit's files")
             session.send(b"\r")
             session.expect(lambda: "▾ M a.txt" in body(session) and "+ a new" in body(session), "first file expands inline")
-            session.send(b"\x06b.txt\r\x1b", 0.7)
+            session.send(b"\x06b.txt\r\x1b[27u")
+            session.expect(lambda: "Find:" not in body(session), "Diff Find closed before expanding another file")
             session.send(b"\r")
             session.expect(lambda: "▾ M a.txt" in body(session) and "▾ M b.txt" in body(session)
                            and "+ a new" in body(session) and "+ b new" in body(session), "two independent expanded files")
@@ -2976,7 +3006,8 @@ class Regressions:
             session.expect(lambda: "Before" in body(session)
                            and "▾ M a.txt" in body(session) and "▾ M b.txt" in body(session),
                            "the selected mode and expanded files survive narrow resize")
-            session.send(b"\x06b new\r\x1b", 0.7)
+            session.send(b"\x06b new\r\x1b[27u", 0.7)
+            session.expect(lambda: "Find:" not in body(session), "Diff Find closed before Version")
             session.send(b"v")
             session.expect(lambda: "Historical file · read only" in session.screen.text and "Path: b.txt" in session.screen.text
                            and "b new" in body(session), "Version uses the file owning an inline row")
@@ -3230,14 +3261,18 @@ class Regressions:
             session.save(document, buffer, "the exact unsaved Source survives branch comparisons")
             session.send(b"\x1bk")
             session.expect(lambda: "Topological ▾" in session.screen.text and "topic commit" in session.screen.text, "reopened branch catalog")
+            session.send(b"\x06\x01topic\r")
+            session.expect(lambda: not session.screen.cursor_visible or "Find:" not in session.screen.lines[session.screen.row], "branch filter accepted before comparison")
             session.send(b"c")
-            session.expect(lambda: "Base:" in session.screen.text and "common.txt" in session.screen.text, "selected topic retains its filter")
+            session.expect(lambda: "Base:" in session.screen.text and "common.txt" in session.screen.text and "Enter Diff · Esc tree" in session.screen.text, "selected topic comparison is ready before changing its ref")
             git("update-ref", "refs/heads/topic", head)
             session.send(b"\r")
             session.expect(lambda: "Selected branch changed" in session.screen.text, "moved branch refuses stale file Diff")
             session.send(b"\x1br")
             session.expect(lambda: "Topological ▾" in session.screen.text and "topic commit" not in session.screen.text
                            and head[:12] in session.screen.lines[-1], "Refresh rereads moved refs")
+            session.send(b"\x06\x01topic\r")
+            session.expect(lambda: not session.screen.cursor_visible or "Find:" not in session.screen.lines[session.screen.row], "refreshed branch selected")
             session.send(b"c")
             session.expect(lambda: "No changed files" in session.screen.text, "equal pinned trees are explicitly empty")
             session.send(b"\x1bg")
@@ -3378,14 +3413,16 @@ class Regressions:
             source = shutil.which(command)
             if source is not None:
                 (empty_path / command).symlink_to(source)
-        with self.session("git-missing", repository, env_overrides={"PATH": str(empty_path)}) as session:
+        with self.session("git-missing", repository, env_overrides={"PATH": str(empty_path)}, wait_for_startup=False) as session:
+            from terminal import startup_ready
+            session.expect(lambda: startup_ready(session.screen, repository, True), "directory ready with Git intentionally missing", timeout=30)
             session.send(b"\x1bg")
             session.expect(lambda: "Cannot start Git" in session.screen.text and "Git Changes" not in session.screen.text,
                            "missing Git reports the error without adding a repository palette")
             session.finish()
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-actions", "git-stage", "git-workflow", "git-workflow-compact", "git-batch", "git-fragments", "git-history-actions", "git-milestone-m2", "git-network", "git-network-auth", "git-merge", "git-merge-external", "git-stash", "git-stash-branch", "git-milestone-m4", "git-versions", "git-refs", "git-switch", "git-operation", "git-foundation", "git-graph", "file-history", "git-files-diff", "session-history", "palette-scrollbars", "history-views", "git-rewrite", "git-interactive-rebase", "git-replay-resume", "git-rebase-pull", "git-reset", "git-reflog", "git-push-lease", "git-milestone-m5", "git-worktrees", "git-patches", "git-commit-series", "git-ignore", "git-bisect")
+SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-actions", "git-stage", "git-workflow", "git-workflow-compact", "git-batch", "git-fragments", "git-history-actions", "git-milestone-m2", "git-network", "git-network-auth", "git-merge", "git-merge-external", "git-stash", "git-stash-branch", "git-milestone-m4", "git-versions", "git-refs", "git-switch", "git-operation", "git-foundation", "git-graph", "file-history", "git-files-diff", "session-history", "palette-scrollbars", "history-views", "git-rewrite", "git-interactive-rebase", "git-replay-resume", "git-rebase-pull", "git-reset", "git-reflog", "git-push-lease", "git-milestone-m5", "git-worktrees", "git-patches", "git-commit-series", "git-ignore", "git-bisect", "git-submodules", "git-lfs", "git-signing", "git-rebase-merges", "git-bisect-run", "git-changed-text")
 
 
 def classpath_manifest(classpath):

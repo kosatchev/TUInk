@@ -94,14 +94,15 @@ final class GitRewriteDialog {
                 field(targets,labels,Target.NAME,s.name,s.rewriteMode.rebase()?"Upstream: ":"Commit/ref: ",x,y++,w,space,editable);
                 if(s.rewriteMode.rebase()) {
                     field(targets,labels,Target.EMAIL,s.email,"Onto: ",x,y++,w,space,editable);
-                    check(targets,Target.REWRITE_FLATTEN,"Flatten merges (explicit)",s.rewriteFlatten,v->{s.rewriteFlatten=v;s.rewritePlan=null;},x,y++,w,space,editable);
+                    if(s.rewriteMode==RepositoryRewrite.Mode.PRESERVE)labels.add(new Label(y++,"Preserve ordered merge parents · native rebase-merges plan"));
+                    else check(targets,Target.REWRITE_FLATTEN,"Flatten merges (explicit)",s.rewriteFlatten,v->{s.rewriteFlatten=v;s.rewritePlan=null;},x,y++,w,space,editable);
                 } else if(s.sourcePicker!=null) {
                     labels.add(new Label(y,"Mainline:"));parentPicker=s.sourcePicker.layout(new Rect(x+10,y++,Math.max(1,Math.min(w-10,s.sourcePicker.width())),1),bounds);
                     targets.add(new RoutedTarget<>(Target.SOURCE_PICKER,parentPicker.mapOutput(a->(Runnable)()->s.rewritePlan=null),space,true,editable));
                 }
                 if(s.rewriteDraft!=null) {
                     var draft=s.rewriteDraft;
-                    labels.add(new Label(y++,s.rewriteMode.rebase()?"Onto @"+draft.ontoId().substring(0,12)+" · "+s.rewriteSteps.size()+" commits · "+draft.flattened().size()+" merges omitted":"Source @"+draft.sourceId().substring(0,12)+" · "+draft.commits().getFirst().parents().size()+" parent(s)"));
+                    labels.add(new Label(y++,s.rewriteMode.rebase()?"Onto @"+draft.ontoId().substring(0,12)+" · "+s.rewriteSteps.size()+" commits · "+(s.rewriteMode==RepositoryRewrite.Mode.PRESERVE?draft.commits().stream().filter(c->c.parents().size()>1).count()+" merges preserved":draft.flattened().size()+" merges omitted"):"Source @"+draft.sourceId().substring(0,12)+" · "+draft.commits().getFirst().parents().size()+" parent(s)"));
                     boolean interactive=s.rewriteMode==RepositoryRewrite.Mode.INTERACTIVE;
                     int listHeight=interactive?Math.min(Math.max(3,s.rewriteSteps.size()),Math.max(3,bottom-5-y-6)):Math.max(1,bottom-5-y);
                     var list=new ListView(s.rewriteSteps.size(),i->s.rewriteSteps.get(i).label(),s.files).layout(new Rect(x,y,w,listHeight));s.files=list.state();y+=listHeight;

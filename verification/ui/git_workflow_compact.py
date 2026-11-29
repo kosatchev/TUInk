@@ -34,9 +34,13 @@ def git_workflow_compact(regressions):
         before_config = (repo / ".git/config").read_bytes()
         menus.activate(s, menus.SETTINGS, "Git", "Identity...")
         s.expect(lambda: "Effective:" in s.screen.text and "Reading Git" not in s.screen.text, "local identity loaded")
-        s.send(b"\r\x1b[B\r")
-        s.expect(lambda: "Global" in s.screen.text and "Reading Git" not in s.screen.text and "Effective:" in s.screen.text,
-                 "explicit Global identity scope", timeout=12)
+        s.send(b"\r")
+        s.expect(lambda:any("✓ Repository" in line for line in s.screen.lines),"identity scope popup")
+        s.send(b"\x1b[B\r")
+        def global_ready():
+            name=next((line.split("Name:",1)[1].split("│",1)[0].strip() for line in s.screen.lines if "Name:" in line),None)
+            return "Scope:[Global▾]" in s.screen.text.replace(" ","") and "Reading Git" not in s.screen.text and name=="" and not any("✓ Repository" in line for line in s.screen.lines)
+        s.expect(global_ready,"loaded Global identity fields",timeout=15)
         s.send(TAB + b"Global Author" + TAB + b"global@example.invalid" + TAB + b"\r")
         s.expect(lambda: "Git identity updated" in s.screen.text and "Email:" not in s.screen.text,
                  "Global identity applied", timeout=12)

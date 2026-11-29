@@ -44,7 +44,7 @@ def _review(s, *, from_message=False):
 
 def _finish(s, title, condition):
     s.send(b"\r")
-    s.expect(lambda: condition() and "┌─" + title not in s.screen.text,
+    s.expect(lambda: "┌─" + title not in s.screen.text and condition(),
              title + " native result", timeout=35)
 
 

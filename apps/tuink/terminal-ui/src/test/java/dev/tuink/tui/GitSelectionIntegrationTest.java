@@ -337,10 +337,19 @@ class GitSelectionIntegrationTest {
     }
 
     private static void openActions(EditorWindowFixture window) throws Exception {
-        window.event(KeyStroke.of(KeyStroke.Key.F8));
-        window.await(() -> window.ui.gitSelection.available());
-        window.openMenuSubmenu(GitSelectionActions.MENU_KEY);
-        window.await(() -> window.ui.gitSelection.openEnabled());
+        // A queued catalog refresh can revoke the first menu before the test
+        // captures an action. Follow its explicit reopen instruction here;
+        // changes injected after this method still have to revoke that action.
+        for (int attempt = 0; attempt < 3; attempt++) {
+            window.event(KeyStroke.of(KeyStroke.Key.F8));
+            window.await(() -> window.ui.gitSelection.available());
+            window.openMenuSubmenu(GitSelectionActions.MENU_KEY);
+            window.await(() -> window.ui.gitSelection.openEnabled()
+                || window.ui.gitSelection.status().equals(GitSelectionActions.STALE));
+            if (window.ui.gitSelection.openEnabled()) return;
+            closeMenus(window);
+        }
+        fail("Selection did not settle before capturing Actions");
     }
 
     private static void invoke(EditorWindowFixture window, TuinkCommand command) {

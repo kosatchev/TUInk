@@ -163,7 +163,7 @@ final class GitDiffFiles {
         return new GitDiffFiles(titles,inputs);
     }
     static GitDiffFiles trees(RepositoryInspect.Trees value) {
-        var titles=new ArrayList<>(List.of("Commit trees · "+value.label(),"Before: "+value.before().commitId(),"After: "+value.after().commitId()));
+        var titles=new ArrayList<>(List.of("Commit trees · "+value.label(),"Before: "+(value.before()==null?"empty tree":value.before().commitId()),"After: "+value.after().commitId()));
         if(value.truncated())titles.add("File list limited");
         return new GitDiffFiles(titles,value.changes().stream().map(c->new Trees(new RepositoryInspect.TreeFile(value,c))).toList());
     }

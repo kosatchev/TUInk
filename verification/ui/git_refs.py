@@ -80,13 +80,13 @@ def git_refs(regressions):
         _choose(s, "main"); _dialog(s, "Clear upstream"); s.send(b"\r")
         s.expect(lambda: "Target:" not in s.screen.text, "upstream cleared", timeout=12)
         _choose(s, "main"); _dialog(s, "Create tag")
-        s.send(b"v-light" + TAB + TAB + b"\r"); _done(s, git, "v-light", base)
+        s.send(b"v-light" + TAB + TAB + TAB + b"\r"); _done(s, git, "v-light", base)
         assert git("cat-file", "-t", "v-light").strip() == b"commit"
         _choose(s, "v-light"); s.send(b"\r")
         s.expect(lambda: "[v-light]" in s.screen.text, "new tag decorates its graph commit", timeout=12)
         s.snapshot("tag-commit-decoration")
         _choose(s, "main"); _dialog(s, "Create tag")
-        s.send(b"v-annotated" + TAB + b"\r\x1b[B\r" + TAB + b"Release annotation\rSecond line" + TAB + b"\r")
+        s.send(b"v-annotated" + TAB + b"\r\x1b[B\r" + TAB + TAB + b"Release annotation\rSecond line" + TAB + b"\r")
         s.expect(lambda: "Target:" not in s.screen.text, "annotated tag created", timeout=15)
         assert git("cat-file", "-t", "v-annotated").strip() == b"tag"
         assert b"Release annotation\nSecond line" in git("cat-file", "tag", "v-annotated")

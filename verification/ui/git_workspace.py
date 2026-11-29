@@ -32,7 +32,7 @@ def _paste_and_save(session, target, expected):
     session.expect(lambda: "Save As:" in session.screen.text, "copied text in a separate Source")
     session.send(b"\x01\x1b[200~" + str(target).encode() + b"\x1b[201~\r")
     session.expect_saved(target, expected, "exact copied source bytes", timeout=8)
-    session.send(b"\x17")
+    session.send(b"\x17\x1b[27u")
     session.expect(lambda: "▾ M code.txt" in session.screen.text, "return to the same Diff")
 
 
@@ -81,7 +81,8 @@ def git_workspace(regressions):
         session.send(b"\x01\x03")
         _paste_and_save(session, regressions.root / "copied-parallel.txt", after)
         # Mouse selection stays on the before side, including real tabs and literal separators.
-        row = next(i for i, line in enumerate(session.screen.lines) if "old + │" in line[31:])
+        session.expect(lambda: any("old + │" in line for line in session.screen.lines), "before side visible after returning to Diff")
+        row = next(i for i, line in enumerate(session.screen.lines) if "old + │" in line)
         x = session.screen.lines[row].index("old + │") - 2  # escaped source tab occupies two cells
         session.mouse(0, row, x)
         session.mouse(32, row, x + len("\\told + │ e") + 1)

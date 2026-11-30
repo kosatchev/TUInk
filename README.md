@@ -35,8 +35,8 @@ without learning an editor command language.
 - **Edit code comfortably.** TUInk provides syntax highlighting, line and word
   wrapping, auto-indent, autopairs, automatic lists, visible whitespace,
   rainbow brackets, and line-comment toggling.
-- **See what changed.** Gutter markers distinguish edits since the last save
-  from edits since the file was opened.
+- **See what changed.** Gutter markers show unsaved edits in color and saved
+  Git changes in gray.
 - **Read Markdown in paired tabs.** `Ctrl+P` opens or selects Preview immediately
   to the right of Source. Read framed tables, Mermaid flowcharts and sequences,
   and two-dimensional TeX formulas as terminal text.
@@ -133,7 +133,19 @@ and change markers also use neutral styles in the monochrome theme.
   formats;
 - bracket matching, rainbow brackets, and visible whitespace;
 - switchable line/word wrapping, auto-indent, autopairs, and automatic lists;
-- two gutter-diff layers: `saved -> current` and `open -> current`.
+- line gutter markers for additions (`+`), deletions (`-`) and changes (`~`).
+
+In a Git file, colored gutter markers show edits since the last save, and gray
+markers show saved text changes relative to `HEAD`. An unsaved change takes
+priority on the same line. Gray markers remain after staging and reopening the
+file, and disappear when the saved text matches `HEAD`. Gray Git markers use
+the same Histogram text alignment as Git Diff. They show replacements as
+`~` and disappear if the precise comparison exceeds its work limit. Renamed
+files use their original path in `HEAD`. New saved files listed by Git use the
+empty tree as their baseline. For other files, gray markers show changes since
+opening. **View → Text appearance → Gutter diff** controls the comparison
+method for editor changes and can disable the markers. Reading a committed
+version uses the Git Diff input limit.
 
 Extremely long combining sequences are displayed as replacement glyphs while
 the original text remains available for editing, copying, and saving.
@@ -611,6 +623,12 @@ leaves the buffer unchanged. Index and saved-file admission are bounded at
 32 MiB; Diff has its own smaller budget. Conflicts, symlinks, submodules and
 unsupported index flags require a suitable Git workflow outside this step.
 `post-index-change` runs against the published real index.
+
+**Settings → Git → Auto-stage on save** is off by default and applies to the
+current repository, including its linked worktrees. After a successful Save
+(`Ctrl+S`), only the saved tracked file is staged and the status reads
+**Saved · Staged**. Repeat saves update a fully staged file. The index keeps
+manually selected changes when the file is partially staged.
 
 Git Changes groups collapse with Enter; **Unsaved** lists open dirty documents
 separately, including documents whose saved files are clean. Enter on an Unsaved

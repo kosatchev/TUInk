@@ -7,7 +7,8 @@ public enum GutterDiffMode {
     DISABLED("Disabled"),
     HISTOGRAM("Histogram"),
     MYERS("Myers"),
-    STABLE("Stable");
+    STABLE("Stable"),
+    EXACT("Exact gutter");
 
     private final String label;
 
@@ -24,7 +25,8 @@ public enum GutterDiffMode {
             case DISABLED -> HISTOGRAM;
             case HISTOGRAM -> MYERS;
             case MYERS -> STABLE;
-            case STABLE -> DISABLED;
+            case STABLE -> EXACT;
+            case EXACT -> DISABLED;
         };
     }
 }

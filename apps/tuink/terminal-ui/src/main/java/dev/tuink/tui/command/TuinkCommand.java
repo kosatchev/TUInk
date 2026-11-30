@@ -61,6 +61,7 @@ public enum TuinkCommand {
     PROJECT_SEARCH_IN_FOLDER("tuink.project-search.folder", "Search in selected folder"),
     PROJECT_SEARCH_SETTINGS("tuink.project-search.settings", "Project search settings"),
     SETTINGS_GIT_REFRESH("tuink.settings.git.refresh", "Git background refresh interval"),
+    SETTINGS_TOGGLE_GIT_AUTO_STAGE("tuink.settings.git.auto-stage", "Auto-stage on save"),
     SETTINGS_GIT_ENTRIES("tuink.settings.git.entries", "Git status and file list limit"),
     SETTINGS_GIT_HISTORY("tuink.settings.git.history", "Git history limit"),
     SETTINGS_GIT_DIFF("tuink.settings.git.diff", "Git Diff input size limit"),

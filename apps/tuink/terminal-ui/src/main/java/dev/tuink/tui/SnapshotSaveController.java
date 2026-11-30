@@ -1,12 +1,14 @@
 package dev.tuink.tui;
 
 import dev.tuink.editor.session.document.DocumentIoCoordinator;
+import dev.tuink.editor.session.document.DocumentSaveSubject;
 import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.tui.flow.ConfirmChoice;
 import dev.tuink.tui.flow.UiModalState;
 import java.util.ArrayList;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /** Owns detached saves and per-presentation UI publication for closed preview sources. */
 final class SnapshotSaveController implements AutoCloseable {
@@ -17,18 +19,26 @@ final class SnapshotSaveController implements AutoCloseable {
     record Completion(DocumentIoController.Operation operation, DocumentIoCoordinator.Transition transition,
         SnapshotSaveWorkflow.Result result) {}
     private final Consumer<Completion> onCompleted;
+    private final Function<DocumentSaveSubject, GitAutoStage> autoStageFor;
     private SnapshotSaveWorkflow.Request pending;
-    private record SaveUiAttempt(SnapshotSaveWorkflow.Request request, UiRecipient recipient, long noticeRevision) {}
+    private record SaveUiAttempt(SnapshotSaveWorkflow.Request request, UiRecipient recipient, long noticeRevision,
+                                 GitAutoStage autoStage) {}
     private SaveUiAttempt pendingUi;
     private boolean closed;
 
     SnapshotSaveController(TerminalEditorApp host, TerminalEditorApp.SessionContext context, DocumentIoController io,
         Runnable invalidate, Consumer<Completion> onCompleted) {
+        this(host, context, io, invalidate, onCompleted, subject -> null);
+    }
+
+    SnapshotSaveController(TerminalEditorApp host, TerminalEditorApp.SessionContext context, DocumentIoController io,
+        Runnable invalidate, Consumer<Completion> onCompleted, Function<DocumentSaveSubject, GitAutoStage> autoStageFor) {
         this.host = Objects.requireNonNull(host);
         this.context = Objects.requireNonNull(context);
         this.io = Objects.requireNonNull(io);
         this.invalidate = Objects.requireNonNull(invalidate);
         this.onCompleted = Objects.requireNonNull(onCompleted);
+        this.autoStageFor = Objects.requireNonNull(autoStageFor);
     }
 
     void saveCurrent(PreviewTab preview) {
@@ -87,6 +97,7 @@ final class SnapshotSaveController implements AutoCloseable {
     }
 
     DocumentIoController.Operation pendingOperation() { return pending == null ? null : io.pendingOperation(); }
+    boolean autoStageSaving() { return pendingUi != null && pendingUi.autoStage() != null; }
 
     /** True after a provider has crossed its publication fence. */
     boolean writing() { return pending != null && pending.operation().publishing(); }
@@ -176,20 +187,23 @@ final class SnapshotSaveController implements AutoCloseable {
             request = request.submitted(preview.uiState().saveAsInput.text(), preview.uiState().filenameRevision);
         pending = request;
         updateProgress();
+        var autoStage = request.purpose() == SnapshotSaveWorkflow.SavePurpose.CURRENT && !request.inspecting()
+            ? autoStageFor.apply(subject) : null;
         SaveUiAttempt attempt = new SaveUiAttempt(request, UiRecipient.presentation(preview, UiRecipient.Flow.LOCAL),
-            originalNoticeRevision < 0 ? notification(preview.uiState()).revision() : originalNoticeRevision);
+            originalNoticeRevision < 0 ? notification(preview.uiState()).revision() : originalNoticeRevision, autoStage);
         pendingUi = attempt;
         var submitted = request;
-        io.submitSave(submitted::perform, completion -> completed(attempt, completion));
+        io.submitSave(() -> GitAutoStage.perform(autoStage, submitted::perform), completion -> completed(attempt, completion));
         invalidate.run();
     }
 
     private void completed(SaveUiAttempt attempt,
-        DocumentIoController.Completion<DocumentIoCoordinator.Completion> completion) {
+        DocumentIoController.Completion<GitAutoStage.Save> completion) {
         var request = attempt.request();
         // Storage owns receipt acceptance. UI retirement never discards a
         // committed receipt or redirects it to a different presentation.
-        var transition = request.accept(completion.value(), completion.failure());
+        var work = completion.value();
+        var transition = request.accept(work == null ? null : work.completion(), completion.failure());
         boolean currentAttempt = pending == request && pendingUi == attempt;
         if (currentAttempt) { pending = null; pendingUi = null; }
         UiRecipient recipient = attempt.recipient();
@@ -215,7 +229,8 @@ final class SnapshotSaveController implements AutoCloseable {
         boolean preserveFilename = request.submission() != null
             && (recipient.state().filenameRevision != request.submission().filenameRevision()
                 || !recipient.state().saveAsInput.text().equals(request.submission().filename()));
-        apply(recipient, result, preserveFilename, attempt.noticeRevision());
+        apply(recipient, result, preserveFilename, attempt.noticeRevision(),
+            result.saved() ? work.notice(result.notice()) : result.notice());
         if (result.pendingSave() != null) start(result.pendingSave(), attempt.noticeRevision());
         else if (result.overwriteApproval() == null) onCompleted.accept(new Completion(completion.operation(), transition, result));
         invalidate.run();
@@ -234,10 +249,11 @@ final class SnapshotSaveController implements AutoCloseable {
     }
 
     private void apply(PreviewTab preview, SnapshotSaveWorkflow.Result result, boolean preserveFilename) {
-        apply(UiRecipient.presentation(preview, UiRecipient.Flow.LOCAL), result, preserveFilename, -1);
+        apply(UiRecipient.presentation(preview, UiRecipient.Flow.LOCAL), result, preserveFilename, -1, result.notice());
     }
 
-    private void apply(UiRecipient recipient, SnapshotSaveWorkflow.Result result, boolean preserveFilename, long noticeRevision) {
+    private void apply(UiRecipient recipient, SnapshotSaveWorkflow.Result result, boolean preserveFilename, long noticeRevision,
+                       SaveWorkflow.Notice notice) {
         if (!recipient.current(context, null)) return;
         var ui = recipient.state();
         if (!preserveFilename && !UiEffects.filename(ui, result.filename())) {
@@ -247,7 +263,7 @@ final class SnapshotSaveController implements AutoCloseable {
         UiEffects.modal(ui, result.modalState(), preserveFilename);
         ui.snapshotOverwriteApproval = result.overwriteApproval();
         if (result.focusFilename()) UiEffects.focusFilename(ui);
-        UiEffects.notice(notification(ui), result.notice(), noticeRevision);
+        UiEffects.notice(notification(ui), notice, noticeRevision);
         invalidate.run();
     }
 

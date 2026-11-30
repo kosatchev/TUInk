@@ -2,9 +2,12 @@ package dev.tuink.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.tuink.diff.jgit.JgitLineDiff;
+import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
 import java.nio.file.Path;
 import java.util.List;
@@ -46,6 +49,42 @@ class EditorGutterDiffSchedulingTest {
         assertEquals(cursor, fixture.engine.state().getCursor());
         assertEquals(-1, fixture.deadline());
         assertFalse(fixture.engine.refreshGutterDiffIfDue(), "completed work must not keep scheduling frames");
+    }
+
+    @Test
+    void exactModeWaitsForTheLatestEditAndPublishesOnlyItsBackgroundResult() throws Exception {
+        Fixture fixture = new Fixture(800);
+        var engine = fixture.engine;
+        engine.setGutterDiffMode(GutterDiffMode.EXACT);
+        fixture.edit(0, 'X');
+        assertEquals(250_000_000L, fixture.deadline());
+        fixture.now.addAndGet(200_000_000L);
+        fixture.edit(799, 'Y');
+        assertEquals(250_000_000L, fixture.deadline());
+        assertFalse(engine.refreshGutterDiffIfDue());
+        assertNull(engine.pendingGutterDiffWork());
+
+        fixture.now.addAndGet(250_000_000L);
+        assertFalse(engine.refreshGutterDiffIfDue());
+        var stale = engine.pendingGutterDiffWork();
+        assertNotNull(stale);
+        fixture.edit(1, 'Z');
+        stale.read(StorageOperation.untracked());
+        assertEquals(250_000_000L, fixture.deadline());
+        assertEquals(GutterDiffMarker.NONE, engine.gutterDiffMarkerForLine(0));
+        assertNull(engine.pendingGutterDiffWork());
+
+        fixture.now.addAndGet(250_000_000L);
+        assertFalse(engine.refreshGutterDiffIfDue());
+        var current = engine.pendingGutterDiffWork();
+        assertNotNull(current);
+        current.read(StorageOperation.untracked());
+        assertTrue(engine.refreshGutterDiffIfDue());
+        assertEquals(GutterDiffFlag.MODIFIED, engine.gutterDiffMarkerForLine(0).flag());
+        assertEquals(GutterDiffFlag.MODIFIED, engine.gutterDiffMarkerForLine(1).flag());
+        assertEquals(GutterDiffMarker.NONE, engine.gutterDiffMarkerForLine(400));
+        assertEquals(GutterDiffFlag.MODIFIED, engine.gutterDiffMarkerForLine(799).flag());
+        assertEquals(-1L, fixture.deadline());
     }
 
     @Test

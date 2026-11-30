@@ -135,6 +135,7 @@ def settings_text(*, mouse: bool, wrap: bool) -> str:
         "ui.fileHistoryNotifications": "false",
         "ui.diffLayout": "unified",
         "ui.localHistory": "false",
+        "git.autoStageRepositories": "",
         "ui.showDocumentPath": "false",
         "ui.smartHomeEnd": "true", "ui.autoIndent": "true", "ui.autoPairs": "true",
         "ui.autoList": "true", "ui.visibleWhitespace": "true", "ui.syntaxHighlighting": "true",

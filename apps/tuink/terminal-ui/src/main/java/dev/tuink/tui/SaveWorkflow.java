@@ -65,12 +65,13 @@ final class SaveWorkflow {
         }
     }
 
-    enum NoticeKind { UNCHANGED, CLEAR, SUCCESS, ERROR }
+    enum NoticeKind { UNCHANGED, CLEAR, SUCCESS, WARNING, ERROR }
 
     record Notice(NoticeKind kind, String message) {
         static Notice unchanged() { return new Notice(NoticeKind.UNCHANGED, null); }
         static Notice clear() { return new Notice(NoticeKind.CLEAR, null); }
         static Notice success(String text) { return new Notice(NoticeKind.SUCCESS, text); }
+        static Notice warning(String text) { return new Notice(NoticeKind.WARNING, text); }
         static Notice error(String text) { return new Notice(NoticeKind.ERROR, text); }
     }
 

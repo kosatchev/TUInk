@@ -1,6 +1,10 @@
 package dev.tuink.tui;
 
 import static org.junit.jupiter.api.Assertions.*;
+import dev.tuink.core.GutterDiffFlag;
+import dev.tuink.core.GutterDiffMarker;
+import dev.tuink.core.GutterDiffMode;
+import dev.tuink.core.Position;
 import dev.tuink.notes.jvm.VaultConfiguration;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.StorageOperation;
@@ -13,6 +17,156 @@ import org.junit.jupiter.api.io.TempDir;
 
 class GitWorkspaceIntegrationTest {
     @TempDir Path directory;
+
+    @Test void autoStageOnSaveUpdatesOnlyTheSavedFileAndPreservesAManualPartialStage() throws Exception {
+        Path repo = Files.createDirectory(directory.resolve("auto-stage repo"));
+        Path file = Files.writeString(repo.resolve("tracked.txt"), "base\r\n");
+        Path other = Files.writeString(repo.resolve("other.txt"), "other\n");
+        Files.writeString(repo.resolve(".gitattributes"), "*.txt text eol=crlf\n");
+        git(repo, "init", "-b", "main"); git(repo, "add", "."); git(repo, "commit", "-m", "BASE");
+        Files.writeString(other, "unrelated\n");
+
+        var save = KeyStroke.of(KeyStroke.Key.S, KeyStroke.Modifier.CTRL);
+        try (var window = new EditorWindowFixture(repo, "tracked.txt", false, List.of("base\r", ""))) {
+            window.await(() -> window.ui.gitSettingsRepository != null);
+            String repository = window.ui.gitSettingsRepository;
+            assertFalse(window.ui.gitPreferences.autoStage(repository));
+            window.event(new TextInput("first "));
+            window.event(save);
+            window.await(() -> !window.active().state().isDirty());
+            assertEquals("base", git(repo, "show", ":tracked.txt"));
+
+            window.event(KeyStroke.of(KeyStroke.Key.F5));
+            window.selectMenuCommand(TuinkCommand.SETTINGS_TOGGLE_GIT_AUTO_STAGE);
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            assertTrue(window.ui.gitPreferences.autoStage(repository));
+            assertEquals(Set.of(repository), window.ui.settingsSnapshot(window.host.theme).git().autoStageRepositories());
+
+            window.event(new TextInput("second "));
+            window.event(save);
+            window.await(() -> !window.active().state().isDirty()
+                && window.ui.sidebar.git.rows().contains("▾ Staged (1)"));
+            assertEquals("Saved · Staged", window.active().uiState().notification.message);
+            assertEquals("first second base", git(repo, "show", ":tracked.txt"));
+            assertEquals("other", git(repo, "show", ":other.txt"));
+
+            window.event(new TextInput("third "));
+            window.event(save);
+            window.await(() -> !window.active().state().isDirty());
+            assertEquals("first second third base", git(repo, "show", ":tracked.txt"));
+            assertEquals("first second third base\r\n", Files.readString(file));
+
+            Path partial = Files.writeString(directory.resolve("partial"), "first base\n");
+            String object = git(repo, "hash-object", "-w", partial.toString());
+            git(repo, "update-index", "--cacheinfo", "100644," + object + ",tracked.txt");
+            window.event(new TextInput("fourth "));
+            window.event(save);
+            window.await(() -> !window.active().state().isDirty());
+            assertTrue(Files.readString(file).contains("fourth"));
+            assertEquals(object, git(repo, "rev-parse", ":tracked.txt"));
+            assertEquals("other", git(repo, "show", ":other.txt"));
+        }
+    }
+
+    @Test void gitGutterKeepsSavedChangesThroughStageAndReopenAndGivesUnsavedEditsPriority() throws Exception {
+        Path repo = Files.createDirectory(directory.resolve("gutter-repo"));
+        Path file = Files.writeString(repo.resolve("script.txt"), "start\r\nbefore\r\nkeep-a\r\ndeleted\r\nkeep-b\r\nkeep-c\r\nend\r\n");
+        git(repo, "init", "-b", "main"); git(repo, "add", "."); git(repo, "commit", "-m", "BASE");
+        var saved = List.of("start", "after", "keep-a", "keep-b", "keep-c", "added", "end", "");
+        var grayEdit = new GutterDiffMarker(GutterDiffFlag.MODIFIED, true);
+        var grayDelete = new GutterDiffMarker(GutterDiffFlag.DELETED, true);
+        var grayAdd = new GutterDiffMarker(GutterDiffFlag.ADDED, true);
+        var coloredEdit = new GutterDiffMarker(GutterDiffFlag.MODIFIED, false);
+        var coloredAdd = new GutterDiffMarker(GutterDiffFlag.ADDED, false);
+        List<String> edited;
+        try (var window = new EditorWindowFixture(repo, "script.txt", false, saved)) {
+            var engine = window.active().tabSession().engine();
+            window.await(() -> grayEdit.equals(engine.gutterDiffMarkerForLine(1)));
+            assertEquals(GutterDiffMarker.NONE, engine.gutterDiffMarkerForLine(0));
+            assertEquals(grayDelete, engine.gutterDiffMarkerForLine(3));
+            assertEquals(grayAdd, engine.gutterDiffMarkerForLine(5));
+            assertFalse(window.ui.sidebar.visible);
+            assertEquals(window.host.styles.windows().renderGutterModifiedHistorical(),
+                window.screenStyle(window.rowStartingWith("~2 "), 0));
+
+            window.event(new PasteEvent("scratch\n"));
+            window.await(() -> coloredAdd.equals(engine.gutterDiffMarkerForLine(0))
+                && grayEdit.equals(engine.gutterDiffMarkerForLine(2)));
+            assertEquals(grayDelete, engine.gutterDiffMarkerForLine(4));
+            assertEquals(grayAdd, engine.gutterDiffMarkerForLine(6));
+            window.active().state().setCursor(new Position(2, 0));
+            window.event(new TextInput("draft "));
+            window.await(() -> coloredEdit.equals(engine.gutterDiffMarkerForLine(2)));
+            assertEquals(window.host.styles.windows().renderGutterModified(),
+                window.screenStyle(window.rowStartingWith("~3 "), 0));
+            window.command(TuinkCommand.EDIT_UNDO);
+            window.await(() -> grayEdit.equals(engine.gutterDiffMarkerForLine(2)));
+            window.active().state().setCursor(new Position(2, 0));
+            window.event(new TextInput("final "));
+            window.event(KeyStroke.of(KeyStroke.Key.S, KeyStroke.Modifier.CTRL));
+            window.await(() -> !window.active().state().isDirty()
+                && grayEdit.equals(engine.gutterDiffMarkerForLine(2)) && grayAdd.equals(engine.gutterDiffMarkerForLine(0)));
+            edited = engine.model().snapshotLines();
+            assertEquals(String.join("\n", edited), Files.readString(file));
+            git(repo, "add", "script.txt");
+        }
+
+        try (var window = new EditorWindowFixture(repo, "script.txt", false, edited)) {
+            var engine = window.active().tabSession().engine();
+            window.await(() -> grayAdd.equals(engine.gutterDiffMarkerForLine(0))
+                && grayEdit.equals(engine.gutterDiffMarkerForLine(2)));
+            assertEquals(grayDelete, engine.gutterDiffMarkerForLine(4));
+            window.ui.gutterDiffModeSetting = GutterDiffMode.DISABLED;
+            window.frame();
+            assertEquals(GutterDiffMarker.NONE, engine.gutterDiffMarkerForLine(2));
+            window.ui.gutterDiffModeSetting = GutterDiffMode.MYERS;
+            window.await(() -> grayEdit.equals(engine.gutterDiffMarkerForLine(2)));
+            git(repo, "commit", "-m", "UPDATED");
+            window.command(TuinkCommand.GIT_REFRESH);
+            window.await(() -> GutterDiffMarker.NONE.equals(engine.gutterDiffMarkerForLine(2)));
+            assertEquals(GutterDiffMarker.NONE, engine.gutterDiffMarkerForLine(0));
+        }
+    }
+
+    @Test void gitGutterMarksOnlyDistantEditsInAStagedRename() throws Exception {
+        Path repo = Files.createDirectory(directory.resolve("renamed"));
+        var lines = new ArrayList<>(java.util.stream.IntStream.range(0, 800).mapToObj(i -> "line " + i).toList());
+        lines.add("");
+        Files.writeString(repo.resolve("old.txt"), String.join("\n", lines));
+        git(repo, "init", "-b", "main");
+        git(repo, "add", ".");
+        git(repo, "commit", "-m", "BASE");
+        git(repo, "mv", "old.txt", "new.txt");
+
+        lines.set(1, "first edit");
+        lines.set(798, "last edit");
+        try (var window = new EditorWindowFixture(repo, "new.txt", false, lines)) {
+            var engine = window.active().tabSession().engine();
+            var modified = new GutterDiffMarker(GutterDiffFlag.MODIFIED, true);
+            window.await(() -> modified.equals(engine.gutterDiffMarkerForLine(1))
+                && modified.equals(engine.gutterDiffMarkerForLine(798)));
+            for (int line = 0; line < lines.size(); line++) {
+                if (line == 1 || line == 798) continue;
+                assertEquals(GutterDiffMarker.NONE, engine.gutterDiffMarkerForLine(line), "line " + line);
+            }
+        }
+    }
+
+    @Test void gitGutterUsesTheFileRepositoryAndShowsSavedNewFilesInAnUnbornBranch() throws Exception {
+        Path repo = Files.createDirectory(directory.resolve("new-repo"));
+        Path other = Files.createDirectory(directory.resolve("other-workspace"));
+        git(repo, "init", "-b", "main");
+        try (var window = new EditorWindowFixture(repo, "new.txt", false, List.of("a", "b"))) {
+            window.controller.openFolder(other);
+            var engine = window.active().tabSession().engine();
+            var grayAdd = new GutterDiffMarker(GutterDiffFlag.ADDED, true);
+            window.await(() -> grayAdd.equals(engine.gutterDiffMarkerForLine(0)) && !window.ui.gitAvailable);
+            assertEquals(grayAdd, engine.gutterDiffMarkerForLine(1));
+            git(repo, "add", "new.txt");
+            window.command(TuinkCommand.GIT_REFRESH);
+            window.await(() -> grayAdd.equals(engine.gutterDiffMarkerForLine(1)));
+        }
+    }
     @Test void standaloneNoteOffersItsOwnToolsWithoutEmptyFilePalettesOrAutomaticDockOpening() throws Exception {
         Path root = Files.createDirectory(directory.resolve("repository"));
         var vault = VaultConfiguration.defaults(root); VaultConfiguration.create(vault, StorageOperation.untracked());

@@ -358,6 +358,8 @@ public final class DocumentIoCoordinator {
         private boolean consumed;
         private Completion(Work work) { this.work = work; }
         public boolean succeeded() { return finished && failure == null && !cancelled; }
+        /** The detached provider receipt, available only after a successful write. */
+        public SavedDocument receipt() { return succeeded() ? receipt : null; }
         public IOException failure() { return failure; }
         public boolean cancelled() { return finished && cancelled; }
     }

@@ -53,7 +53,9 @@ class PgoTrainingTest(unittest.TestCase):
 
     def test_settings_use_exact_current_store_keys(self):
         source = (training.REPOSITORY_ROOT / "apps/tuink/terminal-ui/src/main/java/dev/tuink/tui/flow/AppSettingsStore.java").read_text()
-        expected_keys = set(re.findall(r'private static final String KEY_\w+ = "([^"]+)";', source))
+        constants = re.findall(r'private static final String (KEY_\w+) = "([^"]+)";', source)
+        expected_keys = {"git." + value if name.startswith("KEY_GIT_") else value
+                         for name, value in constants}
         self.assertTrue(expected_keys)
         for mouse, wrap in ((False, True), (True, False)):
             settings = training.settings_text(mouse=mouse, wrap=wrap)

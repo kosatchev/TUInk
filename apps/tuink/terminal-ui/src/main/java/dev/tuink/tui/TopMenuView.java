@@ -119,17 +119,17 @@ final class TopMenuView {
         int openMenuIndex = requiredState.isOpen() ? requiredState.openMenuIndex() : -1;
         this.menus = List.of(
             menu(" File", 2, openMenuIndex == TopMenuController.FILE_INDEX ? fileEntries(ui, surface) : List.of()),
-            menu(" Edit", 1, openMenuIndex == TopMenuController.EDIT_INDEX ? editEntries(surface) : List.of()),
-            menu(" View", 1, openMenuIndex == TopMenuController.VIEW_INDEX
-                ? viewEntries(ui, surface, normalizedTheme) : List.of()),
-            menu(" Tabs", 1, openMenuIndex == TopMenuController.TABS_INDEX
-                ? tabEntries(tabSnapshot, activeTabIndex, requiredRouter) : List.of()),
             menu(" Explorer", 2, openMenuIndex == TopMenuController.EXPLORER_INDEX
                 ? explorerEntries(ui, surface) : List.of()),
+            menu(" Tabs", 1, openMenuIndex == TopMenuController.TABS_INDEX
+                ? tabEntries(tabSnapshot, activeTabIndex, requiredRouter) : List.of()),
+            menu(" Edit", 1, openMenuIndex == TopMenuController.EDIT_INDEX ? editEntries(surface) : List.of()),
             new MenuBar.Menu<>(" Git", 1, openMenuIndex == TopMenuController.GIT_INDEX
                 ? prepareEntries(gitEntries(ui)) : List.of(),
                 ui.gitAvailable || ui.gitFileHistoryAvailable || ui.gitOperation.available()),
             menu(" Notes", 1, openMenuIndex == TopMenuController.NOTES_INDEX ? notesEntries(ui, surface) : List.of()),
+            menu(" View", 1, openMenuIndex == TopMenuController.VIEW_INDEX
+                ? viewEntries(ui, surface, normalizedTheme) : List.of()),
             menu(" Settings", 1, openMenuIndex == TopMenuController.SETTINGS_INDEX
                 ? settingsEntries(ui, surface) : List.of()),
             menu(" Help", 1, openMenuIndex == TopMenuController.HELP_INDEX ? helpEntries() : List.of())
@@ -802,6 +802,8 @@ final class TopMenuView {
         return List.of(
             item(TuinkCommand.SETTINGS_GIT_IDENTITY, "Identity...", ui.gitAvailable || ui.gitFileHistoryAvailable),
             item(TuinkCommand.SETTINGS_GIT_SIGNING,"Signing...",localGitRead(ui)),
+            toggle(TuinkCommand.SETTINGS_TOGGLE_GIT_AUTO_STAGE, "Auto-stage on save",
+                git.autoStage(ui.gitSettingsRepository), ui.gitSettingsRepository != null),
             submenu("git-refresh", "Refresh", List.of(
                 item(TuinkCommand.GIT_REFRESH, "Refresh now"), separator(),
                 valueChoice(TuinkCommand.SETTINGS_GIT_REFRESH, "Manual only", "0", git.refreshSeconds() == 0),

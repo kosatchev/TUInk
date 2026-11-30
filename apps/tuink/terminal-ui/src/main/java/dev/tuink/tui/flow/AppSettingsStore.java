@@ -35,7 +35,8 @@ import java.util.Set;
 
 public final class AppSettingsStore {
     private static final String GIT = "git.";
-    private static final Set<String> GIT_KEYS = Set.of("refreshSeconds", "maximumEntries", "historyCommits", "diffKiB", "logKiB");
+    private static final String KEY_GIT_AUTO_STAGE = "autoStageRepositories";
+    private static final Set<String> GIT_KEYS = Set.of("refreshSeconds", "maximumEntries", "historyCommits", "diffKiB", "logKiB", KEY_GIT_AUTO_STAGE);
     private static final String TEXT_VIEWS = "ui.text.";
     private static final String FILE_NAME = "tuink.properties";
     private static final int MAX_SETTINGS_BYTES = 64 * 1024;
@@ -263,7 +264,23 @@ public final class AppSettingsStore {
             setting(repair, defaults.maximumEntries(), () -> parseOptionalChoice(p, GIT + "maximumEntries", defaults.maximumEntries(), path, 1000, 5000, 10000)),
             setting(repair, defaults.historyCommits(), () -> parseOptionalChoice(p, GIT + "historyCommits", defaults.historyCommits(), path, 1000, 2000, 5000)),
             setting(repair, defaults.diffKiB(), () -> parseOptionalChoice(p, GIT + "diffKiB", defaults.diffKiB(), path, 256, 512, 1024)),
-            setting(repair, defaults.logKiB(), () -> parseOptionalChoice(p, GIT + "logKiB", defaults.logKiB(), path, 4, 16, 64)));
+            setting(repair, defaults.logKiB(), () -> parseOptionalChoice(p, GIT + "logKiB", defaults.logKiB(), path, 4, 16, 64)),
+            setting(repair, Set.of(), () -> parseAutoStageRepositories(p, path)));
+    }
+
+    private static Set<String> parseAutoStageRepositories(Properties p, Path path) throws IOException {
+        String repositories = p.getProperty(GIT + KEY_GIT_AUTO_STAGE, "");
+        if (repositories.isEmpty()) return Set.of();
+        var values = Set.copyOf(Arrays.asList(repositories.split(" ", -1)));
+        try {
+            for (String repository : values) {
+                var uri = java.net.URI.create(repository);
+                if (!"file".equals(uri.getScheme()) || !Path.of(uri).isAbsolute()) throw new IllegalArgumentException();
+            }
+        } catch (IllegalArgumentException malformed) {
+            throw invalid(path, "unsupported " + GIT + KEY_GIT_AUTO_STAGE);
+        }
+        return values;
     }
 
     private static String textKey(TextViewPreferences.View view, TextViewPreferences.Feature feature) {
@@ -371,6 +388,8 @@ public final class AppSettingsStore {
         p.setProperty(GIT + "historyCommits", Integer.toString(git.historyCommits()));
         p.setProperty(GIT + "diffKiB", Integer.toString(git.diffKiB()));
         p.setProperty(GIT + "logKiB", Integer.toString(git.logKiB()));
+        if (!git.autoStageRepositories().isEmpty())
+            p.setProperty(GIT + KEY_GIT_AUTO_STAGE, String.join(" ", new java.util.TreeSet<>(git.autoStageRepositories())));
         p.setProperty(KEY_SHOW_TAB_BAR, Boolean.toString(settings.showTabBar()));
         p.setProperty(KEY_DOCUMENT_PATH, Boolean.toString(settings.showDocumentPath()));
         p.setProperty(KEY_WRAP_LINES, Boolean.toString(settings.wrapLines()));

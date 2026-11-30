@@ -49,6 +49,7 @@ final class UiSessionState {
     boolean gitHistoryFiltersActive;
     dev.tuink.workbench.git.RepositoryOperationSession.View gitOperation = dev.tuink.workbench.git.RepositoryOperationSession.View.EMPTY;
     dev.tuink.tui.flow.GitPreferences gitPreferences = dev.tuink.tui.flow.GitPreferences.defaults();
+    String gitSettingsRepository;
     boolean localHistorySetting;
     TextViewPreferences textViews = TextViewPreferences.defaults();
     boolean showTabBarSetting;

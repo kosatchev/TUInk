@@ -47,6 +47,7 @@ final class UiEffects {
             case UNCHANGED -> { }
             case CLEAR -> ui.clear();
             case SUCCESS -> ui.success(effect.message());
+            case WARNING -> ui.warning(effect.message());
             case ERROR -> ui.error(effect.message());
         }
     }

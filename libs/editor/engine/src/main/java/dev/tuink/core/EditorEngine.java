@@ -60,6 +60,7 @@ public class EditorEngine {
     private static final long GUTTER_DIFF_MIN_REBUILD_INTERVAL_NANOS = 50_000_000L;
     private static final long GUTTER_DIFF_MIN_REBUILD_INTERVAL_LARGE_NANOS = 150_000_000L;
     private static final long GUTTER_DIFF_MAX_REBUILD_INTERVAL_NANOS = 350_000_000L;
+    private static final long EXACT_GUTTER_IDLE_NANOS = 250_000_000L;
     private static final int GUTTER_DIFF_DURATION_FACTOR = 2;
     private static final long GUTTER_DIFF_MAX_WORK = 250_000L;
     private final EditorDocument document;
@@ -907,12 +908,20 @@ public class EditorEngine {
         if (lineIndex < 0 || lineIndex >= model.lineCount()) {
             return GutterDiffMarker.NONE;
         }
+        if (gutterDiff.gutterDiffMode == GutterDiffMode.EXACT
+                && gutterDiff.gutterDiffComputedRevision != model.revision()) {
+            return GutterDiffMarker.NONE;
+        }
         if (gutterDiff.saved.deleted(lineIndex)) {
             return new GutterDiffMarker(GutterDiffFlag.DELETED, false);
         }
         GutterDiffFlag savedFlag = gutterDiff.saved.flag(lineIndex);
         if (savedFlag != GutterDiffFlag.NONE) {
             return new GutterDiffMarker(savedFlag, false);
+        }
+        if (gutterDiff.repository) {
+            if (gutterDiff.gutterDiffComputedRevision != model.revision()) return GutterDiffMarker.NONE;
+            lineIndex = projectToSavedLine(lineIndex, gutterDiff.bufferEdits);
         }
         if (gutterDiff.opened.deleted(lineIndex)) {
             return new GutterDiffMarker(GutterDiffFlag.DELETED, true);
@@ -924,10 +933,32 @@ public class EditorEngine {
         return GutterDiffMarker.NONE;
     }
 
+    /** Maps an unchanged buffer line through the most recent saved-to-buffer edit before it. */
+    private static int projectToSavedLine(int line, List<LineEdit> edits) {
+        int low = 0, high = edits.size();
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (edits.get(mid).afterStart() <= line) low = mid + 1;
+            else high = mid;
+        }
+        if (low == 0) return line;
+        LineEdit edit = edits.get(low - 1);
+        return line < edit.afterEnd() ? -1 : line - edit.afterEnd() + edit.beforeEnd();
+    }
+
     /** Time until this view's deferred diff is ready, or a negative value when no update is pending. */
     public long nanosUntilGutterDiffRefresh(long nowNanos) {
         if (!needsGutterDiffRefresh()) {
             return -1L;
+        }
+        if (gutterDiff.gutterDiffMode == GutterDiffMode.EXACT) {
+            long revision = model.revision();
+            if (gutterDiff.exactObservedRevision != revision) {
+                gutterDiff.exactObservedRevision = revision;
+                gutterDiff.exactRefreshAtNanos = nowNanos + EXACT_GUTTER_IDLE_NANOS;
+                gutterDiff.work = null;
+            }
+            return Math.max(0L, gutterDiff.exactRefreshAtNanos - nowNanos);
         }
         if (!gutterDiff.gutterDiffPendingRebuild || gutterDiff.gutterDiffLastRebuildAtNanos == 0L) {
             return 0L;
@@ -986,12 +1017,33 @@ public class EditorEngine {
             return;
         }
         gutterDiff.gutterDiffMode = nextMode;
+        gutterDiff.committed = null;
+        if (nextMode == GutterDiffMode.EXACT) {
+            gutterDiff.exactObservedRevision = model.revision();
+            gutterDiff.exactRefreshAtNanos = gutterDiffClock.getAsLong();
+        }
         if (!lineDiff.available() || gutterDiff.gutterDiffMode == GutterDiffMode.DISABLED) {
             gutterDiff.gutterDiffComputedRevision = model.revision();
             gutterDiff.gutterDiffPendingRebuild = false;
+            gutterDiff.work = null;
         } else {
             invalidateGutterDiff();
         }
+    }
+
+    /**
+     * Chooses the gray layer for this view. In a repository, null suppresses it while HEAD is
+     * unavailable, and an empty list represents a new path. Other views use their opening snapshot.
+     */
+    public void setRepositoryGutterBaseline(boolean repository, List<String> headLines) {
+        if (gutterDiff.repository == repository && gutterDiff.headLines == headLines) return;
+        gutterDiff.repository = repository;
+        gutterDiff.headLines = headLines == null ? null : List.copyOf(headLines);
+        gutterDiff.committed = null;
+        gutterDiff.bufferEdits = List.of();
+        gutterDiff.opened.reset(model.lineCount());
+        gutterDiff.gutterDiffLastRebuildAtNanos = 0L;
+        invalidateGutterDiff();
     }
 
     /** Explicit synchronous convenience; interactive hosts run the detached read on a worker. */
@@ -3031,7 +3083,10 @@ public class EditorEngine {
         gutterDiff.gutterDiffPendingRebuild = false;
         gutterDiff.gutterDiffLastRebuildAtNanos = 0L;
         gutterDiff.gutterDiffLastRebuildDurationNanos = 0L;
+        gutterDiff.exactObservedRevision = model.revision();
+        gutterDiff.exactRefreshAtNanos = gutterDiffClock.getAsLong();
         gutterDiff.work = null;
+        if (gutterDiff.repository) invalidateGutterDiff();
     }
 
     private long nextDocumentStateId() {
@@ -3051,6 +3106,8 @@ public class EditorEngine {
     private void clearAllGutterDiffBuffers(int lineCount) {
         gutterDiff.saved.reset(lineCount);
         gutterDiff.opened.reset(lineCount);
+        gutterDiff.committed = null;
+        gutterDiff.bufferEdits = List.of();
     }
 
     private boolean rebuildGutterDiffFromCurrentState() {
@@ -3062,21 +3119,36 @@ public class EditorEngine {
             return true;
         }
         long startedAt = gutterDiffClock.getAsLong();
-        if (model.hasPersistentStorage()) {
-            ImmutableLineSource currentSource = model.captureLineSource();
+        boolean exact = gutterDiff.gutterDiffMode == GutterDiffMode.EXACT;
+        if (exact || model.hasPersistentStorage() || gutterDiff.repository) {
             LineDiff.Algorithm algorithm = resolveGutterDiffAlgorithm();
-            if (gutterDiff.work == null || !gutterDiff.work.matches(document.baselines.savedLines,
-                    document.baselines.openLines, currentSource, algorithm)) {
-                gutterDiff.work = new GutterDiffWork(document.baselines.savedLines, document.baselines.openLines,
-                    gutterSource(document.baselines.savedLines), gutterSource(document.baselines.openLines),
-                    currentSource, lineDiff, algorithm, GUTTER_DIFF_MAX_WORK);
+            var saved = document.baselines.savedLines;
+            List<? extends CharSequence> reference = gutterDiff.repository ? gutterDiff.headLines : document.baselines.openLines;
+            long revision = model.revision();
+            if (gutterDiff.work == null || !gutterDiff.work.matches(saved, reference, revision, algorithm)) {
+                gutterDiff.work = new GutterDiffWork(saved, reference, gutterSource(saved),
+                    reference == null ? null : gutterSource(reference), model.captureLineSource(), revision, lineDiff, algorithm,
+                    GUTTER_DIFF_MAX_WORK, exact, gutterDiff.repository, gutterDiff.committed);
             }
             if (!gutterDiff.work.done()) return false;
             GutterDiffWork.Result result = gutterDiff.work.result();
-            clearAllGutterDiffBuffers(model.lineCount());
-            if (result != null) {
+            gutterDiff.work = null;
+            if (result == null) {
+                clearAllGutterDiffBuffers(model.lineCount());
+            } else {
+                gutterDiff.saved.reset(model.lineCount());
                 applyDiffEdits(result.saved(), model.lineCount(), gutterDiff.saved);
-                applyDiffEdits(result.opened(), model.lineCount(), gutterDiff.opened);
+                if (gutterDiff.repository) {
+                    if (gutterDiff.committed != result.committed()) {
+                        gutterDiff.opened.reset(saved.size());
+                        applyDiffEdits(result.opened(), saved.size(), gutterDiff.opened);
+                        gutterDiff.committed = result.committed();
+                    }
+                    gutterDiff.bufferEdits = result.bufferEdits();
+                } else {
+                    gutterDiff.opened.reset(model.lineCount());
+                    applyDiffEdits(result.opened(), model.lineCount(), gutterDiff.opened);
+                }
                 gutterDiff.gutterDiffLastRebuildDurationNanos = result.durationNanos();
             }
             gutterDiff.gutterDiffComputedRevision = model.revision();
@@ -3138,8 +3210,7 @@ public class EditorEngine {
             return false;
         }
         if (gutterDiff.gutterDiffComputedRevision == model.revision()
-            && gutterDiff.saved.size() == model.lineCount()
-            && gutterDiff.opened.size() == model.lineCount()) {
+            && gutterDiff.saved.size() == model.lineCount()) {
             return false;
         }
         return true;
@@ -3148,7 +3219,7 @@ public class EditorEngine {
     private LineDiff.Algorithm resolveGutterDiffAlgorithm() {
         return switch (gutterDiff.gutterDiffMode) {
             case DISABLED, MYERS, STABLE -> LineDiff.Algorithm.MYERS;
-            case HISTOGRAM -> LineDiff.Algorithm.HISTOGRAM;
+            case HISTOGRAM, EXACT -> LineDiff.Algorithm.HISTOGRAM;
         };
     }
 

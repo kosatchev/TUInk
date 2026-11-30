@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.storage.BomKind;
 import java.util.List;
 import static dev.tuink.tui.StatusBarLayout.Field;
@@ -26,7 +27,7 @@ final class MarkdownPreviewStatus {
             Field.required(Key.TABS, "Tab " + (tabIndex + 1) + "/" + tabCount, "Tab " + (tabIndex + 1) + "/" + tabCount, 80),
             Field.required(Key.SWITCH, "Ctrl+P: Source", "Ctrl+P", 100, 20),
             Field.optional(Key.DETAIL, search, searchCount, 5, 0),
-            Field.optional(Key.PROGRESS, preview.loading() ? "updating…" : "", 85)), List.of(
+            Field.optional(Key.PROGRESS, preview.loading() ? UiSymbols.label("updating…") : "", 85)), List.of(
             Field.required(Key.MODE, "Preview (" + mode + ")", "MD:" + mode, 90, 10),
             Field.optional(Key.ENCODING, "ENC:" + encoding + (bom == BomKind.NONE ? "" : "+BOM"), 60)),
             columns, 0).text();

@@ -1,5 +1,6 @@
 package dev.tuiframe.cell;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.text.TerminalText;
 import dev.tuiframe.style.CellStyle;
 import java.util.ArrayDeque;
@@ -275,10 +276,13 @@ public final class CellText {
             start = end;
         }
         if (headComplete) return new FittedText(join(head), true);
-        if (cells == 1) return new FittedText("…", false);
-        int tailBudget = Math.max(cells / 2, Math.min(preferredTailCells, cells - 1));
+        boolean ascii = UiSymbols.current() == UiSymbols.ASCII;
+        if (cells == 1) return new FittedText(ascii ? ">" : "…", false);
+        String omission = ascii ? (cells >= 5 ? "..." : ">") : "…";
+        int textCells = cells - omission.length();
+        int tailBudget = Math.max((textCells + 1) / 2, Math.min(preferredTailCells, textCells));
         while (tailWidth > tailBudget) tailWidth -= tail.removeFirst().width();
-        int headBudget = cells - 1 - tailWidth;
+        int headBudget = textCells - tailWidth;
         StringBuilder result = new StringBuilder();
         int used = 0;
         for (DisplayPart part : head) {
@@ -286,7 +290,7 @@ public final class CellText {
             result.append(part.text());
             used += part.width();
         }
-        result.append('…');
+        result.append(omission);
         for (DisplayPart part : tail) result.append(part.text());
         return new FittedText(result.toString(), false);
     }

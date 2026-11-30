@@ -76,8 +76,8 @@ class UnsupportedSettingsIntegrationTest {
             assertEquals(UiStyles.Theme.CYAN, repaired.theme());
             window.command(TuinkCommand.VIEW_TOGGLE_WHITESPACE);
             session.savePreferences(window.ui.settingsSnapshot(window.host.theme));
-            assertEquals(window.ui.visibleWhitespaceSetting,
-                AppSettingsStoreFixtures.loadSnapshot(profile).settings().visibleWhitespace());
+            assertEquals(window.ui.whitespaceModeSetting,
+                AppSettingsStoreFixtures.loadSnapshot(profile).settings().whitespaceMode());
             assertEquals("original", Files.readString(window.document));
         }
     }
@@ -111,8 +111,8 @@ class UnsupportedSettingsIntegrationTest {
             window.command(TuinkCommand.VIEW_TOGGLE_WHITESPACE);
             session.savePreferences(window.ui.settingsSnapshot(window.host.theme));
             assertTrue(Files.exists(profile));
-            assertEquals(window.ui.visibleWhitespaceSetting,
-                AppSettingsStoreFixtures.loadSnapshot(profile).settings().visibleWhitespace());
+            assertEquals(window.ui.whitespaceModeSetting,
+                AppSettingsStoreFixtures.loadSnapshot(profile).settings().whitespaceMode());
             assertEquals("original", Files.readString(window.document));
         }
     }

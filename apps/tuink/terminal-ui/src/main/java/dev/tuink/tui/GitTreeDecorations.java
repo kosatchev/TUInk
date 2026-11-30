@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.*;
 import dev.tuink.project.git.RepositorySnapshot.*;
 import dev.tuink.workbench.git.RepositoryCoordinator;
@@ -48,14 +49,14 @@ final class GitTreeDecorations {
         header = notice = "";
         if (value.workingFolder() == null) return;
         if (value.refreshing()) {
-            header = value.result() == null ? " · Git loading" : " · Git refreshing";
-            if (limited) header += " · partial";
-            notice = value.result() instanceof RepositoryService.Ready ? "Git refreshing · previous marks" : "Reading Git status…";
+            header = value.result() == null ? UiSymbols.label(" · Git loading") : UiSymbols.label(" · Git refreshing");
+            if (limited) header += UiSymbols.label(" · partial");
+            notice = value.result() instanceof RepositoryService.Ready ? UiSymbols.label("Git refreshing · previous marks") : UiSymbols.label("Reading Git status…");
         }
-        else if (value.result() instanceof RepositoryService.Failure) { header = " · Git error"; notice = "Git unavailable · Alt+G details"; }
-        else if (value.result() instanceof RepositoryService.Cancelled) { header = " · Git cancelled"; notice = "Git cancelled · Alt+R refresh"; }
-        else if (value.result() instanceof RepositoryService.NotRepository) header = " · no Git";
-        else if (limited) { header = " · Git partial"; notice = "Git partial · Alt+G details"; }
+        else if (value.result() instanceof RepositoryService.Failure) { header = UiSymbols.label(" · Git error"); notice = UiSymbols.label("Git unavailable · Alt+G details"); }
+        else if (value.result() instanceof RepositoryService.Cancelled) { header = UiSymbols.label(" · Git cancelled"); notice = UiSymbols.label("Git cancelled · Alt+R refresh"); }
+        else if (value.result() instanceof RepositoryService.NotRepository) header = UiSymbols.label(" · no Git");
+        else if (limited) { header = UiSymbols.label(" · Git partial"); notice = UiSymbols.label("Git partial · Alt+G details"); }
     }
     String selectionStatus(FileTreeModel.Entry entry) {
         if (observation == null || observation.workingFolder() == null || entry == null
@@ -63,11 +64,11 @@ final class GitTreeDecorations {
         if (!notice.isEmpty()) return notice;
         if (!(observation.result() instanceof RepositoryService.Ready)) return "";
         if (entry.virtual() && entry.kind() == FileTreeModel.Kind.FILE)
-            return "Git deleted file · Enter: last saved version · Explorer: Diff / Restore";
+            return UiSymbols.label("Git deleted file · Enter: last saved version · Explorer: Diff / Restore");
         var mark = marks.get(entry.path());
-        if (mark == null) return "Git: no saved changes reported · unsaved buffers are separate";
-        return mark.directory() ? "Git descendants: " + names(mark.all()) + " · deleted paths are shown in Files"
-            : "Git " + mark.badge() + " · index: " + names(mark.index()) + " · disk: " + names(mark.disk()) + " · Alt+G details";
+        if (mark == null) return UiSymbols.label("Git: no saved changes reported · unsaved buffers are separate");
+        return mark.directory() ? "Git descendants: " + names(mark.all()) + UiSymbols.label(" · deleted paths are shown in Files")
+            : "Git " + mark.badge() + UiSymbols.label(" · index: ") + names(mark.index()) + UiSymbols.label(" · disk: ") + names(mark.disk()) + UiSymbols.label(" · Alt+G details");
     }
     private void build(RepositorySnapshot snapshot, Path viewRoot) {
         Path repository = Path.of(URI.create(snapshot.location().workTree()));
@@ -158,7 +159,7 @@ final class GitTreeDecorations {
         String badge() {
             if (!directory) return index == 0 && disk == bit('?') ? "[??]" : "[" + single(index) + single(disk) + "]";
             var value = new StringBuilder("["); for (int i = 0; i < CODES.length(); i++) if ((all() & 1 << i) != 0) value.append(CODES.charAt(i));
-            if (partial) value.append('…'); return value.append(']').toString();
+            if (partial) value.append(UiSymbols.cell('…')); return value.append(']').toString();
         }
     }
 }

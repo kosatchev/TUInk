@@ -1,6 +1,7 @@
 package dev.tuink.tui.flow;
 
 import dev.tuink.core.GutterDiffMode;
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.storage.jvm.FileSaveGuard;
 import dev.tuink.storage.jvm.JvmFilePaths;
 import dev.tuink.core.TabInsertMode;
@@ -84,6 +85,7 @@ public final class AppSettingsStore {
     private static final String KEY_TAB_WIDTH = "ui.tabWidth";
     private static final String KEY_TAB_INSERT_MODE = "ui.tabInsertMode";
     private static final String KEY_THEME = "ui.theme";
+    private static final String KEY_UI_SYMBOLS = "ui.symbols";
     private static final String SEARCH = "search.";
     private static final String PALETTES = "palettes.";
     private static final Set<String> PALETTE_KEYS = paletteKeys();
@@ -219,7 +221,8 @@ public final class AppSettingsStore {
             setting(repair, defaults.autoIndent(), () -> parseBoolean(p, KEY_AUTO_INDENT, path)),
             setting(repair, defaults.autoPairs(), () -> parseBoolean(p, KEY_AUTO_PAIRS, path)),
             setting(repair, defaults.autoList(), () -> parseBoolean(p, KEY_AUTO_LIST, path)),
-            setting(repair, defaults.visibleWhitespace(), () -> parseBoolean(p, KEY_VISIBLE_WHITESPACE, path)),
+            setting(repair, defaults.whitespaceMode(), () -> "simplified".equals(p.getProperty(KEY_VISIBLE_WHITESPACE))
+                ? WhitespaceMode.SIMPLIFIED : WhitespaceMode.fromVisible(parseBoolean(p, KEY_VISIBLE_WHITESPACE, path))),
             setting(repair, defaults.syntaxHighlighting(), () -> parseBoolean(p, KEY_SYNTAX_HIGHLIGHTING, path)),
             setting(repair, defaults.rainbowBrackets(), () -> parseBoolean(p, KEY_RAINBOW_BRACKETS, path)),
             setting(repair, defaults.autoSelectionHighlight(), () -> parseBoolean(p, KEY_AUTO_SELECTION_HIGHLIGHT, path)),
@@ -300,7 +303,8 @@ public final class AppSettingsStore {
             }
             result = result.with(view, options);
         }
-        return result;
+        return result.withUiSymbols(setting(repair, UiSymbols.UNICODE, () -> p.containsKey(KEY_UI_SYMBOLS)
+            ? parseEnum(p, KEY_UI_SYMBOLS, UiSymbols.class, path) : UiSymbols.UNICODE));
     }
 
     @FunctionalInterface
@@ -403,7 +407,7 @@ public final class AppSettingsStore {
         p.setProperty(KEY_AUTO_INDENT, Boolean.toString(settings.autoIndent()));
         p.setProperty(KEY_AUTO_PAIRS, Boolean.toString(settings.autoPairs()));
         p.setProperty(KEY_AUTO_LIST, Boolean.toString(settings.autoList()));
-        p.setProperty(KEY_VISIBLE_WHITESPACE, Boolean.toString(settings.visibleWhitespace()));
+        p.setProperty(KEY_VISIBLE_WHITESPACE, settings.whitespaceMode().setting());
         p.setProperty(KEY_SYNTAX_HIGHLIGHTING, Boolean.toString(settings.syntaxHighlighting()));
         p.setProperty(KEY_RAINBOW_BRACKETS, Boolean.toString(settings.rainbowBrackets()));
         p.setProperty(KEY_AUTO_SELECTION_HIGHLIGHT, Boolean.toString(settings.autoSelectionHighlight()));
@@ -434,6 +438,7 @@ public final class AppSettingsStore {
         p.setProperty(KEY_TAB_WIDTH, Integer.toString(settings.tabWidth()));
         p.setProperty(KEY_TAB_INSERT_MODE, canonical(settings.tabInsertMode()));
         p.setProperty(KEY_THEME, canonical(settings.theme()));
+        p.setProperty(KEY_UI_SYMBOLS, canonical(settings.textViews().uiSymbols()));
         SearchPreferences search = settings.projectSearch();
         p.setProperty(SEARCH + "automatic", Boolean.toString(search.automatic()));
         p.setProperty(SEARCH + "respectIgnore", Boolean.toString(search.respectIgnore()));
@@ -722,6 +727,7 @@ public final class AppSettingsStore {
         missing.removeAll(p.stringPropertyNames());
         Set<String> unknown = new java.util.HashSet<>(p.stringPropertyNames());
         unknown.removeAll(KEYS);
+        unknown.remove(KEY_UI_SYMBOLS);
         unknown.remove(KEY_MARKDOWN_CODE_HIGHLIGHTING);
         unknown.remove(KEY_NOTES_MARKDOWN_OPEN_BOTH_TABS);
         unknown.remove(KEY_NOTES_MARKDOWN_OPEN_IN_PREVIEW);

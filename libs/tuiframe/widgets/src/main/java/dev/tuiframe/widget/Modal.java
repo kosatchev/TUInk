@@ -1,5 +1,6 @@
 package dev.tuiframe.widget;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Cell;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.cell.Canvas;
@@ -138,12 +139,12 @@ public final class Modal implements Widget {
                 return;
             }
 
-            Cell horizontal = new Cell("─", borderStyle);
-            Cell vertical = new Cell("│", borderStyle);
-            Cell topLeft = new Cell("┌", borderStyle);
-            Cell topRight = new Cell("┐", borderStyle);
-            Cell bottomLeft = new Cell("└", borderStyle);
-            Cell bottomRight = new Cell("┘", borderStyle);
+            Cell horizontal = new Cell(UiSymbols.cell('─'), borderStyle);
+            Cell vertical = new Cell(UiSymbols.cell('│'), borderStyle);
+            Cell topLeft = new Cell(UiSymbols.cell('┌'), borderStyle);
+            Cell topRight = new Cell(UiSymbols.cell('┐'), borderStyle);
+            Cell bottomLeft = new Cell(UiSymbols.cell('└'), borderStyle);
+            Cell bottomRight = new Cell(UiSymbols.cell('┘'), borderStyle);
 
             canvas.fill(left, top, width, height, bodyStyle);
             drawBorder(

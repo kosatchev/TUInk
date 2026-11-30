@@ -258,8 +258,10 @@ final class InputActionDispatcher {
                 return DispatchResult.handled(statusMessage);
             }
             case VIEW_TOGGLE_WHITESPACE -> {
-                ui.visibleWhitespaceSetting = !ui.visibleWhitespaceSetting;
-                statusMessage = ui.visibleWhitespaceSetting
+                var off = dev.tuink.tui.flow.WhitespaceMode.OFF;
+                ui.whitespaceModeSetting = ui.whitespaceModeSetting == off
+                    ? dev.tuink.tui.flow.WhitespaceMode.DETAILED : off;
+                statusMessage = ui.whitespaceModeSetting != off
                     ? "Visible whitespace enabled"
                     : "Visible whitespace disabled";
                 return DispatchResult.handled(statusMessage);

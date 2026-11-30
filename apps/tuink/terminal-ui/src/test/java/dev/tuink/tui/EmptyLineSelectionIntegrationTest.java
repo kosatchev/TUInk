@@ -25,7 +25,7 @@ class EmptyLineSelectionIntegrationTest {
             assertEquals(new Position(2, 0), window.active().state().getCursor());
             assertOnlyTwoLineBreakCellsAreSelected(window);
 
-            window.ui.visibleWhitespaceSetting = false;
+            window.ui.whitespaceModeSetting = dev.tuink.tui.flow.WhitespaceMode.OFF;
             window.frame();
             assertOnlyTwoLineBreakCellsAreSelected(window);
 

@@ -24,6 +24,19 @@ class GitPanelTest {
         assertTrue(panel.rows().contains("Working tree clean"));
         assertTrue(panel.rows().stream().anyMatch(row -> row.startsWith("Unsaved buffers: 1")));
     }
+    @Test void rawNamesKeepTheirUnsavedMarkerSeparateFromTheLiteralReplacementCharacter() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(java.io.File.separatorChar == '/');
+        var panel = new GitPanel();
+        var raw = new Entry(new GitPath(new byte[]{'r', 'a', 'w', '-', (byte) 0xff}), null,
+            Change.NONE, Change.MODIFIED, false, Submodule.NONE);
+        var replacement = new Entry(new GitPath("raw-\ufffd".getBytes(StandardCharsets.UTF_8)), null,
+            Change.NONE, Change.MODIFIED, false, Submodule.NONE);
+        panel.adopt(observation(new RepositoryService.Ready(snapshot(List.of(raw, replacement), false))), Set.of("file:///repo/raw-%FF"));
+        assertEquals(1, panel.rows().stream().filter(row -> row.contains("[unsaved buffer]")).count());
+        panel.adopt(observation(new RepositoryService.Ready(snapshot(List.of(replacement), false))), Set.of("file:///repo/raw-%FF"));
+        assertTrue(panel.rows().stream().noneMatch(row -> row.contains("[unsaved buffer]")));
+    }
+
     @Test void missingTruncatedAndFailedStatusAreNeverLabelledClean() {
         var panel = new GitPanel();
         for (var result : List.of(new RepositoryService.NotRepository(),
@@ -77,6 +90,33 @@ class GitPanelTest {
         assertEquals(2,opens.size());assertEquals(dev.tuink.project.git.RepositoryComparison.Kind.STAGED,opens.get(0).request().kind());
         assertEquals(opens.get(0),opens.get(1));
     }
+    @Test void refreshingStatusKeepsGroupHeadersSelectedWhileRowsMove() {
+        for (String group : List.of("Unsaved", "Staged", "Unstaged", "Stashes")) {
+            var panel = new GitPanel();
+            var entry = new Entry(new GitPath("file.txt".getBytes(StandardCharsets.UTF_8)), null,
+                Change.MODIFIED, Change.MODIFIED, false, Submodule.NONE);
+            var snapshot = snapshot(List.of(entry), false);
+            var result = new RepositoryService.Ready(snapshot);
+            var dirty = Set.of("file:///repo/dirty.txt");
+            panel.adopt(observation(result), dirty);
+            panel.adoptStashes(new dev.tuink.project.git.RepositoryStash.Catalog(snapshot,
+                List.of(new dev.tuink.project.git.RepositoryStash.Entry("stash@{0}", "b".repeat(40), 1, "saved", "main")), "version", false));
+            var bounds = new dev.tuiframe.geometry.Rect(0, 0, 60, 20);
+            var focus = new dev.tuiframe.widget.FocusContext(true, true, dev.tuiframe.widget.FocusSpace.root(bounds));
+            int header = java.util.stream.IntStream.range(0, panel.rows().size())
+                .filter(row -> panel.rows().get(row).contains(group + " (")).findFirst().orElseThrow();
+            panel.place(bounds, true, true).handle(dev.tuiframe.input.KeyStroke.of(dev.tuiframe.input.KeyStroke.Key.HOME), focus);
+            for (int row = 0; row < header; row++)
+                panel.place(bounds, true, true).handle(dev.tuiframe.input.KeyStroke.of(dev.tuiframe.input.KeyStroke.Key.ARROW_DOWN), focus);
+            panel.place(bounds, true, true).handle(dev.tuiframe.input.KeyStroke.of(dev.tuiframe.input.KeyStroke.Key.ENTER), focus);
+            assertTrue(panel.rows().contains("▸ " + group + " (1)"), group);
+            // A real refresh inserts a status row; the selected header must move with its group.
+            panel.adopt(new RepositoryCoordinator.Observation("file:///repo/", 1, true, result, 2), dirty);
+            panel.place(bounds, true, true).handle(dev.tuiframe.input.KeyStroke.of(dev.tuiframe.input.KeyStroke.Key.ENTER), focus);
+            assertTrue(panel.rows().contains("▾ " + group + " (1)"), group);
+        }
+    }
+
     private static RepositoryCoordinator.Observation observation(RepositoryService.Result result) {
         return new RepositoryCoordinator.Observation("file:///repo/", 1, false, result, 1);
     }

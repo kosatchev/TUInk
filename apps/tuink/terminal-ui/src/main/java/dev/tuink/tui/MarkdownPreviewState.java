@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.core.SearchException;
 import dev.tuink.core.SearchMatcher;
 import dev.tuink.core.SearchOperationContext;
@@ -78,6 +79,7 @@ final class MarkdownPreviewState implements AutoCloseable {
     private long pendingLifecycleGeneration;
     private boolean notesBodyOnly;
     private boolean requestedBodyOnly;
+    private UiSymbols requestedSymbols = UiSymbols.current();
     private record SourceCaret(DocumentId document, long revision, TextPosition position) {}
     private SourceCaret pendingSourceCaret;
     private SearchResultTarget resultTarget;
@@ -191,7 +193,7 @@ final class MarkdownPreviewState implements AutoCloseable {
         collect(input.text().documentId(), input.text().revision());
         int width = Math.max(1, Math.min(1024, bounds.width() - gutterWidth() - 1));
         boolean sameText = input.text().documentId().equals(requestedId) && input.text().revision() == requestedRevision
-            && requestedBodyOnly == notesBodyOnly;
+            && requestedBodyOnly == notesBodyOnly && requestedSymbols == UiSymbols.current();
         if (sameText && width == requestedWidth && pending == null && result == null && !error.isEmpty()) return;
         if (sameText && width == requestedWidth && pending == null && result != null) {
             if (!sameEnvelope(acceptedEnvelope, input)) {
@@ -212,6 +214,7 @@ final class MarkdownPreviewState implements AutoCloseable {
         pendingRetention = retained; pendingEnvelope = input;
         requestedId = input.text().documentId(); requestedRevision = input.text().revision(); requestedWidth = width;
         requestedBodyOnly = notesBodyOnly;
+        requestedSymbols = UiSymbols.current();
         pendingLinkGeneration = generation; pendingLifecycleGeneration = lifecycleGeneration;
         request = coordinator.prepare(input.text()); error = "";
         pending = service.submit(input.text(), width, immediate || acceptedEnvelope == null ? 0 : 50, notesBodyOnly);
@@ -401,7 +404,7 @@ final class MarkdownPreviewState implements AutoCloseable {
     boolean ready() {
         return active && !closed && result != null && result.document().documentId().equals(requestedId)
             && result.document().revision() == requestedRevision && result.columns() == requestedWidth
-            && requestedBodyOnly == notesBodyOnly;
+            && requestedBodyOnly == notesBodyOnly && requestedSymbols == UiSymbols.current();
     }
     int cursorOffset() { return ready() && resultMatch != null ? resultMatch.revealOffset()
         : ready() ? selection.targetOffset(result) : selection.caret(); }

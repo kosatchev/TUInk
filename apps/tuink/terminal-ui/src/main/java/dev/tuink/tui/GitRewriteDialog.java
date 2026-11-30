@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import static dev.tuink.tui.GitDialogs.*;
 import dev.tuink.project.git.*;
 import dev.tuiframe.cell.CellText;
@@ -31,7 +32,7 @@ final class GitRewriteDialog {
         s.files=new ListView.State(Math.min(Math.max(0,s.files.selectedIndex()),Math.max(0,s.rewriteSteps.size()-1)),s.files.firstVisibleIndex());
         if(!draft.spec().mode().rebase()&&draft.commits().getFirst().parents().size()>1) {
             var options=new ArrayList<DropDown.Option<String>>();options.add(new DropDown.Option<>("0","Choose parent"));
-            var parents=draft.commits().getFirst().parents();for(int i=0;i<parents.size();i++)options.add(new DropDown.Option<>(Integer.toString(i+1),"Parent "+(i+1)+" · "+parents.get(i).substring(0,12)));
+            var parents=draft.commits().getFirst().parents();for(int i=0;i<parents.size();i++)options.add(new DropDown.Option<>(Integer.toString(i+1),"Parent "+(i+1)+UiSymbols.label(" · ")+parents.get(i).substring(0,12)));
             s.sourcePicker=new DropDown<>(options,Integer.toString(draft.spec().mainline()));
         } else s.sourcePicker=null;
         selected(s);
@@ -84,9 +85,9 @@ final class GitRewriteDialog {
             if(s.refPicker!=null)s.refPicker.dismissPopup();if(s.sourcePicker!=null)s.sourcePicker.dismissPopup();
         } else {
             String path=java.nio.file.Path.of(java.net.URI.create(s.location.workTree())).toString();
-            labels.add(new Label(y++,CellText.ellipsizeMiddle(GitPath.display(path)+" · "+s.branch,w,12)));
+            labels.add(new Label(y++,CellText.ellipsizeMiddle(GitPath.display(path)+UiSymbols.label(" · ")+s.branch,w,12)));
             if(s.rewriteControl!=null) {
-                if(s.rewriteBefore!=null) {labels.add(new Label(y++,"Paused: "+s.rewriteBefore.label()+" · "+s.rewriteBefore.incoming()));labels.add(new Label(y++,"Original: "+s.rewriteBefore.originalRef()+" @"+s.rewriteBefore.originalHead()));}
+                if(s.rewriteBefore!=null) {labels.add(new Label(y++,"Paused: "+s.rewriteBefore.label()+UiSymbols.label(" · ")+s.rewriteBefore.incoming()));labels.add(new Label(y++,"Original: "+s.rewriteBefore.originalRef()+" @"+s.rewriteBefore.originalHead()));}
                 if(!s.rewriteMessageEditable)labels.add(new Label(y++,"Index clean: Continue advances Git; Skip discards the step."));
                 labels.add(new Label(y++,s.rewriteMessageEditable?"Commit message (saved editor input survives a restart):":"Current HEAD message (read-only; no staged message to edit):"));
                 targets.add(new RoutedTarget<>(Target.DESCRIPTION,s.description.layout(new Rect(x,y,w,Math.max(1,bottom-5-y))).mapOutput(a->(Runnable)()->{}),space,true,editable&&s.rewriteMessageEditable));
@@ -94,7 +95,7 @@ final class GitRewriteDialog {
                 field(targets,labels,Target.NAME,s.name,s.rewriteMode.rebase()?"Upstream: ":"Commit/ref: ",x,y++,w,space,editable);
                 if(s.rewriteMode.rebase()) {
                     field(targets,labels,Target.EMAIL,s.email,"Onto: ",x,y++,w,space,editable);
-                    if(s.rewriteMode==RepositoryRewrite.Mode.PRESERVE)labels.add(new Label(y++,"Preserve ordered merge parents · native rebase-merges plan"));
+                    if(s.rewriteMode==RepositoryRewrite.Mode.PRESERVE)labels.add(new Label(y++,UiSymbols.label("Preserve ordered merge parents · native rebase-merges plan")));
                     else check(targets,Target.REWRITE_FLATTEN,"Flatten merges (explicit)",s.rewriteFlatten,v->{s.rewriteFlatten=v;s.rewritePlan=null;},x,y++,w,space,editable);
                 } else if(s.sourcePicker!=null) {
                     labels.add(new Label(y,"Mainline:"));parentPicker=s.sourcePicker.layout(new Rect(x+10,y++,Math.max(1,Math.min(w-10,s.sourcePicker.width())),1),bounds);
@@ -102,7 +103,7 @@ final class GitRewriteDialog {
                 }
                 if(s.rewriteDraft!=null) {
                     var draft=s.rewriteDraft;
-                    labels.add(new Label(y++,s.rewriteMode.rebase()?"Onto @"+draft.ontoId().substring(0,12)+" · "+s.rewriteSteps.size()+" commits · "+(s.rewriteMode==RepositoryRewrite.Mode.PRESERVE?draft.commits().stream().filter(c->c.parents().size()>1).count()+" merges preserved":draft.flattened().size()+" merges omitted"):"Source @"+draft.sourceId().substring(0,12)+" · "+draft.commits().getFirst().parents().size()+" parent(s)"));
+                    labels.add(new Label(y++,s.rewriteMode.rebase()?"Onto @"+draft.ontoId().substring(0,12)+UiSymbols.label(" · ")+s.rewriteSteps.size()+UiSymbols.label(" commits · ")+(s.rewriteMode==RepositoryRewrite.Mode.PRESERVE?draft.commits().stream().filter(c->c.parents().size()>1).count()+" merges preserved":draft.flattened().size()+" merges omitted"):"Source @"+draft.sourceId().substring(0,12)+UiSymbols.label(" · ")+draft.commits().getFirst().parents().size()+" parent(s)"));
                     boolean interactive=s.rewriteMode==RepositoryRewrite.Mode.INTERACTIVE;
                     int listHeight=interactive?Math.min(Math.max(3,s.rewriteSteps.size()),Math.max(3,bottom-5-y-6)):Math.max(1,bottom-5-y);
                     var list=new ListView(s.rewriteSteps.size(),i->s.rewriteSteps.get(i).label(),s.files).layout(new Rect(x,y,w,listHeight));s.files=list.state();y+=listHeight;
@@ -111,17 +112,16 @@ final class GitRewriteDialog {
                         labels.add(new Label(y,"Action:"));actionPicker=s.refPicker.layout(new Rect(x+8,y++,Math.min(19,w-8),1),bounds);
                         targets.add(new RoutedTarget<>(Target.KIND,actionPicker.mapOutput(a->(Runnable)()->actionChanged(s)),space,true,editable));
                         int at=s.files.selectedIndex();button(targets,Target.REWRITE_UP,"Up",x,y,space,editable&&at>0);button(targets,Target.REWRITE_DOWN,"Down",x+6,y,space,editable&&at>=0&&at<s.rewriteSteps.size()-1);button(targets,Target.REWRITE_AUTOSQUASH,"Autosquash",x+14,y++,space,editable);
-                        labels.add(new Label(y++,"Message · Alt+↑/↓ moves the selected commit"));
+                        labels.add(new Label(y++,UiSymbols.label("Message · Alt+↑/↓ moves the selected commit")));
                         boolean message=at>=0&&at<s.rewriteSteps.size()&&(s.rewriteSteps.get(at).action()==RepositoryRewrite.Action.REWORD||s.rewriteSteps.get(at).action()==RepositoryRewrite.Action.SQUASH);
                         targets.add(new RoutedTarget<>(Target.DESCRIPTION,s.description.layout(new Rect(x,y,w,Math.max(1,bottom-5-y))).mapOutput(a->(Runnable)()->{}),space,true,editable&&message));
                     }
                 } else labels.add(new Label(y++,"Review loads the exact commits; nothing is written yet."));
             }
-            button(targets,Target.APPLY,s.rewritePlan==null?"Review":s.rewriteControl!=null?"Continue":"Start",x,bottom-3,space,editable&&validation(s).isEmpty());
-            button(targets,Target.REFRESH,"Refresh",x+12,bottom-3,space,editable);
-            button(targets,Target.CANCEL,"Cancel",bounds.rightExclusive()-10,bottom-2,space,!s.busy);
-            if(s.details)button(targets,Target.DETAILS,"Details",x,bottom-2,space,true);
-            if(s.canStop)button(targets,Target.STOP,"Stop",x+12,bottom-2,space,true);
+            String apply = s.rewritePlan == null ? "Review" : s.rewriteControl != null ? "Continue" : "Start";
+            footer(targets, bounds, space, s, List.of(
+                new FooterButton(Target.APPLY, apply, editable && validation(s).isEmpty()),
+                new FooterButton(Target.REFRESH, "Refresh", editable)));
         }
         var ids=targets.stream().map(RoutedTarget::id).toList();var scope=new FocusScope<>(s,FocusResetPolicy.FIRST_FOCUSABLE,targets,ids,ids);
         Target preferred=compact?Target.CANCEL:s.rewritePlan!=null?Target.APPLY:s.rewriteFocus!=null?s.rewriteFocus:s.rewriteControl!=null?s.rewriteMessageEditable?Target.DESCRIPTION:Target.APPLY:s.rewriteDraft!=null?Target.FILES:Target.NAME;

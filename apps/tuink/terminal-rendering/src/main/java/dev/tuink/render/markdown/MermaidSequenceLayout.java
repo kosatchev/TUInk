@@ -1,5 +1,6 @@
 package dev.tuink.render.markdown;
 
+import dev.tuiframe.text.UiSymbols;
 import static dev.tuink.render.markdown.MermaidLayout.drawBox;
 import static dev.tuink.render.markdown.MermaidLayout.wrap;
 
@@ -30,7 +31,7 @@ final class MermaidSequenceLayout {
         for (Diagram.Participant participant : diagram.participants()) {
             checkCancellation();
             if (indexes.put(participant.id(), indexes.size()) != null) throw new LayoutLimit("Duplicate participant identity");
-            List<String> label = wrap((participant.actor() ? "○ " : "") + participant.label(), labelWidth);
+            List<String> label = wrap((participant.actor() ? UiSymbols.drawing("○ ") : "") + participant.label(), labelWidth);
             participantLabels.add(label);
             maxParticipantWidth = Math.max(maxParticipantWidth, label.stream().mapToInt(CellText::width).max().orElse(1) + 4);
             headerHeight = Math.max(headerHeight, label.size() + 2);
@@ -73,12 +74,12 @@ final class MermaidSequenceLayout {
             if (from == to) {
                 int right = from + Math.max(4, labelW + 2);
                 grid.path(List.of(new Point(from, y), new Point(right, y), new Point(right, y + 2), new Point(from + 1, y + 2)), message.dashed());
-                grid.put(from + 1, y + 2, "←");
+                grid.put(from + 1, y + 2, UiSymbols.cell('←'));
                 y += 4;
             } else {
                 int tip = to > from ? to - 1 : to + 1;
                 grid.path(List.of(new Point(from, y), new Point(tip, y)), message.dashed());
-                grid.put(tip, y, to > from ? "→" : "←");
+                grid.put(tip, y, to > from ? UiSymbols.cell('→') : UiSymbols.cell('←'));
                 y += 2;
             }
         }
@@ -91,8 +92,8 @@ final class MermaidSequenceLayout {
             int boxWidth = label.stream().mapToInt(CellText::width).max().orElse(1) + 4;
             drawBox(grid, centers[index] - boxWidth / 2, 0, boxWidth, label, false);
             drawBox(grid, centers[index] - boxWidth / 2, totalHeight - headerHeight, boxWidth, label, false);
-            grid.put(centers[index], headerHeight - 1, "┬");
-            grid.put(centers[index], totalHeight - headerHeight, "┴");
+            grid.put(centers[index], headerHeight - 1, UiSymbols.cell('┬'));
+            grid.put(centers[index], totalHeight - headerHeight, UiSymbols.cell('┴'));
         }
         return grid.lines();
     }

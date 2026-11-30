@@ -65,7 +65,7 @@ class PaletteSelectionAppearanceTest {
                         ? new CellStyle(CellColor.BRIGHT_WHITE, selectedTheme == UiStyles.Theme.CYAN ? CellColor.CYAN : CellColor.BLUE, true, false)
                         : new CellStyle(CellColor.BLACK, CellColor.BRIGHT_WHITE, false, !colorEnabled);
                 var ordinary = enabled ? new CellStyle(CellColor.GRAY_188, CellColor.BLACK, false, false) : disabled;
-                assertEquals(expanded ? "▼" : "▶", folders.get(0, 2).grapheme());
+                assertEquals(expanded ? "▾" : "▸", folders.get(0, 2).grapheme());
                 assertEquals(expanded ? "▾" : "▸", results.get(0, 0).grapheme());
                 // Bold black can become gray in terminals that brighten ANSI colors.
                 for (int column : new int[] {2, 4}) assertEquals(selected, folders.get(0, column).style());

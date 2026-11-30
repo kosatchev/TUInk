@@ -38,6 +38,51 @@ class GitDialogsTest {
         }
         assertEquals("Keep this draft",s.summary.text());assertEquals("Body\nsecond",s.description.text());
     }
+    @Test void fixupFooterMeasuresTheLongLabelAndWrapsOnlyWhenNeeded() {
+        var state = commit();
+        state.commitMode = RepositoryCommit.Mode.FIXUP;
+        for (int width : new int[]{34, 37, 90}) {
+            var placed = GitDialogs.place(state, new Rect(0, 0, width, 24));
+            var apply = buttonBounds(placed, GitDialogs.Target.APPLY);
+            var refresh = buttonBounds(placed, GitDialogs.Target.REFRESH);
+            var cancel = buttonBounds(placed, GitDialogs.Target.CANCEL);
+            assertEquals(apply.rightExclusive() + 1, refresh.x());
+            assertEquals(apply.y(), refresh.y());
+            assertEquals(width < 37 ? refresh.y() + 1 : refresh.y(), cancel.y());
+            assertEquals(placed.bounds().rightExclusive() - 2, cancel.rightExclusive());
+            assertEquals(GitDialogs.Action.REFRESH, click(placed, refresh));
+            assertEquals(GitDialogs.Action.CANCEL, click(placed, cancel));
+        }
+    }
+
+    @Test void narrowBusyFooterKeepsDetailsAndStopWithinTheDialog() {
+        var state = commit();
+        state.commitMode = RepositoryCommit.Mode.FIXUP;
+        state.busy = true;
+        state.details = true;
+        state.canStop = true;
+        var placed = GitDialogs.place(state, new Rect(0, 0, 34, 24));
+        var details = buttonBounds(placed, GitDialogs.Target.DETAILS);
+        var stop = buttonBounds(placed, GitDialogs.Target.STOP);
+        var cancel = buttonBounds(placed, GitDialogs.Target.CANCEL);
+        assertEquals(details.y(), stop.y());
+        assertEquals(stop.y(), cancel.y());
+        assertTrue(details.rightExclusive() < stop.x());
+        assertTrue(stop.rightExclusive() < cancel.x());
+        assertEquals(GitDialogs.Action.DETAILS, click(placed, details));
+        assertEquals(GitDialogs.Action.STOP, click(placed, stop));
+        assertEquals(GitDialogs.Action.NONE, click(placed, cancel));
+    }
+
+    private static Rect buttonBounds(GitDialogs.Placement placed, GitDialogs.Target target) {
+        return placed.scope().target(target).orElseThrow().placement().bounds();
+    }
+
+    private GitDialogs.Action click(GitDialogs.Placement placed, Rect bounds) {
+        return placed.handle(new PointerEvent(bounds.y(), bounds.x() + 1, PointerEvent.Kind.PRESS,
+            PointerEvent.Button.LEFT, Set.of()), null, this);
+    }
+
     @Test void stagedFileEnterReturnsAnOpenIntentAndIdentityRequiresBothValidValues(){
         var s=commit();focus(s,GitDialogs.Target.FILES);assertEquals(GitDialogs.Action.OPEN_FILE,enter(s));assertEquals("code.txt",s.selectedFile().path().label());
         var identity=new GitDialogs.State(GitDialogs.Mode.IDENTITY,LOCATION);

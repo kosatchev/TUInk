@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.project.search.ProjectSearch;
@@ -69,7 +70,7 @@ class ProjectSearchPanel {
     String subject(long count) { return notes() ? count == 1 ? "note" : "notes" : count == 1 ? "file" : "files"; }
     String status() {
         var status = searchStatus();
-        return status.title() + (status.detail().isEmpty() ? "" : " · " + status.detail());
+        return status.title() + (status.detail().isEmpty() ? "" : UiSymbols.label(" · ") + status.detail());
     }
     ProjectSearchPresentation.Status searchStatus() { return ProjectSearchPresentation.status(this); }
     boolean completed() { return finished != null && !running && !pending; }
@@ -132,7 +133,7 @@ class ProjectSearchPanel {
                 + (group.stale ? " [stale]" : group.target.documentId() != null ? " [buffer]" : ""), key, null));
             if (!collapsed.contains(key)) for (var match : group.matches)
                 next.add(new Row(matchPrefix(match)
-                    + (match.snippetOffset() > lineStart(match) ? "…" : "") + match.snippet(), key, match));
+                    + (match.snippetOffset() > lineStart(match) ? UiSymbols.cell('…') : "") + match.snippet(), key, match));
         }
         rows = List.copyOf(next);
         int index = selected == null ? Math.max(0, listState.selectedIndex()) : -1;

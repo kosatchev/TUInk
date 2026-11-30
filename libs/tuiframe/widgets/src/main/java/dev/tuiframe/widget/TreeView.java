@@ -1,5 +1,6 @@
 package dev.tuiframe.widget;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Point;
@@ -37,8 +38,6 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
     private static final int INDENT_WIDTH = 2;
     private static final int DISCLOSURE_WIDTH = 2;
     private static final int SCROLL_STEP = 2;
-    private static final String COLLAPSED_GLYPH = "▶";
-    private static final String EXPANDED_GLYPH = "▼";
     private static final Set<KeyStroke.Modifier> SHIFT_ONLY = Set.of(KeyStroke.Modifier.SHIFT);
 
     private final List<PreparedItem<V>> items;
@@ -455,7 +454,7 @@ public final class TreeView<V> implements InteractiveWidget<TreeView.Action<V>> 
                 canvas.put(
                     (int) markerX,
                     row,
-                    item.kind() == Kind.EXPANDED ? EXPANDED_GLYPH : COLLAPSED_GLYPH,
+                    UiSymbols.tree(item.kind() == Kind.EXPANDED),
                     style
                 );
             }

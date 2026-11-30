@@ -1,5 +1,6 @@
 package dev.tuink.render.markdown;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.text.TerminalText;
 import dev.tuink.markdown.mermaid.Diagram;
@@ -37,11 +38,11 @@ public final class MermaidLayout {
     }
 
     static void drawBox(Grid grid, int x, int y, int width, List<String> label, boolean rounded) {
-        grid.text(x, y, (rounded ? "╭" : "┌") + "─".repeat(width - 2) + (rounded ? "╮" : "┐"));
+        grid.text(x, y, (rounded ? UiSymbols.cell('╭') : UiSymbols.cell('┌')) + UiSymbols.cell('─').repeat(width - 2) + (rounded ? UiSymbols.cell('╮') : UiSymbols.cell('┐')));
         for (int row = 0; row < label.size(); row++) {
-            grid.text(x, y + row + 1, "│ " + CellText.fit(label.get(row), width - 4) + " │");
+            grid.text(x, y + row + 1, UiSymbols.drawing("│ ") + CellText.fit(label.get(row), width - 4) + UiSymbols.drawing(" │"));
         }
-        grid.text(x, y + label.size() + 1, (rounded ? "╰" : "└") + "─".repeat(width - 2) + (rounded ? "╯" : "┘"));
+        grid.text(x, y + label.size() + 1, (rounded ? UiSymbols.cell('╰') : UiSymbols.cell('└')) + UiSymbols.cell('─').repeat(width - 2) + (rounded ? UiSymbols.cell('╯') : UiSymbols.cell('┘')));
     }
 
     static List<String> wrap(String text, int columns) {
@@ -83,12 +84,12 @@ public final class MermaidLayout {
         int remaining = 65_536;
         String available = source.substring(0, Math.min(source.length(), remaining));
         for (String line : available.split("\n", -1)) {
-            if (lines.size() >= 1_024 || remaining <= 0) { lines.add("…"); break; }
+            if (lines.size() >= 1_024 || remaining <= 0) { lines.add(UiSymbols.cell('…')); break; }
             String clipped = line.length() > remaining ? line.substring(0, remaining) : line;
             lines.add(clipped);
             remaining -= clipped.length();
         }
-        if (source.length() > available.length() && !lines.get(lines.size() - 1).equals("…")) lines.add("…");
+        if (source.length() > available.length() && !lines.get(lines.size() - 1).equals(UiSymbols.cell('…'))) lines.add(UiSymbols.cell('…'));
         return List.copyOf(lines);
     }
 
@@ -293,7 +294,7 @@ public final class MermaidLayout {
                 StringBuilder line = new StringBuilder();
                 for (int col = firstColumn; col < width; col++) {
                     if (ink[row][col] != null) line.append(ink[row][col]);
-                    else line.append(crossings[row][col] ? '╪' : glyph(paths[row][col], dashed[row][col]));
+                    else line.append(UiSymbols.current().character(crossings[row][col] ? '╪' : glyph(paths[row][col], dashed[row][col])));
                 }
                 int end = line.length();
                 while (end > 0 && line.charAt(end - 1) == ' ') end--;

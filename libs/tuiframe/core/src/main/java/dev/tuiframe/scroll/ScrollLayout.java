@@ -1,5 +1,6 @@
 package dev.tuiframe.scroll;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.geometry.Rect;
 import java.util.Objects;
@@ -75,7 +76,7 @@ public record ScrollLayout(
         }
         if (verticalScrollbarBounds != null) {
             Rect vertical = verticalScrollbarBounds;
-            String junction = horizontal.rightExclusive() == vertical.x() ? "┘" : " ";
+            String junction = horizontal.rightExclusive() == vertical.x() ? UiSymbols.cell('┘') : " ";
             canvas.put(vertical.x(), horizontal.y(), junction, style.track());
         }
     }

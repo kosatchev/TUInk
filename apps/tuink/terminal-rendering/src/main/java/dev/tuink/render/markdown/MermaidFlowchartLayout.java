@@ -1,5 +1,6 @@
 package dev.tuink.render.markdown;
 
+import dev.tuiframe.text.UiSymbols;
 import static dev.tuink.render.markdown.MermaidLayout.checkCancellation;
 import static dev.tuink.render.markdown.MermaidLayout.wrap;
 
@@ -153,7 +154,7 @@ final class MermaidFlowchartLayout {
         grid.mirrorPaths(graph.direction());
         for (var link : links) {
             Point end = transform(link.end, graph.direction(), grid.width, grid.height);
-            grid.put(end.x(), end.y(), switch (graph.direction()) { case LR -> "→"; case RL -> "←"; case TD -> "↓"; case BT -> "↑"; });
+            grid.put(end.x(), end.y(), switch (graph.direction()) { case LR -> UiSymbols.cell('→'); case RL -> UiSymbols.cell('←'); case TD -> UiSymbols.cell('↓'); case BT -> UiSymbols.cell('↑'); });
             if (!link.label.isEmpty()) {
                 Point at = transformRectangle(link.labelX, link.labelY, link.labelWidth, link.label.size(), graph.direction(), grid.width, grid.height);
                 for (int row = 0; row < link.label.size(); row++) grid.text(at.x(), at.y() + row, link.label.get(row));
@@ -231,7 +232,7 @@ final class MermaidFlowchartLayout {
         int dx = switch (direction) { case LR -> 1; case RL -> -1; default -> 0; };
         int dy = switch (direction) { case TD -> 1; case BT -> -1; default -> 0; };
         int sign = source ? -1 : 1;
-        String glyph = dx != 0 ? (dx * sign < 0 ? "├" : "┤") : (dy * sign < 0 ? "┬" : "┴");
+        String glyph = dx != 0 ? (dx * sign < 0 ? UiSymbols.cell('├') : UiSymbols.cell('┤')) : (dy * sign < 0 ? UiSymbols.cell('┬') : UiSymbols.cell('┴'));
         grid.put(outside.x() + dx * sign, outside.y() + dy * sign, glyph);
     }
     private static final class Link {

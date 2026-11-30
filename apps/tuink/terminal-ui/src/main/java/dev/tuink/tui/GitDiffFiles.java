@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.diff.TextComparison;
 
 import dev.tuink.project.git.*;
@@ -7,6 +8,7 @@ import dev.tuiframe.cell.CellText;
 import dev.tuiframe.widget.WidgetStyleRole;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /** A bounded, window-local file accordion. Reads are queued for the repository worker. */
 final class GitDiffFiles {
@@ -18,7 +20,7 @@ final class GitDiffFiles {
     }
     record Stash(RepositoryStash.FileRequest request) implements Input {
         public GitPath path(){return request.change().path();}
-        public String label(){return request.section().part().label()+" · "+pathLabel(request.change());}
+        public String label(){return request.section().part().label()+UiSymbols.drawing(" · ")+pathLabel(request.change());}
         public char marker(){return changeMarker(request.change().kind());}
     }
     record Trees(RepositoryInspect.TreeFile request) implements Input {
@@ -40,7 +42,7 @@ final class GitDiffFiles {
         public GitPath path() { return diff.path(); }
         public String label() {
             if(diff instanceof RepositoryPatchTransfer.FileDiff patch&&patch.originalPath()!=null&&!patch.originalPath().equals(patch.path()))
-                return patch.originalPath().label()+" → "+patch.path().label();
+                return patch.originalPath().label()+UiSymbols.drawing(" → ")+patch.path().label();
             if (diff instanceof RepositoryFileHistory.Diff history && history.request().mode() == RepositoryFileHistory.CompareMode.PREVIOUS)
                 return pathLabel(history.request().selected().entry().change());
             return path().label();
@@ -86,9 +88,10 @@ final class GitDiffFiles {
         String error = "";
         File(Input input) { this.input = input; }
     }
-    private final List<String> titles;
+    private final Supplier<List<String>> titles;
     private final List<File> files;
     private List<Row> rows = List.of();
+    private UiSymbols rowSymbols;
     private Consumer<List<Row>> changed = ignored -> {};
     private long clock;
     private int width = 80;
@@ -131,39 +134,63 @@ final class GitDiffFiles {
     }
 
     GitDiffFiles(List<String> titles, List<? extends Input> inputs) {
-        this.titles = List.copyOf(titles); files = inputs.stream().map(File::new).toList(); rebuild();
+        var fixedTitles = List.copyOf(titles);
+        this.titles = () -> fixedTitles;
+        files = inputs.stream().map(File::new).toList();
+        rebuild();
+    }
+    private GitDiffFiles(Supplier<List<String>> titles, List<? extends Input> inputs) {
+        this.titles = titles;
+        files = inputs.stream().map(File::new).toList();
+        rebuild();
     }
     static GitDiffFiles commit(RepositoryHistory.CommitFiles value) {
-        var titles = new ArrayList<String>();
-        titles.add("Commit: " + value.request().commit().objectId());
-        titles.add(GitPath.display(value.request().commit().subject()));
-        titles.add(GitPath.display(value.request().commit().author()) + " · " + GitPath.display(value.request().commit().authoredAt()));
-        titles.add(value.parents().isEmpty() ? "Root commit → empty-tree comparison" : "Parent: " + value.baseObject());
-        if (value.parents().size() > 1) titles.add("Merge commit: comparison with first parent of " + value.parents().size());
-        if (value.truncated()) titles.add("File list limited");
-        return new GitDiffFiles(titles, value.changes().stream().map(change -> new Commit(new RepositoryHistory.FileRequest(value, change))).toList());
+        return new GitDiffFiles(() -> {
+            var titles = new ArrayList<String>();
+            titles.add("Commit: " + value.request().commit().objectId());
+            titles.add(GitPath.display(value.request().commit().subject()));
+            titles.add(GitPath.display(value.request().commit().author()) + UiSymbols.label(" · ") + GitPath.display(value.request().commit().authoredAt()));
+            titles.add(value.parents().isEmpty() ? UiSymbols.label("Root commit → empty-tree comparison") : "Parent: " + value.baseObject());
+            if (value.parents().size() > 1) titles.add("Merge commit: comparison with first parent of " + value.parents().size());
+            if (value.truncated()) titles.add("File list limited");
+            return titles;
+        }, value.changes().stream().map(change -> new Commit(new RepositoryHistory.FileRequest(value, change))).toList());
     }
     static GitDiffFiles branches(RepositoryBranches.Comparison value) {
-        var titles = new ArrayList<>(List.of(value.request().label(), "Base: " + value.baseObject() + " → " + value.targetObject()));
-        if (value.truncated()) titles.add("File list limited");
-        return new GitDiffFiles(titles, value.changes().stream().map(change -> new Branch(new RepositoryBranches.FileRequest(value, change))).toList());
+        return new GitDiffFiles(() -> {
+            var titles = new ArrayList<>(List.of(branchLabel(value.request()),
+                "Base: " + value.baseObject() + UiSymbols.label(" → ") + value.targetObject()));
+            if (value.truncated()) titles.add("File list limited");
+            return titles;
+        }, value.changes().stream().map(change -> new Branch(new RepositoryBranches.FileRequest(value, change))).toList());
     }
     static GitDiffFiles single(RepositoryDiff diff) {
-        return new GitDiffFiles(List.of(diff.label()), List.of(new Direct(diff)));
+        return new GitDiffFiles(() -> List.of(displayLabel(diff)), List.of(new Direct(diff)));
+    }
+    static String displayLabel(RepositoryDiff diff) {
+        if (diff instanceof RepositoryBranches.FileDiff branch) return branchLabel(branch.request().comparison().request());
+        if (diff instanceof RepositoryComparison.Snapshot || diff instanceof RepositoryFileHistory.Diff
+                || diff instanceof RepositoryInspect.FileDiff || diff instanceof RepositoryHistory.FileDiff
+                || diff instanceof RepositoryStash.FileDiff) return UiSymbols.label(diff.label());
+        return diff.label();
+    }
+    private static String branchLabel(RepositoryBranches.ComparisonRequest request) {
+        return request.context().head().label() + UiSymbols.label(" → ") + GitPath.display(request.selected().name())
+            + UiSymbols.label(" · ") + request.mode().label();
     }
     static GitDiffFiles stash(RepositoryStash.View value) {
-        var titles=new ArrayList<>(List.of(value.entry().selector()+" · "+GitPath.display(value.entry().message()),
-            "Created: "+java.time.Instant.ofEpochSecond(value.entry().timestamp())+" · branch: "+GitPath.display(value.entry().branch()),
-            "OID: "+value.entry().objectId(),"Base: "+value.base()+" · Index: "+value.index()));
+        var titles=new ArrayList<>(List.of(value.entry().selector()+UiSymbols.drawing(" · ")+GitPath.display(value.entry().message()),
+            "Created: "+java.time.Instant.ofEpochSecond(value.entry().timestamp())+UiSymbols.drawing(" · branch: ")+GitPath.display(value.entry().branch()),
+            "OID: "+value.entry().objectId(),"Base: "+value.base()+UiSymbols.drawing(" · Index: ")+value.index()));
         var inputs=new ArrayList<Input>();
         for(var section:value.sections()) {
-            titles.add(section.part().label()+": "+section.changes().size()+" file(s)"+(section.truncated()?" · limited":""));
+            titles.add(section.part().label()+": "+section.changes().size()+" file(s)"+(section.truncated()?UiSymbols.drawing(" · limited"):""));
             for(var change:section.changes())inputs.add(new Stash(new RepositoryStash.FileRequest(value,section,change)));
         }
         return new GitDiffFiles(titles,inputs);
     }
     static GitDiffFiles trees(RepositoryInspect.Trees value) {
-        var titles=new ArrayList<>(List.of("Commit trees · "+value.label(),"Before: "+(value.before()==null?"empty tree":value.before().commitId()),"After: "+value.after().commitId()));
+        var titles=new ArrayList<>(List.of(UiSymbols.drawing("Commit trees · ")+value.label(),"Before: "+(value.before()==null?"empty tree":value.before().commitId()),"After: "+value.after().commitId()));
         if(value.truncated())titles.add("File list limited");
         return new GitDiffFiles(titles,value.changes().stream().map(c->new Trees(new RepositoryInspect.TreeFile(value,c))).toList());
     }
@@ -206,7 +233,7 @@ final class GitDiffFiles {
         var file = files.get(rows.get(index).file());
         if (parallelRow(index)) {
             int split = (width - 1) / 2, right = width - split - 1;
-            return CellText.fit(panePrefix(side(index, true), true, file.beforeDigits), split) + "│"
+            return CellText.fit(panePrefix(side(index, true), true, file.beforeDigits), split) + UiSymbols.cell('│')
                 + CellText.fit(panePrefix(side(index, false), false, file.afterDigits), right);
         }
         var value = content(index);
@@ -235,7 +262,7 @@ final class GitDiffFiles {
         var row = rows.get(index);
         if (row.kind() == Kind.COLUMNS) {
             int split = (width - 1) / 2, right = width - split - 1;
-            return CellText.clip(CellText.fit("Before", split) + "│" + CellText.fit("After", right), 0, cells);
+            return CellText.clip(CellText.fit("Before", split) + UiSymbols.cell('│') + CellText.fit("After", right), 0, cells);
         }
         return CellText.clip(row.text(), left, cells);
     }
@@ -255,13 +282,13 @@ final class GitDiffFiles {
     String text(int row) {
         if (parallelRow(row)) {
             var before = side(row, true); var after = side(row, false);
-            return (before == null ? "" : before.label()) + " │ " + (after == null ? "" : after.label());
+            return (before == null ? "" : before.label()) + UiSymbols.drawing(" │ ") + (after == null ? "" : after.label());
         }
         var value = content(row);
         return value == null ? rows.get(row).text() : value.label();
     }
     String copyAll() {
-        var result = new ArrayList<String>(titles);
+        var result = new ArrayList<String>(titles.get());
         for (var file : files) {
             result.add(file.input.marker() + " " + file.input.label());
             if (file.expanded && file.diff != null) for (var row : file.diff.rows()) result.add(row.label());
@@ -272,9 +299,9 @@ final class GitDiffFiles {
     String status(int index) {
         var row = row(index); if (row == null || row.file() < 0) return "Select a file";
         var file = files.get(row.file());
-        return !file.error.isEmpty() ? file.error : file.loading ? "Reading Diff · " + file.input.label()
-            : file.input.label() + (parallelRow(index) ? beforeSelected ? " · Before side" : " · After side" : "")
-                + " · Enter expand/collapse · R retry · Alt+↑/↓ change";
+        return !file.error.isEmpty() ? file.error : file.loading ? UiSymbols.drawing("Reading Diff · ") + file.input.label()
+            : file.input.label() + (parallelRow(index) ? beforeSelected ? UiSymbols.drawing(" · Before side") : UiSymbols.drawing(" · After side") : "")
+                + UiSymbols.drawing(" · Enter expand/collapse · R retry · Alt+↑/↓ change");
     }
     int index(String key, int fallbackFile) {
         for (int i = 0; i < rows.size(); i++) {
@@ -289,7 +316,7 @@ final class GitDiffFiles {
     }
     void width(int value) {
         value = Math.max(0, Math.min(65536, value));
-        if (width != value) {
+        if (width != value || rowSymbols != UiSymbols.current()) {
             boolean previous = parallel(); width = value;
             if (previous != parallel()) closeText();
             rebuild();
@@ -376,7 +403,7 @@ final class GitDiffFiles {
         var row = rows.get(index); var result = new ArrayList<GitTextTab.DecorationCell>();
         if (parallelRow(index)) {
             int split = (width - 1) / 2;
-            result.add(new GitTextTab.DecorationCell(split, "│", GitDiffStyles.MUTED));
+            result.add(new GitTextTab.DecorationCell(split, UiSymbols.cell('│'), GitDiffStyles.MUTED));
             if (lineNumbers) for (int start : new int[] {0, split + 1}) {
                 var value = side(index, start == 0); if (value == null) continue;
                 int number = start == 0 ? value.before() : value.after();
@@ -389,7 +416,7 @@ final class GitDiffFiles {
             var file = files.get(row.file()); String label = row.text();
             result.add(new GitTextTab.DecorationCell(2, String.valueOf(file.input.marker()), GitDiffStyles.marker(file.input.marker())));
             if (file.added >= 0) {
-                int start = label.lastIndexOf(" +" + file.added + " −" + file.removed);
+                int start = label.lastIndexOf(" +" + file.added + UiSymbols.drawing(" −") + file.removed);
                 if (start >= 0) {
                     int plus = start + 1, minus = plus + String.valueOf(file.added).length() + 2;
                     for (int x = plus; x < label.length(); x++) if (label.charAt(x) != ' ')
@@ -423,28 +450,30 @@ final class GitDiffFiles {
     }
 
     private void rebuild() {
+        rowSymbols = UiSymbols.current();
         var previous = rows; var next = new ArrayList<Row>();
-        String separator = "─".repeat(Math.max(0, width));
-        for (int i = 0; i < titles.size(); i++) next.add(new Row("title:" + i, Kind.TITLE, -1, -1, titles.get(i), i == 0 ? GitDiffStyles.TITLE : GitDiffStyles.MUTED));
+        String separator = UiSymbols.cell('─').repeat(Math.max(0, width));
+        var currentTitles = titles.get();
+        for (int i = 0; i < currentTitles.size(); i++) next.add(new Row("title:" + i, Kind.TITLE, -1, -1, currentTitles.get(i), i == 0 ? GitDiffStyles.TITLE : GitDiffStyles.MUTED));
         int known = 0, added = 0, removed = 0;
         for (var file : files) if (file.added >= 0) { known++; added += file.added; removed += file.removed; }
         next.add(new Row("summary", Kind.SUMMARY, -1, -1, files.size() + " files"
-            + (known == 0 ? "" : " · " + (known < files.size() ? known + " loaded · " : "") + "+" + added + " −" + removed), GitDiffStyles.MUTED));
+            + (known == 0 ? "" : UiSymbols.drawing(" · ") + (known < files.size() ? known + UiSymbols.drawing(" loaded · ") : "") + "+" + added + UiSymbols.drawing(" −") + removed), GitDiffStyles.MUTED));
         if (mode == dev.tuink.tui.flow.DiffLayout.PARALLEL && !parallel())
-            next.add(new Row("narrow", Kind.SUMMARY, -1, -1, "Parallel needs 41 columns · showing Unified", GitDiffStyles.MUTED));
+            next.add(new Row("narrow", Kind.SUMMARY, -1, -1, UiSymbols.drawing("Parallel needs 41 columns · showing Unified"), GitDiffStyles.MUTED));
         for (int i = 0; i < files.size(); i++) {
             var file = files.get(i); String key = "file:" + i;
             next.add(new Row(key + ":separator", Kind.SEPARATOR, i, -1, separator, GitDiffStyles.MUTED));
-            String label = (file.expanded ? "▾ " : "▸ ") + file.input.marker() + " " + file.input.label();
-            String counts = file.added < 0 ? "" : " +" + file.added + " −" + file.removed;
+            String label = (file.expanded ? UiSymbols.drawing("▾ ") : UiSymbols.drawing("▸ ")) + file.input.marker() + " " + file.input.label();
+            String counts = file.added < 0 ? "" : " +" + file.added + UiSymbols.drawing(" −") + file.removed;
             if (!counts.isEmpty()) label += " ".repeat(Math.max(1, width - CellText.width(label) - counts.length())) + counts;
             next.add(new Row(key, Kind.FILE, i, -1, label, GitDiffStyles.FILE));
             if (!file.expanded) continue;
             if (!file.error.isEmpty()) next.add(new Row(key + ":error", Kind.MESSAGE, i, -1, "  " + GitPath.display(file.error), GitDiffStyles.REMOVED));
-            else if (file.diff == null) next.add(new Row(key + ":loading", Kind.MESSAGE, i, -1, "  Reading Diff…", GitDiffStyles.MUTED));
+            else if (file.diff == null) next.add(new Row(key + ":loading", Kind.MESSAGE, i, -1, UiSymbols.drawing("  Reading Diff…"), GitDiffStyles.MUTED));
             else {
                 if (parallel() && file.diff.rows().stream().anyMatch(row -> row.marker() == '+' || row.marker() == '-' || row.marker() == ' '))
-                    next.add(new Row(key + ":columns", Kind.COLUMNS, i, -1, "Before │ After", GitDiffStyles.MUTED));
+                    next.add(new Row(key + ":columns", Kind.COLUMNS, i, -1, UiSymbols.drawing("Before │ After"), GitDiffStyles.MUTED));
                 for (int r = 0; r < file.diff.rows().size(); r++) {
                     var value = file.diff.rows().get(r);
                     if (value.marker() == 'h' && (value.text().startsWith("--- ") || value.text().startsWith("+++ "))) continue;
@@ -492,6 +521,6 @@ final class GitDiffFiles {
     private static char changeMarker(RepositoryBranches.ChangeKind kind) { return kind.name().charAt(0); }
     private static String pathLabel(RepositoryBranches.Change change) {
         return change.beforePath() != null && change.afterPath() != null && !change.beforePath().equals(change.afterPath())
-            ? change.beforePath().label() + " → " + change.afterPath().label() : change.path().label();
+            ? change.beforePath().label() + UiSymbols.drawing(" → ") + change.afterPath().label() : change.path().label();
     }
 }

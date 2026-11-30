@@ -66,8 +66,8 @@ class TopMenuControllerTest {
     @Test
     void semanticMenuCommandsOpenAllNineVisualMenuIndices() {
         TopMenuController controller = new TopMenuController();
-        List<TuinkCommand> commands = List.of(MENU_FILE, MENU_EDIT, MENU_VIEW, MENU_TABS,
-            MENU_EXPLORER, TuinkCommand.MENU_GIT, MENU_NOTES, MENU_SETTINGS, MENU_HELP);
+        List<TuinkCommand> commands = List.of(MENU_FILE, MENU_EXPLORER, MENU_TABS, MENU_EDIT,
+            TuinkCommand.MENU_GIT, MENU_NOTES, MENU_VIEW, MENU_SETTINGS, MENU_HELP);
 
         for (int index = 0; index < commands.size(); index++) {
             assertTrue(controller.openFor(CommandInvocation.of(commands.get(index).id())));

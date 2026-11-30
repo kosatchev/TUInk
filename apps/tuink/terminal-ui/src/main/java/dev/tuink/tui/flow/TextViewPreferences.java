@@ -1,9 +1,13 @@
 package dev.tuink.tui.flow;
 
+import dev.tuiframe.text.UiSymbols;
 import java.util.Objects;
 
 /** Persisted text decorations, independent of a document or tab. */
-public record TextViewPreferences(Options editor, Options markdown, Options diff) {
+public record TextViewPreferences(Options editor, Options markdown, Options diff, UiSymbols uiSymbols) {
+    public TextViewPreferences(Options editor, Options markdown, Options diff) {
+        this(editor, markdown, diff, UiSymbols.UNICODE);
+    }
     public enum View {
         EDITOR("Editor"), MARKDOWN("Markdown"), DIFF("Diff");
         private final String label;
@@ -61,6 +65,7 @@ public record TextViewPreferences(Options editor, Options markdown, Options diff
     }
 
     public TextViewPreferences {
+        Objects.requireNonNull(uiSymbols);
         editor = Objects.requireNonNull(editor).validated(View.EDITOR);
         markdown = Objects.requireNonNull(markdown).validated(View.MARKDOWN);
         diff = Objects.requireNonNull(diff).validated(View.DIFF);
@@ -70,7 +75,10 @@ public record TextViewPreferences(Options editor, Options markdown, Options diff
     }
     public TextViewPreferences with(View view, Options options) {
         return new TextViewPreferences(view == View.EDITOR ? options : editor,
-            view == View.MARKDOWN ? options : markdown, view == View.DIFF ? options : diff);
+            view == View.MARKDOWN ? options : markdown, view == View.DIFF ? options : diff, uiSymbols);
+    }
+    public TextViewPreferences withUiSymbols(UiSymbols symbols) {
+        return new TextViewPreferences(editor, markdown, diff, symbols);
     }
     public static Options defaults(View view) {
         return switch (view) {

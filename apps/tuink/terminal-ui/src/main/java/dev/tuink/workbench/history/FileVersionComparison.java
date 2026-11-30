@@ -65,8 +65,8 @@ public final class FileVersionComparison {
             if (formatChanged(before.metadata(), after.metadata(), operation)) {
                 var rows = new ArrayList<>(text.rows());
                 rows.add(new TextComparison.Row('h', -1, -1, -1,
-                    "File format changed: encoding/BOM/line endings · " + before.metadata().charset().name()
-                    + " → " + after.metadata().charset().name()));
+                    "File format changed: encoding/BOM/line endings - " + before.metadata().charset().name()
+                    + " -> " + after.metadata().charset().name()));
                 return new TextComparison(rows, text.hunks(), text.detailLimited(), "File format changed");
             }
             return text;

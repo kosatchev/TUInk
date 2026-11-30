@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.widget.TextField;
@@ -23,7 +24,7 @@ record OpeningFrameComposition(FrameComposition.Surface surface, FrameCompositio
         int labelWidth = Math.min(6, Math.max(0, bounds.width() - 3));
         int available = bounds.width() - labelWidth;
         String hint = "";
-        for (String candidate : new String[] {fullHint, "Enter · F5 обновить · F6 область", "F5 · F6"}) {
+        for (String candidate : new String[] {fullHint, UiSymbols.label("Enter · F5 обновить · F6 область"), UiSymbols.label("F5 · F6")}) {
             if (available - CellText.width(candidate) - 2 >= 24) {
                 hint = candidate;
                 break;

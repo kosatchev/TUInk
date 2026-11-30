@@ -102,24 +102,24 @@ class StartupObservationTest(unittest.TestCase):
 
     def test_cli_directory_requires_its_open_sidebar_instead_of_a_blank_document(self):
         self.assertFalse(startup_ready(self.screen("File | --no name--", "Ln 1/1, Col 1/0"), "/tmp/project", True))
-        self.assertFalse(startup_ready(self.screen("File | --no name--", "▾ Files", "▼ another/"), "/tmp/project", True))
-        self.assertTrue(startup_ready(self.screen("File | --no name--", "▾ Files", "▼ project/"), "/tmp/project", True))
+        self.assertFalse(startup_ready(self.screen("File | --no name--", "▼ Files", "▾ another/"), "/tmp/project", True))
+        self.assertTrue(startup_ready(self.screen("File | --no name--", "▼ Files", "▾ project/"), "/tmp/project", True))
 
     def test_cli_directory_git_badges_preserve_the_requested_root_identity(self):
         for badge in ("[?]", "[M]", "[M?]"):
             with self.subTest(badge=badge):
-                self.assertTrue(startup_ready(self.screen("File | --no name--", "▾ Files",
-                    "▼ " + badge + " project/"), "/tmp/project", True))
-                self.assertFalse(startup_ready(self.screen("File | --no name--", "▾ Files",
-                    "▼ " + badge + " another/"), "/tmp/project", True))
+                self.assertTrue(startup_ready(self.screen("File | --no name--", "▼ Files",
+                    "▾ " + badge + " project/"), "/tmp/project", True))
+                self.assertFalse(startup_ready(self.screen("File | --no name--", "▼ Files",
+                    "▾ " + badge + " another/"), "/tmp/project", True))
 
     def test_cli_directory_still_requires_a_complete_root_name(self):
-        self.assertFalse(startup_ready(self.screen("File | --no name--", "▾ Files",
-            "▼ [?] palette-scrollbars-proj█"), "/tmp/palette-scrollbars-project", True))
+        self.assertFalse(startup_ready(self.screen("File | --no name--", "▼ Files",
+            "▾ [?] palette-scrollbars-proj█"), "/tmp/palette-scrollbars-project", True))
 
     def test_cli_directory_keeps_literal_brackets_in_the_root_name(self):
-        self.assertTrue(startup_ready(self.screen("File | --no name--", "▾ Files",
-            "▼ [?] project/"), "/tmp/[?] project", True))
+        self.assertTrue(startup_ready(self.screen("File | --no name--", "▼ Files",
+            "▾ [?] project/"), "/tmp/[?] project", True))
 
 
 class StashObservationTest(unittest.TestCase):
@@ -256,16 +256,16 @@ class ReorderingObservationTest(unittest.TestCase):
         return SimpleNamespace(screen=SimpleNamespace(lines=lines))
 
     def test_palette_order_uses_real_headers_for_files_and_notes(self):
-        files = self.session("File", "▾ Files  ⋮", "    Search.txt", "▾ File Search  ⋮")
-        notes = self.session("File", "▾ Note Search  ⋮", "    Files note", "▾ Notes  ⋮")
+        files = self.session("File", "▼ Files  ⋮", "    Search.txt", "▼ File Search  ⋮")
+        notes = self.session("File", "▼ Note Search  ⋮", "    Files note", "▼ Notes  ⋮")
         self.assertEqual(("Files", "File Search"), _palette_order(files))
         self.assertEqual(("Note Search", "Notes"), _palette_order(notes, "Notes"))
         self.assertIsNone(_palette_order(notes))
 
     def test_collapsed_search_status_keeps_order_but_document_labels_are_not_headers(self):
-        session = self.session("File", "▸ File Search · stopped  ⋮", "body Files and Search", "▾ Files  ⋮")
+        session = self.session("File", "▶ File Search · stopped  ⋮", "body Files and Search", "▼ Files  ⋮")
         self.assertEqual(("File Search", "Files"), _palette_order(session))
-        self.assertIsNone(_palette_order(self.session("File", "    ▾ Files", "    ▾ File Search")))
+        self.assertIsNone(_palette_order(self.session("File", "    ▼ Files", "    ▼ File Search")))
 
     def test_tab_order_requires_both_names_in_the_actual_strip(self):
         session = self.session("File | bravo.txt", "[bravo.txt] [alpha.txt]", "alpha.txt bravo.txt")

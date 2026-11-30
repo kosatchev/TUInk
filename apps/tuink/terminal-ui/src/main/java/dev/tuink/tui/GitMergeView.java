@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.*;
 import dev.tuiframe.cell.*;
 import dev.tuiframe.geometry.Rect;
@@ -32,8 +33,8 @@ final class GitMergeView {
         int body=Math.max(0,height-2),width=available.width();
         if(parallel){int left=Math.max(0,(width-1)/2);add(targets,labels,Pane.CURRENT,conflict.current(),new Rect(bounds.x(),bounds.y(),left,body),space);add(targets,labels,Pane.INCOMING,conflict.incoming(),new Rect(bounds.x()+left+1,bounds.y(),Math.max(0,width-left-1),body),space);}
         else{int top=(body+1)/2;add(targets,labels,Pane.CURRENT,conflict.current(),new Rect(bounds.x(),bounds.y(),width,top),space);add(targets,labels,Pane.INCOMING,conflict.incoming(),new Rect(bounds.x(),bounds.y()+top,width,body-top),space);}
-        if(height>=2)labels.add(new Label(new Rect(bounds.x(),bounds.bottomExclusive()-2,width,1),"─ Result · "+remaining+" block(s) · shared Source / Undo · "+(stale?"STALE snapshot · Refresh conflict":"edit, Save, then Mark resolved")+" ─"));
-        if(height>=2)labels.add(new Label(new Rect(bounds.x(),bounds.bottomExclusive()-1,width,1),"F8 → Merge & conflicts · sides/Base open with Find/Copy · "+conflict.path().label()));
+        if(height>=2)labels.add(new Label(new Rect(bounds.x(),bounds.bottomExclusive()-2,width,1),UiSymbols.label("─ Result · ")+remaining+UiSymbols.label(" block(s) · shared Source / Undo · ")+(stale?UiSymbols.label("STALE snapshot · Refresh conflict"):"edit, Save, then Mark resolved")+UiSymbols.label(" ─")));
+        if(height>=2)labels.add(new Label(new Rect(bounds.x(),bounds.bottomExclusive()-1,width,1),UiSymbols.label("F8 → Merge & conflicts · sides/Base open with Find/Copy · ")+conflict.path().label()));
         var ids=targets.stream().map(RoutedTarget::id).toList();var scope=new FocusScope<>(this,FocusResetPolicy.FIRST_FOCUSABLE,targets,ids,ids);
         placement=new Placement(bounds,scope,List.copyOf(labels));return height==0?null:placement;
     }

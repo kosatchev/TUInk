@@ -363,7 +363,7 @@ class RenderRasterizerUnicodeTest {
         CellStyle cyanMarker = cyan.get(1, 0).style();
 
         assertEquals("·", cyan.get(1, 0).grapheme());
-        assertEquals("»", cyan.get(1, 1).grapheme());
+        assertEquals("→", cyan.get(1, 1).grapheme());
         assertEquals(" ", cyan.get(1, 2).grapheme());
         assertEquals(" ", cyan.get(1, 3).grapheme());
         assertEquals("·", cyan.get(1, 4).grapheme());

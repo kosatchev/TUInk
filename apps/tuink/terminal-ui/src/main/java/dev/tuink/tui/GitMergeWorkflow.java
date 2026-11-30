@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.*;
 import dev.tuink.project.git.RepositoryMerge.*;
 import java.io.IOException;
@@ -47,8 +48,8 @@ final class GitMergeWorkflow implements AutoCloseable {
         var snapshot=host.repository();if(snapshot==null)return;var location=snapshot.location();Object intent=host.intent();
         read(location,token->state(location,token),state->{observe(state);if(!host.sameIntent(intent))return;
             if(conflicts)host.show(new GitConflictsTab(state,path->open(path),host.copy()));
-            else{var lines=new ArrayList<String>();for(String detail:state.details())lines.add(detail+"\n");lines.add("Continue: "+state.canContinue()+" · Skip: "+state.canSkip()+" · Abort: "+state.canAbort()+"\n");
-                var tab=new GitFileTab(List.of(state.label(),"Actual repository state · F8 → Current operation"),lines,"",-1,host.copy()){@Override public String qualifier(){return "Repository operation";}@Override String status(){return "Actual Git metadata · Ctrl+F Find · Ctrl+C Copy";}@Override public java.nio.file.Path captionPath(){return repositoryDirectory;}};tab.repositoryDirectory=java.nio.file.Path.of(java.net.URI.create(location.workTree()));host.show(tab);}
+            else{var lines=new ArrayList<String>();for(String detail:state.details())lines.add(detail+"\n");lines.add("Continue: "+state.canContinue()+UiSymbols.label(" · Skip: ")+state.canSkip()+UiSymbols.label(" · Abort: ")+state.canAbort()+"\n");
+                var tab=new GitFileTab(List.of(state.label(),UiSymbols.label("Actual repository state · F8 → Current operation")),lines,"",-1,host.copy()){@Override public String qualifier(){return "Repository operation";}@Override String status(){return UiSymbols.label("Actual Git metadata · Ctrl+F Find · Ctrl+C Copy");}@Override public java.nio.file.Path captionPath(){return repositoryDirectory;}};tab.repositoryDirectory=java.nio.file.Path.of(java.net.URI.create(location.workTree()));host.show(tab);}
         });
     }
     void open(GitPath path){

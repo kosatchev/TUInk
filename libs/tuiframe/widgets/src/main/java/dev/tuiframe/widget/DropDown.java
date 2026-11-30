@@ -1,5 +1,6 @@
 package dev.tuiframe.widget;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Point;
@@ -50,7 +51,7 @@ public final class DropDown<T> implements InteractiveWidget<DropDown.Action> {
         for (int i = 0; i < options.size(); i++) if (options.get(i).value().equals(value)) return i;
         throw new IllegalArgumentException("unknown option value");
     }
-    public int width() { return new Button(options.get(indexOf(value)).label() + " ▾").width(); }
+    public int width() { return new Button(options.get(indexOf(value)).label() + " " + UiSymbols.control(true)).width(); }
     @Override public Size measure(Size available) { return new Size(Math.min(width(), available.width()), Math.min(1, available.height())); }
     @Override public Placement layout(Rect bounds) { return layout(bounds, bounds); }
     public Placement layout(Rect bounds, Rect viewport) { return new Placement(bounds, viewport); }
@@ -61,7 +62,7 @@ public final class DropDown<T> implements InteractiveWidget<DropDown.Action> {
         private final int first;
         private Placement(Rect bounds, Rect viewport) {
             this.bounds = Objects.requireNonNull(bounds); Objects.requireNonNull(viewport);
-            control = new Button(options.get(indexOf(value)).label() + " ▾").layout(bounds);
+            control = new Button(options.get(indexOf(value)).label() + " " + UiSymbols.control(true)).layout(bounds);
             int preferred = width();
             for (var option : options) preferred = Math.max(preferred, 4 + CellText.width(option.label())
                 + (option.description().isEmpty() ? 0 : 2 + CellText.width(option.description())));
@@ -89,7 +90,7 @@ public final class DropDown<T> implements InteractiveWidget<DropDown.Action> {
                 int index = first + row; var option = options.get(index);
                 var style = index == highlighted ? selected : normal;
                 canvas.fill(new Rect(popup.x(), popup.y() + row, popup.width(), 1), style);
-                String text = (option.value().equals(value) ? "✓ " : "  ") + option.label();
+                String text = (option.value().equals(value) ? UiSymbols.drawing("✓ ") : "  ") + option.label();
                 if (!option.description().isEmpty() && CellText.width(text) + 5 < popup.width()) text += "  " + option.description();
                 CellText.drawClipped(canvas, popup.x() + 1, popup.y() + row, text, style, Math.max(0, popup.width() - 2));
             }

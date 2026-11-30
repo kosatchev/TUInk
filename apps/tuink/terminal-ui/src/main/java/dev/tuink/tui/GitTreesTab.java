@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.RepositoryInspect;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.input.*;
@@ -16,6 +17,6 @@ final class GitTreesTab extends GitFilesTab {
         super(GitDiffFiles.trees(comparison),Path.of(URI.create(comparison.request().context().location().workTree())),copy);
         this.comparison=comparison;
     }
-    @Override public String qualifier(){return "Trees · "+comparison.label();}
-    @Override String status(){return comparison.label()+" · committed trees · "+positionStatus()+" · Enter expand · Ctrl+F Find · Ctrl+C Copy";}
+    @Override public String qualifier(){return UiSymbols.label("Trees · " + comparison.label());}
+    @Override String status(){return UiSymbols.label(comparison.label() + " · committed trees · ")+positionStatus()+UiSymbols.label(" · Enter expand · Ctrl+F Find · Ctrl+C Copy");}
 }

@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Rect;
@@ -117,18 +118,18 @@ final class LogTailView {
 
     String status() {
         String state = following ? "слежение" : "пауза";
-        String pending = latest != displayed ? " · новые данные" : "";
+        String pending = latest != displayed ? UiSymbols.drawing(" · новые данные") : "";
         String partial = displayed != null && (displayed.leadingPartial() || displayed.trailingPartial())
-            ? " · неполная строка" : "";
-        String catchingUp = latest != null && latest.moreAvailable() ? " · догружается" : "";
-        return "Лог · " + state + " · окно: " + count() + " строк" + partial + pending + catchingUp;
+            ? UiSymbols.drawing(" · неполная строка") : "";
+        String catchingUp = latest != null && latest.moreAvailable() ? UiSymbols.drawing(" · догружается") : "";
+        return UiSymbols.drawing("Лог · ") + state + UiSymbols.drawing(" · окно: ") + count() + " строк" + partial + pending + catchingUp;
     }
 
     static String warning(int width) { return warning("", width); }
     static String warning(String progressSuffix, int width) {
-        String base = "Лог: только чтение · Вид → Лог — отключить";
+        String base = UiSymbols.drawing("Лог: только чтение · Вид → Лог — отключить");
         if (progressSuffix != null && !progressSuffix.isBlank())
-            base = "Лог: только чтение · Вид → Лог · " + progressSuffix;
+            base = UiSymbols.drawing("Лог: только чтение · Вид → Лог · ") + progressSuffix;
         int buttonWidth = CellText.width(DISABLE);
         if (width < buttonWidth) return NotificationPresentation.fit("Лог: только чтение", Math.max(0, width));
         int available = width - buttonWidth;
@@ -384,7 +385,7 @@ final class LogTailView {
             ? palette.windows().renderCurrentSearchMatch() : palette.windows().renderSelection()) : body.inverted();
         canvas.fill(frame.body(), body);
         if (frame.snapshot() == null && !frame.body().isEmpty()) CellText.drawClipped(canvas, frame.body().x(), frame.body().y(),
-            "Подготовка хвоста лога…", warning, frame.body().width());
+            UiSymbols.drawing("Подготовка хвоста лога…"), warning, frame.body().width());
         for (Row row : frame.rows()) {
             int y = frame.body().y() + row.line() - frame.first();
             String number = Integer.toString(row.line() - frame.snapshot().lines().size());
@@ -394,10 +395,10 @@ final class LogTailView {
             for (Glyph glyph : row.visible().glyphs()) paintGlyph(canvas, frame, glyph, y, body);
             paintSelection(canvas, frame, row, y, selected);
             if (frame.gutterWidth() > 0 && row.line() == 0 && frame.snapshot().leadingPartial())
-                canvas.put(frame.body().x(), y, "‹", warning);
+                canvas.put(frame.body().x(), y, UiSymbols.cell('‹'), warning);
             if (width > 0 && row.line() + 1 == frame.snapshot().lines().size() && frame.snapshot().trailingPartial()) {
                 int at = row.visible().endColumn() < 0 ? -1 : row.visible().endColumn() - frame.left();
-                if (at >= 0 && at < width) canvas.put(frame.content().x() + at, y, "›", warning);
+                if (at >= 0 && at < width) canvas.put(frame.content().x() + at, y, UiSymbols.cell('›'), warning);
             }
         }
         if (!frame.scrollbar().isEmpty()) {

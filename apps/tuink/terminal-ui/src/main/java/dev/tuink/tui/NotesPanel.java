@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Rect;
@@ -148,7 +149,7 @@ final class NotesPanel {
         return none();
     }
     private Action none() { return new Action(Kind.NONE, null, scope); }
-    private static String append(String left, String right) { return left.isEmpty() ? right : left + " · " + right; }
+    private static String append(String left, String right) { return left.isEmpty() ? right : left + UiSymbols.label(" · ") + right; }
     private Row selected() {
         int index = treeState.selectedIndex();
         return index < 0 || index >= rows.size() ? null : rows.get(index).value();
@@ -199,7 +200,7 @@ final class NotesPanel {
     private void leaf(ArrayList<TreeView.Item<Row>> items, String parent, Scope scope, Note note, int depth) {
         boolean fallback = sort != Sort.CREATED && note.modified() == null && note.fileModified() != null;
         Instant date = sort == Sort.CREATED ? note.created() : fallback ? note.fileModified() : note.modified();
-        String detail = dates ? date == null ? "—" : (fallback ? "File date: " : "") + formatDate(date) : "";
+        String detail = dates ? date == null ? UiSymbols.cell('—') : (fallback ? "File date: " : "") + formatDate(date) : "";
         String label = TerminalPlainText.singleLine(note.title()) + (note.dirty() ? " *" : "") + (!note.warning().isEmpty() ? " !" : "");
         items.add(new TreeView.Item<>(new Row(parent + ":note:" + note.path(), scope, note), label, depth, TreeView.Kind.LEAF, detail));
     }
@@ -250,11 +251,11 @@ final class NotesPanel {
     }
     private String menuLabel(Command command) {
         return switch (command) {
-            case OPEN -> "Open"; case PROPERTIES -> "Note properties…";
+            case OPEN -> "Open"; case PROPERTIES -> UiSymbols.label("Note properties…");
             case FAVORITE -> menuNote != null && menuNote.favorite() ? "Remove favorite" : "Favorite";
-            case TRASH -> "Move to Trash"; case RESTORE -> "Restore"; case DELETE -> "Delete permanently…";
-            case CREATE -> "New note…"; case ATTACHMENTS -> "Attachments…";
-            case REFRESH -> "Refresh notes"; case SETTINGS -> "Folder settings…";
+            case TRASH -> "Move to Trash"; case RESTORE -> "Restore"; case DELETE -> UiSymbols.label("Delete permanently…");
+            case CREATE -> UiSymbols.label("New note…"); case ATTACHMENTS -> UiSymbols.label("Attachments…");
+            case REFRESH -> "Refresh notes"; case SETTINGS -> UiSymbols.label("Folder settings…");
             default -> command.name();
         };
     }

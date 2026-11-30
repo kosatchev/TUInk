@@ -1,5 +1,6 @@
 package dev.tuink.render.markdown;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.markdown.math.MathExpression;
 import dev.tuink.markdown.math.MathNode;
 import dev.tuiframe.text.TerminalText;
@@ -44,6 +45,42 @@ public final class MathLayout {
         return guard.node(expression.root(), 0);
     }
 
+    private static String mathText(String value) {
+        if (UiSymbols.current() == UiSymbols.UNICODE) return value;
+        var result = new StringBuilder(value.length());
+        value.codePoints().forEach(cp -> {
+            String replacement = switch (cp) {
+                case '≤' -> "<="; case '≥' -> ">="; case '≠' -> "!="; case '≈', '∼' -> "~";
+                case '≡' -> "==="; case '±' -> "+/-"; case '∓' -> "-/+";
+                case '×', '·' -> "*"; case '÷' -> "/";
+                case 'α' -> "alpha"; case 'β' -> "beta"; case 'γ' -> "gamma"; case 'δ' -> "delta";
+                case 'ε', 'ϵ' -> "epsilon"; case 'ζ' -> "zeta"; case 'η' -> "eta"; case 'θ', 'ϑ' -> "theta";
+                case 'ι' -> "iota"; case 'κ' -> "kappa"; case 'λ' -> "lambda"; case 'μ' -> "mu"; case 'ν' -> "nu";
+                case 'ξ' -> "xi"; case 'π', 'ϖ' -> "pi"; case 'ρ', 'ϱ' -> "rho"; case 'σ', 'ς' -> "sigma";
+                case 'τ' -> "tau"; case 'υ' -> "upsilon"; case 'φ', 'ϕ' -> "phi"; case 'χ' -> "chi";
+                case 'ψ' -> "psi"; case 'ω' -> "omega";
+                case 'Γ' -> "Gamma"; case 'Δ' -> "Delta"; case 'Θ' -> "Theta"; case 'Λ' -> "Lambda";
+                case 'Ξ' -> "Xi"; case 'Π' -> "Pi"; case 'Σ' -> "Sigma"; case 'Υ' -> "Upsilon";
+                case 'Φ' -> "Phi"; case 'Ψ' -> "Psi"; case 'Ω' -> "Omega";
+                case '∞' -> "inf"; case '∂' -> "partial"; case '∇' -> "grad";
+                case 'ℓ' -> "ell"; case 'ℏ' -> "hbar"; case 'ℜ' -> "Re"; case 'ℑ' -> "Im";
+                case '∅' -> "empty"; case '∀' -> "forall"; case '∃' -> "exists"; case '¬' -> "!";
+                case '∝' -> "proportional to"; case '↔' -> "<->"; case '⇒' -> "=>";
+                case '⇐' -> "<="; case '⇔' -> "<=>";
+                case '∈' -> "in"; case '∉' -> "not in"; case '⊂' -> "subset"; case '⊆' -> "subseteq";
+                case '⊃' -> "supset"; case '⊇' -> "supseteq"; case '∪' -> "union"; case '∩' -> "intersection";
+                case '∧' -> "and"; case '∨' -> "or"; case '⋯', '⋮', '⋱' -> "...";
+                case '⟨' -> "<"; case '⟩' -> ">"; case '‖' -> "||"; case '°' -> " deg";
+                case '∫' -> "int"; case '∬' -> "iint"; case '∭' -> "iiint"; case '∮' -> "oint";
+                case '∑' -> "sum"; case '∏' -> "prod"; case '⋃' -> "union"; case '⋂' -> "intersection";
+                default -> null;
+            };
+            if (replacement == null) result.append(UiSymbols.label(Character.toString(cp)));
+            else result.append(replacement);
+        });
+        return result.toString();
+    }
+
     private static final class Guard {
         private final Limits limits;
         private long allocated;
@@ -86,7 +123,7 @@ public final class MathLayout {
 
         private Box node(MathNode value, int depth) {
             if (depth > limits.nesting()) throw new IllegalArgumentException("Formula layout nesting exceeds budget");
-            if (value instanceof MathNode.Text t) return text(t.value());
+            if (value instanceof MathNode.Text t) return text(mathText(t.value()));
             if (value instanceof MathNode.Row row) {
                 ArrayList<Box> children = new ArrayList<>(row.children().size());
                 MathNode previous = null;
@@ -149,7 +186,7 @@ public final class MathLayout {
             reserve(width, height);
             ArrayList<String> lines = new ArrayList<>(height);
             for (String line : numerator.lines()) lines.add(center(line, width));
-            lines.add("─".repeat(width));
+            lines.add(UiSymbols.cell('─').repeat(width));
             for (String line : denominator.lines()) lines.add(center(line, width));
             return new Box(lines, width, height, numerator.height());
         }
@@ -180,6 +217,10 @@ public final class MathLayout {
         }
 
         private Box radical(Box content, Box index) {
+            if (UiSymbols.current() == UiSymbols.ASCII) {
+                return index == null ? horizontal(List.of(text("sqrt("), content, text(")")))
+                    : horizontal(List.of(text("root("), index, text(", "), content, text(")")));
+            }
             int left = Math.max(content.height() + 1, index == null ? 0 : index.width() + 1);
             int extra = index == null ? 0 : Math.max(0, index.height() - 1);
             int width = left + content.width();
@@ -187,10 +228,10 @@ public final class MathLayout {
             reserve(width, height);
             ArrayList<String> lines = new ArrayList<>(height);
             for (int i = 0; i < extra; i++) lines.add(" ".repeat(width));
-            lines.add(" ".repeat(left) + "─".repeat(content.width()));
+            lines.add(" ".repeat(left) + UiSymbols.cell('─').repeat(content.width()));
             for (int y = 0; y < content.height(); y++) {
-                String prefix = y == content.height() - 1 ? "╲╱" + " ".repeat(left - 2)
-                    : " ".repeat(left - y - 1) + "╱" + " ".repeat(y);
+                String prefix = y == content.height() - 1 ? UiSymbols.drawing("╲╱") + " ".repeat(left - 2)
+                    : " ".repeat(left - y - 1) + UiSymbols.cell('╱') + " ".repeat(y);
                 lines.add(prefix + content.lines().get(y));
             }
             if (index != null) for (int y = 0; y < index.height(); y++)
@@ -200,7 +241,8 @@ public final class MathLayout {
 
         private Box operator(String symbol, Box lower, Box upper) {
             Box sign;
-            if (symbol.equals("∫")) sign = box(List.of("⌠", "⎮", "⌡"), 1, 1);
+            if (UiSymbols.current() == UiSymbols.ASCII) sign = text(mathText(symbol));
+            else if (symbol.equals("∫")) sign = box(List.of("⌠", "⎮", "⌡"), 1, 1);
             else if (symbol.equals("∑")) sign = box(List.of("⎲", "⎳"), 1, 1);
             else if (symbol.equals("∏")) sign = box(List.of("┌─┐", "│ │"), 3, 1);
             else sign = text(symbol);
@@ -216,6 +258,8 @@ public final class MathLayout {
         }
 
         private Box delimit(Box content, String left, String right) {
+            left = mathText(left);
+            right = mathText(right);
             int width = content.width() + cells(left) + cells(right);
             reserve(width, content.height());
             ArrayList<String> lines = new ArrayList<>(content.height());
@@ -267,6 +311,8 @@ public final class MathLayout {
 
     private static String delimiter(String token, int row, int height) {
         if (height == 1 || token.isEmpty()) return token;
+        if (UiSymbols.current() == UiSymbols.ASCII)
+            return row == 0 || row == height - 1 || row == height / 2 ? token : "|".repeat(cells(token));
         int part = row == 0 ? 0 : row == height - 1 ? 2 : 1;
         return switch (token) {
             case "[" -> new String[]{"⎡", "⎢", "⎣"}[part];

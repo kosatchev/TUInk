@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.command.CommandInvocation;
 import dev.tuink.project.git.RepositoryComparison;
 import dev.tuink.project.git.RepositoryService;
@@ -132,7 +133,7 @@ final class GitSelectionActions implements AutoCloseable {
         if (selection == null) return Menu.EMPTY;
         boolean current = !expired && selection.current().getAsBoolean() && !executing;
         boolean enabled = current && (selection.file() == null ? selection.open() != null : prepared != null);
-        String text = expired ? status : preparing ? "Reading saved inputs…" : status;
+        String text = expired ? status : preparing ? UiSymbols.label("Reading saved inputs…") : status;
         String repository = selection.location() == null ? "Local history" : "Repository: "
             + dev.tuink.project.git.GitPath.display(java.nio.file.Path.of(java.net.URI.create(selection.location().workTree())).toString());
         return new Menu(selection.label(), repository, text, Long.toString(sequence), selection.openLabel(),

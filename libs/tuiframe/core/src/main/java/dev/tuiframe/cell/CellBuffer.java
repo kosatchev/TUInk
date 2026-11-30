@@ -1,5 +1,6 @@
 package dev.tuiframe.cell;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.style.CellStyle;
 import java.util.Arrays;
 
@@ -49,7 +50,7 @@ public class CellBuffer {
         Cell placedCell = cell.continuation() ? resolveCell(" ", cell.style()) : cell;
         Cell continuation = placedCell.width() == 2 ? continuation(placedCell.style()) : null;
         Cell narrowFallback = placedCell.width() == 2 && (cols & 1) != 0
-            ? resolveCell("�", placedCell.style()) : placedCell;
+            ? resolveCell(UiSymbols.cell('�'), placedCell.style()) : placedCell;
         long sig1 = 0L;
         long sig2 = 0L;
         for (int col = 0; col < cols; col++) {
@@ -79,7 +80,7 @@ public class CellBuffer {
         }
         Cell next = resolveCell(grapheme, style);
         if (next.width() == 2 && col + 1 >= cols) {
-            next = resolveCell("�", style);
+            next = resolveCell(UiSymbols.cell('�'), style);
         }
         place(row, col, next);
     }

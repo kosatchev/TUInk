@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.*;
 import dev.tuink.project.git.RepositoryBranches.*;
 import dev.tuink.tui.GitHistoryTree.Kind;
@@ -23,7 +24,7 @@ final class GitBranchesPanel {
     private TreeView<GitHistoryTree.Row> preparedTree;
     private List<GitHistoryTree.Row> preparedRows;
     private int preparedWidth = -1;
-    private String unavailable = "Reading repository…", error = "";
+    private String unavailable = UiSymbols.label("Reading repository…"), error = "";
     private boolean catalogRequested, loading, busy;
     boolean filterFocused;
     private boolean orderFocused;
@@ -55,7 +56,7 @@ final class GitBranchesPanel {
         if (generation == value) return;
         generation = value; epoch++; tree.clear(); comparison = null; filter.set(""); filterFocused = orderFocused = false; dismissPopup();
         treeState = TreeView.State.initial(); preparedTree = null; preparedRows = null;
-        fileState = ListView.State.initial(); unavailable = "Reading repository…"; error = "";
+        fileState = ListView.State.initial(); unavailable = UiSymbols.label("Reading repository…"); error = "";
         loading = busy = false; clicks.cancel(); catalogRequested = true;
     }
     void requestCatalog() { epoch++; comparison = null; tree.refresh(); error = ""; busy = false; catalogRequested = true; clicks.cancel(); }
@@ -100,26 +101,26 @@ final class GitBranchesPanel {
     String selectionStatus() {
         if (!error.isEmpty()) return error;
         if (!tree.error().isEmpty()) return tree.error();
-        if (loading) return "Reading branches and tags…";
-        if (busy) return "Reading comparison…";
-        if (comparison != null) return comparison.request().label() + " · base " + shortId(comparison.baseObject()) + " · Enter Diff · Esc tree";
+        if (loading) return UiSymbols.label("Reading branches and tags…");
+        if (busy) return UiSymbols.label("Reading comparison…");
+        if (comparison != null) return comparison.request().label() + UiSymbols.label(" · base ") + shortId(comparison.baseObject()) + UiSymbols.label(" · Enter Diff · Esc tree");
         var row = tree.selectedRow(); if (row == null) return unavailable;
         if (row.commit() != null) {
             var value = row.commit().commit();
-            return value.objectId() + " · " + GitPath.display(value.subject()) + " · " + GitPath.display(value.author())
-                + " · " + GitPath.display(value.authoredAt()) + (row.suffix().isEmpty() ? "" : " · " + row.suffix()) + " · Enter files · Left tree";
+            return value.objectId() + UiSymbols.label(" · ") + GitPath.display(value.subject()) + UiSymbols.label(" · ") + GitPath.display(value.author())
+                + UiSymbols.label(" · ") + GitPath.display(value.authoredAt()) + (row.suffix().isEmpty() ? "" : UiSymbols.label(" · ") + row.suffix()) + UiSymbols.label(" · Enter files · Left tree");
         }
         Ref ref = tree.selectedBranch();
         if (ref != null) {
             String upstream = switch (ref.tracking()) {
                 case NONE -> "no upstream"; case GONE -> "upstream gone: " + GitPath.display(ref.upstream());
-                case KNOWN -> GitPath.display(ref.upstream()) + " ↑" + ref.ahead() + " ↓" + ref.behind();
+                case KNOWN -> GitPath.display(ref.upstream()) + (UiSymbols.current() == UiSymbols.ASCII ? " +" + ref.ahead() + "/-" + ref.behind() : " ↑" + ref.ahead() + " ↓" + ref.behind());
             };
-            return GitPath.display(ref.name()) + " · " + shortId(ref.objectId()) + " · " + GitPath.display(ref.subject())
-                + " · " + upstream + " · Enter history · C compare · B merge base";
+            return GitPath.display(ref.name()) + UiSymbols.label(" · ") + shortId(ref.objectId()) + UiSymbols.label(" · ") + GitPath.display(ref.subject())
+                + UiSymbols.label(" · ") + upstream + UiSymbols.label(" · Enter history · C compare · B merge base");
         }
         String label = row.kind() == Kind.SOURCE && row.source().all() ? tree.selectedTarget().label() : row.text();
-        return label + (tree.reading() ? " · Reading commits…" : "") + " · Enter expand · S order";
+        return label + (tree.reading() ? UiSymbols.label(" · Reading commits…") : "") + UiSymbols.label(" · Enter expand · S order");
     }
     private void compare(Mode mode) {
         Ref ref = tree.selectedBranch();
@@ -144,11 +145,11 @@ final class GitBranchesPanel {
         clicks.cancel();
     }
     private static String fitEnd(String text, int width) {
-        return width <= 0 ? "" : CellText.width(text) <= width ? text : width == 1 ? "…" : CellText.clip(text, 0, width - 1) + "…";
+        return width <= 0 ? "" : CellText.width(text) <= width ? text : width == 1 ? UiSymbols.cell('…') : CellText.clip(text, 0, width - 1) + UiSymbols.cell('…');
     }
     static String rowText(GitHistoryTree.Row row, int width) {
         if (row.ink() == null) return fitEnd(row.text(), width);
-        String prefix = row.ink().text(); int available = Math.max(0, width - prefix.length());
+        String prefix = row.ink().displayText(); int available = Math.max(0, width - prefix.length());
         String suffix = fitEnd(row.suffix(), Math.min(CellText.width(row.suffix()), Math.max(0, available / 2)));
         String text = suffix.isEmpty() ? fitEnd(row.text(), available)
             : CellText.fit(fitEnd(row.text(), Math.max(0, available - CellText.width(suffix) - 1)),
@@ -158,7 +159,7 @@ final class GitBranchesPanel {
     private String fileRow(int index) {
         var change = comparison.changes().get(index);
         String path = change.beforePath() != null && change.afterPath() != null && !change.beforePath().equals(change.afterPath())
-            ? change.beforePath().label() + " → " + change.afterPath().label() : change.path().label();
+            ? change.beforePath().label() + UiSymbols.label(" → ") + change.afterPath().label() : change.path().label();
         return change.kind().name().charAt(0) + " " + path;
     }
     private TreeView<GitHistoryTree.Row> descriptors(List<GitHistoryTree.Row> rows, int width) {
@@ -184,10 +185,10 @@ final class GitBranchesPanel {
         var headers = new ArrayList<String>();
         if (compact) headers.add("Git tree");
         else if (!error.isEmpty()) headers.add(error);
-        else if (loading) headers.add("Reading branches and tags…");
+        else if (loading) headers.add(UiSymbols.label("Reading branches and tags…"));
         else if (tree.catalog() == null) headers.add(unavailable);
         if (!compact && comparison != null) {
-            headers.add(comparison.request().mode().label()); headers.add("Base: " + shortId(comparison.baseObject()) + " → " + shortId(comparison.targetObject()));
+            headers.add(comparison.request().mode().label()); headers.add("Base: " + shortId(comparison.baseObject()) + UiSymbols.label(" → ") + shortId(comparison.targetObject()));
             if (comparison.changes().isEmpty()) headers.add("No changed files");
         }
         boolean searching = !compact && comparison == null && (filterFocused || filter.length() > 0);
@@ -270,7 +271,7 @@ final class GitBranchesPanel {
                 for (int x = hidden; x < ink.text().length() && x - hidden < content.width(); x++) if (ink.text().charAt(x) != ' ') {
                     var accent = theme.resolveStyle(GitGraphStyles.LANES.get(Math.floorMod(ink.colors().get(x), GitGraphStyles.LANES.size())));
                     var fg = accent.fg() == CellColor.DEFAULT ? normal.fg() : accent.fg();
-                    canvas.put(content.x() + x - hidden, content.y() + y, String.valueOf(ink.text().charAt(x)),
+                    canvas.put(content.x() + x - hidden, content.y() + y, UiSymbols.cell(ink.text().charAt(x)),
                         new CellStyle(fg, normal.bg(), accent.bold(), accent.underline(), normal.inverse()));
                 }
             }

@@ -17,12 +17,12 @@ import java.util.Objects;
 /** Application-owned lifecycle for the reusable top-menu state. */
 final class TopMenuController {
     static final int FILE_INDEX = 0;
-    static final int EDIT_INDEX = 1;
-    static final int VIEW_INDEX = 2;
-    static final int TABS_INDEX = 3;
-    static final int EXPLORER_INDEX = 4;
-    static final int GIT_INDEX = 5;
-    static final int NOTES_INDEX = 6;
+    static final int EXPLORER_INDEX = 1;
+    static final int TABS_INDEX = 2;
+    static final int EDIT_INDEX = 3;
+    static final int GIT_INDEX = 4;
+    static final int NOTES_INDEX = 5;
+    static final int VIEW_INDEX = 6;
     static final int SETTINGS_INDEX = 7;
     static final int HELP_INDEX = 8;
 

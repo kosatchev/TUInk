@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import static dev.tuink.tui.GitDialogs.*;
 import dev.tuink.project.git.*;
 import dev.tuiframe.cell.CellText;
@@ -15,9 +16,9 @@ final class GitAdvancedDialog {
     private GitAdvancedDialog(){}
     static String directory(State s){if(s.path.text().isBlank())return "";Path path=Path.of(s.path.text());if(!path.isAbsolute())path=Path.of(URI.create(s.location.workTree())).resolve(path);return path.toAbsolutePath().normalize().toUri().toString();}
     static String validation(State s){var d=s.advanced;
-        if(d.tool==GitAdvancedWorkflow.Tool.SUBMODULE){if(d.modules==null)return "Reading submodules…";if(s.sourcePicker==null||s.sourcePicker.value().isBlank())return "Choose a submodule";}
-        if(d.tool==GitAdvancedWorkflow.Tool.LFS){if(d.lfs==null)return "Reading Git LFS…";if(!d.lfs.installed())return d.lfs.message();if(s.name.text().isBlank())return "Choose a pattern or remote";}
-        if(d.tool==GitAdvancedWorkflow.Tool.SIGNING&&d.signing==null)return "Reading signing configuration…";
+        if(d.tool==GitAdvancedWorkflow.Tool.SUBMODULE){if(d.modules==null)return UiSymbols.label("Reading submodules…");if(s.sourcePicker==null||s.sourcePicker.value().isBlank())return "Choose a submodule";}
+        if(d.tool==GitAdvancedWorkflow.Tool.LFS){if(d.lfs==null)return UiSymbols.label("Reading Git LFS…");if(!d.lfs.installed())return d.lfs.message();if(s.name.text().isBlank())return "Choose a pattern or remote";}
+        if(d.tool==GitAdvancedWorkflow.Tool.SIGNING&&d.signing==null)return UiSymbols.label("Reading signing configuration…");
         if(d.tool==GitAdvancedWorkflow.Tool.SEARCH||d.tool==GitAdvancedWorkflow.Tool.BISECT_RUN){if(s.summary.text().isBlank())return d.tool==GitAdvancedWorkflow.Tool.SEARCH?"Enter the changed text":"Enter the test command";try{int first=Integer.parseInt(s.since.text()),second=Integer.parseInt(s.until.text());if(first<1||first>(d.tool==GitAdvancedWorkflow.Tool.SEARCH?2000:600)||second<1||second>(d.tool==GitAdvancedWorkflow.Tool.SEARCH?500:256))return "Choose limits within the shown ranges";}catch(NumberFormatException invalid){return "Enter positive whole-number limits";}}
         if(d.tool==GitAdvancedWorkflow.Tool.BISECT_RUN){if(d.bisect==null||!d.bisect.active()||!d.bisect.found().isBlank())return "Start a manual Bisect before running tests";try{directory(s);}catch(RuntimeException invalid){return "Choose a valid test folder";}}
         return "";
@@ -32,7 +33,7 @@ final class GitAdvancedDialog {
         DropDown<String>.Placement modes=null,entries=null,extra=null;boolean editable=!s.loading&&!s.busy;int x=bounds.x()+2,y=bounds.y()+1,w=Math.max(0,width-4),bottom=bounds.bottomExclusive();
         if(compact){button(targets,Target.CANCEL,small.closeButton(),CompactDialogView.closeBounds(small.closeButton()),space,!s.busy);if(s.refPicker!=null)s.refPicker.dismissPopup();if(s.sourcePicker!=null)s.sourcePicker.dismissPopup();if(s.extraPicker!=null)s.extraPicker.dismissPopup();}
         else {
-            labels.add(new Label(y++,CellText.ellipsizeMiddle(GitPath.display(Path.of(URI.create(s.location.workTree())).toString())+" · "+s.branch,w,12)));
+            labels.add(new Label(y++,CellText.ellipsizeMiddle(GitPath.display(Path.of(URI.create(s.location.workTree())).toString())+UiSymbols.label(" · ")+s.branch,w,12)));
             switch(d.tool){
                 case SUBMODULE->{if(s.sourcePicker!=null){labels.add(new Label(y,"Submodule:"));entries=s.sourcePicker.layout(new Rect(x+12,y++,w-12,1),bounds);targets.add(new RoutedTarget<>(Target.SOURCE_PICKER,entries.mapOutput(a->(Runnable)d::edited),space,true,editable));}}
                 case LFS->field(targets,labels,Target.NAME,s.name,d.action==RepositoryLfs.Action.FETCH||d.action==RepositoryLfs.Action.PULL?"Remote: ":"Pattern: ",x,y++,w,space,editable);
@@ -40,13 +41,16 @@ final class GitAdvancedDialog {
                     field(targets,labels,Target.NAME,s.name,"Key (blank = inherit): ",x,y++,w,space,editable);
                     labels.add(new Label(y,"Commits:"));entries=s.sourcePicker.layout(new Rect(x+10,y++,w-10,1),bounds);targets.add(new RoutedTarget<>(Target.SOURCE_PICKER,entries.mapOutput(a->(Runnable)d::edited),space,true,editable));
                     labels.add(new Label(y,"Tags:"));extra=s.extraPicker.layout(new Rect(x+10,y++,w-10,1),bounds);targets.add(new RoutedTarget<>(Target.ADVANCED_OPTION,extra.mapOutput(a->(Runnable)d::edited),space,true,editable));}}
-                case BISECT_RUN->{field(targets,labels,Target.SUMMARY,s.summary,"Command: ",x,y++,w,space,editable);field(targets,labels,Target.PATH,s.path,"Folder: ",x,y++,w,space,editable);field(targets,labels,Target.SINCE,s.since,"Seconds per test (1–600): ",x,y++,w,space,editable);field(targets,labels,Target.UNTIL,s.until,"Maximum steps (1–256): ",x,y++,w,space,editable);}
-                case SEARCH->{field(targets,labels,Target.SUMMARY,s.summary,"Changed text: ",x,y++,w,space,editable);field(targets,labels,Target.NAME,s.name,"After (excluded): ",x,y++,w,space,editable);field(targets,labels,Target.EMAIL,s.email,"Through (included): ",x,y++,w,space,editable);field(targets,labels,Target.PATH,s.path,"Only path: ",x,y++,w,space,editable);field(targets,labels,Target.SINCE,s.since,"Examine commits (1–2000): ",x,y++,w,space,editable);field(targets,labels,Target.UNTIL,s.until,"Maximum results (1–500): ",x,y++,w,space,editable);}
+                case BISECT_RUN->{field(targets,labels,Target.SUMMARY,s.summary,"Command: ",x,y++,w,space,editable);field(targets,labels,Target.PATH,s.path,"Folder: ",x,y++,w,space,editable);field(targets,labels,Target.SINCE,s.since,UiSymbols.label("Seconds per test (1–600): "),x,y++,w,space,editable);field(targets,labels,Target.UNTIL,s.until,UiSymbols.label("Maximum steps (1–256): "),x,y++,w,space,editable);}
+                case SEARCH->{field(targets,labels,Target.SUMMARY,s.summary,"Changed text: ",x,y++,w,space,editable);field(targets,labels,Target.NAME,s.name,"After (excluded): ",x,y++,w,space,editable);field(targets,labels,Target.EMAIL,s.email,"Through (included): ",x,y++,w,space,editable);field(targets,labels,Target.PATH,s.path,"Only path: ",x,y++,w,space,editable);field(targets,labels,Target.SINCE,s.since,UiSymbols.label("Examine commits (1–2000): "),x,y++,w,space,editable);field(targets,labels,Target.UNTIL,s.until,UiSymbols.label("Maximum results (1–500): "),x,y++,w,space,editable);}
             }
-            var details=d.tool==GitAdvancedWorkflow.Tool.SEARCH?List.of("Literal additions/removals · first-parent Diff for merge commits","Enter on a result opens the common Unified/Parallel Diff"):d.details();
+            var details=d.tool==GitAdvancedWorkflow.Tool.SEARCH?List.of(UiSymbols.label("Literal additions/removals · first-parent Diff for merge commits"),"Enter on a result opens the common Unified/Parallel Diff"):d.details();
             var list=new ListView(details.size(),i->GitPath.display(details.get(i)),s.files).layout(new Rect(x,y,w,Math.max(1,bottom-6-y)));s.files=list.state();targets.add(new RoutedTarget<>(Target.FILES,list.mapOutput(a->(Runnable)()->{if(a instanceof ListView.StateChanged c)s.files=c.state();}),space,true,editable));
-            button(targets,Target.APPLY,d.tool==GitAdvancedWorkflow.Tool.SEARCH?"Search":d.plan==null?"Review":d.tool==GitAdvancedWorkflow.Tool.BISECT_RUN?"Run tests":"Apply",x,bottom-3,space,editable&&validation(s).isEmpty());
-            button(targets,Target.REFRESH,"Refresh",x+20,bottom-3,space,editable);button(targets,Target.CANCEL,"Cancel",bounds.rightExclusive()-10,bottom-2,space,!s.busy);if(s.details)button(targets,Target.DETAILS,"Details",x,bottom-2,space,true);if(s.canStop)button(targets,Target.STOP,"Stop",x+12,bottom-2,space,true);
+            String apply = d.tool == GitAdvancedWorkflow.Tool.SEARCH ? "Search" : d.plan == null ? "Review"
+                : d.tool == GitAdvancedWorkflow.Tool.BISECT_RUN ? "Run tests" : "Apply";
+            footer(targets, bounds, space, s, List.of(
+                new FooterButton(Target.APPLY, apply, editable && validation(s).isEmpty()),
+                new FooterButton(Target.REFRESH, "Refresh", editable)));
         }
         var ids=targets.stream().map(RoutedTarget::id).toList();var scope=new FocusScope<>(s,FocusResetPolicy.FIRST_FOCUSABLE,targets,ids,ids);Target preferred=compact?Target.CANCEL:d.plan!=null?Target.APPLY:targets.stream().map(RoutedTarget::id).filter(t->t!=Target.FILES).findFirst().orElse(Target.CANCEL);
         if(s.focusRequested){s.focus.context(scope,preferred);s.focus.focus(scope,preferred);if(!s.loading)s.focusRequested=false;}else s.focus.context(scope,preferred);

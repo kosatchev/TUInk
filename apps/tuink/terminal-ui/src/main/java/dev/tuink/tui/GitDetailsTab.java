@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.*;
 import java.util.*;
 import java.nio.file.Path;
@@ -18,11 +19,11 @@ final class GitDetailsTab extends GitFileTab {
         lines.add("Commit: "+d.target().commitId());lines.add("Tree: "+d.tree());
         lines.add("Author: "+d.author().name()+" <"+d.author().email()+">");lines.add("Author date: "+d.author().date());
         lines.add("Committer: "+d.committer().name()+" <"+d.committer().email()+">");lines.add("Commit date: "+d.committer().date());
-        lines.add("Signature: "+d.signature());lines.add("Parents: "+(d.parents().isEmpty()?"none · root commit":String.join(" ",d.parents())));
+        lines.add("Signature: "+d.signature());lines.add("Parents: "+(d.parents().isEmpty()?UiSymbols.label("none · root commit"):String.join(" ",d.parents())));
         lines.add("Refs: "+(d.refs().isEmpty()?"none":String.join(", ",d.refs())));lines.add("");lines.addAll(Arrays.asList(d.message().split("\n",-1)));
         return new GitDetailsTab("Commit @"+d.target().commitId().substring(0,12),d.target(),lines,Path.of(URI.create(d.target().location().workTree())),copy);
     }
     @Override public String qualifier(){return title;}
     @Override public Path captionPath(){return null;}
-    @Override String status(){return title+" · read only · "+positionStatus()+" · Ctrl+F Find · Ctrl+C Copy";}
+    @Override String status(){return title+UiSymbols.label(" · read only · ")+positionStatus()+UiSymbols.label(" · Ctrl+F Find · Ctrl+C Copy");}
 }

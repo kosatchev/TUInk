@@ -1,5 +1,6 @@
 package dev.tuink.workbench.git;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.GitPath;
 import dev.tuink.project.git.RepositoryOperation;
 import dev.tuink.project.git.RepositoryStage;
@@ -107,7 +108,7 @@ public final class RepositoryOperationSession implements AutoCloseable {
         var value = current;
         String target = value.operation.target();
         boolean unknown = value.receipt != null && value.receipt.outcome() == RepositoryStage.Outcome.UNKNOWN;
-        String message = value.busy ? (value.stop.get() ? "Stopping Git; checking the result…" : value.label(value.phase) + " · " + target)
+        String message = value.busy ? (value.stop.get() ? UiSymbols.label("Stopping Git; checking the result…") : value.label(value.phase) + UiSymbols.label(" · ") + target)
             : value.receipt == null ? "Git result is unavailable; check before retrying" : value.receipt.message();
         return new View(value.id, target, value.phase, value.busy,
             value.busy && value.phase.stoppable() && !value.stop.get(), !value.busy && unknown, value.stop.get(), message);
@@ -122,7 +123,7 @@ public final class RepositoryOperationSession implements AutoCloseable {
             outCount = current.stdout.total; errCount = current.stderr.total;
         }
         var lines = new ArrayList<String>();
-        for (String phase : phases) lines.add("· " + phase);
+        for (String phase : phases) lines.add(UiSymbols.label("· ") + phase);
         append(lines, "stdout", out, outCount); append(lines, "stderr", err, errCount);
         int characters = lines.stream().mapToInt(String::length).sum(), first = 0;
         while (lines.size() - first > MAX_LINES - 1 || characters > MAX_CHARACTERS - 64)
@@ -134,27 +135,27 @@ public final class RepositoryOperationSession implements AutoCloseable {
     }
     private static void append(List<String> lines, String name, byte[] bytes, long count) {
         if (count == 0) return;
-        lines.add("[" + name + " · " + count + " bytes" + (count > bytes.length ? "; earlier bytes omitted" : "") + "]");
+        lines.add("[" + name + UiSymbols.label(" · ") + count + " bytes" + (count > bytes.length ? "; earlier bytes omitted" : "") + "]");
         int start = 0;
         if (count > bytes.length) while (start < bytes.length && (bytes[start] & 0xc0) == 0x80) start++;
         String text = new String(bytes, start, bytes.length - start, StandardCharsets.UTF_8);
         for (String line : text.split("\n", -1)) {
             String safe = GitPath.display(line);
             // A single long diagnostic must not push every other row out of the bounded view.
-            lines.add(safe.length() > 4096 ? "…" + safe.substring(safe.length() - 4096) : safe);
+            lines.add(safe.length() > 4096 ? UiSymbols.cell('…') + safe.substring(safe.length() - 4096) : safe);
         }
     }
     public static String resultMessage(RepositoryStage.Execution result, String target) {
         if (result == null) return "Git result is unavailable; check the result before retrying";
         return switch (result.state().outcome()) {
-            case APPLIED -> result.result() instanceof RepositoryStage.Failure failure ? "Saved version is staged · " + failure.message()
+            case APPLIED -> result.result() instanceof RepositoryStage.Failure failure ? UiSymbols.label("Saved version is staged · ") + failure.message()
                 : result.desiredIndexEntry().equals(result.result() instanceof RepositoryStage.Staged done ? done.request().version().index() : "")
-                    ? "Index already contains the saved version · " + target
-                    : (result.stopRequested() ? "Stop requested; saved version is staged · " : "Staged saved version · ") + target;
+                    ? UiSymbols.label("Index already contains the saved version · ") + target
+                    : (result.stopRequested() ? UiSymbols.label("Stop requested; saved version is staged · ") : UiSymbols.label("Staged saved version · ")) + target;
             case UNKNOWN -> "Git result unknown; check the result before retrying";
             case CHANGED -> "Selected index entry changed; review Git Changes before retrying";
             case UNCHANGED -> result.result() instanceof RepositoryStage.Failure failed
-                ? (result.stopRequested() ? "Stopped · selected index entry unchanged" : "Selected index entry unchanged · " + failed.message())
+                ? (result.stopRequested() ? UiSymbols.label("Stopped · selected index entry unchanged") : UiSymbols.label("Selected index entry unchanged · ") + failed.message())
                 : "Selected index entry matches the earlier version; review Git Changes";
         };
     }

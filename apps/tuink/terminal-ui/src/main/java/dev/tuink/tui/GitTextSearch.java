@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.core.SearchException;
 import dev.tuink.core.SearchMatcher;
 import dev.tuink.core.SearchOperationContext;
@@ -100,6 +101,6 @@ final class GitTextSearch {
         if (query.isEmpty()) return "";
         if (!failure.isEmpty()) return failure;
         return (active < 0 ? "" : active + 1 + "/") + hits.size() + (limited ? "+" : "")
-            + " matches" + (owner.diffFiles() == null ? "" : " · file names + expanded Diff text");
+            + " matches" + (owner.diffFiles() == null ? "" : UiSymbols.label(" · file names + expanded Diff text"));
     }
 }

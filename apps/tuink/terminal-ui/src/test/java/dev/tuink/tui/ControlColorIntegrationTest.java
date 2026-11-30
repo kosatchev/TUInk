@@ -95,7 +95,7 @@ class ControlColorIntegrationTest {
         try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
             window.command(TuinkCommand.SEARCH_OPEN);
             int row = window.rowStartingWith("Find: ");
-            int column = window.screenRow(row).indexOf("[Strict ▾]");
+            int column = window.screenRow(row).indexOf("[Strict ▼]");
             assertTrue(column >= 0);
             var body = window.host.styles.windows().searchBar();
             assertEquals(body, window.screenStyle(row, column));

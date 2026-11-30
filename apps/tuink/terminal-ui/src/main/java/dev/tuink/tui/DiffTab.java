@@ -2,6 +2,7 @@ package dev.tuink.tui;
 
 import dev.tuink.project.git.jvm.GitPaths;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.diff.TextComparison;
 
 import dev.tuink.project.git.RepositoryComparison;
@@ -31,7 +32,7 @@ final class DiffTab extends GitTextTab {
         int first = files.initial(subject);
         files.onChanged(previous -> adoptDiffRows(files, previous)); resetRows(first);
     }
-    @Override public String qualifier() { return "Diff · " + subject.label(); }
+    @Override public String qualifier() { return UiSymbols.label("Diff · ") + GitDiffFiles.displayLabel(subject); }
     @Override public Path captionPath() {
         var input = files.input(selectedIndex());
         return input == null && subject.source() != null ? Path.of(URI.create(subject.source().uri()))
@@ -63,7 +64,7 @@ final class DiffTab extends GitTextTab {
     @Override void nextHunk(boolean reverse) { diffHunk(reverse); }
     private boolean bufferComparison() { return subject instanceof dev.tuink.project.git.RepositoryFileHistory.Diff history
         && history.request().mode() == dev.tuink.project.git.RepositoryFileHistory.CompareMode.CURRENT; }
-    @Override String status() { return subject.label() + (contextCurrent ? bufferComparison() ? " · captured buffer · " : " · saved data · " : " · repository context changed · ")
-        + positionStatus() + (subject.source() == null ? bufferComparison() ? " · captured text" : " · saved revisions" : " · Enter Source")
-        + " · " + files.status(selectedIndex()) + " · Shift+arrows select · Ctrl+C copy · Ctrl+F Find" + (subject.detailLimited() ? " · detail limited" : ""); }
+    @Override String status() { return GitDiffFiles.displayLabel(subject) + (contextCurrent ? bufferComparison() ? UiSymbols.label(" · captured buffer · ") : UiSymbols.label(" · saved data · ") : UiSymbols.label(" · repository context changed · "))
+        + positionStatus() + (subject.source() == null ? bufferComparison() ? UiSymbols.label(" · captured text") : UiSymbols.label(" · saved revisions") : UiSymbols.label(" · Enter Source"))
+        + UiSymbols.label(" · ") + files.status(selectedIndex()) + UiSymbols.label(" · Shift+arrows select · Ctrl+C copy · Ctrl+F Find") + (subject.detailLimited() ? UiSymbols.label(" · detail limited") : ""); }
 }

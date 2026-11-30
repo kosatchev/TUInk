@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentSnapshot;
 import dev.tuink.editor.document.TextReadOperation;
@@ -367,7 +368,7 @@ final class NotesCatalogController implements AutoCloseable {
             entry.bodyStart(), entry.warnings(), entry.modifiedTime().toInstant(), null, entry));
         for (Source source : sources) {
             Projection value = live.get(source.path()); Note previous = entries.get(source.path());
-            var warnings = value == null || !value.version().equals(source.version()) ? List.of("Updating live note metadata…") : value.warnings();
+            var warnings = value == null || !value.version().equals(source.version()) ? List.of(UiSymbols.label("Updating live note metadata…")) : value.warnings();
             entries.put(source.path(), new Note(source.path(), value == null ? NoteMetadata.empty() : value.metadata(),
                 value == null ? source.path().getFileName().toString() : value.title(), value == null ? 0 : value.bodyStart(), warnings,
                 previous == null ? null : previous.fileModified(), source, previous == null ? null : previous.disk()));
@@ -426,7 +427,7 @@ final class NotesCatalogController implements AutoCloseable {
     String warning() {
         if (error != null) return error;
         if (disk != null && !disk.issues().isEmpty()) return disk.issues().getFirst().reason();
-        return busy() ? "Updating notes…" : null;
+        return busy() ? UiSymbols.label("Updating notes…") : null;
     }
     long nanosUntilWakeup(long now) { return ready() ? 0 : running != null ? TimeUnit.MILLISECONDS.toNanos(100) : pending != null ? Math.max(0, due - now) : -1; }
     private void requireOwner() { if (Thread.currentThread() != owner) throw new IllegalStateException("Notes catalog belongs to its window"); }

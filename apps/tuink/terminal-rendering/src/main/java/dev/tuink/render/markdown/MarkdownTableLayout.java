@@ -1,5 +1,6 @@
 package dev.tuink.render.markdown;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.text.TerminalText;
 import dev.tuink.editor.document.DocumentId;
@@ -51,7 +52,7 @@ public final class MarkdownTableLayout {
             }
         }
         List<MarkdownLayout.Line> output = new ArrayList<>();
-        border(output, prefix, sizes, '┌', '┬', '┐', table.source());
+        border(output, prefix, sizes, UiSymbols.current().character('┌'), UiSymbols.current().character('┬'), UiSymbols.current().character('┐'), table.source());
         for (int rowIndex = 0; rowIndex < table.rows().size(); rowIndex++) {
             check();
             MarkdownBlock.Row row = table.rows().get(rowIndex);
@@ -65,7 +66,7 @@ public final class MarkdownTableLayout {
             }
             if ((long)output.size() + height + 2 > MAX_ROWS) return failure("Table exceeds the layout row budget", table.source(), prefix);
             for (int y = 0; y < height; y++) {
-                StringBuilder text = new StringBuilder(prefix).append('│');
+                StringBuilder text = new StringBuilder(prefix).append(UiSymbols.current().character('│'));
                 StringBuilder copy = new StringBuilder();
                 List<MarkdownLayout.Run> runs = new ArrayList<>();
                 runs.add(new MarkdownLayout.Run(0, text.length(), MarkdownLayout.Role.TABLE, null));
@@ -86,16 +87,16 @@ public final class MarkdownTableLayout {
                             row.header() && run.role() == MarkdownLayout.Role.TEXT ? MarkdownLayout.Role.STRONG : run.role(), run.source()));
                     }
                     frameStart = text.length();
-                    text.append(" ".repeat(padding - left)).append(" │");
+                    text.append(" ".repeat(padding - left)).append(UiSymbols.drawing(" │"));
                     runs.add(new MarkdownLayout.Run(frameStart, text.length(), MarkdownLayout.Role.TABLE, null));
                     if (column > 0) copy.append('\t');
                     copy.append(line.copyText());
                 }
                 output.add(new MarkdownLayout.Line(text.toString(), runs, copy.toString(), row.source(), "table"));
             }
-            if (rowIndex + 1 < table.rows().size()) border(output, prefix, sizes, '├', '┼', '┤', row.source());
+            if (rowIndex + 1 < table.rows().size()) border(output, prefix, sizes, UiSymbols.current().character('├'), UiSymbols.current().character('┼'), UiSymbols.current().character('┤'), row.source());
         }
-        border(output, prefix, sizes, '└', '┴', '┘', table.source());
+        border(output, prefix, sizes, UiSymbols.current().character('└'), UiSymbols.current().character('┴'), UiSymbols.current().character('┘'), table.source());
         return List.copyOf(output);
     }
 
@@ -151,7 +152,7 @@ public final class MarkdownTableLayout {
         StringBuilder text = new StringBuilder(prefix).append(left);
         for (int column = 0; column < sizes.length; column++) {
             if (column > 0) text.append(middle);
-            text.append("─".repeat(sizes[column] + 2));
+            text.append(UiSymbols.cell('─').repeat(sizes[column] + 2));
         }
         text.append(right);
         rows.add(new MarkdownLayout.Line(text.toString(), List.of(new MarkdownLayout.Run(0, text.length(), MarkdownLayout.Role.TABLE, null)), "", source, "table-border"));

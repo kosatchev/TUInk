@@ -1,5 +1,6 @@
 package dev.tuink.tui.ui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.explorer.ui.PathPresentation;
 
 import dev.tuiframe.cell.CellText;
@@ -20,7 +21,7 @@ public final class NotificationPresentation {
         if (cells <= 0) return "";
         String plain = singleLine(text);
         if (CellText.width(plain) <= cells) return plain;
-        return PathPresentation.clip(plain, 0, cells - 1) + "…";
+        return PathPresentation.clip(plain, 0, cells - 1) + UiSymbols.cell('…');
     }
 
     /** Uses a reversible URI for controls or native filename bytes that cannot be displayed literally. */

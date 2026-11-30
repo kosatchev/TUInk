@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentSnapshot;
 import dev.tuink.editor.document.ImmutableLineSource;
@@ -30,7 +31,7 @@ import java.util.concurrent.TimeUnit;
 /** One bounded worker per window; snapshots and detached results cross its boundary. */
 final class MarkdownPreviewService implements AutoCloseable {
     private record Key(DocumentId id, long revision, boolean bodyOnly) {}
-    private record LayoutKey(Key source, int width) {}
+    private record LayoutKey(Key source, int width, UiSymbols symbols) {}
     private record CachedModel(MarkdownDocument document, MarkdownPreviewBudget.Lease lease) {}
     private record Rendered(MarkdownLayout.Result result, MarkdownPreviewBudget.Lease lease) {}
     private static final class StartGate {
@@ -122,7 +123,12 @@ final class MarkdownPreviewService implements AutoCloseable {
             this(key, snapshot, width, new StartGate(delayMillis), inputRetention);
         }
         private Work(LayoutKey key, DocumentSnapshot snapshot, int width, StartGate start, MarkdownPreviewBudget.Lease inputRetention) {
-            super(() -> { start.await(); return MarkdownPreviewService.this.render(snapshot, width, start, key.source().bodyOnly()); });
+            super(() -> {
+                start.await();
+                try (var symbols = UiSymbols.use(key::symbols)) {
+                    return MarkdownPreviewService.this.render(snapshot, width, start, key.source().bodyOnly());
+                }
+            });
             this.key = key; this.start = start; this.inputRetention = inputRetention;
         }
         @Override public void run() {
@@ -173,7 +179,7 @@ final class MarkdownPreviewService implements AutoCloseable {
     Task submit(DocumentSnapshot snapshot, int width, long delayMillis, boolean bodyOnly) {
         synchronized (lock) {
             if (closed) throw new IllegalStateException("Preview service is closed");
-            var key = new LayoutKey(new Key(snapshot.documentId(), snapshot.revision(), bodyOnly), width);
+            var key = new LayoutKey(new Key(snapshot.documentId(), snapshot.revision(), bodyOnly), width, UiSymbols.current());
             Work shared = work.get(key);
             boolean create = shared == null || shared.obsolete;
             if (create) {

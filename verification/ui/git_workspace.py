@@ -63,12 +63,12 @@ def git_workspace(regressions):
         session.resize(72, 140)
         session.expect(lambda: "new + │" in session.screen.text, "Source admitted before background discovery")
         session.expect_document_focus("background discovery retains Source focus")
-        assert not any(line.startswith(("▾ Files", "▸ Files", "▾ Git Changes")) for line in session.screen.lines)
+        assert not any(line.startswith(("▼ Files", "▶ Files", "▼ Git Changes")) for line in session.screen.lines)
         session.send(b"\x1bg")
         session.expect(lambda: "Staged (1)" in session.screen.text
                        and all(any(name in line[:30] for line in session.screen.lines) for name in palettes),
                        "five contextual palettes without empty file tools", timeout=12)
-        assert not any(line.startswith(("▾ Files", "▸ Files", "▾ File Search", "▸ File Search"))
+        assert not any(line.startswith(("▼ Files", "▶ Files", "▼ File Search", "▶ File Search"))
                        for line in session.screen.lines)
         session.snapshot("all-contextual-palettes")
         session.send(b"\r")

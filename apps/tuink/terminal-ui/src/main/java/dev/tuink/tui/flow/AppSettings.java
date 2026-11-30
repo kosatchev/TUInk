@@ -18,7 +18,7 @@ public record AppSettings(
     boolean autoIndent,
     boolean autoPairs,
     boolean autoList,
-    boolean visibleWhitespace,
+    WhitespaceMode whitespaceMode,
     boolean syntaxHighlighting,
     boolean rainbowBrackets,
     boolean autoSelectionHighlight,
@@ -53,6 +53,7 @@ public record AppSettings(
     GitPreferences git
 ) {
     public AppSettings {
+        java.util.Objects.requireNonNull(whitespaceMode, "whitespaceMode");
         java.util.Objects.requireNonNull(git, "git");
         textViews = java.util.Objects.requireNonNull(textViews, "textViews");
         highlightActiveGutter = textViews.editor().activeLineNumber();
@@ -70,6 +71,8 @@ public record AppSettings(
             throw new IllegalArgumentException("Unsupported Log mode refresh interval");
         }
     }
+
+    public boolean visibleWhitespace() { return whitespaceMode != WhitespaceMode.OFF; }
 
     /** Compatibility with settings created before Git preferences were introduced. */
     public AppSettings(
@@ -118,7 +121,7 @@ public record AppSettings(
         TextViewPreferences textViews
     ) {
         this(showTabBar, wrapLines, wrapWords, readingMode, confirmOnClose, mouseMode, highlightActiveGutter,
-            smartHomeEnd, autoIndent, autoPairs, autoList, visibleWhitespace, syntaxHighlighting,
+            smartHomeEnd, autoIndent, autoPairs, autoList, WhitespaceMode.fromVisible(visibleWhitespace), syntaxHighlighting,
             rainbowBrackets, autoSelectionHighlight, markdownOpenBothTabs, markdownOpenInPreview,
             markdownCodeHighlighting, gutterDiffMode, tabWidth, tabInsertMode, theme, rightClickClipboard,
             markdownVisualCopy, showFileHistoryNotifications, showDocumentPath, projectSearch, palettes,

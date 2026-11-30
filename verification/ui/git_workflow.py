@@ -120,7 +120,7 @@ def git_workflow(regressions):
                  and "Refreshing" not in s.screen.text,
                  "fresh rows for a partially staged file", timeout=12)
         s.send(b"\x1b[H")
-        header=next(i for i,line in enumerate(s.screen.lines) if line.startswith("▾ Git Changes"))
+        header=next(i for i,line in enumerate(s.screen.lines) if line.startswith("▼ Git Changes"))
         group=next(i for i,line in enumerate(s.screen.lines) if line.startswith("▾ Staged"))
         target=next(i for i,line in enumerate(s.screen.lines) if i>group and "code.txt" in line[:30])
         for _ in range(target-header-1):s.send(b"\x1b[B")

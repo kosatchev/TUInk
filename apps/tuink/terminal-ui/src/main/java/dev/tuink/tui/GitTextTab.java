@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.document.PresentationId;
 import dev.tuink.editor.document.PresentationGroupId;
 import dev.tuink.editor.search.SearchOptions;
@@ -16,12 +17,14 @@ import dev.tuiframe.geometry.Point;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.input.*;
 import dev.tuiframe.memory.RenderMemoryBudget;
+import dev.tuiframe.scroll.ScrollInteraction;
 import dev.tuiframe.scroll.ScrollLayout;
 import dev.tuiframe.style.CellStyle;
 import dev.tuiframe.widget.*;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.IntFunction;
 
 /** Read-only projections borrow shared geometry, navigation, gestures, raster and Find. */
 abstract class GitTextTab implements WindowTab, AutoCloseable {
@@ -90,9 +93,9 @@ abstract class GitTextTab implements WindowTab, AutoCloseable {
     int selectedIndex() { return state.selectedIndex(); }
     int horizontalOffset() { return left; }
     String positionStatus() {
-        return (selectedIndex() + 1) + "/" + rowCount() + (allSelected ? " · all rows selected" : "")
-            + (copyFailure.isEmpty() ? "" : " · " + copyFailure)
-            + (searchOpen() && !searchState.status().isEmpty() ? " · " + searchState.status() : "");
+        return (selectedIndex() + 1) + "/" + rowCount() + (allSelected ? UiSymbols.label(" · all rows selected") : "")
+            + (copyFailure.isEmpty() ? "" : UiSymbols.label(" · ") + copyFailure)
+            + (searchOpen() && !searchState.status().isEmpty() ? UiSymbols.label(" · ") + searchState.status() : "");
     }
     void configure(int tabs, SearchOptions options, RenderMemoryBudget budget, Consumer<SearchOptions> changed) {
         tabWidth = Math.max(1, tabs); renderBudget = budget; optionsChanged = changed; searchOptions(options);
@@ -322,7 +325,9 @@ abstract class GitTextTab implements WindowTab, AutoCloseable {
             }
         }
         if (searchOpen()) searchState.update(searchOptions);
-        var list = new ListView(rowCount(), row -> displayRow(row, left, contentWidth), state).layout(body);
+        IntFunction<String> rowText = row -> displayRow(row, left, contentWidth);
+        var list = (diffFiles() == null ? new ListView(rowCount(), rowText, state)
+            : ListView.selectableText(rowCount(), rowText, state)).layout(body);
         state = list.state();
         var search = bar == null ? null : bar.place(id, searchBounds, searchBounds, bounds);
         if (search != null && queryFocused) search.activate(searchFocus);
@@ -491,7 +496,8 @@ abstract class GitTextTab implements WindowTab, AutoCloseable {
                 panHorizontal(key.key() == KeyStroke.Key.ARROW_LEFT ? -8 : 8); return InteractionResult.handled();
             }
             if (event instanceof PointerEvent mouse && (mouse.kind() == PointerEvent.Kind.SCROLL_LEFT || mouse.kind() == PointerEvent.Kind.SCROLL_RIGHT)) {
-                panHorizontal(mouse.kind() == PointerEvent.Kind.SCROLL_LEFT ? -3 : 3);
+                panHorizontal(mouse.kind() == PointerEvent.Kind.SCROLL_LEFT
+                    ? -ScrollInteraction.TEXT_WHEEL_STEP : ScrollInteraction.TEXT_WHEEL_STEP);
                 return InteractionResult.handled();
             }
             TuiInputEvent listEvent = event;

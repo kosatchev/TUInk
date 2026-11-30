@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.document.PreparedTextRead;
 import dev.tuink.editor.document.TextReadPendingException;
 import dev.tuink.editor.storage.StorageOperation;
@@ -73,7 +74,7 @@ final class PagedTextController implements AutoCloseable {
         var progress = pending.operation.snapshot();
         long seconds = Math.max(0L, nowNanos - pending.started) / 1_000_000_000L;
         long mib = progress.completedBytes() / (1024 * 1024);
-        return "Preparing document: " + seconds + "s" + (mib == 0 ? "" : ", " + mib + " MiB processed") + " — Esc cancels";
+        return "Preparing document: " + seconds + "s" + (mib == 0 ? "" : ", " + mib + " MiB processed") + UiSymbols.label(" — Esc cancels");
     }
 
     boolean acceptsInput() {

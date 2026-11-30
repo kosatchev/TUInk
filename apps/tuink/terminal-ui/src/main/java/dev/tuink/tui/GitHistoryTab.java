@@ -2,6 +2,7 @@ package dev.tuink.tui;
 
 import dev.tuink.project.git.jvm.GitPaths;
 
+import dev.tuiframe.text.UiSymbols;
 import static dev.tuink.project.git.RepositoryHistory.MAX_REFS;
 import dev.tuink.project.git.*;
 import dev.tuink.project.git.RepositoryHistory.*;
@@ -109,7 +110,9 @@ final class GitHistoryTab extends GitTextTab {
         tools.add(new Tool(target().scope() == Scope.ALL_BRANCHES ? "Selected" : "All branches", this::toggleScope));
         return List.copyOf(tools);
     }
+    private UiSymbols rowSymbols;
     private void rebuild(String selected) {
+        rowSymbols = UiSymbols.current();
         if (fileView != null) { graphRows = Map.of(); graphWidth = graphColumns = 0; resetRows(fileView.firstFile()); return; }
         var rows = new ArrayList<String>(); var commits = new HashMap<Integer, CommitRequest>();
         var graphRows = new HashMap<Integer, GitHistoryGraph.Line>(); graphWidth = 0;
@@ -117,14 +120,14 @@ final class GitHistoryTab extends GitTextTab {
         if (files == null) {
             rows.add("History: " + target().label());
             if(target().filters().active())rows.add(target().filters().summary());
-            if(pages.stream().anyMatch(Page::filterLimited))rows.add("Filtered scan limited · increase history limit or narrow the query");
+            if(pages.stream().anyMatch(Page::filterLimited))rows.add(UiSymbols.drawing("Filtered scan limited · increase history limit or narrow the query"));
             rows.add(target().scope() == Scope.ALL_BRANCHES ? "Roots: " + target().roots().size()
                 : "Tip: " + (target().objectId().isEmpty() ? "no commits" : target().objectId()));
-            rows.add("Loaded commits: " + loaded() + (pages.getFirst().shallow() ? " · shallow history (local objects only)" : ""));
+            rows.add("Loaded commits: " + loaded() + (pages.getFirst().shallow() ? UiSymbols.drawing(" · shallow history (local objects only)") : ""));
             var ordered = new ArrayList<CommitRequest>();
             for (var page : pages) for (var commit : page.commits()) ordered.add(new CommitRequest(page, commit));
             var graph = GitHistoryGraph.layout(ordered.stream().map(CommitRequest::commit).toList()); graphWidth = graph.width();
-            if (graph.limited()) rows.add("Graph limited to " + GitHistoryGraph.MAX_LANES + " lanes · select a branch");
+            if (graph.limited()) rows.add("Graph limited to " + GitHistoryGraph.MAX_LANES + UiSymbols.drawing(" lanes · select a branch"));
             if (target().refsTruncated()) rows.add("Branch labels/roots limited to " + MAX_REFS);
             var labels = refLabels();
             for (var line : graph.lines()) {
@@ -137,8 +140,8 @@ final class GitHistoryTab extends GitTextTab {
                     String badges = names.isEmpty() ? "" : String.join(" ", names.subList(0, Math.min(4, names.size())))
                         + (names.size() > 4 ? " [" + (names.size() - 4) + " more refs]" : "") + " ";
                     rows.add(commit.objectId().substring(0, 12) + " " + badges + GitPath.display(commit.subject())
-                        + " · " + GitPath.display(commit.author()) + " · " + GitPath.display(commit.authoredAt())
-                        + (commit.shallowBoundary() ? " · shallow boundary" : ""));
+                        + UiSymbols.drawing(" · ") + GitPath.display(commit.author()) + UiSymbols.drawing(" · ") + GitPath.display(commit.authoredAt())
+                        + (commit.shallowBoundary() ? UiSymbols.drawing(" · shallow boundary") : ""));
                 }
             }
             if (loaded() == 0) rows.add("No commits yet");
@@ -156,7 +159,7 @@ final class GitHistoryTab extends GitTextTab {
     private Map<String, List<String>> refLabels() {
         var labels = new HashMap<String, List<String>>(); var head = target().context().head();
         if (!head.objectId().isEmpty()) labels.computeIfAbsent(head.objectId(), ignored -> new ArrayList<>()).add(
-            head.kind() == RepositorySnapshot.HeadKind.BRANCH ? "[HEAD → " + GitPath.display(head.name()) + "]" : "[HEAD detached]");
+            head.kind() == RepositorySnapshot.HeadKind.BRANCH ? UiSymbols.drawing("[HEAD → ") + GitPath.display(head.name()) + "]" : "[HEAD detached]");
         var refs = new ArrayList<>(target().refs());
         if (target().branch() != null && refs.stream().noneMatch(ref -> ref.fullName().equals(target().branch().fullName()))) refs.add(target().branch());
         for (var ref : refs) {
@@ -169,14 +172,20 @@ final class GitHistoryTab extends GitTextTab {
     }
     private String graphPrefix(GitHistoryGraph.Line line) {
         if (graphColumns == 0) return "";
-        String text = line.text();
+        String text = line.displayText();
         if (text.length() > graphColumns && !text.substring(graphColumns).isBlank())
-            return text.substring(0, Math.max(0, graphColumns - 1)) + "…";
+            return text.substring(0, Math.max(0, graphColumns - 1)) + UiSymbols.cell('…');
         return text.substring(0, Math.min(text.length(), graphColumns)) + " ".repeat(Math.max(0, graphColumns - text.length()));
     }
     @Override void prepareWidth(int width) {
         if (fileView != null) fileView.width(width);
-        else graphColumns = graphRows.isEmpty() ? 0 : Math.min(graphWidth, Math.max(0, width / 3));
+        else {
+            if (rowSymbols != UiSymbols.current()) {
+                var selected = commits.get(selectedIndex());
+                rebuild(selected == null ? null : selected.commit().objectId());
+            }
+            graphColumns = graphRows.isEmpty() ? 0 : Math.min(graphWidth, Math.max(0, width / 3));
+        }
     }
     @Override GitDiffFiles diffFiles() { return fileView; }
     @Override WidgetStyleRole rowStyle(int index) { return fileView == null ? null : fileView.row(index).style(); }
@@ -207,7 +216,7 @@ final class GitHistoryTab extends GitTextTab {
         }
         return List.copyOf(cells);
     }
-    @Override public String qualifier() { return files == null ? "History · " + target().label() : "Diff · " + files.label(); }
+    @Override public String qualifier() { return files == null ? UiSymbols.drawing("History · ") + target().label() : UiSymbols.drawing("Diff · ") + files.label(); }
     @Override public java.nio.file.Path captionPath() {
         var input = fileView == null ? null : fileView.input(selectedIndex());
         return input == null ? null : GitPaths.resolveIfSupported(java.nio.file.Path.of(java.net.URI.create(target().context().location().workTree())),input.path()).orElse(null);
@@ -220,10 +229,10 @@ final class GitHistoryTab extends GitTextTab {
     }
     @Override String status() {
         if (!error.isEmpty()) return error;
-        if (busy) return "Reading Git history…";
-        if (!contextCurrent) return "Repository context changed · retained history · reopen to continue";
-        if (files != null) return files.label() + " · " + positionStatus() + " · " + fileView.status(selectedIndex()) + " · V version · B before · Esc collapse/history · Shift+arrows select · Ctrl+C copy · Ctrl+F Find";
+        if (busy) return UiSymbols.drawing("Reading Git history…");
+        if (!contextCurrent) return UiSymbols.drawing("Repository context changed · retained history · reopen to continue");
+        if (files != null) return files.label() + UiSymbols.drawing(" · ") + positionStatus() + UiSymbols.drawing(" · ") + fileView.status(selectedIndex()) + UiSymbols.drawing(" · V version · B before · Esc collapse/history · Shift+arrows select · Ctrl+C copy · Ctrl+F Find");
         var commit = commits.get(selectedIndex());
-        return (commit == null ? "History · " + target().label() : commit.commit().objectId()) + " · " + positionStatus() + " · Enter files · A all/selected · Ctrl+F Find loaded commits";
+        return (commit == null ? UiSymbols.drawing("History · ") + target().label() : commit.commit().objectId()) + UiSymbols.drawing(" · ") + positionStatus() + UiSymbols.drawing(" · Enter files · A all/selected · Ctrl+F Find loaded commits");
     }
 }

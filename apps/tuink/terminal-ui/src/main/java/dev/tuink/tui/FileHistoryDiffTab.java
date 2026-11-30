@@ -2,6 +2,7 @@ package dev.tuink.tui;
 
 import dev.tuink.project.git.jvm.GitPaths;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.project.git.GitPath;
 import dev.tuiframe.geometry.Rect;
@@ -25,7 +26,7 @@ final class FileHistoryDiffTab extends GitTextTab {
         files = GitDiffFiles.captured(content, path == null ? new GitPath("Untitled".getBytes(StandardCharsets.UTF_8)) : GitPaths.relative(path.toAbsolutePath().getParent(),path.toAbsolutePath()));
         files.onChanged(previous -> adoptDiffRows(files, previous)); resetRows(files.firstFile());
     }
-    @Override public String qualifier() { return "Diff · " + content.label(); }
+    @Override public String qualifier() { return UiSymbols.label("Diff · ") + content.label(); }
     @Override public Path captionPath() { return path; }
     @Override GitDiffFiles diffFiles() { return files; }
     @Override int rowCount() { return files.size(); }
@@ -44,6 +45,6 @@ final class FileHistoryDiffTab extends GitTextTab {
     @Override boolean extraInput(TuiInputEvent event) { return diffInput(event); }
     @Override boolean escape() { return clearTextSelection() || files.collapse(selectedIndex()); }
     @Override void nextHunk(boolean reverse) { diffHunk(reverse); }
-    @Override String status() { return content.label() + " · captured file versions · " + positionStatus()
-        + " · Shift+arrows select · Ctrl+C copy · Ctrl+F Find"; }
+    @Override String status() { return content.label() + UiSymbols.label(" · captured file versions · ") + positionStatus()
+        + UiSymbols.label(" · Shift+arrows select · Ctrl+C copy · Ctrl+F Find"); }
 }

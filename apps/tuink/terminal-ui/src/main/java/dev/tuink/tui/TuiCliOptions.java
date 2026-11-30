@@ -19,6 +19,7 @@ record TuiCliOptions(
     Boolean mouseEnabledOverride,
     boolean altScreenEnabled,
     boolean colorEnabled,
+    boolean ascii,
     Boolean readModeOverride,
     boolean showHelp,
     boolean showVersion,
@@ -35,6 +36,7 @@ record TuiCliOptions(
         Boolean mouseEnabledOverride = null;
         boolean altScreenEnabled = true;
         boolean colorEnabled = true;
+        boolean ascii = false;
         Boolean readModeOverride = null;
         boolean showHelp = false;
         boolean showVersion = false;
@@ -63,6 +65,7 @@ record TuiCliOptions(
                 case "--no-mouse" -> mouseEnabledOverride = false;
                 case "--no-alt-screen" -> altScreenEnabled = false;
                 case "--no-color" -> colorEnabled = false;
+                case "--ascii" -> ascii = true;
                 case "--read" -> readModeOverride = true;
                 case "--open-as-utf16le" -> {
                     openMode = DocumentOpenMode.UTF_16LE;
@@ -134,6 +137,7 @@ record TuiCliOptions(
             mouseEnabledOverride,
             altScreenEnabled,
             colorEnabled,
+            ascii,
             readModeOverride,
             showHelp,
             showVersion,

@@ -1,5 +1,6 @@
 package dev.tuiframe.explorer;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.explorer.file.ExplorerFileService;
@@ -552,7 +553,7 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
                     int row = gesture.row + 1 < content.bottomExclusive() ? Math.max(content.y(), gesture.row + 1)
                         : Math.max(content.y(), Math.min(content.bottomExclusive() - 1, gesture.row - 1));
                     int column = Math.max(content.x(), Math.min(content.rightExclusive() - 1, gesture.column + 1));
-                    String label = "→ " + PathPresentation.name(gesture.source.path());
+                    String label = UiSymbols.label("→ ") + PathPresentation.name(gesture.source.path());
                     CellStyle style = theme.resolveStyle(ExplorerStyleKeys.DRAG_LABEL,
                         theme.resolveStyle(WidgetThemeKeys.MODAL_BORDER));
                     CellText.drawClipped(canvas, column, row, label, style, content.rightExclusive() - column);

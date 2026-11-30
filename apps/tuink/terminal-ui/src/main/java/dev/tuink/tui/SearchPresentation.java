@@ -286,7 +286,7 @@ final class SearchPresentation implements AutoCloseable {
 
         private Snapshot snapshot() {
             return new Snapshot(key.query, key.options, -1,
-                "Searching… " + linesDone + "/" + totalLines + " lines", new boolean[documents.size()], "");
+                "Searching " + linesDone + "/" + totalLines + " lines", new boolean[documents.size()], "");
         }
 
         private ScanResult perform() throws java.io.IOException {

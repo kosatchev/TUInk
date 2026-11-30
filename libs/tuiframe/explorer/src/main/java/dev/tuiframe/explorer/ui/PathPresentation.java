@@ -1,5 +1,6 @@
 package dev.tuiframe.explorer.ui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.explorer.file.PathLabels;
 import dev.tuiframe.text.TerminalText;
@@ -25,7 +26,7 @@ public final class PathPresentation {
             if (cells <= 0) return new CellText.FittedText("", text.isEmpty());
             if (CellText.width(text) <= cells) return new CellText.FittedText(text, true);
             int markerCells = text.startsWith(URI_MARKER) ? URI_MARKER.length() : 0;
-            if (cells <= markerCells || cells == 1) return new CellText.FittedText("…", false);
+            if (cells <= markerCells || cells == 1) return new CellText.FittedText(UiSymbols.current() == UiSymbols.ASCII ? ">" : "…", false);
             List<Part> parts = parts(text);
             int tailBudget = Math.min(Math.max(cells / 2, Math.min(preferredTailCells, cells - 1)),
                 cells - 1 - markerCells);
@@ -42,7 +43,7 @@ public final class PathPresentation {
                 result.append(part.text());
                 headWidth += part.cells();
             }
-            result.append('…');
+            result.append(UiSymbols.cell('…'));
             for (int index = tailStart; index < parts.size(); index++) result.append(parts.get(index).text());
             return new CellText.FittedText(result.toString(), false);
         }

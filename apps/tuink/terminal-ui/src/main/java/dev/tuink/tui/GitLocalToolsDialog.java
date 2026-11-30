@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import static dev.tuink.tui.GitDialogs.*;
 import dev.tuink.project.git.*;
 import dev.tuiframe.cell.CellText;
@@ -13,7 +14,7 @@ final class GitLocalToolsDialog {
     private GitLocalToolsDialog(){}
     static String validation(State s){
         var d=s.local;
-        if(d.tool==GitLocalToolsWorkflow.Tool.WORKTREE){if(d.catalog==null)return "Reading worktrees…";if(d.action!=RepositoryWorktrees.Action.CREATE&&d.action!=RepositoryWorktrees.Action.PRUNE&&(s.sourcePicker==null||s.sourcePicker.value().isBlank()))return "Select a linked worktree";if(d.action==RepositoryWorktrees.Action.CREATE&&s.name.text().isBlank())return "Choose the source branch or commit";}
+        if(d.tool==GitLocalToolsWorkflow.Tool.WORKTREE){if(d.catalog==null)return UiSymbols.label("Reading worktrees…");if(d.action!=RepositoryWorktrees.Action.CREATE&&d.action!=RepositoryWorktrees.Action.PRUNE&&(s.sourcePicker==null||s.sourcePicker.value().isBlank()))return "Select a linked worktree";if(d.action==RepositoryWorktrees.Action.CREATE&&s.name.text().isBlank())return "Choose the source branch or commit";}
         boolean path=d.tool==GitLocalToolsWorkflow.Tool.PATCH||d.tool==GitLocalToolsWorkflow.Tool.IGNORE||d.tool==GitLocalToolsWorkflow.Tool.WORKTREE&&Set.of(RepositoryWorktrees.Action.CREATE,RepositoryWorktrees.Action.MOVE,RepositoryWorktrees.Action.REPAIR).contains(d.action);
         if(path){if(s.path.text().isBlank())return "Choose the path";try{GitLocalToolsWorkflow.uri(s);}catch(RuntimeException invalid){return "Invalid path";}}
         if(d.tool==GitLocalToolsWorkflow.Tool.IGNORE&&s.name.text().isBlank())return "Choose the repository-relative path to ignore";
@@ -29,7 +30,7 @@ final class GitLocalToolsDialog {
         boolean editable=!s.loading&&!s.busy;int x=bounds.x()+2,y=bounds.y()+1,w=Math.max(0,width-4),bottom=bounds.bottomExclusive();
         if(compact){button(targets,Target.CANCEL,small.closeButton(),CompactDialogView.closeBounds(small.closeButton()),space,!s.busy);if(s.refPicker!=null)s.refPicker.dismissPopup();if(s.sourcePicker!=null)s.sourcePicker.dismissPopup();}
         else {
-            labels.add(new Label(y++,CellText.ellipsizeMiddle(GitPath.display(java.nio.file.Path.of(java.net.URI.create(s.location.workTree())).toString())+" · "+s.branch,w,12)));
+            labels.add(new Label(y++,CellText.ellipsizeMiddle(GitPath.display(java.nio.file.Path.of(java.net.URI.create(s.location.workTree())).toString())+UiSymbols.label(" · ")+s.branch,w,12)));
             if(d.tool==GitLocalToolsWorkflow.Tool.WORKTREE){
                 if(s.sourcePicker!=null){labels.add(new Label(y,"Worktree:"));entries=s.sourcePicker.layout(new Rect(x+10,y++,w-10,1),bounds);targets.add(new RoutedTarget<>(Target.SOURCE_PICKER,entries.mapOutput(a->(Runnable)d::edited),space,true,editable));}
                 if(Set.of(RepositoryWorktrees.Action.CREATE,RepositoryWorktrees.Action.MOVE,RepositoryWorktrees.Action.REPAIR).contains(d.action))field(targets,labels,Target.PATH,s.path,d.action==RepositoryWorktrees.Action.REPAIR?"Actual folder: ":"Destination: ",x,y++,w,space,editable);
@@ -40,15 +41,20 @@ final class GitLocalToolsDialog {
                 boolean series=d.action==RepositoryPatchTransfer.Action.EXPORT_COMMITS||d.action==RepositoryPatchTransfer.Action.APPLY_SERIES;
                 if(!series){labels.add(new Label(y,"Target:"));modes=s.refPicker.layout(new Rect(x+9,y++,Math.min(24,w-9),1),bounds);targets.add(new RoutedTarget<>(Target.KIND,modes.mapOutput(a->(Runnable)d::edited),space,true,editable));}
                 if(d.action==RepositoryPatchTransfer.Action.EXPORT_DIFF)field(targets,labels,Target.SUMMARY,s.summary,"Only path: ",x,y++,w,space,editable);
-                if(d.action==RepositoryPatchTransfer.Action.EXPORT_COMMITS){field(targets,labels,Target.NAME,s.name,"After: ",x,y++,w,space,editable);field(targets,labels,Target.EMAIL,s.email,"Through: ",x,y++,w,space,editable);labels.add(new Label(y++,"Linear series · start excluded · end included"));}
-                if(d.action==RepositoryPatchTransfer.Action.APPLY_SERIES)labels.add(new Label(y++,"Mailbox commits · authors/messages retained · conflicts use Current operation"));
-            } else if(d.tool==GitLocalToolsWorkflow.Tool.IGNORE){field(targets,labels,Target.NAME,s.name,"Ignore path: ",x,y++,w,space,editable);field(targets,labels,Target.PATH,s.path,"Rules file: ",x,y++,w,space,editable);labels.add(new Label(y++,"Literal path relative to the repository · chosen .gitignore in an ancestor"));}
+                if(d.action==RepositoryPatchTransfer.Action.EXPORT_COMMITS){field(targets,labels,Target.NAME,s.name,"After: ",x,y++,w,space,editable);field(targets,labels,Target.EMAIL,s.email,"Through: ",x,y++,w,space,editable);labels.add(new Label(y++,UiSymbols.label("Linear series · start excluded · end included")));}
+                if(d.action==RepositoryPatchTransfer.Action.APPLY_SERIES)labels.add(new Label(y++,UiSymbols.label("Mailbox commits · authors/messages retained · conflicts use Current operation")));
+            } else if(d.tool==GitLocalToolsWorkflow.Tool.IGNORE){field(targets,labels,Target.NAME,s.name,"Ignore path: ",x,y++,w,space,editable);field(targets,labels,Target.PATH,s.path,"Rules file: ",x,y++,w,space,editable);labels.add(new Label(y++,UiSymbols.label("Literal path relative to the repository · chosen .gitignore in an ancestor")));}
             else if(d.action==RepositoryBisect.Action.START){field(targets,labels,Target.NAME,s.name,"Good: ",x,y++,w,space,editable);field(targets,labels,Target.EMAIL,s.email,"Bad: ",x,y++,w,space,editable);}
             var details=d.details();var list=new ListView(details.size(),i->GitPath.display(details.get(i)),s.files).layout(new Rect(x,y,w,Math.max(1,bottom-6-y)));s.files=list.state();targets.add(new RoutedTarget<>(Target.FILES,list.mapOutput(a->(Runnable)()->{if(a instanceof ListView.StateChanged c)s.files=c.state();}),space,true,editable));
-            boolean reviewed=d.plan!=null||d.rule!=null;button(targets,Target.APPLY,reviewed?d.rule!=null?"Edit document":d.plan instanceof RepositoryPatchTransfer.Plan p&&p.export()?"Export":"Apply":"Review",x,bottom-3,space,editable&&validation(s).isEmpty());
-            button(targets,Target.REFRESH,"Refresh",x+19,bottom-3,space,editable);
-            if(d.plan instanceof RepositoryPatchTransfer.Plan)button(targets,Target.EXTERNAL,"Preview Diff",x+33,bottom-3,space,editable);
-            button(targets,Target.CANCEL,"Cancel",bounds.rightExclusive()-10,bottom-2,space,!s.busy);if(s.details)button(targets,Target.DETAILS,"Details",x,bottom-2,space,true);if(s.canStop)button(targets,Target.STOP,"Stop",x+12,bottom-2,space,true);
+            String apply = d.rule != null ? "Edit document" : d.plan == null ? "Review"
+                : d.plan instanceof RepositoryPatchTransfer.Plan patch && patch.export() ? "Export" : "Apply";
+            var actions = new ArrayList<FooterButton>();
+            actions.add(new FooterButton(Target.APPLY, apply, editable && validation(s).isEmpty()));
+            actions.add(new FooterButton(Target.REFRESH, "Refresh", editable));
+            if (d.plan instanceof RepositoryPatchTransfer.Plan) {
+                actions.add(new FooterButton(Target.EXTERNAL, "Preview Diff", editable));
+            }
+            footer(targets, bounds, space, s, actions);
         }
         var ids=targets.stream().map(RoutedTarget::id).toList();var scope=new FocusScope<>(s,FocusResetPolicy.FIRST_FOCUSABLE,targets,ids,ids);Target preferred=compact?Target.CANCEL:d.plan!=null||d.rule!=null?Target.APPLY:targets.stream().map(RoutedTarget::id).filter(t->t!=Target.FILES).findFirst().orElse(Target.APPLY);
         if(s.focusRequested){s.focus.context(scope,preferred);s.focus.focus(scope,preferred);if(!s.loading)s.focusRequested=false;}else s.focus.context(scope,preferred);

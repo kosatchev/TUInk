@@ -43,7 +43,12 @@ public final class ListView implements InteractiveWidget<ListView.Action> {
 
     /** A read-only text viewport with scrolling but no selected or activated row. */
     public static ListView text(int itemCount, IntFunction<String> itemText, State state) {
-        return new ListView(itemCount, itemText, state, false, 3);
+        return new ListView(itemCount, itemText, state, false, ScrollInteraction.TEXT_WHEEL_STEP);
+    }
+
+    /** A text viewport with selectable rows and the standard text wheel step. */
+    public static ListView selectableText(int itemCount, IntFunction<String> itemText, State state) {
+        return new ListView(itemCount, itemText, state, true, ScrollInteraction.TEXT_WHEEL_STEP);
     }
 
     /**

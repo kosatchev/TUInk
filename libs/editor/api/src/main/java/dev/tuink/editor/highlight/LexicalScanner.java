@@ -21,7 +21,8 @@ public interface LexicalScanner {
      * Scans at most {@code maxCodeUnits} UTF-16 units from the start of one line.
      * Implementations must also bound allocation and work by this prefix, without
      * traversing preceding lines or the unprocessed tail. Returned ranges exclude
-     * strings and comments from bracket matching, independently of display style.
+     * strings, comments and language-specific punctuation from bracket matching,
+     * independently of display style.
      * Output limits must be checked before allocating ranges or quotes. A caller
      * may reuse the end state only when {@link Result#contextKnown()} is true and
      * the scanned prefix covers the original line. Unknown state stays unknown,

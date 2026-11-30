@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.widget.DialogFocusTraversal;
 import dev.tuiframe.widget.SplitPane;
@@ -297,7 +298,7 @@ final class WindowChrome {
             tab.log.disableBounds = input.notice() == tab.logNotification && notification.width() >= 14
                 ? new Rect(notification.rightExclusive() - 13, notification.y(), 13, notification.height())
                 : new Rect(0, 0, 0, 0);
-            if (tab.log.history) status = "Лог · история снимка · Ctrl+End — хвост · " + status;
+            if (tab.log.history) status = UiSymbols.label("Лог · история снимка · Ctrl+End — хвост · ") + status;
         }
         var sidebar = input.preferences().sidebar;
         ProjectSearchPanel search = sidebar.content == SidebarState.Content.NOTE_SEARCH ? sidebar.notesSearch : sidebar.search;

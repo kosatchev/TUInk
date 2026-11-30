@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.storage.StorageOperation;
 
 /** User-facing status for a save's latest worker progress. */
@@ -24,7 +25,7 @@ final class SaveProgressPresentation {
             long divisor = divisor(progress.completedBytes());
             amount = " " + progress.completedBytes() / divisor + unit(divisor);
         }
-        return action + amount + (progress.cancellable() && escapeAvailable ? " · Esc to cancel" : "…");
+        return action + amount + (progress.cancellable() && escapeAvailable ? UiSymbols.label(" · Esc to cancel") : UiSymbols.cell('…'));
     }
 
     private static long divisor(long bytes) {

@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.*;
 import dev.tuiframe.widget.DropDown;
 import java.io.IOException;
@@ -18,7 +19,7 @@ final class GitAdvancedWorkflow implements AutoCloseable {
         RepositoryLocal.Request plan;String reviewed="";
         Draft(Tool tool,Object action){this.tool=tool;this.action=action;}
         void edited(){plan=null;reviewed="";}
-        String title(){return switch(tool){case SUBMODULE->"Submodule · "+action.toString().toLowerCase(Locale.ROOT);case LFS->"Git LFS · "+action.toString().toLowerCase(Locale.ROOT);case SIGNING->"Signing";case BISECT_RUN->"Automatic Bisect";case SEARCH->"Search changed text";};}
+        String title(){return switch(tool){case SUBMODULE->UiSymbols.label("Submodule · ")+action.toString().toLowerCase(Locale.ROOT);case LFS->UiSymbols.label("Git LFS · ")+action.toString().toLowerCase(Locale.ROOT);case SIGNING->"Signing";case BISECT_RUN->"Automatic Bisect";case SEARCH->"Search changed text";};}
         List<String> details(){return plan instanceof RepositorySubmodules.Plan p?p.details():plan instanceof RepositoryLfs.Plan p?p.details():plan instanceof RepositorySigning.Plan p?p.details():plan instanceof RepositoryBisectRun.Plan p?p.details():signing!=null?signing.details():bisect!=null?bisect.details():lfs!=null?List.of(lfs.version(),lfs.message(),lfs.entries().size()+" LFS files"):List.of("Review pins the native repository state before a write.");}
     }
     private final RepositoryService service;private final UiSessionState ui;private final GitLocalToolsWorkflow.Host host;

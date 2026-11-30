@@ -31,13 +31,13 @@ def startup_ready(screen, document=None, directory=False):
         return True
     if directory:
         root = Path(document).name
-        root_caption = "▼ " + (root + "/" if root else "/")
+        root_caption = "▾ " + (root + "/" if root else "/")
         sidebar = screen.lines[1:5]
         root_rows = sidebar + [
             re.sub(r"^([▼▾-] )\[[^]]+\] ", r"\1", row) for row in sidebar
         ]
-        return (any("▾ Files" in row or "Folders" in row for row in sidebar)
-                and any(row.startswith(root_caption) for row in root_rows))
+        return (any("▼ Files" in row or "v Files" in row or "Folders" in row for row in sidebar)
+                and any(row.startswith((root_caption, "-" + root_caption[1:])) for row in root_rows))
     _, separator, caption = header.partition(" | ")
     caption = caption.strip().lstrip("?* ")
     position = re.search(r"\bLn \d+/\d+, Col \d+", text)

@@ -1,5 +1,6 @@
 package dev.tuink.tui.ui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.explorer.ui.PathPresentation;
 
 import dev.tuiframe.cell.CellText;
@@ -21,7 +22,7 @@ public final class ConfirmPromptText {
             // Encoded names are precise byte identities. A partial label cannot authorize a file action.
             identifier = name;
         } else if (CellText.width(name) < nameCells) {
-            identifier = "…" + tail(full, nameCells - 1);
+            identifier = UiSymbols.cell('…') + tail(full, nameCells - 1);
         } else if (CellText.width(name) <= nameCells) {
             identifier = name;
         } else if (nameCells >= 7) {

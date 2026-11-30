@@ -1,5 +1,6 @@
 package dev.tuiframe.render;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.style.CellStyle;
 import dev.tuiframe.text.TerminalText;
@@ -13,6 +14,8 @@ public final class PreparedRowPainter {
         CellStyle resolve(int start, int end, CellStyle base);
     }
 
+    public enum WhitespaceGlyphs { DETAILED, SIMPLIFIED }
+
     private static final String[] ASCII = asciiDisplay();
 
     private PreparedRowPainter() {}
@@ -24,6 +27,20 @@ public final class PreparedRowPainter {
      */
     public static int paint(Canvas canvas, PreparedStyledRow prepared, int row, int startColumn,
         int columns, int hiddenCells, Overlay overlay, boolean markLeading, boolean markTrailing, CellStyle marker) {
+        return paint(canvas, prepared, row, startColumn, columns, hiddenCells, overlay,
+            markLeading, markTrailing, marker, WhitespaceGlyphs.DETAILED);
+    }
+
+    public static int paint(Canvas canvas, PreparedStyledRow prepared, int row, int startColumn,
+        int columns, int hiddenCells, Overlay overlay, boolean markLeading, boolean markTrailing, CellStyle marker,
+        WhitespaceGlyphs glyphs) {
+        return paint(canvas, prepared, row, startColumn, columns, hiddenCells, overlay,
+            markLeading, markTrailing, marker, glyphs, prepared.metrics().tabWidth());
+    }
+
+    public static int paint(Canvas canvas, PreparedStyledRow prepared, int row, int startColumn,
+        int columns, int hiddenCells, Overlay overlay, boolean markLeading, boolean markTrailing, CellStyle marker,
+        WhitespaceGlyphs glyphs, int indentStep) {
         Objects.requireNonNull(canvas); Objects.requireNonNull(prepared);
         int width = Math.max(0, columns), hidden = Math.max(0, hiddenCells);
         if (width == 0) return prepared.visualWidth();
@@ -38,9 +55,16 @@ public final class PreparedRowPainter {
                 boolean whitespace = marker != null && (markLeading && index < prepared.leadingWhitespaceEnd()
                     || markTrailing && index >= prepared.trailingWhitespaceStart())
                     && (prepared.isTab(index) || prepared.isExactSpace(index));
+                if (whitespace && glyphs == WhitespaceGlyphs.SIMPLIFIED && !prepared.isTab(index)) {
+                    whitespace = markLeading && prepared.visualOffset(index) % indentStep == 0
+                        && indentStep <= prepared.leadingWhitespaceEnd() - index;
+                    for (int cell = 1; whitespace && cell < indentStep; cell++) {
+                        whitespace = prepared.isExactSpace(index + cell);
+                    }
+                }
                 paintGlyph(canvas, row, startColumn, width, prepared.visualOffset(index) - hidden,
                     prepared.advance(index), prepared.isTab(index), prepared.isExactSpace(index), prepared.display(index),
-                    style, whitespace, marker);
+                    style, whitespace, marker, glyphs);
             }
             return prepared.visualWidth();
         } finally { canvas.restore(mark); }
@@ -73,7 +97,8 @@ public final class PreparedRowPainter {
                 int advance = geometry.visualColumnAtBoundary(index + 1) - visual;
                 CellStyle style = overlay == null ? defaultStyle : overlay.resolve(start, end, defaultStyle);
                 paintGlyph(canvas, row, startColumn, width, visual - hidden, advance, geometry.isTab(index),
-                    false, geometry.isTab(index) ? " " : display(text, start, end), style, false, null);
+                    false, geometry.isTab(index) ? " " : display(text, start, end), style, false, null,
+                    WhitespaceGlyphs.DETAILED);
             }
             return geometry.visualWidth();
         } finally { canvas.restore(mark); }
@@ -88,6 +113,20 @@ public final class PreparedRowPainter {
     public static int paintStreaming(Canvas canvas, CharSequence text, int tabWidth, int tabPhase,
         CellStyle defaultStyle, int row, int startColumn, int columns, int hiddenCells, Overlay overlay,
         boolean markLeading, boolean markTrailing, CellStyle marker) {
+        return paintStreaming(canvas, text, tabWidth, tabPhase, defaultStyle, row, startColumn, columns, hiddenCells,
+            overlay, markLeading, markTrailing, marker, WhitespaceGlyphs.DETAILED);
+    }
+
+    public static int paintStreaming(Canvas canvas, CharSequence text, int tabWidth, int tabPhase,
+        CellStyle defaultStyle, int row, int startColumn, int columns, int hiddenCells, Overlay overlay,
+        boolean markLeading, boolean markTrailing, CellStyle marker, WhitespaceGlyphs glyphs) {
+        return paintStreaming(canvas, text, tabWidth, tabPhase, defaultStyle, row, startColumn, columns, hiddenCells,
+            overlay, markLeading, markTrailing, marker, glyphs, tabWidth);
+    }
+
+    public static int paintStreaming(Canvas canvas, CharSequence text, int tabWidth, int tabPhase,
+        CellStyle defaultStyle, int row, int startColumn, int columns, int hiddenCells, Overlay overlay,
+        boolean markLeading, boolean markTrailing, CellStyle marker, WhitespaceGlyphs glyphs, int indentStep) {
         Objects.requireNonNull(canvas); Objects.requireNonNull(text); Objects.requireNonNull(defaultStyle);
         if (tabWidth < 1 || tabPhase < 0 || tabPhase >= tabWidth) throw new IllegalArgumentException("Invalid tab geometry");
         int width = Math.max(0, columns), hidden = Math.max(0, hiddenCells);
@@ -109,8 +148,14 @@ public final class PreparedRowPainter {
                     boolean space = !cursor.isTab() && cursor.end() == cursor.start() + 1 && shown.equals(" ");
                     boolean whitespace = marker != null && (markLeading && cursor.end() <= leadingEnd
                         || markTrailing && cursor.start() >= trailingStart) && (cursor.isTab() || space);
+                    if (whitespace && glyphs == WhitespaceGlyphs.SIMPLIFIED && space) {
+                        whitespace = markLeading && visual % indentStep == 0 && indentStep <= leadingEnd - cursor.start();
+                        for (int cell = 1; whitespace && cell < indentStep; cell++) {
+                            whitespace = text.charAt(cursor.start() + cell) == ' ';
+                        }
+                    }
                     paintGlyph(canvas, row, startColumn, width, visual - hidden, advance, cursor.isTab(), space,
-                        shown, style, whitespace, marker);
+                        shown, style, whitespace, marker, glyphs);
                 }
                 visual += advance;
             }
@@ -128,15 +173,20 @@ public final class PreparedRowPainter {
     }
 
     private static void paintGlyph(Canvas canvas, int row, int startColumn, int columns, int offset,
-        int advance, boolean tab, boolean exactSpace, String display, CellStyle style, boolean marked, CellStyle marker) {
+        int advance, boolean tab, boolean exactSpace, String display, CellStyle style, boolean marked, CellStyle marker,
+        WhitespaceGlyphs glyphs) {
+        CellStyle originalStyle = style;
         if (marked) style = style.equals(CellStyle.DEFAULT) ? marker
             : new CellStyle(marker.fg(), style.bg(), style.bold(), style.underline());
         if (tab) {
             int from = Math.max(0, -offset), to = Math.min(advance, columns - offset);
-            for (int cell = from; cell < to; cell++) canvas.put(startColumn + offset + cell, row,
-                marked && cell == 0 && offset >= 0 ? "»" : " ", style);
+            for (int cell = from; cell < to; cell++) {
+                String symbol = marked && cell == 0 ? UiSymbols.cell(glyphs == WhitespaceGlyphs.SIMPLIFIED ? '│' : '→') : " ";
+                canvas.put(startColumn + offset + cell, row, symbol, cell == 0 || glyphs == WhitespaceGlyphs.DETAILED ? style : originalStyle);
+            }
         } else if (offset >= 0 && (long) offset + advance <= columns) {
-            canvas.put(startColumn + offset, row, marked && exactSpace ? "·" : display, style);
+            canvas.put(startColumn + offset, row,
+                marked && exactSpace ? glyphs == WhitespaceGlyphs.SIMPLIFIED ? UiSymbols.cell('│') : UiSymbols.cell('·') : display, style);
         }
     }
 

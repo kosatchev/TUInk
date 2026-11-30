@@ -7,6 +7,7 @@ import dev.tuiframe.memory.RenderMemoryBudget;
 import dev.tuiframe.render.PreparedRowCache;
 import dev.tuiframe.render.PreparedStyledRow;
 import dev.tuiframe.render.PreparedRowPainter;
+import dev.tuink.tui.flow.WhitespaceMode;
 import dev.tuink.render.BaseStyleIdentity;
 import dev.tuink.render.Color;
 import dev.tuink.render.LineVisual;
@@ -46,8 +47,13 @@ public class RenderRasterizer implements AutoCloseable {
     private boolean highlightActiveGutter = true;
     private boolean highlightCursorColumn;
     public void setHighlightCursorColumn(boolean enabled) { highlightCursorColumn = enabled; }
-    private boolean visibleWhitespace = true;
+    private WhitespaceMode whitespaceMode = WhitespaceMode.DETAILED;
     private int tabWidth = 4;
+    private int indentationStep;
+
+    public void setIndentationStep(int step) {
+        indentationStep = step;
+    }
     private final RenderMemoryBudget.Tracked memory;
     private final PreparedRowCache preparedRows;
     private final LinkedHashMap<FallbackKey, FallbackIdentity> fallbackIdentities = new LinkedHashMap<>(16, 0.75f, true);
@@ -114,7 +120,11 @@ public class RenderRasterizer implements AutoCloseable {
     }
 
     public void setVisibleWhitespace(boolean enabled) {
-        this.visibleWhitespace = enabled;
+        setWhitespaceMode(enabled ? WhitespaceMode.DETAILED : WhitespaceMode.OFF);
+    }
+
+    public void setWhitespaceMode(WhitespaceMode mode) {
+        whitespaceMode = mode;
     }
 
     public void setTabWidth(int tabWidth) {
@@ -205,13 +215,17 @@ public class RenderRasterizer implements AutoCloseable {
         try {
             overlay.bind(spans, handle == null ? 0 : baseCount);
             PreparedRowPainter.Overlay dynamic = overlay.empty() ? null : overlay;
+            boolean visibleWhitespace = whitespaceMode != WhitespaceMode.OFF;
+            var glyphs = whitespaceMode == WhitespaceMode.SIMPLIFIED
+                ? PreparedRowPainter.WhitespaceGlyphs.SIMPLIFIED : PreparedRowPainter.WhitespaceGlyphs.DETAILED;
+            int step = indentationStep > 0 ? indentationStep : tabWidth;
             int endColumn = handle == null
                 ? PreparedRowPainter.paintStreaming(canvas, text, tabWidth, Math.floorMod(line.sourceVisualColumn(), tabWidth),
                     bodyStyle(), row, startCol, Math.max(0, cols - startCol), line.leadingClippedCells(), dynamic,
-                    visibleWhitespace && markLeadingWhitespace, visibleWhitespace, styles.windows().renderLeadingWhitespace())
+                    visibleWhitespace && markLeadingWhitespace, visibleWhitespace, styles.windows().renderLeadingWhitespace(), glyphs, step)
                 : PreparedRowPainter.paint(canvas, handle.row(), row, startCol, Math.max(0, cols - startCol),
                     line.leadingClippedCells(), dynamic, visibleWhitespace && markLeadingWhitespace,
-                    visibleWhitespace, styles.windows().renderLeadingWhitespace());
+                    visibleWhitespace, styles.windows().renderLeadingWhitespace(), glyphs, step);
             if (endColumn >= 0 && line.lineBreakSelectionStyle() != null) {
                 int column = startCol + endColumn - line.leadingClippedCells();
                 if (column >= startCol && column < cols) canvas.put(column, row, " ", cellStyle(line.lineBreakSelectionStyle()));
@@ -302,7 +316,7 @@ public class RenderRasterizer implements AutoCloseable {
         if (!plan.wrapLines()) {
             return plan.leftColumn() == 0;
         }
-        return hasLineNumberGutter(line.gutter());
+        return line.sourceVisualColumn() == 0;
     }
 
     private PreparedRowCache.Handle preparedLine(LineVisual line, CharSequence text, List<StyleSpan> spans,

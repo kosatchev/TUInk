@@ -3,6 +3,7 @@ package dev.tuink.tui;
 import dev.tuink.tui.flow.AppSettings;
 import dev.tuink.tui.flow.AppSettingsStore;
 import dev.tuink.tui.style.UiStyles;
+import dev.tuiframe.text.UiSymbols;
 import java.io.IOException;
 import java.util.Objects;
 
@@ -18,6 +19,7 @@ final class AppSettingsSession {
     private boolean readingModeChanged;
     private boolean mouseModeChanged;
     private boolean themeChanged;
+    private boolean uiSymbolsChanged;
 
     AppSettingsSession(AppSettings saved, TuiCliOptions cli) {
         this(saved, cli, null);
@@ -30,7 +32,8 @@ final class AppSettingsSession {
         initial = withOverrides(saved,
             cli.readModeOverride() == null ? saved.readingMode() : cli.readModeOverride(),
             cli.mouseEnabledOverride() == null ? saved.mouseMode() : cli.mouseEnabledOverride(),
-            cli.themeOverride() == null ? saved.theme() : cli.themeOverride());
+            cli.themeOverride() == null ? saved.theme() : cli.themeOverride(),
+            cli.ascii() ? UiSymbols.ASCII : saved.textViews().uiSymbols());
         observedTemporarySettings = canSavePreferences() ? null : initial;
     }
 
@@ -70,11 +73,12 @@ final class AppSettingsSession {
         initial = withOverrides(saved,
             cli.readModeOverride() == null ? saved.readingMode() : cli.readModeOverride(),
             cli.mouseEnabledOverride() == null ? saved.mouseMode() : cli.mouseEnabledOverride(),
-            cli.themeOverride() == null ? saved.theme() : cli.themeOverride());
+            cli.themeOverride() == null ? saved.theme() : cli.themeOverride(),
+            cli.ascii() ? UiSymbols.ASCII : saved.textViews().uiSymbols());
         saveUnavailableReason = null;
         unsupported = null;
         observedTemporarySettings = null;
-        readingModeChanged = mouseModeChanged = themeChanged = false;
+        readingModeChanged = mouseModeChanged = themeChanged = uiSymbolsChanged = false;
         return initial;
     }
 
@@ -116,19 +120,22 @@ final class AppSettingsSession {
         themeChanged = true;
     }
 
+    void uiSymbolsChanged() { uiSymbolsChanged = true; }
+
     AppSettings preferences(AppSettings runtime) {
         return withOverrides(runtime,
             readingModeChanged ? runtime.readingMode() : saved.readingMode(),
             mouseModeChanged ? runtime.mouseMode() : saved.mouseMode(),
-            themeChanged ? runtime.theme() : saved.theme());
+            themeChanged ? runtime.theme() : saved.theme(),
+            uiSymbolsChanged ? runtime.textViews().uiSymbols() : saved.textViews().uiSymbols());
     }
 
     private static AppSettings withOverrides(AppSettings base, boolean readingMode,
-                                             boolean mouseMode, UiStyles.Theme theme) {
+                                             boolean mouseMode, UiStyles.Theme theme, UiSymbols symbols) {
         return new AppSettings(base.showTabBar(), base.wrapLines(), base.wrapWords(),
             readingMode, base.confirmOnClose(), mouseMode, base.highlightActiveGutter(),
             base.smartHomeEnd(), base.autoIndent(), base.autoPairs(), base.autoList(),
-            base.visibleWhitespace(), base.syntaxHighlighting(), base.rainbowBrackets(),
+            base.whitespaceMode(), base.syntaxHighlighting(), base.rainbowBrackets(),
             base.autoSelectionHighlight(), base.markdownOpenBothTabs(), base.markdownOpenInPreview(),
             base.markdownCodeHighlighting(),
             base.gutterDiffMode(), base.tabWidth(),
@@ -138,6 +145,6 @@ final class AppSettingsSession {
             base.logAutoThresholdMiB(), base.logRefreshIntervalMs(), base.autoRefreshExplorer(),
             base.showHiddenExplorer(),
             base.notesMarkdownOpenBothTabs(), base.notesMarkdownOpenInPreview(),
-            base.markdownReplaceTabOnToggle(), base.notesMarkdownReplaceTabOnToggle(), base.showExplorerSizes(), base.diffLayout(), base.localHistory(), base.textViews(), base.git());
+            base.markdownReplaceTabOnToggle(), base.notesMarkdownReplaceTabOnToggle(), base.showExplorerSizes(), base.diffLayout(), base.localHistory(), base.textViews().withUiSymbols(symbols), base.git());
     }
 }

@@ -1,5 +1,6 @@
 package dev.tuiframe.widget;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Rect;
@@ -45,17 +46,17 @@ public final class PathBar {
         if (segments.isEmpty()) return labels.fitMiddle(full, cells, cells / 2, 0).text();
         int count = segments.size();
         if (root.isEmpty() && count > 2) {
-            String candidate = fitTail(segments.getFirst() + separator + "…" + separator, count - 2, cells);
+            String candidate = fitTail(segments.getFirst() + separator + UiSymbols.cell('…') + separator, count - 2, cells);
             if (candidate != null) return candidate;
         }
-        String candidate = fitTail(root + "…" + separator, count - 1, cells);
+        String candidate = fitTail(root + UiSymbols.cell('…') + separator, count - 1, cells);
         if (candidate != null) return candidate;
         String leaf = segments.getLast();
         int dot = leaf.lastIndexOf('.');
         int extension = dot > 0 ? CellText.width(leaf.substring(dot)) : 0;
-        String prefix = count > 1 ? root + "…" + separator : root;
+        String prefix = count > 1 ? root + UiSymbols.cell('…') + separator : root;
         if (count > 1) {
-            String withParent = (count > 2 ? root + "…" + separator : root)
+            String withParent = (count > 2 ? root + UiSymbols.cell('…') + separator : root)
                 + segments.get(count - 2) + separator;
             if (CellText.width(withParent + suffix) + Math.max(8, extension + 3) <= cells) prefix = withParent;
         }

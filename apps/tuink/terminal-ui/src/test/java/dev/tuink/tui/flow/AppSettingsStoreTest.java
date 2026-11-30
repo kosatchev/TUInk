@@ -35,6 +35,21 @@ class AppSettingsStoreTest {
     }
 
     @Test
+    void whitespaceModesRoundTripWithThePreviousBooleanSettings() throws IOException {
+        Path path = tempDir.resolve("whitespace.properties");
+        AppSettingsStore.save(path, AppSettings.defaults());
+        String defaults = Files.readString(path);
+        for (var mode : WhitespaceMode.values()) {
+            Files.writeString(path, defaults.replace("ui.visibleWhitespace=true", "ui.visibleWhitespace=" + mode.setting()));
+            AppSettings loaded = AppSettingsStore.load(path);
+            assertEquals(mode, loaded.whitespaceMode());
+            AppSettingsStore.save(path, loaded);
+            assertEquals(mode, AppSettingsStore.load(path).whitespaceMode());
+            assertTrue(Files.readString(path).contains("ui.visibleWhitespace=" + mode.setting()));
+        }
+    }
+
+    @Test
     void explorerHiddenVisibilityDefaultsOffForOlderSettingsAndRoundTripsIndependentlyFromSearch() throws IOException {
         Path path = tempDir.resolve("hidden.properties");
         assertFalse(AppSettings.defaults().showHiddenExplorer());
@@ -256,6 +271,7 @@ class AppSettingsStoreTest {
             classpathLocation(AppSettingsStoreTest.class),
             classpathLocation(AppSettingsStore.class),
             classpathLocation(AppSettings.class),
+            classpathLocation(dev.tuiframe.text.UiSymbols.class),
             classpathLocation(dev.tuink.project.search.SearchPreferences.class),
             classpathLocation(GutterDiffMode.class),
             classpathLocation(dev.tuink.storage.jvm.JvmDocumentStorage.class),

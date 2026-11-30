@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.document.PresentationId;
 import dev.tuink.editor.language.LanguageId;
 import dev.tuink.tui.command.TuinkCommand;
@@ -154,7 +155,7 @@ record ActiveSurface(PresentationId presentationId, Kind kind, Focus focus, Moda
     }
 
     private String refusalReason(TuinkCommand command) {
-        if (logMode) return "Log mode: return to View → Log to enable editing";
+        if (logMode) return UiSymbols.label("Log mode: return to View → Log to enable editing");
         if (command == TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW && !preview() && language != LanguageId.MARKDOWN)
             return "Preview is available for Markdown files";
         if (command == TuinkCommand.VIEW_TOGGLE_WORD_WRAP) return "Enable line wrapping before changing word wrapping";

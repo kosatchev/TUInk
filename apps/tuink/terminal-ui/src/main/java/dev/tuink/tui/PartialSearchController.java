@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.core.SearchMatcher;
 import dev.tuink.core.SearchOperationContext;
 import dev.tuink.editor.search.SearchOptions;
@@ -313,8 +314,8 @@ final class PartialSearchController implements AutoCloseable {
         if (query.isEmpty()) return "";
         if (failure != null) return "Поиск: " + failure;
         boolean partial = scope == null || !scope.complete || available != null && scope.observedBytes < available.observedBytes;
-        return "Найдено: " + count + (complete ? "" : "+") + (partial ? " · частично" : "")
-            + (policy == Policy.FIXED ? " · фикс." : " · расшир.");
+        return "Найдено: " + count + (complete ? "" : "+") + (partial ? UiSymbols.label(" · частично") : "")
+            + (policy == Policy.FIXED ? UiSymbols.label(" · фикс.") : UiSymbols.label(" · расшир."));
     }
 
     String policyName() { return policy == Policy.FIXED ? "fixed" : "expanding"; }

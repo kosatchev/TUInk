@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.*;
 import dev.tuiframe.cell.*;
 import dev.tuiframe.geometry.*;
@@ -106,16 +107,16 @@ final class GitDialogs {
             if(mode==Mode.RECOVERY)return GitRecoveryDialog.validation(this);
             if(mode==Mode.REWRITE)return GitRewriteDialog.validation(this);
             if(mode==Mode.STASH) {
-                if(stashCatalog==null)return "Reading Stash…";
+                if(stashCatalog==null)return UiSymbols.label("Reading Stash…");
                 if(stashAction!=RepositoryStash.Action.CREATE&&stashEntry==null)return "Select a stash entry";
                 if(stashAction==RepositoryStash.Action.BRANCH&&!RepositoryRefs.validName(name.text()))return "Enter a valid new branch name";
                 if(stashAction==RepositoryStash.Action.CREATE&&refPicker!=null&&refPicker.value().equals("Selected file")&&stashFile==null)return "No file selected in this repository";
                 return "";
             }
-            if(mode==Mode.MERGE)return mergeState==null?"Reading operation…":mergeState.active()?"Finish the current operation before Merge":name.text().isBlank()?"Choose the incoming ref or commit":"";
-            if(mode==Mode.COMPARE)return stale?"Comparison changed · open it again":name.text().isBlank()||email.text().isBlank()?"Choose both commit trees":"";
-            if(mode==Mode.FILTERS){try{filters();return "";}catch(RuntimeException invalid){return "Invalid filter · dates use YYYY-MM-DD; path is relative";}}
-            if (mode==Mode.WRITE || mode==Mode.WRITE_DIRTY) return stale ? "Inputs changed · refresh Diff and choose the action again" : "";
+            if(mode==Mode.MERGE)return mergeState==null?UiSymbols.label("Reading operation…"):mergeState.active()?"Finish the current operation before Merge":name.text().isBlank()?"Choose the incoming ref or commit":"";
+            if(mode==Mode.COMPARE)return stale?UiSymbols.label("Comparison changed · open it again"):name.text().isBlank()||email.text().isBlank()?"Choose both commit trees":"";
+            if(mode==Mode.FILTERS){try{filters();return "";}catch(RuntimeException invalid){return UiSymbols.label("Invalid filter · dates use YYYY-MM-DD; path is relative");}}
+            if (mode==Mode.WRITE || mode==Mode.WRITE_DIRTY) return stale ? UiSymbols.label("Inputs changed · refresh Diff and choose the action again") : "";
             if(mode==Mode.AUTH)return secret.text().length()>4096?"Response exceeds 4096 characters":"";
             if(mode==Mode.CREATE){
                 if(path.text().isBlank())return "Choose the destination directory";
@@ -124,43 +125,43 @@ final class GitDialogs {
                 return "";
             }
             if(mode==Mode.REMOTE){
-                if(networkCatalog==null)return "Reading remotes…";
+                if(networkCatalog==null)return UiSymbols.label("Reading remotes…");
                 if(!dev.tuink.project.git.RepositoryNetwork.validRemote(name.text()))return "Enter a valid remote name";
                 if(remoteAction!=dev.tuink.project.git.RepositoryNetwork.ConfigAction.REMOVE&&summary.text().isBlank())return "Enter a fetch URL without credentials";
                 return "";
             }
             if(mode==Mode.NETWORK){
-                if(networkCatalog==null)return "Reading remotes…";
+                if(networkCatalog==null)return UiSymbols.label("Reading remotes…");
                 if(networkAction!=dev.tuink.project.git.RepositoryNetwork.Action.FETCH_ALL&&(refPicker==null||refPicker.value().isEmpty()))return "Add a local remote first";
                 if((networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE)&&!RepositoryRefs.validName(name.text().replaceFirst("^refs/heads/","")))return "Choose a local branch";
                 if((networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_FF||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_MERGE||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_REBASE||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.DELETE_BRANCH||networkAction==dev.tuink.project.git.RepositoryNetwork.Action.DELETE_TAG)&&!RepositoryRefs.validName(email.text().replaceFirst("^refs/(heads|tags)/","")))return "Enter the destination branch or tag";
-                if(networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_TAGS&&allTags&&(availableTags.isEmpty()||tagsLimited))return "Select one tag · the complete tag list is unavailable";
+                if(networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_TAGS&&allTags&&(availableTags.isEmpty()||tagsLimited))return UiSymbols.label("Select one tag · the complete tag list is unavailable");
                 if(networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_TAGS&&!allTags&&!RepositoryRefs.validName(path.text().replaceFirst("^refs/tags/","")))return "Choose a local tag";
                 return "";
             }
             if(mode==Mode.REFS) {
-                if(ref==null)return "Reading selected ref…";
-                if(stale)return "Ref changed · close and select it again";
+                if(ref==null)return UiSymbols.label("Reading selected ref…");
+                if(stale)return UiSymbols.label("Ref changed · close and select it again");
                 var action=refAction;
                 if((action==RepositoryRefs.Action.RENAME||action==RepositoryRefs.Action.DELETE_BRANCH)&&!ref.worktree().isEmpty())
-                    return "Branch is checked out · switch away first";
-                if(action==RepositoryRefs.Action.DELETE_BRANCH&&!ref.merged()&&!force)return "Not merged into HEAD · Force delete requires a choice";
+                    return UiSymbols.label("Branch is checked out · switch away first");
+                if(action==RepositoryRefs.Action.DELETE_BRANCH&&!ref.merged()&&!force)return UiSymbols.label("Not merged into HEAD · Force delete requires a choice");
                 if((action==RepositoryRefs.Action.NEW_BRANCH||action==RepositoryRefs.Action.TRACK||action==RepositoryRefs.Action.RENAME||action==RepositoryRefs.Action.CREATE_TAG)
                         &&!RepositoryRefs.validName(name.text()))return "Enter a valid Git name";
-                if(action==RepositoryRefs.Action.UPSTREAM&&upstreams.isEmpty())return "No remote-tracking branches · Fetch separately";
+                if(action==RepositoryRefs.Action.UPSTREAM&&upstreams.isEmpty())return UiSymbols.label("No remote-tracking branches · Fetch separately");
                 if(action==RepositoryRefs.Action.CREATE_TAG&&refPicker!=null&&refPicker.value().equals("Annotated")&&description.text().isBlank())return "Enter the tag annotation";
                 return "";
             }
             if(mode==Mode.COMMIT){
-                if(preview==null)return "Reading staged files…";
-                if(stale)return "Index or HEAD changed · Refresh to review";
+                if(preview==null)return UiSymbols.label("Reading staged files…");
+                if(stale)return UiSymbols.label("Index or HEAD changed · Refresh to review");
                 if(!preview.problem().isEmpty())return preview.problem();
                 if(actualCommitMode()!=RepositoryCommit.Mode.AMEND_MESSAGE&&staged().isEmpty()&&preview.mergeHeads().isEmpty())return "No staged changes";
                 if(commitMode!=RepositoryCommit.Mode.NORMAL&&commitTarget==null)return "Choose an existing commit";
                 if(summary.text().isBlank())return "Enter a Summary";
                 if(message().getBytes(StandardCharsets.UTF_8).length>64*1024)return "Commit message exceeds 64 KiB";
             }else if(mode==Mode.IDENTITY){
-                if(identity==null)return "Reading Git identity…";
+                if(identity==null)return UiSymbols.label("Reading Git identity…");
                 if(!RepositoryIdentity.validName(name.text()))return "Enter an author name";
                 if(!RepositoryIdentity.validEmail(email.text()))return "Enter a valid email";
             }
@@ -177,6 +178,48 @@ final class GitDialogs {
             default->s.networkAction.label();
         };
     }
+    private static String applyLabel(State s) {
+        return switch (s.mode) {
+            case COMMIT -> switch (s.commitMode) {
+                case NORMAL -> "Commit";
+                case FIXUP -> "Create fixup";
+                case AMEND_MESSAGE, AMEND_STAGED -> "Amend";
+            };
+            case STASH -> s.stashPlan == null ? "Review" : switch (s.stashAction) {
+                case CREATE -> "Create";
+                case APPLY -> "Apply";
+                case APPLY_DROP -> "Apply and drop";
+                case DROP -> "Drop";
+                case BRANCH -> "Create branch";
+            };
+            case MERGE -> s.mergePlan == null ? "Review" : "Merge";
+            case CREATE -> "Create";
+            case NETWORK -> networkButtonLabel(s);
+            case REMOTE, IDENTITY -> "Apply";
+            case REFS -> s.force ? "Force delete" : "Continue";
+            case AUTH, BATCH, WRITE, COMPARE, FILTERS -> "Continue";
+            default -> throw new IllegalArgumentException("No primary action for " + s.mode);
+        };
+    }
+
+    private static List<FooterButton> footerActions(State s, boolean editable) {
+        if (s.mode == Mode.DIRTY) {
+            return List.of(new FooterButton(Target.SAVE, "Save and stage", editable),
+                new FooterButton(Target.SAVED, "Stage saved version", editable));
+        }
+        if (s.mode == Mode.REF_DIRTY || s.mode == Mode.WRITE_DIRTY) {
+            return List.of(new FooterButton(Target.SAVE, "Save", editable),
+                new FooterButton(Target.SAVE_COPY, "Save copy...", editable));
+        }
+        var apply = new FooterButton(Target.APPLY, applyLabel(s), editable && s.validation().isEmpty());
+        return switch (s.mode) {
+            case COMMIT, IDENTITY, NETWORK, REMOTE, MERGE, STASH ->
+                List.of(apply, new FooterButton(Target.REFRESH, "Refresh", editable));
+            case AUTH -> List.of(new FooterButton(Target.EXTERNAL, UiSymbols.label("System prompt…"), editable), apply);
+            default -> List.of(apply);
+        };
+    }
+
     static Placement place(State s,Rect viewport){
         if(s.mode==Mode.ADVANCED)return GitAdvancedDialog.place(s,viewport);
         if(s.mode==Mode.LOCAL_TOOLS)return GitLocalToolsDialog.place(s,viewport);
@@ -185,7 +228,7 @@ final class GitDialogs {
         int width=Math.min(76,viewport.width()),height=Math.min(s.mode==Mode.NETWORK||s.mode==Mode.MERGE||s.mode==Mode.STASH?24:s.mode==Mode.REMOTE?15:s.mode==Mode.CREATE?15:s.mode==Mode.AUTH?17:s.mode==Mode.COMMIT?24:s.mode==Mode.REFS?19:s.mode==Mode.IDENTITY?13:s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY?14:s.mode==Mode.WRITE||s.mode==Mode.COMPARE?14:s.mode==Mode.FILTERS?15:10,viewport.height());
         int minimum=s.mode==Mode.NETWORK||s.mode==Mode.MERGE||s.mode==Mode.STASH?17:s.mode==Mode.REMOTE||s.mode==Mode.CREATE?13:s.mode==Mode.AUTH?14:s.mode==Mode.FILTERS?15:s.mode==Mode.COMPARE?12:s.mode==Mode.COMMIT&&s.commitMode!=RepositoryCommit.Mode.NORMAL?16:s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY||s.mode==Mode.WRITE?14:s.mode==Mode.REFS&&s.refAction==RepositoryRefs.Action.CREATE_TAG?17:s.mode==Mode.COMMIT||s.mode==Mode.REFS?12:9;
         boolean compact=width<34||height<minimum;
-        String title=switch(s.mode){case COMMIT->s.commitMode==RepositoryCommit.Mode.NORMAL?"Commit":s.commitMode==RepositoryCommit.Mode.FIXUP?"Create fixup commit":"Amend HEAD";case IDENTITY->"Git identity";case DIRTY->"Stage file";case BATCH->s.batch.label();case REFS->s.refAction.label();case REF_DIRTY->"Unsaved documents · Switch";case WRITE->s.pendingWrite.label();case WRITE_DIRTY->"Unsaved documents · "+(s.pendingWrite==null?"Git":s.pendingWrite.label());case COMPARE->"Compare commit trees";case FILTERS->"History filters";case REMOTE->s.remoteAction==null?"Remote":s.remoteAction.name()+" remote";case NETWORK->s.networkAction.label();case CREATE->s.creationKind==dev.tuink.project.git.RepositoryNetwork.CreationKind.CLONE?"Clone repository":"Create repository";case AUTH->"Git authentication";case ADVANCED->"Advanced Git tools";case LOCAL_TOOLS->"Local Git tools";case RECOVERY->"History recovery";case REWRITE->"History replay";case MERGE->"Merge";case STASH->s.stashAction==null?"Stash":switch(s.stashAction){case CREATE->"Create stash";case APPLY->"Apply stash";case APPLY_DROP->"Apply and drop stash";case DROP->"Drop stash";case BRANCH->"Create branch from stash";};};
+        String title=switch(s.mode){case COMMIT->s.commitMode==RepositoryCommit.Mode.NORMAL?"Commit":s.commitMode==RepositoryCommit.Mode.FIXUP?"Create fixup commit":"Amend HEAD";case IDENTITY->"Git identity";case DIRTY->"Stage file";case BATCH->s.batch.label();case REFS->s.refAction.label();case REF_DIRTY->UiSymbols.label("Unsaved documents · Switch");case WRITE->s.pendingWrite.label();case WRITE_DIRTY->UiSymbols.label("Unsaved documents · ")+(s.pendingWrite==null?"Git":s.pendingWrite.label());case COMPARE->"Compare commit trees";case FILTERS->"History filters";case REMOTE->s.remoteAction==null?"Remote":s.remoteAction.name()+" remote";case NETWORK->s.networkAction.label();case CREATE->s.creationKind==dev.tuink.project.git.RepositoryNetwork.CreationKind.CLONE?"Clone repository":"Create repository";case AUTH->"Git authentication";case ADVANCED->"Advanced Git tools";case LOCAL_TOOLS->"Local Git tools";case RECOVERY->"History recovery";case REWRITE->"History replay";case MERGE->"Merge";case STASH->s.stashAction==null?"Stash":switch(s.stashAction){case CREATE->"Create stash";case APPLY->"Apply stash";case APPLY_DROP->"Apply and drop stash";case DROP->"Drop stash";case BRANCH->"Create branch from stash";};};
         var small=compact?CompactDialogView.place(viewport,title):null;
         var bounds=compact?small.bounds():new Rect(viewport.x()+(viewport.width()-width)/2,viewport.y()+(viewport.height()-height)/2,width,height);
         var frame=compact?small.frame():new Modal(width,height,title).layout(bounds);
@@ -195,12 +238,12 @@ final class GitDialogs {
         boolean editable=!s.loading&&!s.busy;int x=bounds.x()+2,y=bounds.y()+1,w=Math.max(0,width-4);
         if(compact){button(targets,Target.CANCEL,small.closeButton(),CompactDialogView.closeBounds(small.closeButton()),space,true);s.scopes.dismissPopup();if(s.refPicker!=null)s.refPicker.dismissPopup();if(s.sourcePicker!=null)s.sourcePicker.dismissPopup();}
         else {
-            String branch=" · "+CellText.ellipsizeMiddle(s.branch,Math.min(18,Math.max(5,w/3)),6);
+            String branch=UiSymbols.label(" · ")+CellText.ellipsizeMiddle(s.branch,Math.min(18,Math.max(5,w/3)),6);
             String path=GitPath.display(java.nio.file.Path.of(java.net.URI.create(s.location.workTree())).toString());
             if(s.mode!=Mode.CREATE&&s.mode!=Mode.AUTH)labels.add(new Label(y++,"Repository: "+CellText.ellipsizeMiddle(path,Math.max(1,w-12-CellText.width(branch)),12)+branch));
             if(s.mode==Mode.STASH){
                 if(s.stashEntry!=null) {
-                    labels.add(new Label(y++,s.stashEntry.selector()+" · "+GitPath.display(s.stashEntry.message())));
+                    labels.add(new Label(y++,s.stashEntry.selector()+UiSymbols.label(" · ")+GitPath.display(s.stashEntry.message())));
                     labels.add(new Label(y++,"OID: "+s.stashEntry.objectId()));
                 }
                 if(s.stashAction==RepositoryStash.Action.CREATE) {
@@ -213,7 +256,7 @@ final class GitDialogs {
                     if(s.stashFile!=null&&s.refPicker.value().equals("Selected file"))labels.add(new Label(y++,s.stashFile.label()));
                 }else if(s.stashAction==RepositoryStash.Action.BRANCH) {
                     field(targets,labels,Target.NAME,s.name,"New branch: ",x,y++,w,space,editable);
-                    labels.add(new Label(y++,"Start at the recorded base · restore the saved index"));
+                    labels.add(new Label(y++,UiSymbols.label("Start at the recorded base · restore the saved index")));
                 }else if(s.stashAction!=RepositoryStash.Action.DROP) {
                     check(targets,Target.STASH_RESTORE_INDEX,"Restore index",s.stashRestoreIndex,v->{s.stashRestoreIndex=v;s.discardStashPlan();},x,y++,w,space,editable);
                     labels.add(new Label(y++,s.stashAction==RepositoryStash.Action.APPLY_DROP?"Drop only after successful application":"Keep the stash entry after application"));
@@ -221,7 +264,7 @@ final class GitDialogs {
                 var info=new ArrayList<String>();
                 if(s.stashAction==RepositoryStash.Action.CREATE&&s.refPicker.value().equals("Selected file"))
                     info.add("Only reviewed paths enter the stash; other working files and index entries stay unchanged.");
-                if(s.stashPlan==null)info.add(s.stashAction==RepositoryStash.Action.DROP?"Review the exact entry · working files and index stay unchanged":"Review checks the saved files, index, HEAD and stash list.");
+                if(s.stashPlan==null)info.add(s.stashAction==RepositoryStash.Action.DROP?UiSymbols.label("Review the exact entry · working files and index stay unchanged"):"Review checks the saved files, index, HEAD and stash list.");
                 else {
                     info.add("HEAD: "+s.stashPlan.head().objectId());
                     if(!s.stashPlan.baseObject().isEmpty())info.add("Base: "+s.stashPlan.baseObject());
@@ -233,7 +276,7 @@ final class GitDialogs {
                 targets.add(new RoutedTarget<>(Target.FILES,list.mapOutput(a->(Runnable)()->{if(a instanceof ListView.StateChanged c)s.files=c.state();}),space,true,editable));
             }else if(s.mode==Mode.MERGE){
                 field(targets,labels,Target.NAME,s.name,"Incoming ref/commit: ",x,y++,w,space,editable);
-                labels.add(new Label(y++,"Fast-forward allowed · true merges stop before the ordinary Commit"));
+                labels.add(new Label(y++,UiSymbols.label("Fast-forward allowed · true merges stop before the ordinary Commit")));
                 var info=new ArrayList<String>();
                 if(s.mergePlan!=null){info.add("HEAD: "+s.mergePlan.head().objectId());info.add("From: "+s.mergePlan.sourceRef());info.add("OID: "+s.mergePlan.sourceId());info.add("Affected paths: "+s.mergePlan.paths().size());for(var affected:s.mergePlan.paths().stream().limit(100).toList())info.add(affected.label());}
                 else info.add("Review checks the exact incoming commit and saved working files.");
@@ -245,7 +288,6 @@ final class GitDialogs {
                 targets.add(new RoutedTarget<>(Target.FILES,prompt.mapOutput(a->(Runnable)()->{if(a instanceof ListView.StateChanged changed)s.files=changed.state();}),space,true,true));
                 labels.add(new Label(y++,s.authentication!=null&&s.authentication.confirmation()?"Enter yes only if you accept this server identity.":"Response is hidden and is not saved."));
                 field(targets,labels,Target.SECRET,s.secret,"Response: ",x,++y,w,space,editable);
-                button(targets,Target.EXTERNAL,"System prompt…",x,y+2,space,editable);
             }else if(s.mode==Mode.CREATE){
                 if(s.creationKind==dev.tuink.project.git.RepositoryNetwork.CreationKind.CLONE)field(targets,labels,Target.SUMMARY,s.summary,"URL:       ",x,y++,w,space,editable);
                 field(targets,labels,Target.PATH,s.path,"Directory: ",x,y++,w,space,editable);
@@ -273,44 +315,44 @@ final class GitDialogs {
                 else if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_FF||s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_MERGE||s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_REBASE||s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.DELETE_BRANCH||s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.DELETE_TAG)field(targets,labels,Target.EMAIL,s.email,s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.DELETE_TAG?"Server tag:    ":"Server branch: ",x,y++,w,space,editable);
                 if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE)labels.add(new Label(y++,"Advanced: replace history only at the reviewed server OID."));
                 if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE)labels.add(new Label(y++,"Refresh captures a new expectation; Fetch keeps the reviewed OID."));
-                if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_FF)labels.add(new Label(y++,"Strategy: Fast-forward only · preview first fetches the upstream"));
-                if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_REBASE)labels.add(new Label(y++,"Strategy: Rebase · preview fetches upstream, then shows local replay order"));
+                if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_FF)labels.add(new Label(y++,UiSymbols.label("Strategy: Fast-forward only · preview first fetches the upstream")));
+                if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PULL_REBASE)labels.add(new Label(y++,UiSymbols.label("Strategy: Rebase · preview fetches upstream, then shows local replay order")));
                 var info=new ArrayList<String>();
                 if(s.networkPlan==null)info.add("Review prepares the exact destination and OIDs.");
-                else {if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE&&!s.networkPlan.updates().isEmpty())info.add("Expected server OID: "+(s.networkPlan.updates().getFirst().before().isEmpty()?"absent":s.networkPlan.updates().getFirst().before()));info.add("Destination: "+s.networkPlan.destination());for(var update:s.networkPlan.updates()){info.add(update.source().isEmpty()?update.destination():update.source()+" → "+update.destination());info.add("  "+(update.before().isEmpty()?"absent":update.before())+" → "+(update.after().isEmpty()?"delete":update.after()));}info.addAll(s.networkPlan.commits());if(!s.networkPlan.paths().isEmpty())info.add("Affected files: "+s.networkPlan.paths().size());}
+                else {if(s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.PUSH_LEASE&&!s.networkPlan.updates().isEmpty())info.add("Expected server OID: "+(s.networkPlan.updates().getFirst().before().isEmpty()?"absent":s.networkPlan.updates().getFirst().before()));info.add("Destination: "+s.networkPlan.destination());for(var update:s.networkPlan.updates()){info.add(update.source().isEmpty()?update.destination():update.source()+UiSymbols.label(" → ")+update.destination());info.add("  "+(update.before().isEmpty()?"absent":update.before())+UiSymbols.label(" → ")+(update.after().isEmpty()?"delete":update.after()));}info.addAll(s.networkPlan.commits());if(!s.networkPlan.paths().isEmpty())info.add("Affected files: "+s.networkPlan.paths().size());}
                 int count=Math.max(1,bounds.bottomExclusive()-4-y);var list=new ListView(info.size(),info::get,s.files).layout(new Rect(x,y,w,count));s.files=list.state();
                 targets.add(new RoutedTarget<>(Target.FILES,list.mapOutput(a->(Runnable)()->{if(a instanceof ListView.StateChanged c)s.files=c.state();else if(a instanceof ListView.ItemPressed p)s.files=p.state();}),space,true,!s.busy));
             }else if(s.mode==Mode.COMMIT){
                 labels.add(new Label(y,"Signing:"));sourcePicker=s.sourcePicker.layout(new Rect(x+10,y++,Math.min(w-10,22),1),bounds);targets.add(new RoutedTarget<>(Target.SOURCE_PICKER,sourcePicker.mapOutput(v->(Runnable)()->{}),space,true,editable));
                 if(s.sourcePicker.value().equals("SIGN"))field(targets,labels,Target.EMAIL,s.email,"Key (blank = default): ",x,y++,w,space,editable);
                 if(s.commitMode!=RepositoryCommit.Mode.NORMAL){
-                    labels.add(new Label(y++,s.commitTarget==null?"Reading commit…":(s.commitMode==RepositoryCommit.Mode.FIXUP?"Fixup target: ":"Replace HEAD: ")+s.commitTarget.commitId()));
+                    labels.add(new Label(y++,s.commitTarget==null?UiSymbols.label("Reading commit…"):(s.commitMode==RepositoryCommit.Mode.FIXUP?"Fixup target: ":"Replace HEAD: ")+s.commitTarget.commitId()));
                     if(s.commitMode!=RepositoryCommit.Mode.FIXUP&&s.refPicker!=null){
                         labels.add(new Label(y,"Mode: "));refPicker=s.refPicker.layout(new Rect(x+6,y++,Math.max(1,Math.min(w-6,s.refPicker.width())),1),bounds);
                         targets.add(new RoutedTarget<>(Target.KIND,refPicker.mapOutput(v->(Runnable)()->{}),space,true,editable));
                     }
                 }
-                labels.add(new Label(y++,(s.actualCommitMode()==RepositoryCommit.Mode.AMEND_MESSAGE?"Staged files kept (":"Staged files (")+s.staged().size()+") · Enter: Diff"));
+                labels.add(new Label(y++,(s.actualCommitMode()==RepositoryCommit.Mode.AMEND_MESSAGE?"Staged files kept (":"Staged files (")+s.staged().size()+UiSymbols.label(") · Enter: Diff")));
                 int count=Math.max(1,Math.min(5,height-11));
                 var list=new ListView(s.staged().size(),i->" "+s.staged().get(i).path().label(),s.files).layout(new Rect(x,y,w,count));s.files=list.state();
                 targets.add(new RoutedTarget<>(Target.FILES,list.mapOutput(a->(Runnable)()->{
                     if(a instanceof ListView.StateChanged c)s.files=c.state();else if(a instanceof ListView.ItemPressed p)s.files=p.state();
                 }),space,true,editable&&!s.staged().isEmpty()));y+=count;
                 field(targets,labels,Target.SUMMARY,s.summary,"Summary: ",x,y++,w,space,editable&&s.commitMode!=RepositoryCommit.Mode.FIXUP);
-                labels.add(new Label(y++,"Description · Enter: new line"));
+                labels.add(new Label(y++,UiSymbols.label("Description · Enter: new line")));
                 targets.add(new RoutedTarget<>(Target.DESCRIPTION,s.description.layout(new Rect(x,y,w,Math.max(1,bounds.bottomExclusive()-4-y)))
                     .mapOutput(a->(Runnable)()->{if(a==TextField.Action.INPUT_REJECTED)s.error="Text input was rejected";}),space,true,editable&&s.commitMode!=RepositoryCommit.Mode.FIXUP));
             }else if(s.mode==Mode.COMPARE){
                 field(targets,labels,Target.NAME,s.name,"Before: ",x,++y,w,space,editable);
                 field(targets,labels,Target.EMAIL,s.email,"After:  ",x,++y,w,space,editable);
-                labels.add(new Label(y+2,"Committed trees only · OID or branch/tag name"));
+                labels.add(new Label(y+2,UiSymbols.label("Committed trees only · OID or branch/tag name")));
             }else if(s.mode==Mode.FILTERS){
                 field(targets,labels,Target.SUMMARY,s.summary,"Text/hash: ",x,y++,w,space,editable);
                 field(targets,labels,Target.NAME,s.name,"Author:    ",x,y++,w,space,editable);
                 field(targets,labels,Target.SINCE,s.since,"From:      ",x,y++,w,space,editable);
                 field(targets,labels,Target.UNTIL,s.until,"Through:   ",x,y++,w,space,editable);
                 field(targets,labels,Target.PATH,s.path,"Path:      ",x,y++,w,space,editable);
-                labels.add(new Label(y++,"Author dates: YYYY-MM-DD · literal relative path"));
+                labels.add(new Label(y++,UiSymbols.label("Author dates: YYYY-MM-DD · literal relative path")));
             }else if(s.mode==Mode.IDENTITY){
                 labels.add(new Label(y,"Scope: "));
                 scopePicker=s.scopes.layout(new Rect(x+7,y++,Math.min(w-7,s.scopes.width()),1),bounds);
@@ -320,8 +362,6 @@ final class GitDialogs {
                 if(s.identity!=null)labels.add(new Label(++y,"Effective: "+s.identity.effectiveName()+" <"+s.identity.effectiveEmail()+">"));
             }else if(s.mode==Mode.DIRTY){
                 labels.add(new Label(++y,s.stage.target()));labels.add(new Label(++y,"This document has unsaved changes."));
-                button(targets,Target.SAVE,"Save and stage",x,++y,space,editable);
-                button(targets,Target.SAVED,"Stage saved version",x,++y,space,editable);
             }else if(s.mode==Mode.REFS) {
                 if(s.ref!=null) {
                     labels.add(new Label(y++,"Target: "+s.ref.target().label()));
@@ -347,37 +387,27 @@ final class GitDialogs {
                         check(targets,Target.FORCE,"Force delete local branch",s.force,value->s.force=value,x,y++,w,space,editable);
                     }else if(a==RepositoryRefs.Action.NEW_BRANCH||a==RepositoryRefs.Action.TRACK) {
                         check(targets,Target.SWITCH,"Switch after creation",s.switchAfter,value->s.switchAfter=value,x,y++,w,space,editable);
-                    }else if(a==RepositoryRefs.Action.DELETE_TAG)labels.add(new Label(y++,"Delete LOCAL tag only · server tag stays unchanged"));
+                    }else if(a==RepositoryRefs.Action.DELETE_TAG)labels.add(new Label(y++,UiSymbols.label("Delete LOCAL tag only · server tag stays unchanged")));
                     else if(a==RepositoryRefs.Action.SWITCH)labels.add(new Label(y++,"Saved local changes are preserved; Git may refuse."));
                 }
             }else if(s.mode==Mode.WRITE || s.mode==Mode.WRITE_DIRTY) {
                 int bottom=bounds.bottomExclusive();
-                int listBottom=bottom-(s.mode==Mode.WRITE_DIRTY?7:4);
+                int listBottom=bottom-(s.mode==Mode.WRITE_DIRTY?5:4);
                 var list=ListView.text(s.confirmation.size(),s.confirmation::get,s.files)
                     .layout(new Rect(x,y,w,Math.max(1,listBottom-y)));s.files=list.state();
                 targets.add(new RoutedTarget<>(Target.FILES,list.mapOutput(a->(Runnable)()->{if(a instanceof ListView.StateChanged changed)s.files=changed.state();}),space,true,editable));
                 if(s.mode==Mode.WRITE_DIRTY) {
-                    labels.add(new Label(bottom-7,"Save unsaved text before changing the working file."));
-                    button(targets,Target.SAVE,"Save",x,bottom-6,space,editable);
-                    button(targets,Target.SAVE_COPY,"Save copy...",x,bottom-5,space,editable);
+                    labels.add(new Label(listBottom,"Save unsaved text before changing the working file."));
                 }
             }else if(s.mode==Mode.REF_DIRTY) {
                 labels.add(new Label(y++,"Save each unsaved document before switching."));
                 for(var dirtyPath:s.dirtyPaths.stream().limit(3).toList())labels.add(new Label(y++,dirtyPath));
-                labels.add(new Label(y++,s.dirtyPaths.size()+" document(s) · Save copy uses Save As"));
-                button(targets,Target.SAVE,"Save",x,y++,space,editable);
-                button(targets,Target.SAVE_COPY,"Save copy...",x,y,space,editable);
+                labels.add(new Label(y++,s.dirtyPaths.size()+UiSymbols.label(" document(s) · Save copy uses Save As")));
             }else if(s.mode==Mode.BATCH){
-                labels.add(new Label(++y,s.batch.files().size()+" saved file(s) · "+s.dirtyCount+" unsaved document(s)"));
+                labels.add(new Label(++y,s.batch.files().size()+UiSymbols.label(" saved file(s) · ")+s.dirtyCount+" unsaved document(s)"));
                 labels.add(new Label(++y,s.batch.action()==RepositoryStage.Action.STAGE?"Only saved bytes will be staged.":"Files and editor text stay unchanged."));
             }
-            int bottom=bounds.bottomExclusive();
-            if(s.mode==Mode.COMMIT||s.mode==Mode.IDENTITY||s.mode==Mode.BATCH||s.mode==Mode.REFS||s.mode==Mode.WRITE||s.mode==Mode.COMPARE||s.mode==Mode.FILTERS||s.mode==Mode.NETWORK||s.mode==Mode.REMOTE||s.mode==Mode.CREATE||s.mode==Mode.AUTH||s.mode==Mode.MERGE||s.mode==Mode.STASH)
-                button(targets,Target.APPLY,s.mode==Mode.COMMIT?s.commitMode==RepositoryCommit.Mode.NORMAL?"Commit":s.commitMode==RepositoryCommit.Mode.FIXUP?"Create fixup":"Amend":s.mode==Mode.STASH?s.stashPlan==null?"Review":switch(s.stashAction){case CREATE->"Create";case APPLY->"Apply";case APPLY_DROP->"Apply and drop";case DROP->"Drop";case BRANCH->"Create branch";}:s.mode==Mode.MERGE?s.mergePlan==null?"Review":"Merge":s.mode==Mode.AUTH?"Continue":s.mode==Mode.CREATE?"Create":s.mode==Mode.NETWORK?networkButtonLabel(s):s.mode==Mode.REMOTE?"Apply":s.mode==Mode.IDENTITY?"Apply":s.mode==Mode.REFS&&s.force?"Force delete":"Continue",x,bottom-3,space,editable&&s.validation().isEmpty());
-            if(s.mode==Mode.COMMIT||s.mode==Mode.IDENTITY||s.mode==Mode.NETWORK||s.mode==Mode.REMOTE||s.mode==Mode.MERGE||s.mode==Mode.STASH)button(targets,Target.REFRESH,"Refresh",x+(s.mode==Mode.STASH?18:12),bottom-3,space,editable);
-            button(targets,Target.CANCEL,"Cancel",Math.max(x,bounds.rightExclusive()-12),bottom-2,space,!s.busy);
-            if(s.details)button(targets,Target.DETAILS,"Details",x,bottom-2,space,true);
-            if(s.canStop)button(targets,Target.STOP,"Stop",x+12,bottom-2,space,true);
+            footer(targets, bounds, space, s, footerActions(s, editable));
         }
         var ids=targets.stream().map(RoutedTarget::id).toList();var scope=new FocusScope<>(s,FocusResetPolicy.FIRST_FOCUSABLE,targets,ids,ids);
         var preferred=compact?Target.CANCEL:s.mode==Mode.STASH?s.stashPlan!=null?Target.APPLY:s.stashAction==RepositoryStash.Action.CREATE?Target.SUMMARY:s.stashAction==RepositoryStash.Action.BRANCH?Target.NAME:s.stashAction==RepositoryStash.Action.DROP?Target.APPLY:Target.STASH_RESTORE_INDEX:s.mode==Mode.MERGE?s.mergePlan==null?Target.NAME:Target.APPLY:s.mode==Mode.AUTH?Target.SECRET:s.mode==Mode.CREATE?s.creationKind==dev.tuink.project.git.RepositoryNetwork.CreationKind.CLONE?Target.SUMMARY:Target.PATH:s.mode==Mode.REMOTE?s.remoteAction==dev.tuink.project.git.RepositoryNetwork.ConfigAction.ADD?Target.NAME:s.remoteAction==dev.tuink.project.git.RepositoryNetwork.ConfigAction.EDIT?Target.SUMMARY:Target.APPLY:s.mode==Mode.NETWORK?s.networkPlan!=null||s.networkAction==dev.tuink.project.git.RepositoryNetwork.Action.FETCH_ALL?Target.APPLY:Target.KIND:s.mode==Mode.COMMIT?s.commitMode==RepositoryCommit.Mode.FIXUP?Target.APPLY:Target.SUMMARY:s.mode==Mode.FILTERS?Target.SUMMARY:s.mode==Mode.COMPARE?Target.NAME:s.mode==Mode.IDENTITY?Target.SCOPE:s.mode==Mode.DIRTY||s.mode==Mode.REF_DIRTY||s.mode==Mode.WRITE_DIRTY?Target.SAVE:s.mode==Mode.REFS&&targets.stream().anyMatch(t->t.id()==Target.NAME)?Target.NAME:Target.APPLY;
@@ -389,6 +419,38 @@ final class GitDialogs {
         }else s.focus.context(scope,preferred);
         return new Placement(s,frame,scope,List.copyOf(labels),small,scopePicker,refPicker,sourcePicker);
     }
+
+    record FooterButton(Target id, Button control, boolean enabled) {
+        FooterButton(Target id, String label, boolean enabled) {
+            this(id, new Button(label), enabled);
+        }
+    }
+
+    static void footer(List<RoutedTarget<Target, Runnable>> targets, Rect bounds, FocusSpace space,
+                       State state, List<FooterButton> actions) {
+        var buttons = new ArrayList<>(actions);
+        if (state.details) buttons.add(new FooterButton(Target.DETAILS, "Details", true));
+        if (state.canStop) buttons.add(new FooterButton(Target.STOP, "Stop", true));
+        var cancel = new Button("Cancel");
+        int left = bounds.x() + 2;
+        int right = bounds.rightExclusive() - 2;
+        int bottomRow = bounds.bottomExclusive() - 2;
+        int cancelX = right - cancel.width();
+        int width = buttons.stream().mapToInt(action -> action.control().width() + 1).sum();
+        int y = width > cancelX - left ? bottomRow - 1 : bottomRow;
+        int x = left;
+        for (var action : buttons) {
+            int buttonWidth = action.control().width();
+            if (y < bottomRow && x + buttonWidth > right) {
+                x = left;
+                y = bottomRow;
+            }
+            button(targets, action.id(), action.control(), new Rect(x, y, buttonWidth, 1), space, action.enabled());
+            x += buttonWidth + 1;
+        }
+        button(targets, Target.CANCEL, cancel, new Rect(cancelX, bottomRow, cancel.width(), 1), space, !state.busy);
+    }
+
     static void field(List<RoutedTarget<Target,Runnable>> targets,List<Label> labels,Target id,TextField field,String label,int x,int y,int width,FocusSpace space,boolean enabled){
         labels.add(new Label(y,label));int indent=CellText.width(label);
         targets.add(new RoutedTarget<>(id,field.layout(new Rect(x+indent,y,Math.max(0,width-indent),1)).mapOutput(a->(Runnable)()->{}),space,true,enabled));
@@ -449,7 +511,7 @@ final class GitDialogs {
             if(compact!=null){compact.paint(canvas,theme,WidgetState.NORMAL);return;}
             frame.paint(canvas,theme,WidgetState.NORMAL);var body=theme.resolveStyle(WidgetThemeKeys.MODAL_BODY);
             for(var label:labels)CellText.drawClipped(canvas,bounds().x()+2,label.y(),TerminalPlainText.singleLine(label.text()),body,Math.max(0,bounds().width()-4));
-            String status=state.busy?"Working… · Details shows Git output":state.loading?"Reading Git…":!state.error.isEmpty()?state.error:state.validation();
+            String status=state.busy?UiSymbols.label("Working… · Details shows Git output"):state.loading?UiSymbols.label("Reading Git…"):!state.error.isEmpty()?state.error:state.validation();
             CellText.drawClipped(canvas,bounds().x()+2,bounds().bottomExclusive()-4,TerminalPlainText.singleLine(status),body,Math.max(0,bounds().width()-4));
             for(var target:scope.targets())target.placement().paint(canvas,theme,state.focus.peekContext(scope,target.id()).orElseThrow().widgetState());
             if(picker!=null)picker.paintPopup(canvas,theme,WidgetState.FOCUSED);

@@ -6,10 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.tui.flow.AppSettings;
+import dev.tuink.tui.flow.WhitespaceMode;
+import dev.tuink.editor.command.CommandInvocation;
 import dev.tuink.tui.style.UiStyles;
 import dev.tuiframe.input.KeyStroke;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -29,11 +32,11 @@ class SettingsSessionIntegrationTest {
                 assertTemporaryWarning(window, reason);
                 window.notification.info("Unrelated operation completed");
                 if (preview) window.event(KeyStroke.of(KeyStroke.Key.P, KeyStroke.Modifier.CTRL));
-                boolean before = window.ui.visibleWhitespaceSetting;
+                boolean before = window.ui.whitespaceModeSetting != WhitespaceMode.OFF;
 
                 window.command(TuinkCommand.VIEW_TOGGLE_WHITESPACE);
 
-                assertEquals(!before, window.ui.visibleWhitespaceSetting);
+                assertEquals(!before, window.ui.whitespaceModeSetting != WhitespaceMode.OFF);
                 assertTemporaryWarning(window, reason);
                 window.notification.info("A newer operation completed");
                 window.command(TuinkCommand.MENU_SETTINGS);
@@ -94,6 +97,27 @@ class SettingsSessionIntegrationTest {
             assertTrue(window.ui.readingModeSetting);
             assertFalse(window.ui.mouseModeSetting);
             assertEquals(UiStyles.Theme.MONOCHROME, window.host.theme);
+        }
+    }
+
+    @Test
+    void whitespaceChoicesChangeOnlyTheMarkersAndPersistTheSelectedMode() throws Exception {
+        var lines = List.of("\talpha beta ", "    gamma");
+        try (var window = new EditorWindowFixture(directory, false, lines)) {
+            assertTrue(window.screenRow(window.rowStartingWith(" 1 ")).contains("→   alpha beta·"));
+            var key = KeyStroke.of(KeyStroke.Key.F12);
+            window.keymap.rebind(key, new CommandInvocation(TuinkCommand.VIEW_TOGGLE_WHITESPACE.id(),
+                Map.of("value", "SIMPLIFIED")));
+            window.event(key);
+            assertTrue(window.screenRow(window.rowStartingWith(" 1 ")).contains("│   alpha beta "));
+            assertTrue(window.screenRow(window.rowStartingWith(" 2 ")).contains("│   gamma"));
+            assertEquals(WhitespaceMode.SIMPLIFIED, preferences(window).whitespaceMode());
+            assertEquals(lines, window.active().tabSession().model().snapshotLines());
+            assertFalse(window.active().state().isDirty());
+
+            window.command(TuinkCommand.VIEW_TOGGLE_WHITESPACE);
+            assertTrue(window.screenRow(window.rowStartingWith(" 1 ")).contains("    alpha beta "));
+            assertEquals(WhitespaceMode.OFF, preferences(window).whitespaceMode());
         }
     }
 

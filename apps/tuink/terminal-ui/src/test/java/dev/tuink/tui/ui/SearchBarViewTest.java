@@ -172,7 +172,7 @@ class SearchBarViewTest {
         String expectedRow1 = "Find: "
             + "needle"
             + " ".repeat(28)
-            + "[✓ Aa] [  Word] [Strict ▾] [✓ All tabs] ";
+            + "[✓ Aa] [  Word] [Strict ▼] [✓ All tabs] ";
         String expectedRow2 = "Replace: "
             + "swap"
             + " ".repeat(29)

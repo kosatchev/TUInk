@@ -1,5 +1,6 @@
 package dev.tuiframe.widget;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.Cell;
 import dev.tuiframe.cell.CellText;
@@ -133,7 +134,7 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
             if (label == null && normalized.isOpen() && index == normalized.openMenuIndex()) {
                 label = prepareVisibleLabel(menu.label(), menu.mnemonicGraphemeIndex(), remaining);
                 if (label.width() == 0) {
-                    label = prepareLabel("\u2026", -1);
+                    label = prepareLabel(UiSymbols.cell('…'), -1);
                 }
             }
             if (label == null || label.width() <= 0) {
@@ -222,7 +223,7 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                 int labelWidth = Math.max(0, contentWidth - (entry instanceof Submenu<?> ? 3 : 0));
                 PreparedLabel label = prepareVisibleLabel(entry.label(), entry.mnemonicGraphemeIndex(),
                     labelWidth, entry.labelPolicy());
-                String hintText = entry instanceof Submenu<?> ? "▸" : entry instanceof Item<?> item ? item.hint() : "";
+                String hintText = entry instanceof Submenu<?> ? UiSymbols.control(false) : entry instanceof Item<?> item ? item.hint() : "";
                 PreparedLabel hint = prepareVisibleLabel(hintText, -1, contentWidth);
                 // A clipped action is never activated, and hints never crowd out its label.
                 if (hint.width() == 0 || !hint.text().equals(hintText)
@@ -247,7 +248,7 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
         for (Entry<?> entry : entries) {
             if (entry instanceof Separator<?>) continue;
             int labelWidth = boundedVisualWidth(entry.label(), labelLimit);
-            String hint = entry instanceof Submenu<?> ? "▸" : entry instanceof Item<?> item ? item.hint() : "";
+            String hint = entry instanceof Submenu<?> ? UiSymbols.control(false) : entry instanceof Item<?> item ? item.hint() : "";
             int hintWidth = boundedVisualWidth(hint, labelLimit);
             long preferred = (long) labelWidth + (hintWidth == 0 ? 0 : hintWidth + 2) + chrome;
             maximum = Math.max(maximum, (int) Math.min(availableWidth, preferred));
@@ -492,7 +493,7 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
 
         private final String text;
         Indicator(String text) { this.text = text; }
-        public String text() { return text; }
+        public String text() { return UiSymbols.drawing(text); }
         public boolean selected() { return this == CHECKED || this == SELECTED; }
     }
 
@@ -817,18 +818,18 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
             CellStyle selectedMnemonic = underlined(selectedStyle);
             CellStyle disabledMnemonic = underlined(disabledStyle);
             Rect box = popup.bounds();
-            Cell horizontal = new Cell("─", popupStyle);
-            Cell vertical = new Cell("│", popupStyle);
-            canvas.put(box.x(), box.y(), "┌", popupStyle);
+            Cell horizontal = new Cell(UiSymbols.cell('─'), popupStyle);
+            Cell vertical = new Cell(UiSymbols.cell('│'), popupStyle);
+            canvas.put(box.x(), box.y(), UiSymbols.cell('┌'), popupStyle);
             canvas.fillCell(box.x() + 1, box.y(), box.width() - 2, 1, horizontal);
-            canvas.put(box.rightExclusive() - 1, box.y(), "┐", popupStyle);
+            canvas.put(box.rightExclusive() - 1, box.y(), UiSymbols.cell('┐'), popupStyle);
             for (PreparedRow<C> row : popup.rows()) {
                 canvas.put(box.x(), row.y(), vertical);
                 canvas.put(box.rightExclusive() - 1, row.y(), vertical);
                 if (row.entry() instanceof Separator<?>) {
-                    canvas.put(box.x(), row.y(), "├", popupStyle);
+                    canvas.put(box.x(), row.y(), UiSymbols.cell('├'), popupStyle);
                     canvas.fillCell(box.x() + 1, row.y(), popup.contentBounds().width(), 1, horizontal);
-                    canvas.put(box.rightExclusive() - 1, row.y(), "┤", popupStyle);
+                    canvas.put(box.rightExclusive() - 1, row.y(), UiSymbols.cell('┤'), popupStyle);
                     continue;
                 }
                 CellStyle rowStyle = row.entry() instanceof Label<?> && widgetState.enabled() ? itemStyle
@@ -854,7 +855,7 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                 );
                 boolean highlighted = row.activatable() && widgetState.enabled()
                     && row.entryIndex() == popup.state().selectedEntryIndex();
-                if (highlighted) canvas.put(box.x() + 1, row.y(), "›", rowStyle);
+                if (highlighted) canvas.put(box.x() + 1, row.y(), UiSymbols.cell('›'), rowStyle);
                 if (row.entry() instanceof Item<?> item && item.indicator() != Indicator.NONE)
                     CellText.drawClipped(canvas, box.x() + 2, row.y(), item.indicator().text(), rowStyle, 3);
                 if (row.hint() != null) {
@@ -866,13 +867,13 @@ public final class MenuBar<C> implements InteractiveWidget<MenuBar.Action<C>> {
                 Rect back = popup.backBounds();
                 canvas.put(box.x(), back.y(), vertical);
                 canvas.fill(back.x(), back.y(), back.width(), 1, itemStyle);
-                CellText.drawClipped(canvas, back.x() + 1, back.y(), "‹ Back", itemStyle, Math.max(0, back.width() - 1));
+                CellText.drawClipped(canvas, back.x() + 1, back.y(), UiSymbols.drawing("‹ Back"), itemStyle, Math.max(0, back.width() - 1));
                 canvas.put(box.rightExclusive() - 1, back.y(), vertical);
             }
             int bottom = box.bottomExclusive() - 1;
-            canvas.put(box.x(), bottom, "└", popupStyle);
+            canvas.put(box.x(), bottom, UiSymbols.cell('└'), popupStyle);
             canvas.fillCell(box.x() + 1, bottom, box.width() - 2, 1, horizontal);
-            canvas.put(box.rightExclusive() - 1, bottom, "┘", popupStyle);
+            canvas.put(box.rightExclusive() - 1, bottom, UiSymbols.cell('┘'), popupStyle);
             if (popup.scrollbar() != null) popup.scrollbar().draw(canvas, ScrollStyle.fromParent(itemStyle, popupStyle));
         }
 

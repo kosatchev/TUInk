@@ -1,5 +1,6 @@
 package dev.tuiframe.widget;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.Cell;
 import dev.tuiframe.cell.CellText;
@@ -24,8 +25,6 @@ import java.util.Objects;
  */
 public final class TabBar implements InteractiveWidget<TabBar.Action> {
     private static final int TAB_WIDTH = 4;
-    private static final String LEFT_ARROW = "◀";
-    private static final String RIGHT_ARROW = "▶";
     private static final String OPEN = "[";
     private static final String CLOSE = "]";
     private static final String CLOSE_SUFFIX = " x]";
@@ -459,7 +458,7 @@ public final class TabBar implements InteractiveWidget<TabBar.Action> {
             column = Math.min(column, right);
             int mark = canvas.save();
             try {
-                if (canvas.clip(bounds)) canvas.put(column, bounds.y(), "│",
+                if (canvas.clip(bounds)) canvas.put(column, bounds.y(), UiSymbols.cell('│'),
                     theme.resolveStyle(WidgetThemeKeys.TAB_ITEM_ACTIVE, theme.resolveStyle(WidgetThemeKeys.TAB_BAR)));
             } finally { canvas.restore(mark); }
         }
@@ -496,10 +495,10 @@ public final class TabBar implements InteractiveWidget<TabBar.Action> {
                 Cell blank = new Cell(" ", barStyle);
                 canvas.fillCell(bounds, blank);
                 if (leftControl != null) {
-                    canvas.put(leftControl.x(), leftControl.y(), LEFT_ARROW, barStyle);
+                    canvas.put(leftControl.x(), leftControl.y(), UiSymbols.cell('◀'), barStyle);
                 }
                 if (rightControl != null) {
-                    canvas.put(rightControl.x(), rightControl.y(), RIGHT_ARROW, barStyle);
+                    canvas.put(rightControl.x(), rightControl.y(), UiSymbols.cell('▶'), barStyle);
                 }
                 for (PreparedItem item : items) {
                     CellStyle style = item.index() == activeIndex ? activeStyle : itemStyle;

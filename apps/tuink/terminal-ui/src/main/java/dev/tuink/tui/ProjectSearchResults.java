@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.explorer.ui.PathPresentation;
@@ -51,7 +52,7 @@ final class ProjectSearchResults {
         String fitted = PathPresentation.fit(name, available, available);
         int rest = width - 2 - CellText.width(fitted) - CellText.width(suffix);
         ArrayList<Part> parts = new ArrayList<>();
-        parts.add(new Part(collapsed ? "▸ " : "▾ ", Role.MUTED));
+        parts.add(new Part(collapsed ? UiSymbols.drawing("▸ ") : UiSymbols.drawing("▾ "), Role.MUTED));
         parts.add(new Part(fitted, Role.FILE)); parts.add(new Part(suffix, Role.MUTED));
         if (!parent.isEmpty() && rest >= 4) parts.add(new Part(" " + PathPresentation.fit(parent, rest - 1, 4), Role.MUTED));
         return parts;
@@ -73,7 +74,7 @@ final class ProjectSearchResults {
             if (!started) {
                 started = true;
                 range = firstRange(ranges, current.snippetOffset() + cursor.start());
-                if (current.snippetOffset() + cursor.start() > ProjectSearchPanel.lineStart(current)) { parts.add(new Part("…", Role.MUTED)); column++; }
+                if (current.snippetOffset() + cursor.start() > ProjectSearchPanel.lineStart(current)) { parts.add(new Part(UiSymbols.cell('…'), Role.MUTED)); column++; }
             }
             int from = current.snippetOffset() + cursor.start(), to = current.snippetOffset() + cursor.end();
             while (range < ranges.size() && (ranges.get(range).end() < from
@@ -89,7 +90,7 @@ final class ProjectSearchResults {
                     else if (role != Role.CURRENT) role = Role.MATCH;
                 }
             }
-            if (zero && column < available) { parts.add(new Part("▏", currentZero ? Role.CURRENT : Role.MATCH)); column++; }
+            if (zero && column < available) { parts.add(new Part(UiSymbols.cell('▏'), currentZero ? Role.CURRENT : Role.MATCH)); column++; }
             String glyph = TerminalPlainText.singleLine(current.snippet().substring(cursor.start(), cursor.end()));
             int cells = CellText.width(glyph);
             if (column + cells > available) break;
@@ -99,7 +100,7 @@ final class ProjectSearchResults {
         if (column < available && displayedEnd == current.snippet().length()) for (int i = firstRange(ranges, last); i < ranges.size() && ranges.get(i).start() <= last; i++) {
             var candidate = ranges.get(i);
             if (candidate.start() == last && candidate.end() == last) {
-                parts.add(new Part("▏", candidate == current ? Role.CURRENT : Role.MATCH)); break;
+                parts.add(new Part(UiSymbols.cell('▏'), candidate == current ? Role.CURRENT : Role.MATCH)); break;
             }
         }
         return parts;

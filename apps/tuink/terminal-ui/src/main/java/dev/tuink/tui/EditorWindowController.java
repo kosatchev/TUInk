@@ -2,6 +2,7 @@ package dev.tuink.tui;
 
 import dev.tuink.project.git.jvm.GitPaths;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.diff.TextComparison;
 import dev.tuink.project.git.GitPath;
 import dev.tuink.project.git.RepositoryBranches;
@@ -1207,7 +1208,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 captured.reopenMode(), false));
         var token = new PreviewReopen(UiRecipient.presentation(preview, UiRecipient.Flow.LOCAL), request, reveal, resultTarget);
         pendingPreviewReopen = token;
-        notice().info("Reading source from disk…");
+        notice().info(UiSymbols.label("Reading source from disk…"));
         documentIo.submit(request::read, completion -> {
             boolean currentAttempt = pendingPreviewReopen == token;
             if (currentAttempt) pendingPreviewReopen = null;
@@ -1279,7 +1280,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         initialOpenView = view;
         recipient.state().pendingOpen = request;
         openingUi = new OpeningUi(request, recipient, null);
-        notice(recipient).info("Opening document…");
+        notice(recipient).info(UiSymbols.label("Opening document…"));
         long noticeRevision = notice(recipient).revision();
         documentIo.submit(() -> java.nio.file.Files.isDirectory(path)
             ? new FilePickerOpenWorkflow.OpenTarget(null, path.toAbsolutePath().normalize())
@@ -1368,7 +1369,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var progress = initialOpenRequest.operation().progress();
         long completed = progress.completedBytes() / (1024 * 1024);
         String total = progress.totalBytes() < 0 ? "" : " / " + progress.totalBytes() / (1024 * 1024);
-        return "Opening document: " + completed + total + " MiB — Esc cancels";
+        return "Opening document: " + completed + total + UiSymbols.label(" MiB — Esc cancels");
     }
 
     private boolean openingActive() {
@@ -1640,7 +1641,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var view = host.newEditorTab();
         sessionContext.addAll(List.of(view));
         old.state().pendingOpen = null;
-        if ("Opening document…".equals(notice(old).message)) notice(old).clear();
+        if (UiSymbols.label("Opening document…").equals(notice(old).message)) notice(old).clear();
         openingUi.createdView = view.documentSession().viewId();
         openingUi.recipient = UiRecipient.presentation(view, UiRecipient.Flow.LOCAL);
         openingUi.recipient.state().pendingOpen = openingUi.request;
@@ -2293,16 +2294,16 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var content = view.prepare(body, prepared.textLayout().notification().bounds(), cancel && !notice().requiresAttention());
         String status = !searchOpen || query.text().isEmpty() ? view.status() : search.status();
         if (ui().partialView != null && ui().partialView.admitted() && view == ui().partialView.view)
-            status = "Файл готов · только чтение · " + status;
-        if (searchOpen && view.highlightLimited()) status += " · подсветка ограничена";
-        if (logActive() && ui().log.failure() != null) status = "F5 — повтор подготовки · " + ui().log.failure();
+            status = UiSymbols.label("Файл готов · только чтение · ") + status;
+        if (searchOpen && view.highlightLimited()) status += UiSymbols.label(" · подсветка ограничена");
+        if (logActive() && ui().log.failure() != null) status = UiSymbols.label("F5 — повтор подготовки · ") + ui().log.failure();
         var chrome = prepared.finish(new WindowChrome.Content(activeSurface(), content.body(), status,
             new boolean[sessionContext.presentations().size()]));
         adoptChrome(chrome.layers());
         searchBarPlacement = null; statusBarPlacement = null;
         contentTopRow = body.y(); contentRows = body.height(); contentCols = body.width(); contentLeft = body.x();
         var searchLine = OpeningFrameComposition.prepareSearch(searchBounds, query,
-            "Enter — дальше · F5 обновить · F6 область · F7 Aa · F8 " + ui().searchUi.matchMode() + " · F9 слово",
+            UiSymbols.label("Enter — дальше · F5 обновить · F6 область · F7 Aa · F8 ") + ui().searchUi.matchMode() + UiSymbols.label(" · F9 слово"),
             searchOpen && modalState().isNone() && !ui().openFileMode && !topMenu.isOpen()
                 && !uiSessionState.sidebar.focused);
         return new OpeningFrameComposition(chrome.surface(), chrome.layers(), content, searchBounds,
@@ -2319,8 +2320,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             Math.max(0, bounds.height() - search.height()));
         var content = log.view.prepare(contentBounds, prepared.textLayout().notification().bounds(),
             !notice().requiresAttention());
-        String status = log.exiting() ? "Подготовка редактора · только чтение" : log.view.status();
-        if (log.failure() != null) status += " · " + log.failure();
+        String status = log.exiting() ? UiSymbols.label("Подготовка редактора · только чтение") : log.view.status();
+        if (log.failure() != null) status += UiSymbols.label(" · ") + log.failure();
         var chrome = prepared.finish(new WindowChrome.Content(activeSurface(), content.body(), status,
             new boolean[sessionContext.presentations().size()]));
         adoptChrome(chrome.layers());
@@ -2410,7 +2411,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private WindowChrome.Input chromeInput() {
         var notification = openingOwnerActive() && !notice().requiresAttention() ? openingUi.progress : notice();
         if (gitWrites.busy() && gitOperationContext() && !notice().requiresAttention()) {
-            String message = gitOperation.view().message() + " · F8: Current operation";
+            String message = gitOperation.view().message() + UiSymbols.label(" · F8: Current operation");
             if (!message.equals(gitProgress.message)) gitProgress.persistentInfo(message);
             notification = gitProgress;
         }
@@ -2533,7 +2534,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         renderer.setPalette(host.styles);
         renderer.setHighlightActiveGutter(uiSessionState.highlightActiveGutterSetting);
         renderer.setHighlightCursorColumn(uiSessionState.textOptions(dev.tuink.tui.flow.TextViewPreferences.View.EDITOR).cursorColumn());
-        renderer.setVisibleWhitespace(uiSessionState.visibleWhitespaceSetting);
+        renderer.setWhitespaceMode(uiSessionState.whitespaceModeSetting);
         renderer.setTabWidth(uiSessionState.tabWidthSetting);
         var decorations = sourceSyntax();
         renderPlanBuilder.setSyntaxStyleResolver(host.styles.syntax());
@@ -2568,7 +2569,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 new Rect(0, rows - 1, 0, 1))
             : host.buildStatusBar(state, model, chromePreparation.documentPane().width(), uiSessionState.readingModeSetting,
                 sessionContext.activePresentationIndex(), sessionContext.presentations().size(), searchSnapshot.summary()
-                    + (ui().searchMode && renderPlanBuilder.searchHighlightLimited() ? " · подсветка ограничена" : ""),
+                    + (ui().searchMode && renderPlanBuilder.searchHighlightLimited() ? UiSymbols.label(" · подсветка ограничена") : ""),
                 activeDocument().document().formatSummary(), rows - 1);
         statusBarPlacement = new DocumentStatusBarView.Placement(status.text(),
             status.encoding().translate(chromePreparation.documentPane().x(), 0),
@@ -3180,7 +3181,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var document = target.document();
         var prepared = document.prepareDocumentEdit(document.commandTarget(target.viewId()),
             SearchCommandHandler.preparedCommand(command, context));
-        notice().info("Searching… Esc cancels");
+        notice().info(UiSymbols.label("Searching… Esc cancels"));
         performDetachedFind(command, operation -> SearchCommandHandler.performPrepared(prepared, operation), outcome -> {
             if (outcome.refusal() != null) { notice().error(outcome.refusal()); return; }
             var result = document.acceptDocumentEdit(prepared, outcome.completion());
@@ -3201,7 +3202,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         SearchOptions options = SearchController.toSearchOptions(context.options());
         var countedLines = source.searchPresentation.navigationIndex(query, options, context.options().allTabs(),
             host.toTabSessions(tabs), originatingIndex);
-        notice().info("Searching tabs… Esc cancels");
+        notice().info(UiSymbols.label("Searching tabs… Esc cancels"));
         performDetachedFind(command, operation -> {
             var work = dev.tuink.core.SearchOperationContext.cancellable(Long.MAX_VALUE, operation::cancelled);
             if (context.options().allTabs())
@@ -4193,7 +4194,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 lines.add("Previous save: "+version.previousSave());lines.add("Derived from: "+version.derivedFrom());
                 lines.add("Lines: "+content.text().lineCount());lines.add("File format: "+content.metadata());
                 lines.add("Content fingerprint: "+content.fingerprint());
-                showGitInspection(new GitDetailsTab("Version · "+version.label(),null,lines,directoryContext(),this::copyGitText));
+                showGitInspection(new GitDetailsTab(UiSymbols.label("Version · ")+version.label(),null,lines,directoryContext(),this::copyGitText));
             });
         }));
     }
@@ -4301,12 +4302,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var source=gitSource();var owner=source==null?null:source.uiState().blame;
         if(owner==null||!owner.enabled||owner.bounds.width()==0){renderPlanBuilder.setLineAnnotations(0,line->"");return;}
         var data=owner.revision==source.tabSession().model().revision()?owner.data:null;
-        String status=owner.loading?"Reading blame…":owner.problem;
+        String status=owner.loading?UiSymbols.label("Reading blame…"):owner.problem;
         int first=source.state().getTopLine();
         renderPlanBuilder.setLineAnnotations(owner.bounds.width(),line->{
             if(data==null||line>=data.lines().size())return line==first?status:"";
             var entry=data.lines().get(line);
-            return entry.committed()?(entry.boundary()?"◇":"")+entry.objectId().substring(0,7)+" "+GitPath.display(entry.author()):"· Uncommitted";
+            return entry.committed()?(entry.boundary()?UiSymbols.cell('◇'):"")+entry.objectId().substring(0,7)+" "+GitPath.display(entry.author()):UiSymbols.label("· Uncommitted");
         });
     }
     private RepositoryInspect.Line selectedBlameLine() {
@@ -4316,10 +4317,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
     private void blameAction(TuinkCommand command) {
         var source=gitSource();var line=selectedBlameLine();
-        if(line==null||!line.committed()){notice().warning("No commit for this line · working or unsaved change");return;}
+        if(line==null||!line.committed()){notice().warning(UiSymbols.label("No commit for this line · working or unsaved change"));return;}
         var context=source.uiState().blame.context;
         String object=command==TuinkCommand.GIT_BLAME_PREVIOUS?line.previousObject():line.objectId();
-        if(object.isEmpty()){notice().warning("No previous revision · root or shallow boundary");return;}
+        if(object.isEmpty()){notice().warning(UiSymbols.label("No previous revision · root or shallow boundary"));return;}
         var target=new RepositoryRefs.Target(context.location(),context.head(),"",object,object);
         if(command==TuinkCommand.GIT_BLAME_PREVIOUS)gitWorkflow.revision(new RepositoryInspect.VersionRequest(target,line.previousPath()==null?line.path():line.previousPath()));
         else gitWorkflow.details(target,List.of("Line: "+(source.state().getCursor().line()+1),"Original: "+line.path().label()+":"+(line.originalLine()+1),""));
@@ -4479,7 +4480,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 var editor=new TerminalEditorApp.EditorTab(document,document.newRenderPlanBuilder(host.resolveHighlighter(path,sourceSyntax())));
                 sessionContext.addAll(List.of(editor));activateTab(sessionContext.indexOf(document.viewId()));
                 applyFileVersion(document.document(),content);
-                notice().info("Version opened in an unsaved Source · Save As to restore a missing file");
+                notice().info(UiSymbols.label("Version opened in an unsaved Source · Save As to restore a missing file"));
             }
         });
     }
@@ -4493,7 +4494,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             var editor=sourceView(subject.documentId());
             if(editor!=null&&editor.documentSession().document()==subject)activatePresentation(sessionContext.presentations().indexOf(editor));
             else for(var view:sessionContext.presentations())if(documentSubject(view)==subject){activatePresentation(sessionContext.presentations().indexOf(view));break;}
-            focusDocument();notice().info("Version applied to editor · Undo available · Save explicitly");eventLoop.invalidate();
+            focusDocument();notice().info(UiSymbols.label("Version applied to editor · Undo available · Save explicitly"));eventLoop.invalidate();
         } catch(dev.tuink.core.DocumentEditLimitException limited){notice().warning("Version exceeds the editor's edit limit; document kept");}
     }
     private GitStashWorkflow.Selected selectedStash() {
@@ -4629,7 +4630,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             int line=snapshot.lineCount()-1;String last=snapshot.line(line);var end=new TextPosition(line,last.length());String text=(last.isEmpty()?"":"\n")+rule.pattern()+"\n";
             var edit=new dev.tuink.editor.document.WorkspaceEdit(snapshot.documentId(),snapshot.revision(),List.of(new dev.tuink.editor.document.TextEdit(new dev.tuink.editor.document.TextRange(end,end),text)));
             var result=document.applyWorkspaceEdit(edit);if(result instanceof dev.tuink.editor.session.document.WorkspaceEditResult.Rejected){notice().warning("Rules document changed; Review the rule again");return;}
-            source.documentSession().execute(new DocumentCommand.MoveTo(new TextPosition(line+(last.isEmpty()?0:1),0),false));focusDocument();notice().warning("Ignore rule inserted · Ctrl+Z Undo · Ctrl+S Save"+(rule.tracked()?" · already tracked files stay tracked":""));eventLoop.invalidate();
+            source.documentSession().execute(new DocumentCommand.MoveTo(new TextPosition(line+(last.isEmpty()?0:1),0),false));focusDocument();notice().warning(UiSymbols.label("Ignore rule inserted · Ctrl+Z Undo · Ctrl+S Save")+(rule.tracked()?UiSymbols.label(" · already tracked files stay tracked"):""));eventLoop.invalidate();
         }catch(RuntimeException unavailable){notice().warning("Rules document is not ready for editing; Review again");}
     }
     private static boolean gitChangesWorkingFiles(dev.tuink.project.git.RepositoryWrite.Request request) {
@@ -4942,7 +4943,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             case GIT_CONTINUE,GIT_SKIP,GIT_ABORT -> {topMenu.close();var action=command==TuinkCommand.GIT_CONTINUE?dev.tuink.project.git.RepositoryMerge.Action.CONTINUE:command==TuinkCommand.GIT_SKIP?dev.tuink.project.git.RepositoryMerge.Action.SKIP:dev.tuink.project.git.RepositoryMerge.Action.ABORT;var state=uiSessionState.gitMergeState;if(state!=null&&java.util.Set.of(dev.tuink.project.git.RepositoryMerge.Kind.REBASE,dev.tuink.project.git.RepositoryMerge.Kind.CHERRY_PICK,dev.tuink.project.git.RepositoryMerge.Kind.REVERT).contains(state.kind()))gitRewrite.control(action);else gitMerge.control(action);}
             case GIT_CONFLICT_REFRESH -> {topMenu.close();gitMerge.refreshConflict();}
             case GIT_RESOLVE_SAVED,GIT_RESOLVE_CURRENT,GIT_RESOLVE_INCOMING,GIT_RESOLVE_DELETE -> {topMenu.close();gitMerge.resolve(command==TuinkCommand.GIT_RESOLVE_SAVED?dev.tuink.project.git.RepositoryMerge.Choice.SAVED:command==TuinkCommand.GIT_RESOLVE_CURRENT?dev.tuink.project.git.RepositoryMerge.Choice.CURRENT:command==TuinkCommand.GIT_RESOLVE_INCOMING?dev.tuink.project.git.RepositoryMerge.Choice.INCOMING:dev.tuink.project.git.RepositoryMerge.Choice.DELETE);}
-            case GIT_CONFLICT_BASE,GIT_CONFLICT_CURRENT,GIT_CONFLICT_INCOMING -> {topMenu.close();var conflict=selectedMergeConflict();if(conflict!=null){var side=command==TuinkCommand.GIT_CONFLICT_BASE?conflict.base():command==TuinkCommand.GIT_CONFLICT_CURRENT?conflict.current():conflict.incoming();var tab=new GitFileTab(List.of(side.role(),"Index path: "+side.path().label()+" · mode "+side.mode(),"Blob: "+side.objectId()),mergeRawLines(side.rawText()),side.problem(),-1,this::copyGitText){@Override public String qualifier(){return side.role();}@Override String status(){return "Immutable index side · Ctrl+F Find · Ctrl+C Copy";}@Override public Path captionPath(){return repositoryDirectory;}};tab.repositoryDirectory=Path.of(java.net.URI.create(conflict.state().snapshot().location().workTree()));showMergeTab(tab);}}
+            case GIT_CONFLICT_BASE,GIT_CONFLICT_CURRENT,GIT_CONFLICT_INCOMING -> {topMenu.close();var conflict=selectedMergeConflict();if(conflict!=null){var side=command==TuinkCommand.GIT_CONFLICT_BASE?conflict.base():command==TuinkCommand.GIT_CONFLICT_CURRENT?conflict.current():conflict.incoming();var tab=new GitFileTab(List.of(side.role(),"Index path: "+side.path().label()+UiSymbols.label(" · mode ")+side.mode(),"Blob: "+side.objectId()),mergeRawLines(side.rawText()),side.problem(),-1,this::copyGitText){@Override public String qualifier(){return side.role();}@Override String status(){return UiSymbols.label("Immutable index side · Ctrl+F Find · Ctrl+C Copy");}@Override public Path captionPath(){return repositoryDirectory;}};tab.repositoryDirectory=Path.of(java.net.URI.create(conflict.state().snapshot().location().workTree()));showMergeTab(tab);}}
             case GIT_MERGE_AUTO,GIT_MERGE_PARALLEL,GIT_MERGE_STACKED -> {topMenu.close();cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);uiSessionState.gitMergeLayout=command==TuinkCommand.GIT_MERGE_AUTO?GitMergeView.Layout.AUTO:command==TuinkCommand.GIT_MERGE_PARALLEL?GitMergeView.Layout.SIDE_BY_SIDE:GitMergeView.Layout.STACKED;if(ui().merge!=null)ui().merge.layout=uiSessionState.gitMergeLayout;eventLoop.invalidate();}
             case GIT_MERGE_EXIT -> {topMenu.close();cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);ui().merge=null;updateMergeMenu();eventLoop.invalidate();}
             case GIT_MERGE_NEXT,GIT_MERGE_PREVIOUS,GIT_MERGE_USE_CURRENT,GIT_MERGE_USE_INCOMING,GIT_MERGE_USE_BOTH -> {topMenu.close();mergeBlock(command);}
@@ -5076,10 +5077,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var target=preview.target();
         var text=new java.util.ArrayList<String>(List.of("Ref: "+target.ref(),"Object: "+target.objectId(),"Commit: "+target.commitId(),"Type: "+preview.tagType(),"Signature: not verified",""));
         text.addAll(preview.tagMessage().lines().toList());
-        var tab=new GitFileTab(List.of("Local tag · "+GitPath.display(target.name()),""),text.stream().map(line->line+"\n").toList(),"",repository.observation().generation(),this::copyGitText) {
+        var tab=new GitFileTab(List.of(UiSymbols.label("Local tag · ")+GitPath.display(target.name()),""),text.stream().map(line->line+"\n").toList(),"",repository.observation().generation(),this::copyGitText) {
             @Override public String qualifier(){return "Tag: "+GitPath.display(target.name());}
             @Override public Path captionPath(){return Path.of(java.net.URI.create(target.location().workTree()));}
-            @Override String status(){return "Local tag details · Ctrl+F Find · Ctrl+C Copy";}
+            @Override String status(){return UiSymbols.label("Local tag details · Ctrl+F Find · Ctrl+C Copy");}
         };
         tab.repositoryDirectory=Path.of(java.net.URI.create(target.location().workTree()));
         sessionContext.addProjection(tab);activatePresentation(sessionContext.presentations().indexOf(tab));focusDocument();eventLoop.invalidate();
@@ -5098,7 +5099,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         gitOperationFolderOwned = uiSessionState.project.root() != null && repository.observation().result() instanceof RepositoryService.Ready ready
             && ready.snapshot().location().equals(request.location());
         var run = gitOperation.start(request, uiSessionState.gitPreferences.logKiB() * 1024); if(GitAdvancedWorkflow.form(uiSessionState.gitDialog))gitAdvanced.started(run.id());else if(GitLocalToolsWorkflow.form(uiSessionState.gitDialog))gitLocalTools.started(run.id());else if(GitRecoveryWorkflow.form(uiSessionState.gitDialog))gitRecovery.started(run.id());else if(GitRewriteWorkflow.form(uiSessionState.gitDialog))gitRewrite.started(run.id());else if(GitStashWorkflow.form(uiSessionState.gitDialog))gitStash.started(run.id());else if(GitMergeWorkflow.form(uiSessionState.gitDialog))gitMerge.started(run.id());else if(GitNetworkWorkflow.networkState(uiSessionState.gitDialog))gitNetwork.started(run.id());else gitWorkflow.started(run.id());
-        notice().info(request.label() + " · " + request.target());
+        notice().info(request.label() + UiSymbols.label(" · ") + request.target());
         gitWrites.submitMutation(() -> { try { return repositoryService.write(request, run, run::stopRequested); } finally { eventLoop.invalidate(); } },
             result -> finishGitWrite(run, result.succeeded() ? result.value() : null));
         synchronizeGitOperation(); eventLoop.invalidate();
@@ -5165,7 +5166,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             && repository.observation().result() instanceof RepositoryService.Ready ready
             && ready.snapshot().location().equals(request.comparison().location());
         var run = gitOperation.start(request, uiSessionState.gitPreferences.logKiB() * 1024);
-        notice().info("Staging saved version · " + request.comparison().entry().path().label());
+        notice().info(UiSymbols.label("Staging saved version · ") + request.comparison().entry().path().label());
         gitWrites.submitMutation(() -> {
             try { return repositoryService.stageOperation(request, run, run::stopRequested); }
             finally { eventLoop.invalidate(); }
@@ -5568,7 +5569,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (after.key().origin() == FileVersion.Origin.GIT) after = gitHistoryVersions.withDecoder(after, decoder);
         var origin = currentRecipient(); long intent = inputIntentRevision, epoch = panel.historyEpoch();
         var mode = panel.mode();
-        String label = (prefix.isEmpty() ? "" : prefix + " · ") + before.label() + " → " + after.label();
+        String label = (prefix.isEmpty() ? "" : prefix + UiSymbols.label(" · ")) + before.label() + UiSymbols.label(" → ") + after.label();
         Path path = fileHistoryPath(); Path directory = path == null ? directoryContext() : path.getParent();
         var ownerId = subject == null ? null : subject.documentId();
         cancelFileHistoryQuery(); panel.busy();
@@ -5622,7 +5623,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             sessionContext.addProjection(tab); activatePresentation(sessionContext.presentations().indexOf(tab)); focusDocument();
             if (result instanceof dev.tuink.project.git.RepositoryCapabilities.Failure failure) notice().warning(failure.message());
         }, () -> {});
-        notice().info("Inspecting local Git capabilities…"); eventLoop.invalidate();
+        notice().info(UiSymbols.label("Inspecting local Git capabilities…")); eventLoop.invalidate();
     }
     private void cancelGitQuery() {
         var old = pendingGitQuery; pendingGitQuery = null; repository.cancelQuery();
@@ -5635,7 +5636,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var tab = new DiffTab(subject, generation, text -> { host.clipboard.setText(text); systemClipboard.synchronize(); }, this::revealDiffSource);
         tab.repositoryDirectory = directory;
         sessionContext.addProjection(tab); activatePresentation(sessionContext.presentations().indexOf(tab));
-        focusDocument(); notice().info("Diff · " + subject.label()); eventLoop.invalidate();
+        focusDocument(); notice().info(UiSymbols.label("Diff · ") + subject.label()); eventLoop.invalidate();
     }
     private java.util.function.BooleanSupplier gitHistoryIntent(GitTextTab owner) {
         var origin = owner == null ? currentRecipient() : UiRecipient.presentation(owner, UiRecipient.Flow.LOCAL);
@@ -5664,12 +5665,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     tab.onScope(targetScope -> openGitHistory(targetScope, tab));
                     sessionContext.addProjection(tab); activatePresentation(sessionContext.presentations().indexOf(tab)); focusDocument();
                 }
-                notice().info("History · " + ready.page().request().target().label());
+                notice().info(UiSymbols.label("History · ") + ready.page().request().target().label());
             } else if (history.result() instanceof dev.tuink.project.git.RepositoryHistory.Failure failed) {
                 if (existing != null) existing.failure(failed.message()); notice().warning(failed.message());
             } else if (existing != null) existing.cancelled();
         }, existing == null ? () -> {} : existing::cancelled);
-        notice().info("Reading Git history…"); eventLoop.invalidate();
+        notice().info(UiSymbols.label("Reading Git history…")); eventLoop.invalidate();
     }
     private void copyGitText(String text) { host.clipboard.setText(text); systemClipboard.synchronize(); }
     private void loadGitHistoryPage(GitHistoryTab tab, dev.tuink.project.git.RepositoryHistory.PageRequest request) {
@@ -5758,7 +5759,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             }
             eventLoop.invalidate();
         }, () -> {});
-        notice().info("Reading last saved file version…"); eventLoop.invalidate();
+        notice().info(UiSymbols.label("Reading last saved file version…")); eventLoop.invalidate();
     }
 
     private void restoreDeletedFile(DeletedGitFileTab tab) {
@@ -5799,7 +5800,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     var revision = new GitRevisionTab(ready.version(), tab.repositoryGeneration, this::copyGitText);
                     revision.repositoryDirectory = tab.repositoryDirectory;
                     sessionContext.addProjection(revision); activatePresentation(sessionContext.presentations().indexOf(revision)); focusDocument();
-                    notice().info("Historical file · " + ready.version().path().label());
+                    notice().info(UiSymbols.label("Historical file · ") + ready.version().path().label());
                 } else if (version.result() instanceof dev.tuink.project.git.RepositoryHistory.Failure failed) tab.failure(failed.message());
             }
         }, tab::cancelled); eventLoop.invalidate();
@@ -5902,7 +5903,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 else if (diff.result() instanceof dev.tuink.project.git.RepositoryComparison.Failure failed) notice().warning(failed.message());
             }
         }, () -> {});
-        notice().info("Reading Diff…"); eventLoop.invalidate();
+        notice().info(UiSymbols.label("Reading Diff…")); eventLoop.invalidate();
     }
 
     private FocusScope<String, ListView.Action> gitTextPointerScope(GitTextTab tab) {
@@ -6018,7 +6019,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 var observation = fileHistoryRepository.observation(); Path folder = gitPaletteDirectory(command);
                 if (folder != null && (observation.result() == null || observation.refreshing())) {
                     pendingGitPalette = command; pendingGitPaletteIntent = inputIntentRevision; pendingGitDirectory = folder;
-                    notice().info("Detecting repository for this file…");
+                    notice().info(UiSymbols.label("Detecting repository for this file…"));
                 } else notice().info(folder == null ? "Open a saved file to view its history"
                     : observation.result() instanceof dev.tuink.project.git.RepositoryService.Failure failure ? failure.message() : "No Git repository for this file");
                 return true;
@@ -6031,13 +6032,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (command == TuinkCommand.GIT_REFRESH && !uiSessionState.gitAvailable && directoryContext() != null) {
             pendingGitPalette = command; pendingGitPaletteIntent = inputIntentRevision; pendingGitDirectory = directoryContext();
-            notice().info("Refreshing Git status…"); repository.refresh(); updateRepository(); eventLoop.invalidate(); return true;
+            notice().info(UiSymbols.label("Refreshing Git status…")); repository.refresh(); updateRepository(); eventLoop.invalidate(); return true;
         }
         if (!uiSessionState.gitAvailable) {
             var observation = repository.observation();
             if (directoryContext() != null && (observation.result() == null || observation.refreshing())) {
                 pendingGitPalette = command; pendingGitPaletteIntent = inputIntentRevision; pendingGitDirectory = directoryContext();
-                notice().info("Detecting repository…");
+                notice().info(UiSymbols.label("Detecting repository…"));
             } else notice().info(observation.result() instanceof dev.tuink.project.git.RepositoryService.Failure failure
                 ? failure.message() : "No Git repository in this directory");
             return true;
@@ -6650,7 +6651,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 presentation.source(editor, target);
             }
         }, failure -> { prepared.cancel(); resourceRangeFailed(request, failure); }, prepared::cancel);
-        notice().info("Opening resource…"); eventLoop.invalidate();
+        notice().info(UiSymbols.label("Opening resource…")); eventLoop.invalidate();
     }
 
     private void resourceRangeFailed(ResourceRangeOpenRequest request, IOException failure) {
@@ -7750,7 +7751,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         UiRecipient recipient = currentRecipient();
         UiRecipient window = UiRecipient.window(globalUi, null);
         pendingRecoveryDiscovery = request;
-        notice(recipient).info("Looking for recovery drafts…");
+        notice(recipient).info(UiSymbols.label("Looking for recovery drafts…"));
         documentIo.submit(recoveryAutosave::discoverAvailable, completion -> {
             var discovered = completion.value();
             if (pendingRecoveryDiscovery != request || disposed) {
@@ -7809,7 +7810,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         List<RecoveryStore.PendingSnapshot> entries = request.entries();
         var operation = request.operation();
         Runnable signal = eventLoop::invalidate;
-        notice().info("Preparing recovery drafts… Esc cancels");
+        notice().info(UiSymbols.label("Preparing recovery drafts… Esc cancels"));
         documentIo.submit(() -> {
             try { return PreparedRecoveryRestore.read(entries, operation); }
             finally { signal.run(); }
@@ -7870,7 +7871,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var progress = pendingRecoveryRestore.operation().snapshot();
         long mib = progress.completedBytes() / (1024 * 1024);
         String total = progress.totalBytes() < 0 ? "" : " / " + progress.totalBytes() / (1024 * 1024);
-        return "Recovering drafts: " + mib + total + " MiB — Esc cancels";
+        return "Recovering drafts: " + mib + total + UiSymbols.label(" MiB — Esc cancels");
     }
 
     private boolean handleFormatCommand(TuinkCommand command) {
@@ -8134,7 +8135,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         pendingOpen = request;
         origin.state().pendingOpen = request;
         openingUi = new OpeningUi(request, origin, null);
-        notice(origin).info("Opening document…");
+        notice(origin).info(UiSymbols.label("Opening document…"));
         long noticeRevision = notice(origin).revision();
         documentIo.submit(request::inspect, completion -> finishOpeningWhenSafe(request, () -> {
             if (context.notes() != null && (!notes.current(context.notes()) || context.intentRevision() != inputIntentRevision)) {
@@ -8426,7 +8427,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         String metadataWarning = notesSave.warning(request.session().document().documentId());
         boolean metadataWarningShown = metadataWarning != null && (originalNoticeRevision < 0 || !UiEffects.preserveNotice(notice, originalNoticeRevision));
         if (metadataWarningShown)
-            notice.warning(progress + " · " + metadataWarning);
+            notice.warning(progress + UiSymbols.label(" · ") + metadataWarning);
         var autoStage = request.purpose() == SaveWorkflow.SavePurpose.CURRENT && !request.inspecting()
             && request.origin().saveContinuation() == SaveContinuation.NONE ? gitAutoStage(subject) : null;
         SaveUiAttempt attempt = new SaveUiAttempt(request, recipient,
@@ -8531,7 +8532,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         String metadataWarning = notesSave.warning(request.session().document().documentId());
         if (transition instanceof DocumentIoCoordinator.Saved && metadataWarning != null && current(recipient)
             && !notice(recipient).isError() && !UiEffects.preserveNotice(notice(recipient), attempt.noticeRevision()))
-            notice(recipient).warning("Saved · " + metadataWarning);
+            notice(recipient).warning(work.notice(SaveWorkflow.Notice.success("Saved")).message() + UiSymbols.label(" · ") + metadataWarning);
     }
 
     private void applySaveNotice(UiRecipient recipient, SaveWorkflow.Notice effect, long submittedRevision) {
@@ -8568,7 +8569,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 closeState = ApplicationCloseWorkflow.cancel(closeState);
             reportSaveStatus(attempt, () -> "Save cancelled", false);
         } else if (result == DocumentIoCoordinator.CancelResult.DRAINING_WRITE) {
-            reportSaveStatus(attempt, () -> "Finishing save…", false);
+            reportSaveStatus(attempt, () -> UiSymbols.label("Finishing save…"), false);
         }
         return result;
     }
@@ -8980,7 +8981,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                         repository.refresh(); fileHistoryRepository.refresh();
                         if (before.maximumEntries() != uiSessionState.gitPreferences.maximumEntries()) uiSessionState.sidebar.branches.requestCatalog();
                     }
-                    yield "Git settings updated · limits apply to subsequent reads and operations";
+                    yield UiSymbols.label("Git settings updated · limits apply to subsequent reads and operations");
                 }
                 case VIEW_CYCLE_THEME -> {
                     var theme = dev.tuink.tui.style.UiStyles.Theme.valueOf(value);
@@ -8988,6 +8989,19 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     renderer.setTheme(theme);
                     settingsSession.themeChanged();
                     yield "Theme: " + theme.label();
+                }
+                case VIEW_TOGGLE_WHITESPACE -> {
+                    var mode = dev.tuink.tui.flow.WhitespaceMode.valueOf(value);
+                    uiSessionState.whitespaceModeSetting = mode;
+                    yield "Whitespace: " + mode.label();
+                }
+                case VIEW_UI_SYMBOLS -> {
+                    var symbols = dev.tuiframe.text.UiSymbols.valueOf(value);
+                    cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+                    uiSessionState.textViews = uiSessionState.textViews.withUiSymbols(symbols);
+                    settingsSession.uiSymbolsChanged();
+                    tabStrip.invalidateLayout();
+                    yield symbols == dev.tuiframe.text.UiSymbols.ASCII ? "ASCII symbols" : "Unicode symbols";
                 }
                 case VIEW_CYCLE_GUTTER_DIFF -> {
                     var mode = dev.tuink.core.GutterDiffMode.valueOf(value);
@@ -9206,7 +9220,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (gitWrites.busy()) {
             pendingGitQuit = recipient;
             gitOperation.stop(gitOperation.view().id());
-            notice().persistentInfo("Finishing Git operation before quitting…"); eventLoop.invalidate(); return;
+            notice().persistentInfo(UiSymbols.label("Finishing Git operation before quitting…")); eventLoop.invalidate(); return;
         }
         for (var request : List.copyOf(snapshotCloses.values()))
             if (request.quit()) cancelSnapshotClose(request.presentation());
@@ -9312,7 +9326,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             case WAIT -> {
                 if (current(closeState.recipient())) notice(closeState.recipient()).info(
                     closeState.waiting().policy() == ApplicationCloseWorkflow.Policy.SNAPSHOT_RETAIN
-                        ? "Finishing snapshot save before quitting…" : "Finishing save…");
+                        ? UiSymbols.label("Finishing snapshot save before quitting…") : UiSymbols.label("Finishing save…"));
             }
             case RETAIN_SNAPSHOT -> {
                 if (current(closeState.recipient())) notice(closeState.recipient()).warning(

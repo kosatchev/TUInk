@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.RepositoryStash;
 import java.net.URI;
 import java.nio.file.Path;
@@ -11,6 +12,6 @@ final class GitStashTab extends GitFilesTab {
     GitStashTab(RepositoryStash.View view,Consumer<String> copy) {
         super(GitDiffFiles.stash(view),Path.of(URI.create(view.catalog().snapshot().location().workTree())),copy);this.view=view;
     }
-    @Override public String qualifier() { return "Stash · "+view.entry().selector(); }
-    @Override String status() { return view.entry().selector()+" · saved Git objects · "+positionStatus()+" · Enter expand · Ctrl+F Find · Ctrl+C Copy"; }
+    @Override public String qualifier() { return UiSymbols.label("Stash · ")+view.entry().selector(); }
+    @Override String status() { return view.entry().selector()+UiSymbols.label(" · saved Git objects · ")+positionStatus()+UiSymbols.label(" · Enter expand · Ctrl+F Find · Ctrl+C Copy"); }
 }

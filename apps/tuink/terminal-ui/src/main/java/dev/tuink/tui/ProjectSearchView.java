@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.explorer.file.PathLabels;
@@ -39,14 +40,14 @@ final class ProjectSearchView {
         ArrayList<Spec> result = new ArrayList<>();
         if (width >= WIDE_MODES) for (var mode : SearchOptions.MatchMode.values())
             result.add(new Spec(ProjectSearchPanel.modeTarget(mode), mode.label(), Kind.CHANGED, true, p.mode == mode));
-        else result.add(new Spec(Target.MODE, p.mode.label() + " ▾", Kind.NONE, true));
+        else result.add(new Spec(Target.MODE, p.mode.label() + " " + UiSymbols.control(true), Kind.NONE, true));
         result.add(new Spec(Target.CASE, "Aa", Kind.CHANGED, true, p.caseSensitive));
         result.add(new Spec(Target.WORD, "Word", Kind.CHANGED, true, p.wholeWord));
         return result;
     }
     private static List<Spec> actionSpecs(ProjectSearchPanel p, int width, Path root) {
         int count = ProjectSearchPresentation.activeFilters(p, root);
-        String label = (p.filters ? "▾ " : "▸ ") + "Filters" + (width >= 33 ? " · " + count + " active" : width >= 20 ? " · " + count : ":" + count);
+        String label = (UiSymbols.control(p.filters) + " ") + "Filters" + (width >= 33 ? UiSymbols.label(" · ") + count + " active" : width >= 20 ? UiSymbols.label(" · ") + count : ":" + count);
         boolean busy = p.running || p.pending;
         var find = new Spec(Target.FIND, busy ? "Stop" : p.stale ? "Refresh" : "Search", busy ? Kind.STOP : Kind.FIND, busy || !p.query.isEmpty());
         return p.notes() ? List.of(find) : List.of(new Spec(Target.FILTERS, label, Kind.NONE, true), find);
@@ -84,7 +85,7 @@ final class ProjectSearchView {
             form.buttons(List.of(new Spec(Target.ALL_FOLDER, "Open folder...", Kind.OPEN_FOLDER, true)));
         } else {
             if (!compact && !p.notes()) form.label("Folder: " + (p.scope == null || p.scope.equals(root) ? PathLabels.name(root) : PathLabels.relative(root, p.scope)));
-            form.field(Target.QUERY, p.query, "Find: ", "Search text…");
+            form.field(Target.QUERY, p.query, "Find: ", UiSymbols.label("Search text…"));
             if (compact) form.buttons(List.of(actionSpecs(p, form.width, root).getLast()));
             else {
                 if (p.scopeControl() != null) form.noteScopes();

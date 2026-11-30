@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.explorer.Explorer;
 
 import dev.tuink.storage.jvm.JvmDocumentStorage;
@@ -183,8 +184,8 @@ public class TerminalEditorApp {
     NoticeBanner externalNoticeBanner(dev.tuink.editor.document.DocumentId document) {
         var notice = externalNotices.notice(document);
         return notice == null ? null : new NoticeBanner("File changed on disk. "
-            + "Update: File → Update from disk (F1 → U). "
-            + "Keep current text: File → Save (Ctrl+S).", NoticeBanner.Severity.WARNING, List.of()).wrapped();
+            + UiSymbols.label("Update: File → Update from disk (F1 → U). ")
+            + UiSymbols.label("Keep current text: File → Save (Ctrl+S)."), NoticeBanner.Severity.WARNING, List.of()).wrapped();
     }
 
     Theme noticeWidgetTheme() {
@@ -368,6 +369,14 @@ public class TerminalEditorApp {
             TerminalDiagnostics.error("Warning: failed to load settings: " + e.getMessage());
         }
 
+        var uiSessionState = UiSessionState.from(settingsSession.initialSettings());
+        try (var symbols = dev.tuiframe.text.UiSymbols.use(() -> uiSessionState.textViews.uiSymbols())) {
+            runSession(cli, recoveryStore, settingsSession, uiSessionState);
+        }
+    }
+
+    private void runSession(TuiCliOptions cli, RecoveryStore recoveryStore, AppSettingsSession settingsSession,
+                            UiSessionState uiSessionState) throws Exception {
         AppSettings initialSettings = settingsSession.initialSettings();
         applyTheme(initialSettings.theme());
         SessionContext sessionContext = new SessionContext(List.of(newEditorTab()), 0);
@@ -385,7 +394,6 @@ public class TerminalEditorApp {
         List<RecoveryStore.PendingSnapshot> startupRecoveryEntries = new ArrayList<>();
         TextField saveAsInput = new TextField(TextField.PastePolicy.PRESERVE_TABS);
         SaveAsSuggestionStore saveAsSuggestions = new SaveAsSuggestionStore();
-        UiSessionState uiSessionState = UiSessionState.from(initialSettings);
         TextField searchQueryInput = new TextField(TextField.PastePolicy.PRESERVE_TABS);
         TextField searchReplaceInput = new TextField(TextField.PastePolicy.PRESERVE_TABS);
         SearchController.SearchUiOptions searchUi = SearchController.SearchUiOptions.DEFAULT;
@@ -1576,7 +1584,7 @@ public class TerminalEditorApp {
         if (!composition.searchBounds().isEmpty()) {
             canvas.fill(composition.searchBounds(), body);
             dev.tuiframe.cell.CellText.drawClipped(canvas, composition.searchBounds().x(), composition.searchBounds().y(),
-                "Поиск в хвосте: " + composition.searchText() + "  Enter — дальше · Esc — закрыть", body,
+                "Поиск в хвосте: " + composition.searchText() + UiSymbols.label("  Enter — дальше · Esc — закрыть"), body,
                 composition.searchBounds().width());
         }
         WindowTextPainter.paint(canvas, rows, cols,
@@ -1605,7 +1613,7 @@ public class TerminalEditorApp {
                 var line=coordinates.topAtRow(top+row);
                 String label=line.segment()==0?builder.lineAnnotation(line.line()):"";
                 CellText.draw(canvas,region.x(),region.y()+row,CellText.clip(label,0,Math.max(0,width-2)),style);
-                CellText.draw(canvas,region.x()+width-1,region.y()+row,"│",style);
+                CellText.draw(canvas,region.x()+width-1,region.y()+row,UiSymbols.cell('│'),style);
             }
         }finally{canvas.restore(saved);}
     }
@@ -2959,6 +2967,7 @@ public class TerminalEditorApp {
         TerminalDiagnostics.line(output, "  --no-mouse       Disable mouse tracking and mouse interactions");
         TerminalDiagnostics.line(output, "  --no-alt-screen  Do not use alternate screen buffer");
         TerminalDiagnostics.line(output, "  --no-color       Render in monochrome (no ANSI colors, keep text attributes)");
+        TerminalDiagnostics.line(output, "  --ascii          Use ASCII interface symbols for this session");
         TerminalDiagnostics.line(output, "  --theme=<name>   UI palette: blue, cyan (default), monochrome");
         TerminalDiagnostics.line(output, "  --read           Start in reading mode (editing disabled)");
         TerminalDiagnostics.line(output, "  --open-as-utf16le Interpret the selected BOM-marked file as UTF-16LE");

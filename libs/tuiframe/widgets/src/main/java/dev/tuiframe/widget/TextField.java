@@ -1,5 +1,6 @@
 package dev.tuiframe.widget;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.geometry.Point;
@@ -698,7 +699,7 @@ public final class TextField implements InteractiveWidget<TextField.Action> {
                     return;
                 }
                 canvas.fill(bounds, style);
-                String displayed=owner.secret?"•".repeat(CellText.width(visibleText)):visibleText;
+                String displayed=owner.secret?UiSymbols.cell('•').repeat(CellText.width(visibleText)):visibleText;
                 CellText.draw(canvas, bounds.x(), bounds.y(), displayed, style);
                 if (!placeholder.isEmpty())
                     CellText.drawClipped(canvas, bounds.x(), bounds.y(), placeholder, ControlStyles.placeholder(theme, state), bounds.width());

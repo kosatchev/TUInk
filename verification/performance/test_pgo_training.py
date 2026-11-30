@@ -66,6 +66,10 @@ class PgoTrainingTest(unittest.TestCase):
             self.assertEqual(str(wrap).lower(), values["ui.wrapLines"])
             self.assertEqual("true", values["ui.confirmOnClose"])
             self.assertEqual("true", values["ui.autoReloadUnmodifiedFiles"])
+            self.assertEqual("unified", values["ui.diffLayout"])
+            self.assertEqual("false", values["ui.localHistory"])
+            self.assertEqual("unicode", values["ui.symbols"])
+            self.assertEqual("", values["git.autoStageRepositories"])
             for key in ("ui.markdownCodeHighlighting", "ui.rightClickClipboard", "ui.markdownVisualCopy", "ui.showDocumentPath",
                         "ui.dragSelectedText"):
                 self.assertEqual("false", values[key], f"Baseline PGO training must keep {key} disabled")

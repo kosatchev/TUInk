@@ -52,6 +52,32 @@ class PreparedRowPainterTest {
         assertEquals(" ", cells.get(1, 12).grapheme());
     }
 
+    @Test void simplifiedMarkersShareTheIndentationGridAndSurviveClipping() {
+        var budget = RenderMemoryBudget.bounded(100_000);
+        String tab = "\t\ttext ";
+        try (var cache = new PreparedRowCache(budget, 2, 100_000);
+             var handle = cache.acquire(new PreparedStyledRow.Key(1, 2, 3, 4, 0, 0, tab.length(), 4, 0),
+                 tab, BODY, List.of())) {
+            var prepared = new CellBuffer(1, 11);
+            var streamed = new CellBuffer(1, 11);
+            PreparedRowPainter.paint(new Canvas(prepared), handle.row(), 0, 0, 11, 2, null, true, true, MARKER,
+                PreparedRowPainter.WhitespaceGlyphs.SIMPLIFIED);
+            PreparedRowPainter.paintStreaming(new Canvas(streamed), "        text ", 4, 0, BODY, 0, 0, 11, 2,
+                null, true, true, MARKER, PreparedRowPainter.WhitespaceGlyphs.SIMPLIFIED);
+            String expected = "  │   text ";
+            for (int column = 0; column < expected.length(); column++) {
+                assertEquals(String.valueOf(expected.charAt(column)), prepared.get(0, column).grapheme());
+                assertEquals(prepared.get(0, column), streamed.get(0, column));
+            }
+        }
+        var cells = new CellBuffer(1, 9);
+        PreparedRowPainter.paintStreaming(new Canvas(cells), "       x ", 4, 0, BODY, 0, 0, 9, 0,
+            null, true, true, MARKER, PreparedRowPainter.WhitespaceGlyphs.SIMPLIFIED, 3);
+        assertEquals("│", cells.get(0, 0).grapheme());
+        assertEquals("│", cells.get(0, 3).grapheme());
+        assertEquals(" ", cells.get(0, 6).grapheme());
+    }
+
     @Test void emptyGenericSpanInsideACombiningGraphemeRemainsEmpty() {
         var budget = RenderMemoryBudget.bounded(100_000);
         try (var cache = new PreparedRowCache(budget, 2, 100_000);

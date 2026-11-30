@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.session.document.DocumentIoCoordinator;
 import dev.tuink.project.git.RepositoryService;
 import dev.tuink.project.git.RepositoryStage;
@@ -17,8 +18,8 @@ record GitAutoStage(RepositoryService service, Set<String> repositories, FileBas
     record Save(DocumentIoCoordinator.Completion completion, RepositoryStage.AutoStageResult stage) {
         SaveWorkflow.Notice notice(SaveWorkflow.Notice saved) {
             return switch (stage) {
-                case RepositoryStage.AutoStaged ignored -> SaveWorkflow.Notice.success("Saved · Staged");
-                case RepositoryStage.AutoStageFailed failed -> SaveWorkflow.Notice.warning("Saved · " + failed.message());
+                case RepositoryStage.AutoStaged ignored -> SaveWorkflow.Notice.success(UiSymbols.label("Saved · Staged"));
+                case RepositoryStage.AutoStageFailed failed -> SaveWorkflow.Notice.warning(UiSymbols.label("Saved · ") + failed.message());
                 case RepositoryStage.AutoStageSkipped ignored -> saved;
                 case null -> saved;
             };

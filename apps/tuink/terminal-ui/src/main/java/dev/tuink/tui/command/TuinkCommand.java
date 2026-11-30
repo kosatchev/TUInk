@@ -255,6 +255,7 @@ public enum TuinkCommand {
     VIEW_TOGGLE_RAINBOW_BRACKETS("tuink.view.toggle-rainbow-brackets", "Toggle rainbow brackets"),
     VIEW_TOGGLE_SELECTION_HIGHLIGHT("tuink.view.toggle-selection-highlight", "Toggle selection highlight"),
     VIEW_CYCLE_GUTTER_DIFF("tuink.view.cycle-gutter-diff", "Cycle gutter diff"),
+    VIEW_UI_SYMBOLS("tuink.view.ui-symbols", "Set interface symbols"),
     VIEW_CYCLE_TAB_WIDTH("tuink.view.cycle-tab-width", "Cycle tab width"),
     VIEW_DIFF_UNIFIED("tuink.view.diff-unified", "Unified Diff"),
     VIEW_DIFF_PARALLEL("tuink.view.diff-parallel", "Parallel Diff"),
@@ -347,7 +348,7 @@ public enum TuinkCommand {
     /** These commands still cycle without arguments; menus can select an explicit value. */
     public boolean supportsValueArgument() {
         return switch (this) {
-            case VIEW_CYCLE_THEME, VIEW_CYCLE_GUTTER_DIFF, VIEW_CYCLE_TAB_WIDTH,
+            case VIEW_CYCLE_THEME, VIEW_CYCLE_GUTTER_DIFF, VIEW_CYCLE_TAB_WIDTH, VIEW_TOGGLE_WHITESPACE, VIEW_UI_SYMBOLS,
                 SETTINGS_CYCLE_TAB_INSERT_MODE, EXPLORER_CYCLE_WIDTH,
                 SETTINGS_GIT_REFRESH, SETTINGS_GIT_ENTRIES, SETTINGS_GIT_HISTORY, SETTINGS_GIT_DIFF, SETTINGS_GIT_LOG -> true;
             default -> false;

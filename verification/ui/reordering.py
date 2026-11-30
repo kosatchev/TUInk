@@ -21,7 +21,7 @@ def _sgr(code, row, column, release=False):
 
 def _header(session, name):
     return next(row for row, line in enumerate(session.screen.lines)
-                if line.startswith(("▾ " + name, "▸ " + name)))
+                if line.startswith(("▼ " + name, "▶ " + name)))
 
 
 def _search_name(overview):
@@ -30,7 +30,7 @@ def _search_name(overview):
 
 def _palette_order(session, overview="Files"):
     positions = {name: next((row for row, line in enumerate(session.screen.lines)
-                            if line.startswith(("▾ " + name, "▸ " + name))), None)
+                            if line.startswith(("▼ " + name, "▶ " + name))), None)
                  for name in (overview, _search_name(overview))}
     return None if None in positions.values() else tuple(sorted(positions, key=positions.get))
 
@@ -52,9 +52,9 @@ def _barrier(session):
 
 def _ready(session, project, notes):
     overview = "Notes" if notes else "Files"
-    caption = "All notes (0)" if notes else "▼ " + project.name + "/"
+    caption = "All notes (0)" if notes else "▾ " + project.name + "/"
     session.expect(lambda: caption in session.screen.text
-                   and any(line.startswith(("▾ " + overview, "▸ " + overview)) for line in session.screen.lines),
+                   and any(line.startswith(("▼ " + overview, "▶ " + overview)) for line in session.screen.lines),
                    "canonical CLI project admitted to " + overview, timeout=12)
     # The child installs an 80x24 startup ioctl. Resize only after actual CLI admission.
     session.resize(64, 120)
@@ -73,7 +73,7 @@ def _ready(session, project, notes):
     else:
         session.send(PROJECT_SEARCH)
     session.expect(lambda: "Find: " in session.screen.text
-                   and all(any(line.startswith("▾ " + name) for line in session.screen.lines)
+                   and all(any(line.startswith("▼ " + name) for line in session.screen.lines)
                            for name in (overview, _search_name(overview))), "both expanded palettes with no running query")
 
 
@@ -143,7 +143,7 @@ def _early_palette_motion(session, overview):
     assert _palette_order(session, overview) == before, session.screen.text
     assert not any(line.startswith("━") for line in session.screen.lines), session.screen.text
     for name in (overview, _search_name(overview)):
-        assert session.screen.lines[_header(session, name)].startswith("▾ " + name), "A cancelled drag must not collapse a palette"
+        assert session.screen.lines[_header(session, name)].startswith("▼ " + name), "A cancelled drag must not collapse a palette"
     session.snapshot("palettes-early-move-return-hold-stays-cancelled")
     return {"before": list(before), "after": list(_palette_order(session, overview)), "hold_after_early_return_seconds": elapsed,
             "early_move_and_return_same_write": True, "late_move_did_not_rearm": True}
@@ -165,7 +165,7 @@ def _held_palette_drag(session, overview):
     session.send(_sgr(0, target, 5, True))
     session.expect(lambda: _palette_order(session, overview) == tuple(reversed(before)), "held palette drop reorders")
     for name in (overview, _search_name(overview)):
-        assert session.screen.lines[_header(session, name)].startswith("▾ " + name), "Reordering must preserve expansion"
+        assert session.screen.lines[_header(session, name)].startswith("▼ " + name), "Reordering must preserve expansion"
     return {"before": list(before), "after": list(_palette_order(session, overview)), "stationary_hold_seconds": elapsed}
 
 

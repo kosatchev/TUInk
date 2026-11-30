@@ -1,5 +1,6 @@
 package dev.tuiframe.scroll;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.geometry.Point;
 import dev.tuiframe.geometry.Rect;
@@ -147,7 +148,8 @@ public record Scrollbar(Axis axis, Rect track, int totalItems, int offset, Proje
                 boolean thumb = i >= thumbOffset() && i < thumbOffset() + thumbSize();
                 canvas.put(axis == Axis.VERTICAL ? track.x() : track.x() + i,
                     axis == Axis.VERTICAL ? track.y() + i : track.y(),
-                    thumb ? "█" : axis == Axis.VERTICAL ? "│" : "─", thumb ? style.thumb() : style.track());
+                    thumb ? UiSymbols.cell('█') : UiSymbols.current() == UiSymbols.ASCII ? "."
+                        : UiSymbols.cell(axis == Axis.VERTICAL ? '│' : '─'), thumb ? style.thumb() : style.track());
             }
         } finally {
             canvas.restore(mark);

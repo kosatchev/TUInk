@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Point;
@@ -88,7 +89,7 @@ final class NotesDialogs {
         }
         void knownTags(List<String> tags) {
             var options = new ArrayList<DropDown.Option<String>>();
-            options.add(new DropDown.Option<>("", "Choose existing tag…"));
+            options.add(new DropDown.Option<>("", UiSymbols.label("Choose existing tag…")));
             tags.stream().filter(tag -> !tag.isBlank()).distinct().sorted()
                 .forEach(tag -> options.add(new DropDown.Option<>(tag, tag)));
             existingTags = options.size() == 1 ? null : new DropDown<>(options, "");
@@ -204,7 +205,7 @@ final class NotesDialogs {
             throw new IllegalArgumentException("Directories must stay inside the notes folder");
     }
     private static String date(Instant value) {
-        return value == null ? "—" : DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault()).format(value);
+        return value == null ? UiSymbols.cell('—') : DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault()).format(value);
     }
     static Placement place(State state, Rect viewport) {
         if ((state.busy || !state.editable) && state.existingTags != null) state.existingTags.dismissPopup();
@@ -243,7 +244,7 @@ final class NotesDialogs {
                     check(targets, Target.DELETED, "In Trash", state.deleted, () -> state.deleted = !state.deleted, x, y++, space, enabled);
                     labels.add(new Label(y++, "Created: " + date(state.created)));
                     labels.add(new Label(y++, "Modified: " + date(state.modified)));
-                    button(targets, Target.ATTACHMENTS, "Attachments (" + state.attachmentNames.size() + ")…", x, y, space, !state.busy);
+                    button(targets, Target.ATTACHMENTS, "Attachments (" + state.attachmentNames.size() + UiSymbols.label(")…"), x, y, space, !state.busy);
                 }
                 labels.add(new Label(bounds.bottomExclusive() - 4, "Tags: commas separate names; quote names containing commas"));
             } else if (state.mode == Mode.SETTINGS) {
@@ -264,7 +265,7 @@ final class NotesDialogs {
                 var attachments = new ListView(state.attachmentRows.size(), index -> {
                     Attachment row = state.attachmentRows.get(index);
                     return TerminalPlainText.singleLine(row.name() + (row.available() ? "" : " (unavailable)")
-                        + (row.detail().isEmpty() ? "" : " · " + row.detail()));
+                        + (row.detail().isEmpty() ? "" : UiSymbols.label(" · ") + row.detail()));
                 }, state.attachmentState).layout(new Rect(x, y, width - 4, Math.max(1, height - 9)));
                 state.attachmentState = attachments.state();
                 targets.add(new RoutedTarget<>(Target.ATTACHMENTS, attachments.mapOutput(action -> (Runnable) () -> {
@@ -275,7 +276,7 @@ final class NotesDialogs {
                 field(targets, labels, Target.FILE, state.file, "Add file: ", x, y++, width - 4, space, enabled);
                 Attachment selected = state.selectedAttachment();
                 button(targets, Target.OPEN, "Open", x, y, space, !state.busy && selected != null && selected.available());
-                button(targets, Target.ADD, "Add…", x + 9, y, space, enabled);
+                button(targets, Target.ADD, UiSymbols.label("Add…"), x + 9, y, space, enabled);
                 button(targets, Target.INSERT, "Insert link", x + 18, y, space, enabled && selected != null);
                 button(targets, Target.REMOVE, "Remove", x + 35, y, space, enabled && selected != null);
             }

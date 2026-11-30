@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.session.document.DocumentIoCoordinator;
 import dev.tuink.editor.session.document.DocumentSaveSubject;
 import dev.tuink.tui.command.TuinkCommand;
@@ -114,7 +115,7 @@ final class SnapshotSaveController implements AutoCloseable {
                 preview.uiState().modalState = UiModalState.none();
                 notification(preview.uiState()).info("Save cancelled; snapshot kept");
             } else if (result == DocumentIoCoordinator.CancelResult.DRAINING_WRITE) {
-                notification(preview.uiState()).info("Finishing save…");
+                notification(preview.uiState()).info(UiSymbols.label("Finishing save…"));
             }
             invalidate.run();
             return result;
@@ -145,7 +146,7 @@ final class SnapshotSaveController implements AutoCloseable {
         if (attempt != null && attempt.recipient().current(context, null)) {
             if (revoked) notification(attempt.recipient().state()).info("Save cancelled; snapshot kept");
             else if (result == DocumentIoCoordinator.CancelResult.DRAINING_WRITE)
-                notification(attempt.recipient().state()).info("Finishing save…");
+                notification(attempt.recipient().state()).info(UiSymbols.label("Finishing save…"));
         }
         invalidate.run();
         return result;

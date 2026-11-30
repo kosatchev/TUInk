@@ -1,5 +1,7 @@
 package dev.tuiframe.surface;
 
+import static dev.tuiframe.scroll.ScrollInteraction.TEXT_WHEEL_STEP;
+
 import dev.tuiframe.geometry.Point;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.input.PointerEvent;
@@ -66,8 +68,10 @@ public final class TextSurfacePointer<P> {
         }
         switch (event.kind()) {
             case SCROLL_UP, SCROLL_DOWN, SCROLL_LEFT, SCROLL_RIGHT -> {
-                int rows = event.kind() == PointerEvent.Kind.SCROLL_UP ? -3 : event.kind() == PointerEvent.Kind.SCROLL_DOWN ? 3 : 0;
-                int columns = event.kind() == PointerEvent.Kind.SCROLL_LEFT ? -3 : event.kind() == PointerEvent.Kind.SCROLL_RIGHT ? 3 : 0;
+                int rows = event.kind() == PointerEvent.Kind.SCROLL_UP ? -TEXT_WHEEL_STEP
+                    : event.kind() == PointerEvent.Kind.SCROLL_DOWN ? TEXT_WHEEL_STEP : 0;
+                int columns = event.kind() == PointerEvent.Kind.SCROLL_LEFT ? -TEXT_WHEEL_STEP
+                    : event.kind() == PointerEvent.Kind.SCROLL_RIGHT ? TEXT_WHEEL_STEP : 0;
                 var next = TextSurfaceInteraction.scrollBy(placement.viewport(), placement.totalRows(), placement.totalColumns(), rows, columns);
                 return result(placement, true, Action.SCROLL, null, null, next);
             }

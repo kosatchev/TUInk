@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import static dev.tuink.project.git.RepositoryHistory.MAX_REFS;
 import dev.tuink.project.git.GitPath;
 import dev.tuink.project.git.RepositoryBranches;
@@ -38,6 +39,7 @@ final class GitHistoryTree {
     private Source active;
     private List<Page> pages = List.of();
     private List<Row> rows = List.of();
+    private UiSymbols rowSymbols;
     private String selected = "", query = "", error = "";
     private int firstVisible;
     private long historyEpoch;
@@ -50,7 +52,10 @@ final class GitHistoryTree {
         remember(); catalog = null; active = null; pages = List.of(); rows = List.of(); bookmarks.clear(); cache.clear();
         selected = query = error = ""; firstVisible = 0; requested = null; reading = false; openSelection = false; resume = null; historyEpoch++;
     }
-    List<Row> rows() { return rows; }
+    List<Row> rows() {
+        if (rowSymbols != UiSymbols.current()) rebuild();
+        return rows;
+    }
     Catalog catalog() { return catalog; }
     Source active() { return active; }
     long historyEpoch() { return historyEpoch; }
@@ -223,6 +228,7 @@ final class GitHistoryTree {
                 .anyMatch(commit -> (commit.subject() + " " + commit.author() + " " + commit.objectId()).toLowerCase(Locale.ROOT).contains(query));
     }
     private void rebuild() {
+        rowSymbols = UiSymbols.current();
         if (catalog == null) { rows = List.of(); return; }
         var result = new ArrayList<Row>();
         if(historyFilters.active())result.add(new Row(Kind.MESSAGE,"history-filter",historyFilters.summary(),"",null,null,null,null));
@@ -232,16 +238,16 @@ final class GitHistoryTree {
             if (group != Group.TAGS) {
                 var all = new Source(group, "");
                 if (query.isEmpty() || all.equals(active) && show(all, "")) sourceRow(result, all, "All");
-                result.add(new Row(Kind.SEPARATOR, group.key() + ":separator", "────────────────────────", "", group, null, null, null));
+                result.add(new Row(Kind.SEPARATOR, group.key() + ":separator", UiSymbols.label("────────────────────────"), "", group, null, null, null));
                 var current = currentSource();
                 if (group == Group.LOCAL && current != null && current.fullName().equals("HEAD") && show(current, catalog.request().head().label()))
-                    sourceRow(result, current, GitPath.display(catalog.request().head().label()) + " ★");
+                    sourceRow(result, current, GitPath.display(catalog.request().head().label()) + UiSymbols.label(" ★"));
                 var refs = catalog.refs().stream().filter(ref -> (ref.scope() == RepositoryBranches.Scope.LOCAL) == (group == Group.LOCAL))
                     .sorted(Comparator.comparing((Ref ref) -> !ref.fullName().equals("refs/heads/" + catalog.request().head().name())).thenComparing(Ref::name)).toList();
                 for (var ref : refs) {
                     var source = new Source(group, ref.fullName());
                     if (show(source, ref.name())) sourceRow(result, source, GitPath.display(ref.name())
-                        + (ref.fullName().equals("refs/heads/" + catalog.request().head().name()) ? " ★" : ""));
+                        + (ref.fullName().equals("refs/heads/" + catalog.request().head().name()) ? UiSymbols.label(" ★") : ""));
                 }
             } else for (var tag : catalog.tags()) {
                 var source = new Source(group, tag.fullName());
@@ -260,15 +266,15 @@ final class GitHistoryTree {
         result.add(new Row(Kind.SOURCE, source.key(), label, "", source.group(), source, null, null));
         if (!source.equals(active)) return;
         if (!error.isEmpty()) message(result, error);
-        if (pages.isEmpty()) { message(result, reading() ? "Reading commits…" : "No commits"); return; }
+        if (pages.isEmpty()) { message(result, reading() ? UiSymbols.label("Reading commits…") : "No commits"); return; }
         var commits = new ArrayList<CommitRequest>();
         for (var page : pages) for (var commit : page.commits()) commits.add(new CommitRequest(page, commit));
         var graph = GitHistoryGraph.layout(commits.stream().map(CommitRequest::commit).toList());
         var captured = pages.getFirst().request().target();
-        if(pages.stream().anyMatch(Page::filterLimited))message(result,"Filtered scan limited · narrow the query");
+        if(pages.stream().anyMatch(Page::filterLimited))message(result,UiSymbols.label("Filtered scan limited · narrow the query"));
         if (graph.limited()) message(result, "Graph limited to " + GitHistoryGraph.MAX_LANES + " lanes");
         if (target().refsTruncated()) message(result, "History references limited to " + MAX_REFS);
-        if (pages.getFirst().shallow()) message(result, "Shallow history · ◇ boundary");
+        if (pages.getFirst().shallow()) message(result, UiSymbols.label("Shallow history · ◇ boundary"));
         for (var line : graph.lines()) {
             if (line.connector()) {
                 result.add(new Row(Kind.CONNECTOR, source.key() + ":line:" + result.size(), "", "", source.group(), source, null,
@@ -283,11 +289,11 @@ final class GitHistoryTree {
             String suffix = tags.isEmpty() ? "" : "[" + GitPath.display(tags.getFirst()) + (tags.size() > 1 ? " +" + (tags.size() - 1) : "") + "]";
             result.add(new Row(Kind.COMMIT, key, GitPath.display(commit.subject()), suffix, source.group(), source, request,
                 GitHistoryGraph.leftGrowing(line, graph.width(), 6)));
-            result.add(new Row(Kind.METADATA, key + ":meta", GitPath.display(commit.author()) + " · " + commit.objectId().substring(0, 7), "",
+            result.add(new Row(Kind.METADATA, key + ":meta", GitPath.display(commit.author()) + UiSymbols.label(" · ") + commit.objectId().substring(0, 7), "",
                 source.group(), source, request, GitHistoryGraph.leftGrowing(GitHistoryGraph.metadata(line, commit), graph.width(), 6)));
         }
         if (commits.isEmpty()) message(result, "No commits");
-        if (moreAvailable()) result.add(new Row(Kind.MORE, source.key() + ":more", reading() ? "Reading commits…" : "[More commits]", "",
+        if (moreAvailable()) result.add(new Row(Kind.MORE, source.key() + ":more", reading() ? UiSymbols.label("Reading commits…") : "[More commits]", "",
             source.group(), source, null, GitHistoryGraph.leftGrowing(graph.continuation(), graph.width(), 6)));
         else if (pages.getLast().hasMore()) message(result, "History limited to " + maximumCommits + " commits");
     }

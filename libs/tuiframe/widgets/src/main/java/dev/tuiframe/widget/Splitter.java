@@ -1,5 +1,6 @@
 package dev.tuiframe.widget;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.Cell;
 import dev.tuiframe.geometry.Rect;
@@ -96,7 +97,7 @@ public final class Splitter implements InteractiveWidget<Splitter.StateChanged> 
                 ? theme.resolveStyle(WidgetThemeKeys.SPLITTER_DISABLED, normal)
                 : widgetState.focused() || state.dragging()
                     ? theme.resolveStyle(WidgetThemeKeys.SPLITTER_FOCUSED, normal) : normal;
-            canvas.fillCell(bounds(), new Cell(split.axis() == SplitPane.Axis.HORIZONTAL ? "│" : "─", style));
+            canvas.fillCell(bounds(), new Cell(split.axis() == SplitPane.Axis.HORIZONTAL ? UiSymbols.cell('│') : UiSymbols.cell('─'), style));
         }
 
         @Override

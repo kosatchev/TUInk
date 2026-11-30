@@ -250,7 +250,7 @@ class ExplorerGeometryIntegrationTest {
             window.frame();
 
             assertTrue(window.screenRow(1).contains("active-last.txt"));
-            assertTrue(window.screenRow(1).startsWith("▾ Files"));
+            assertTrue(window.screenRow(1).startsWith("▼ Files"));
         }
     }
 

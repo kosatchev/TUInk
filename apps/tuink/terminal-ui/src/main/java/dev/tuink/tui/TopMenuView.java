@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.explorer.file.FileTreeModel;
 
 import static dev.tuink.tui.command.TuinkCommand.APP_QUIT;
@@ -539,7 +540,7 @@ final class TopMenuView {
         boolean repo=ui.gitAvailable||ui.gitFileHistoryAvailable,write=!ui.gitWriteBusy,conflict=ui.gitMergeConflict;
         return List.of(item(TuinkCommand.GIT_MERGE,"Merge...",repo&&write&&(ui.gitMergeState==null||!ui.gitMergeState.active())),item(TuinkCommand.GIT_CONFLICTS,"Conflicts...",repo),item(TuinkCommand.GIT_CONFLICT_REFRESH,"Refresh conflict",conflict),separator(),
             item(TuinkCommand.GIT_MERGE_PREVIOUS,"Previous block",ui.gitMergeView&&ui.gitMergeBlocks>0),item(TuinkCommand.GIT_MERGE_NEXT,"Next block",ui.gitMergeView&&ui.gitMergeBlocks>0),
-            item(TuinkCommand.GIT_MERGE_USE_CURRENT,"Use current block",ui.gitMergeView&&ui.gitMergeBlocks>0),item(TuinkCommand.GIT_MERGE_USE_INCOMING,"Use incoming block",ui.gitMergeView&&ui.gitMergeBlocks>0),item(TuinkCommand.GIT_MERGE_USE_BOTH,"Use both · current then incoming",ui.gitMergeView&&ui.gitMergeBlocks>0),separator(),
+            item(TuinkCommand.GIT_MERGE_USE_CURRENT,"Use current block",ui.gitMergeView&&ui.gitMergeBlocks>0),item(TuinkCommand.GIT_MERGE_USE_INCOMING,"Use incoming block",ui.gitMergeView&&ui.gitMergeBlocks>0),item(TuinkCommand.GIT_MERGE_USE_BOTH,UiSymbols.label("Use both · current then incoming"),ui.gitMergeView&&ui.gitMergeBlocks>0),separator(),
             item(TuinkCommand.GIT_CONFLICT_BASE,"Open Base",conflict),item(TuinkCommand.GIT_CONFLICT_CURRENT,"Open Current",conflict),item(TuinkCommand.GIT_CONFLICT_INCOMING,"Open Incoming",conflict),separator(),
             item(TuinkCommand.DOCUMENT_SAVE,"Save Result",ui.gitMergeView),item(TuinkCommand.GIT_RESOLVE_SAVED,"Mark saved Result resolved...",conflict&&ui.gitMergeSaved&&write),item(TuinkCommand.GIT_RESOLVE_CURRENT,"Use current file and stage...",conflict&&ui.gitMergeCurrent&&write),item(TuinkCommand.GIT_RESOLVE_INCOMING,"Use incoming file and stage...",conflict&&ui.gitMergeIncoming&&write),item(TuinkCommand.GIT_RESOLVE_DELETE,"Delete file and stage...",conflict&&ui.gitMergeCanResolve&&write),separator(),
             submenu("git-merge-layout","Merge layout",List.of(mergeToggle(TuinkCommand.GIT_MERGE_AUTO,"Auto",ui.gitMergeView,ui.gitMergeLayout==GitMergeView.Layout.AUTO),mergeToggle(TuinkCommand.GIT_MERGE_PARALLEL,"Side by side",ui.gitMergeView,ui.gitMergeLayout==GitMergeView.Layout.SIDE_BY_SIDE),mergeToggle(TuinkCommand.GIT_MERGE_STACKED,"Stacked",ui.gitMergeView,ui.gitMergeLayout==GitMergeView.Layout.STACKED))),item(TuinkCommand.GIT_MERGE_EXIT,"Close Merge inputs",ui.gitMergeView));
@@ -547,7 +548,7 @@ final class TopMenuView {
     private static EntrySpec gitOperationEntries(UiSessionState ui) {
         var operation=ui.gitOperation;var nativeState=ui.gitMergeState;boolean repo=ui.gitAvailable||ui.gitFileHistoryAvailable;
         var entries = new ArrayList<EntrySpec>();
-        entries.add(information(nativeState==null?"Repository state: Refresh to inspect":nativeState.label()+" · "+nativeState.conflicts().size()+" unresolved"));
+        entries.add(information(nativeState==null?"Repository state: Refresh to inspect":nativeState.label()+UiSymbols.label(" · ")+nativeState.conflicts().size()+" unresolved"));
         entries.add(item(TuinkCommand.GIT_STATE_DETAILS,"Inspect repository operation...",repo));
         entries.add(item(TuinkCommand.GIT_CONFLICTS,"Conflicts...",repo));
         entries.add(item(TuinkCommand.GIT_CONTINUE,nativeState!=null&&nativeState.kind()==dev.tuink.project.git.RepositoryMerge.Kind.MERGE?"Commit merge...":"Continue...",nativeState!=null&&nativeState.canContinue()&&!ui.gitWriteBusy));
@@ -669,10 +670,18 @@ final class TopMenuView {
             textOptionsItem(ui, dev.tuink.tui.flow.TextViewPreferences.Feature.BRACKET_PAIR),
             textOptionsItem(ui, dev.tuink.tui.flow.TextViewPreferences.Feature.SELECTION_MATCHES),
             submenu("text-appearance", "Text appearance", List.of(
-                toggle(VIEW_TOGGLE_WHITESPACE, "Visible tabs/spaces", ui.visibleWhitespaceSetting),
+                submenu("whitespace", "Visible tabs/spaces",
+                    java.util.Arrays.stream(dev.tuink.tui.flow.WhitespaceMode.values())
+                        .map(mode -> valueChoice(VIEW_TOGGLE_WHITESPACE, mode.label(), mode.name(),
+                            mode == ui.whitespaceModeSetting)).toList()),
                 toggle(VIEW_TOGGLE_SYNTAX, "Syntax highlighting", ui.syntaxHighlightingSetting),
                 toggle(VIEW_TOGGLE_RAINBOW_BRACKETS, "Rainbow brackets", ui.rainbowBracketsSetting),
-                submenu("gutter-diff", "Gutter diff", gutterModes))),
+                submenu("gutter-diff", "Gutter diff", gutterModes),
+                submenu("ui-symbols", "UI symbols", List.of(
+                    valueChoice(TuinkCommand.VIEW_UI_SYMBOLS, "Unicode", "UNICODE",
+                        ui.textViews.uiSymbols() == dev.tuiframe.text.UiSymbols.UNICODE),
+                    valueChoice(TuinkCommand.VIEW_UI_SYMBOLS, "ASCII", "ASCII",
+                        ui.textViews.uiSymbols() == dev.tuiframe.text.UiSymbols.ASCII))))),
             separator(),
             submenu("markdown", "Markdown", List.of(
                 item(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW, surface.preview() ? "Source" : "Preview"),

@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.*;
 import dev.tuink.project.git.RepositoryNetwork.*;
 import dev.tuiframe.widget.*;
@@ -45,7 +46,7 @@ final class GitNetworkWorkflow implements AutoCloseable {
             var remote=selected==null?catalog.remotes().stream().filter(Remote::local).findFirst().orElse(null):catalog.remote(selected);
             if(action!=ConfigAction.ADD){if(remote==null||!remote.local()){state.error="Select a local remote in Remotes";return;}state.name.set(remote.name());
                 String fetch=remote.destination(false),push=remote.destination(true);state.summary.set(fetch.contains("***")?"":fetch);state.email.set(push.equals(fetch)||push.contains("***")?"":push);
-                if(fetch.contains("***")||push.contains("***"))state.error="Credentials are hidden · enter clean URLs; empty Push URL uses Fetch URL";
+                if(fetch.contains("***")||push.contains("***"))state.error=UiSymbols.label("Credentials are hidden · enter clean URLs; empty Push URL uses Fetch URL");
             }
         });
     }
@@ -155,7 +156,7 @@ final class GitNetworkWorkflow implements AutoCloseable {
             for(String[] prefix:List.of(new String[]{"konsole","--separate","--nofork","-e"},new String[]{"x-terminal-emulator","-e"},new String[]{"xterm","-e"})){
                 var args=new ArrayList<>(List.of(prefix));args.addAll(command);try{external=new ProcessBuilder(args).start();if(!external.waitFor(200,TimeUnit.MILLISECONDS)||external.exitValue()==0)return true;}catch(java.io.IOException unavailable){}
             }return false;
-        },result->{if(auth==state&&(!result.succeeded()||!result.value()))state.error="No system terminal is available · enter the response here or configure a helper";host.invalidate();});
+        },result->{if(auth==state&&(!result.succeeded()||!result.value()))state.error=UiSymbols.label("No system terminal is available · enter the response here or configure a helper");host.invalidate();});
     }
     private record Challenge(Prompt prompt,CompletableFuture<char[]> answer){}
     private final class Broker implements Authentication {

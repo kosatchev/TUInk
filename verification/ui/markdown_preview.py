@@ -767,7 +767,7 @@ def preview_find_workflow(args, output):
             session.resize(24, 24)
             session.expect(lambda: any(re.search(r'row-\d{3} Alpha', line) for line in session.screen.lines)
                            and any(line.startswith('Find:') for line in session.screen.lines)
-                           and all(label in session.screen.text for label in ('Aa', 'Word', '[Strict ▾]', '[Next]', '[Prev]')),
+                           and all(label in session.screen.text for label in ('Aa', 'Word', '[Strict ▼]', '[Next]', '[Prev]')),
                            'narrow Find retains its field and every supported action')
             if 'Replace' in session.screen.text or 'All tabs' in session.screen.text:
                 raise AssertionError('Readonly Preview exposed document-changing search controls')

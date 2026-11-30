@@ -9,8 +9,11 @@ import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellBuffer;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.input.KeyStroke;
+import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.widget.WidgetState;
+import dev.tuink.tui.flow.DiffLayout;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class GitParallelDiffTest {
@@ -74,6 +77,27 @@ class GitParallelDiffTest {
         assertTrue(view.text(index).contains("old 界")); assertTrue(view.text(index).contains("new 👩‍💻name"));
         view.selectBefore(true); assertEquals('-', view.selectedContent(index).marker());
         view.selectBefore(false); assertEquals('+', view.selectedContent(index).marker());
+    }
+    @Test void verticalWheelPansThreeRowsInBothLayoutsAndRetainsTheSelection() {
+        var bounds = new Rect(0, 0, 82, 5);
+        for (var layout : DiffLayout.values()) {
+            try (var tab = new DiffTab(diff(), 1, ignored -> {}, ignored -> {})) {
+                tab.diffLayout(layout);
+                var list = tab.prepare(bounds, true).list;
+                var body = list.contentBounds();
+                int before = list.state().firstVisibleIndex(), selected = tab.selectedIndex();
+
+                tab.scroll(new PointerEvent(body.y(), body.x() + 5, PointerEvent.Kind.SCROLL_DOWN,
+                    PointerEvent.Button.NONE, Set.of()));
+                assertEquals(before + 3, tab.prepare(bounds, true).list.state().firstVisibleIndex(), layout.name());
+                assertEquals(selected, tab.selectedIndex());
+
+                tab.scroll(new PointerEvent(body.y(), body.x() + 5, PointerEvent.Kind.SCROLL_UP,
+                    PointerEvent.Button.NONE, Set.of()));
+                assertEquals(before, tab.prepare(bounds, true).list.state().firstVisibleIndex(), layout.name());
+                assertEquals(selected, tab.selectedIndex());
+            }
+        }
     }
     private static String renderRow(DiffTab tab, int index, int columns) {
         var placed = tab.prepare(new Rect(0, 0, columns, 20), true);

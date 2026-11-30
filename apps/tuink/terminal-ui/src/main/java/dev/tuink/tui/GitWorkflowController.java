@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.*;
 import java.util.*;
 import java.util.function.*;
@@ -195,13 +196,13 @@ final class GitWorkflowController implements AutoCloseable {
             else if(local instanceof RepositoryPatchTransfer.Plan plan){lines.addAll(plan.details().stream().limit(100).toList());lines.add("Target: "+plan.spec().scope());}
             else if(local instanceof RepositoryBisect.Plan plan)lines.addAll(plan.details());
         } else if(request instanceof RepositoryPatch.Request patch) {
-            lines.add("Source: "+patch.snapshot().request().kind().label());
+            lines.add("Source: "+UiSymbols.label(patch.snapshot().request().kind().label()));
             lines.add("Target: "+(restore?"Working file on disk":"Index only"));
-            lines.add("Changed lines: "+patch.changes()+" · "+(patch.hunk()?"current hunk":"selected range"));
+            lines.add("Changed lines: "+patch.changes()+UiSymbols.label(" · ")+(patch.hunk()?"current hunk":"selected range"));
         } else if(request instanceof RepositoryRecovery.Plan plan){
-            lines.add("HEAD: "+plan.head().objectId()+" → "+plan.targetId());
+            lines.add("HEAD: "+plan.head().objectId()+UiSymbols.label(" → ")+plan.targetId());
             lines.add("Index: "+(plan.spec().mode()==RepositoryRecovery.Mode.SOFT?"preserved":"selected commit tree"));
-            lines.add("Working files: "+(plan.changesFiles()?"selected commit tree · unsaved documents use Save / Save copy / Cancel":"preserved"));
+            lines.add("Working files: "+(plan.changesFiles()?UiSymbols.label("selected commit tree · unsaved documents use Save / Save copy / Cancel"):"preserved"));
             lines.add("Affected paths: "+plan.paths().size());for(var path:plan.paths().stream().limit(100).toList())lines.add(path.label());
         } else if(request instanceof RepositoryRewrite.Plan plan){
             lines.add("HEAD: "+plan.head().objectId());lines.add("Action: "+plan.label());
@@ -209,8 +210,8 @@ final class GitWorkflowController implements AutoCloseable {
             else{lines.add("Upstream: "+plan.draft().upstreamId());lines.add("Onto: "+plan.draft().ontoId());for(var step:plan.steps())lines.add(step.label());}
             lines.add("Saved files/index can change; unsaved documents use Save / Save copy / Cancel.");
         } else if(request instanceof RepositoryMerge.Plan plan){
-            lines.add("Operation: "+plan.before().label()+" · HEAD @"+plan.head().objectId());
-            lines.add("Action: "+plan.label()+" · affected paths: "+plan.paths().size());
+            lines.add("Operation: "+plan.before().label()+UiSymbols.label(" · HEAD @")+plan.head().objectId());
+            lines.add("Action: "+plan.label()+UiSymbols.label(" · affected paths: ")+plan.paths().size());
             lines.addAll(plan.before().details());
             if(!plan.before().message().isEmpty()){lines.add("Recorded message:");lines.addAll(plan.before().message().lines().limit(100).toList());}
             if(plan.action()==RepositoryMerge.Action.ABORT||plan.action()==RepositoryMerge.Action.SKIP)lines.add("Saved operation results can be replaced; unsaved documents use Save/Save copy/Cancel.");
@@ -221,18 +222,18 @@ final class GitWorkflowController implements AutoCloseable {
             if(plan.selection().entry()!=null)lines.add("Stash: "+plan.selection().entry().selector()+" @"+plan.selection().entry().objectId());
             if(!plan.baseObject().isEmpty())lines.add("Base: "+plan.baseObject());
             lines.add("Affected paths: "+plan.paths().size());
-            lines.add("Include untracked: "+plan.selection().includeUntracked()+" · Keep index: "+plan.selection().keepIndex()+" · Restore index: "+plan.selection().restoreIndex());
+            lines.add("Include untracked: "+plan.selection().includeUntracked()+UiSymbols.label(" · Keep index: ")+plan.selection().keepIndex()+UiSymbols.label(" · Restore index: ")+plan.selection().restoreIndex());
             if(!plan.selection().branch().isEmpty())lines.add("New branch: "+plan.selection().branch());
             if(!plan.selection().message().isEmpty())lines.add("Message: "+plan.selection().message());
             for(var path:plan.paths().stream().limit(100).toList())lines.add(path.label());
         } else if(request instanceof RepositoryNetwork.Plan plan){
-            lines.add("Destination: "+plan.destination());for(var update:plan.updates()){lines.add(update.source()+" → "+update.destination());lines.add(update.before()+" → "+update.after());}
+            lines.add("Destination: "+plan.destination());for(var update:plan.updates()){lines.add(update.source()+UiSymbols.label(" → ")+update.destination());lines.add(update.before()+UiSymbols.label(" → ")+update.after());}
             lines.add("Affected files: "+plan.paths().size());
         } else if(request instanceof RepositoryRestore.Request selected) {
-            lines.add("Source: "+(selected.source()==RepositoryRestore.Source.COMMIT?"selected version · blob":selected.source())+" @"+selected.objectId().substring(0,Math.min(12,selected.objectId().length())));
-            lines.add("Target: Working file on disk · whole file");
+            lines.add("Source: "+(selected.source()==RepositoryRestore.Source.COMMIT?UiSymbols.label("selected version · blob"):selected.source())+" @"+selected.objectId().substring(0,Math.min(12,selected.objectId().length())));
+            lines.add(UiSymbols.label("Target: Working file on disk · whole file"));
         }
-        lines.add(request instanceof RepositoryStash.Plan stash?(stash.changesFiles()?"Saved files and index can change; unsaved text uses Save / Save copy / Cancel":"Only the selected stash entry is removed"):request instanceof RepositoryRecovery.Plan reset&&reset.changesFiles()||request instanceof RepositoryMerge.Plan||request instanceof RepositoryRewrite.Plan||request instanceof RepositoryNetwork.Plan network&&network.changesFiles()?"Git updates the index and working files only after confirmation":restore?"Index preserved · unsaved text must be resolved":"Working file and editor text preserved");
+        lines.add(request instanceof RepositoryStash.Plan stash?(stash.changesFiles()?"Saved files and index can change; unsaved text uses Save / Save copy / Cancel":"Only the selected stash entry is removed"):request instanceof RepositoryRecovery.Plan reset&&reset.changesFiles()||request instanceof RepositoryMerge.Plan||request instanceof RepositoryRewrite.Plan||request instanceof RepositoryNetwork.Plan network&&network.changesFiles()?"Git updates the index and working files only after confirmation":restore?UiSymbols.label("Index preserved · unsaved text must be resolved"):"Working file and editor text preserved");
         state.confirmation=List.copyOf(lines);
         state.loading=request instanceof RepositoryPatch.Request&&!dirty;open(state);
         if(state.loading&&request instanceof RepositoryPatch.Request patch) {
@@ -300,7 +301,7 @@ final class GitWorkflowController implements AutoCloseable {
                     if(ready.details()!=null){state.commitDetails=ready.details();state.commitTarget=ready.details().target();
                         if(state.summary.text().isBlank()&&!state.seededCommit.equals(state.commitTarget.commitId())) {
                             String message=ready.details().message();
-                            if(message.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>65536){state.stale=true;state.error="Original message exceeds the 64 KiB edit limit · use Details";}
+                            if(message.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>65536){state.stale=true;state.error=UiSymbols.label("Original message exceeds the 64 KiB edit limit · use Details");}
                             else {int end=message.indexOf('\n');String summary=end<0?message:message.substring(0,end);String body=end<0?"":message.substring(end+1).replaceFirst("^\n","");
                                 state.summary.set((state.commitMode==RepositoryCommit.Mode.FIXUP?"fixup! ":"")+summary);state.description.set(state.commitMode==RepositoryCommit.Mode.FIXUP?"":body);state.seededCommit=state.commitTarget.commitId();}
                         }
@@ -314,7 +315,7 @@ final class GitWorkflowController implements AutoCloseable {
             }else {
                 if(state.mode==GitDialogs.Mode.COMMIT)state.stale=true;
                 state.error=result.succeeded()&&result.value() instanceof RepositoryCommit.Failure failure?failure.message()
-                    :result.succeeded()&&result.value() instanceof RepositoryIdentity.Failure failure?failure.message():"Cannot read Git inputs · Refresh";
+                    :result.succeeded()&&result.value() instanceof RepositoryIdentity.Failure failure?failure.message():UiSymbols.label("Cannot read Git inputs · Refresh");
             }
             host.invalidate();
         });host.invalidate();

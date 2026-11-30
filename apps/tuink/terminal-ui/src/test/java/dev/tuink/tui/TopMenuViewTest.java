@@ -170,10 +170,10 @@ class TopMenuViewTest {
         TopMenuView editView = view(ui(), MenuBar.State.open(TopMenuController.EDIT_INDEX));
 
         assertEquals(
-            List.of(" File", " Edit", " View", " Tabs", " Explorer", " Git", " Notes", " Settings", " Help"),
+            List.of(" File", " Explorer", " Tabs", " Edit", " Git", " Notes", " View", " Settings", " Help"),
             tabView.menus().stream().map(MenuBar.Menu::label).toList()
         );
-        assertEquals(List.of(2, 1, 1, 1, 2, 1, 1, 1, 1), tabView.menus().stream()
+        assertEquals(List.of(2, 2, 1, 1, 1, 1, 1, 1, 1), tabView.menus().stream()
             .map(MenuBar.Menu::mnemonicGraphemeIndex)
             .toList());
 
@@ -325,8 +325,8 @@ class TopMenuViewTest {
             placement.paint(canvas, Theme.fixed(CellStyle.DEFAULT));
             String expected = switch (width) {
                 case 15 -> " Settings  Help";
-                case 24 -> " Notes  Settings  Help";
-                default -> " Explorer  Git  Notes  Settings  Help";
+                case 24 -> " View  Settings  Help";
+                default -> " Edit  Git  Notes  View  Settings  Help";
             };
             assertEquals(CellText.fit(expected, width), cells(buffer, 0, 0, width));
         }
@@ -345,8 +345,9 @@ class TopMenuViewTest {
 
         Rect popup = placement.popupBounds().orElseThrow();
         assertEquals(" File", cells(buffer, 0, 0, 5));
-        assertEquals(" Edit", cells(buffer, 0, 6, 5));
-        assertEquals(" View", cells(buffer, 0, 12, 5));
+        assertEquals(" Explorer", cells(buffer, 0, 6, 9));
+        assertEquals(" Tabs", cells(buffer, 0, 16, 5));
+        assertEquals(" Edit", cells(buffer, 0, 22, 5));
         assertEquals("demo.txt", cells(buffer, 0, topBar.menuPrefixWidth(), 8));
         assertEquals("Undo", cells(buffer, popup.y() + 1, popup.x() + 2, 4));
         assertTrue(java.util.stream.IntStream.range(popup.y() + 1, popup.y() + popup.height() - 1)
@@ -427,7 +428,7 @@ class TopMenuViewTest {
         ui.autoIndentSetting = true;
         ui.autoPairsSetting = true;
         ui.autoListSetting = true;
-        ui.visibleWhitespaceSetting = true;
+        ui.whitespaceModeSetting = dev.tuink.tui.flow.WhitespaceMode.DETAILED;
         ui.syntaxHighlightingSetting = true;
         ui.rainbowBracketsSetting = true;
         ui.autoSelectionHighlightSetting = true;

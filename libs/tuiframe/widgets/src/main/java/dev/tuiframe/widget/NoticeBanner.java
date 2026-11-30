@@ -1,5 +1,6 @@
 package dev.tuiframe.widget;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Rect;
@@ -77,7 +78,7 @@ public final class NoticeBanner {
         while (cursor.advance()) {
             String glyph = text.substring(cursor.start(), cursor.end());
             int cells = CellText.width(glyph);
-            if (cells > columns) { glyph = "�"; cells = 1; }
+            if (cells > columns) { glyph = UiSymbols.cell('�'); cells = 1; }
             if (width + cells > columns && !row.isEmpty()) {
                 int space = row.lastIndexOf(" ");
                 if (space > 0) {
@@ -185,7 +186,7 @@ public final class NoticeBanner {
                 for (int line = 0; line < Math.min(messageBounds.height(), messageLines.size()); line++) {
                     String message = messageLines.get(line);
                     if (CellText.width(message) > width)
-                        message = width == 0 ? "" : CellText.clip(message, 0, width - 1) + "…";
+                        message = width == 0 ? "" : CellText.clip(message, 0, width - 1) + UiSymbols.cell('…');
                     CellText.drawClipped(canvas, messageBounds.x(), messageBounds.y() + line, message, body, width);
                 }
                 boolean first = true;

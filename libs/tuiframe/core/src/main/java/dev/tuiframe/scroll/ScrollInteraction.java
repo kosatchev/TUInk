@@ -4,6 +4,8 @@ package dev.tuiframe.scroll;
  * UI-agnostic scrollbar interaction semantics shared across frontends.
  */
 public final class ScrollInteraction {
+    public static final int TEXT_WHEEL_STEP = 3;
+
     public enum Hit {
         NONE,
         THUMB,

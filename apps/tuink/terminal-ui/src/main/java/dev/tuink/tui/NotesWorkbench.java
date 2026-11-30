@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.explorer.file.ExplorerOperations;
 import dev.tuink.editor.command.DocumentCommandTarget;
 import dev.tuink.editor.command.DocumentCommand;
@@ -543,7 +544,7 @@ final class NotesWorkbench implements AutoCloseable {
         return new TextPosition(line, offset - start);
     }
     private void attachments(NotesDialogs.Draft draft) {
-        var state = NotesDialogs.State.attachments(draft.attachments().stream().map(name -> new NotesDialogs.Attachment(name, false, "Checking…")).toList());
+        var state = NotesDialogs.State.attachments(draft.attachments().stream().map(name -> new NotesDialogs.Attachment(name, false, UiSymbols.label("Checking…"))).toList());
         show(state, dialogSource); inspectAttachments(state, draft.attachments());
     }
     private void inspectAttachments(NotesDialogs.State state, List<String> names) {

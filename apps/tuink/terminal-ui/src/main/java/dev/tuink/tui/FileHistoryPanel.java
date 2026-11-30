@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.*;
 import dev.tuink.workbench.history.FileVersion;
 import dev.tuink.workbench.history.FileVersion.CompareMode;
@@ -40,6 +41,7 @@ final class FileHistoryPanel {
     private Target target;
     private List<Page> pages = List.of();
     private List<Row> rows = List.of();
+    private UiSymbols rowSymbols;
     private ListView.State state = ListView.State.initial();
     private String message = "Open a saved file to view its history";
     private boolean requested, reading, busy, refreshRequested;
@@ -107,7 +109,7 @@ final class FileHistoryPanel {
     void context(Path value) {
         if (Objects.equals(file, value)) return;
         file = value; target = null; localOwner = null; localEntries = List.of(); comparisonA = null;
-        message = value == null ? "Open a document to view its history" : "Reading repository…";
+        message = value == null ? "Open a document to view its history" : UiSymbols.drawing("Reading repository…");
         clear();
     }
     private void clear() {
@@ -165,23 +167,24 @@ final class FileHistoryPanel {
         if (!queryError.isEmpty()) return queryError;
         if (!localFailure.isEmpty()) return localFailure;
         if (!message.isEmpty() && localEntries.isEmpty()) return message;
-        if (busy) return "Reading file Diff…";
+        if (busy) return UiSymbols.drawing("Reading file Diff…");
         int at = state.selectedIndex();
         if (at >= 0 && at < rows.size() && rows.get(at).local() != null) {
             var value = rows.get(at).local();
-            return "[LOCAL] " + value.label() + " · " + value.kind() + " · " + value.createdAt()
-                + " · " + mode.label() + " · Previous: " + (value.previousId() == 0 ? "unavailable" : "L" + value.previousId())
-                + " · Source: " + (value.derivedFromId() == 0 ? "unknown" : "L" + value.derivedFromId()) + " · A mark · B compare" + (comparisonA == null ? "" : " · A: " + comparisonA.label());
+            return "[LOCAL] " + value.label() + UiSymbols.drawing(" · ") + value.kind() + UiSymbols.drawing(" · ") + value.createdAt()
+                + UiSymbols.drawing(" · ") + mode.label() + UiSymbols.drawing(" · Previous: ") + (value.previousId() == 0 ? "unavailable" : "L" + value.previousId())
+                + UiSymbols.drawing(" · Source: ") + (value.derivedFromId() == 0 ? "unknown" : "L" + value.derivedFromId()) + UiSymbols.drawing(" · A mark · B compare") + (comparisonA == null ? "" : UiSymbols.drawing(" · A: ") + comparisonA.label());
         }
         if (at >= 0 && at < rows.size() && rows.get(at).entry() != null) {
             var entry = rows.get(at).entry().entry();
-            return entry.commit().objectId() + " · " + GitPath.display(entry.commit().subject()) + " · "
-                + GitPath.display(entry.commit().author()) + " · " + entry.change().path().label() + (entry.branches().isEmpty() ? "" : " · Branches: " + GitPath.display(String.join(", ", entry.branches()))) + " · " + mode.label()
-                + " · A mark · B compare" + (comparisonA == null ? "" : " · A: " + comparisonA.label());
+            return entry.commit().objectId() + UiSymbols.drawing(" · ") + GitPath.display(entry.commit().subject()) + UiSymbols.drawing(" · ")
+                + GitPath.display(entry.commit().author()) + UiSymbols.drawing(" · ") + entry.change().path().label() + (entry.branches().isEmpty() ? "" : UiSymbols.drawing(" · Branches: ") + GitPath.display(String.join(", ", entry.branches()))) + UiSymbols.drawing(" · ") + mode.label()
+                + UiSymbols.drawing(" · A mark · B compare") + (comparisonA == null ? "" : UiSymbols.drawing(" · A: ") + comparisonA.label());
         }
-        return reading ? "Reading file history…" : "History · " + loaded() + " commits · " + mode.label();
+        return reading ? UiSymbols.drawing("Reading file history…") : UiSymbols.drawing("History · ") + loaded() + UiSymbols.drawing(" commits · ") + mode.label();
     }
     private void rebuild() {
+        rowSymbols = UiSymbols.current();
         FileVersion previous = selectedVersion();
         var entries = new ArrayList<EntryRequest>();
         for (var page : pages) for (var entry : page.entries()) entries.add(new EntryRequest(page, entry));
@@ -194,16 +197,16 @@ final class FileHistoryPanel {
         }).toList();
         var graph = GitHistoryGraph.layout(graphCommits); var next = new ArrayList<Row>();
         if(filters.active())next.add(new Row(filters.summary(),null,true,null));
-        if(pages.stream().anyMatch(Page::filterLimited))next.add(new Row("Filtered scan limited · narrow the query",null,true,null));
+        if(pages.stream().anyMatch(Page::filterLimited))next.add(new Row(UiSymbols.drawing("Filtered scan limited · narrow the query"),null,true,null));
         var time = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss").withZone(java.time.ZoneId.systemDefault());
         for (int i = localEntries.size() - 1; i >= 0; i--) {
             var checkpoint = localEntries.get(i);
             String title = "[LOCAL] " + (checkpoint.kind() == dev.tuink.editor.storage.DocumentCheckpoints.Kind.SAVED ? "Saved" : "Opened");
             var version = CheckpointHistorySource.version(localOwner, checkpoint);
-            next.add(new Row(title, null, false, new GitHistoryGraph.Line(-1, "◆ ", List.of(3, 3)), checkpoint, version));
-            next.add(new Row(checkpoint.label() + " · " + time.format(checkpoint.createdAt())
+            next.add(new Row(title, null, false, new GitHistoryGraph.Line(-1, UiSymbols.drawing("◆ "), List.of(3, 3)), checkpoint, version));
+            next.add(new Row(checkpoint.label() + UiSymbols.drawing(" · ") + time.format(checkpoint.createdAt())
                 + (checkpoint.derivedFromId() > 0 && checkpoint.derivedFromId() != checkpoint.previousId() ? " ↰ L" + checkpoint.derivedFromId() : ""), null, true,
-                new GitHistoryGraph.Line(-1, i > 0 ? "┊ " : "  ", List.of(3, 3)), checkpoint, version));
+                new GitHistoryGraph.Line(-1, i > 0 ? UiSymbols.drawing("┊ ") : "  ", List.of(3, 3)), checkpoint, version));
         }
         if (localLimited) next.add(new Row("Older local versions released", null, true, null));
         if (!localEntries.isEmpty() && !entries.isEmpty()) next.add(new Row("Git commits", null, true, null));
@@ -217,7 +220,7 @@ final class FileHistoryPanel {
             var metadata = GitHistoryGraph.metadata(line, graphCommits.get(line.commitIndex()));
             if (!c.shallowBoundary() && c.parents().stream().anyMatch(parent -> !ids.contains(parent)))
                 metadata = new GitHistoryGraph.Line(-1, line.text().replace('●', '⋮'), line.colors());
-            next.add(new Row(GitPath.display(c.author()) + " · " + c.objectId().substring(0, 7), entry, true,
+            next.add(new Row(GitPath.display(c.author()) + UiSymbols.drawing(" · ") + c.objectId().substring(0, 7), entry, true,
                 GitHistoryGraph.leftGrowing(metadata, graph.width(), 2), null, version));
         }
         if (more()) next.add(new Row("[More commits]", null, false, GitHistoryGraph.leftGrowing(graph.continuation(), graph.width(), 2)));
@@ -235,14 +238,15 @@ final class FileHistoryPanel {
     }
     private static String fit(String text, int width) {
         if (width <= 0) return "";
-        return CellText.width(text) <= width ? text : width == 1 ? "…" : CellText.clip(text, 0, width - 1) + "…";
+        return CellText.width(text) <= width ? text : width == 1 ? UiSymbols.cell('…') : CellText.clip(text, 0, width - 1) + UiSymbols.cell('…');
     }
     private static String label(Row row, int width) {
-        String ink = row.ink() == null ? "" : row.ink().text();
+        String ink = row.ink() == null ? "" : row.ink().displayText();
         return ink + fit(row.text(), Math.max(0, width - ink.length()));
     }
     Placement place(Rect bounds, boolean focused, boolean enabled) { return place(bounds, bounds, focused, enabled); }
     Placement place(Rect bounds, Rect viewport, boolean focused, boolean enabled) {
+        if (rowSymbols != UiSymbols.current()) rebuild();
         boolean compact = bounds.height() < 4 || bounds.width() < 14;
         int controls = compact ? 0 : 3;
         views.setValue(view); comparisons.setValue(mode);
@@ -253,7 +257,7 @@ final class FileHistoryPanel {
         List<Row> captured = rows;
         var list = new ListView(compact ? 0 : captured.size(), index -> label(captured.get(index), Math.max(0, body.width() - 1)), state).layout(body);
         state = list.state();
-        String notice = !localEntries.isEmpty() ? "" : !queryError.isEmpty() ? queryError : !message.isEmpty() ? message : reading && pages.isEmpty() ? "Reading file history…"
+        String notice = !localEntries.isEmpty() ? "" : !queryError.isEmpty() ? queryError : !message.isEmpty() ? message : reading && pages.isEmpty() ? UiSymbols.drawing("Reading file history…")
             : captured.isEmpty() ? !pages.isEmpty() && view != View.CURRENT ? "No local branches" : "No commits for this file" : "";
         placement = new Placement(bounds, viewControl, compareControl, list, captured, epoch, focused, enabled, compact,
             file == null ? localOwner == null ? "No active file" : "Untitled" : GitPath.display(file.getFileName().toString()), notice);
@@ -306,7 +310,7 @@ final class FileHistoryPanel {
                     canvas.fill(new Rect(content.x(), content.y() + y, content.width(), 1), selection);
                     CellText.drawClipped(canvas, content.x(), content.y() + y, label(row, content.width()), selection, content.width());
                 } else if (row.ink() != null) for (int x = 0; x < row.ink().text().length() && x < content.width(); x++) {
-                    char glyph = row.ink().text().charAt(x); if (glyph == ' ') continue;
+                    char glyph = UiSymbols.current().character(row.ink().text().charAt(x)); if (glyph == ' ') continue;
                     var accent = theme.resolveStyle(GitGraphStyles.LANES.get(Math.floorMod(row.ink().colors().get(x), GitGraphStyles.LANES.size())));
                     canvas.put(content.x() + x, content.y() + y, String.valueOf(glyph),
                         new CellStyle(accent.fg() == CellColor.DEFAULT ? normal.fg() : accent.fg(), normal.bg(), accent.bold(), accent.underline(), normal.inverse()));

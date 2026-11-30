@@ -561,7 +561,7 @@ public final class FileTreeModel implements AutoCloseable {
             state.budget.reserveEntry(directory);
             FileFailureReason.Description described = FileFailureReason.describe(failed);
             String reason = described.detail() == null ? failed.getClass().getSimpleName() : described.detail();
-            if (reason.length() > 240) reason = reason.substring(0, 240) + "…";
+            if (reason.length() > 240) reason = reason.substring(0, 237) + "...";
             addFailure(state, directory, depth, reason, FailureKind.READ);
             children.clear();
         }

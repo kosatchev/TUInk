@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.project.search.SearchPreferences;
 import dev.tuiframe.cell.Canvas;
@@ -79,8 +80,8 @@ final class ProjectSearchSettingsDialog {
                 if (action == DropDown.Action.VALUE_CHANGED) state.encoding = state.encodings.value();
             }), space, true, true));
             labels.add(new Label(y++, "Advanced limits"));
-            field(targets, labels, Target.SIZE, state.size, "File size (MiB, 1–64): ", x, y++, width - 4, space);
-            field(targets, labels, Target.MATCHES, state.matches, "Results (1–100000): ", x, y++, width - 4, space);
+            field(targets, labels, Target.SIZE, state.size, UiSymbols.label("File size (MiB, 1–64): "), x, y++, width - 4, space);
+            field(targets, labels, Target.MATCHES, state.matches, UiSymbols.label("Results (1–100000): "), x, y++, width - 4, space);
         }
         int row = Math.max(bounds.y(), bounds.bottomExclusive() - 2);
         if (!compact) toggle(targets, Target.APPLY, "Apply", () -> {}, x, row, space);

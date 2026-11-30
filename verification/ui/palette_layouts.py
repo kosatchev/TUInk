@@ -19,8 +19,8 @@ def _mode(session, name):
 
 def _bodies(session):
     names = ("Files", "File Search", "Notes", "Note Search")
-    positions = [(i, name, row.startswith("▾")) for i, row in enumerate(session.screen.lines)
-                 for name in names if row.startswith(("▾ " + name + " ", "▸ " + name + " "))]
+    positions = [(i, name, row.startswith("▼")) for i, row in enumerate(session.screen.lines)
+                 for name in names if row.startswith(("▼ " + name + " ", "▶ " + name + " "))]
     if {name for _, name, _ in positions} != set(names):
         return {}  # Startup discovery can paint Files before the Notes headers arrive.
     result = {}
@@ -45,7 +45,7 @@ def palette_layouts(regressions):
     document.write_text(original, encoding="utf-8")
     with regressions.session("palette-layouts", root, timeout=80) as session:
         session.resize(72, 120)
-        session.expect(lambda: "▾ Notes" in session.screen.text, "workspace Notes available")
+        session.expect(lambda: "▼ Notes" in session.screen.text, "workspace Notes available")
         session.send(b"\x0f\x0c" + str(document).encode() + b"\r")
         session.expect(lambda: "SOURCE_SENTINEL" in session.screen.text, "Source opened beside contextual palettes")
         session.expect_document_focus("Source owns navigation beside contextual palettes")
@@ -56,7 +56,7 @@ def palette_layouts(regressions):
         _mode(session, "Single")
         session.expect(lambda: _bodies(session).get("Files") == 0 and _bodies(session).get("Notes") == 0
                        and _bodies(session).get("File Search", 0) > 0, "single Search body")
-        _click(session, "▸ Notes")
+        _click(session, "▶ Notes")
         session.expect(lambda: _bodies(session).get("File Search") == 0 and _bodies(session).get("Notes", 0) > 0,
                        "opening Notes collapses Search")
         session.snapshot("single-notes")
@@ -68,7 +68,7 @@ def palette_layouts(regressions):
         session.snapshot("equal-bodies")
         _mode(session, "Custom")
         before = _bodies(session)
-        search_row = next(i for i, row in enumerate(session.screen.lines) if row.startswith("▾ File Search"))
+        search_row = next(i for i, row in enumerate(session.screen.lines) if row.startswith("▼ File Search"))
         session.mouse(0, search_row - 1, 5); session.mouse(32, search_row + 4, 5)
         session.mouse(0, search_row + 4, 5, release=True)
         session.expect(lambda: _bodies(session).get("Files") == before["Files"] + 5, "custom divider changes one pair")
@@ -80,7 +80,7 @@ def palette_layouts(regressions):
         session.expect(lambda: _bodies(session) == custom, "custom proportions survive resize")
         session.snapshot("custom-proportions")
         session.send(b"\x1b[102;6u")
-        _mode(session, "Single"); _click(session, "▸ Notes")
+        _mode(session, "Single"); _click(session, "▶ Notes")
         session.expect(lambda: _bodies(session).get("Notes", 0) > 0 and _bodies(session).get("Files") == 0,
                        "last Single selection before normal exit")
         home = session.home; settings = session.config_home / "tuink/tuink.properties"

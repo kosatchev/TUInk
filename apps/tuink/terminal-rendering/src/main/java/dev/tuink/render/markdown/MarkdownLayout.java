@@ -1,5 +1,6 @@
 package dev.tuink.render.markdown;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.document.TextRange;
 import dev.tuink.editor.highlight.TokenSpan;
 import dev.tuink.markdown.MarkdownBlock;
@@ -162,7 +163,7 @@ public final class MarkdownLayout {
             else if (block instanceof MarkdownBlock.ListBlock n) {
                 int number = n.start();
                 for (var item : n.items()) {
-                    String marker = n.ordered() ? (number++) + ". " : "• ";
+                    String marker = n.ordered() ? (number++) + ". " : UiSymbols.drawing("• ");
                     if (item.task()) marker += item.checked() ? "[x] " : "[ ] ";
                     int start = lines.size();
                     blocks(item.blocks(), prefix + " ".repeat(CellText.width(marker)), depth + 1);
@@ -196,7 +197,7 @@ public final class MarkdownLayout {
                 for (Line line : MarkdownTableLayout.layout(n, width, prefix, embedded)) add(line);
                 copySections.add(new CopySection(CopyMode.TABLE, firstLine, lines.size(), "", "", List.of(), -1, -1));
             } else if (block instanceof MarkdownBlock.ThematicBreak n) {
-                add(prefix + "─".repeat(Math.max(1, width - CellText.width(prefix))), Role.QUOTE, n.source(), "rule", "");
+                add(prefix + UiSymbols.cell('─').repeat(Math.max(1, width - CellText.width(prefix))), Role.QUOTE, n.source(), "rule", "");
                 copySections.add(new CopySection(CopyMode.DECORATION, firstLine, lines.size(), "", "", List.of(), -1, -1));
             }
             else if (block instanceof MarkdownBlock.Raw n) {
@@ -208,7 +209,7 @@ public final class MarkdownLayout {
         }
     }
     private void quote(MarkdownBlock.Quote block, String prefix, int depth) {
-        String nested = prefix + "│ ";
+        String nested = prefix + UiSymbols.drawing("│ ");
         QuotePrefix previous = quotePrefix;
         quotePrefix = new QuotePrefix(nested.length());
         int firstLine = lines.size();

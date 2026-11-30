@@ -50,7 +50,7 @@ def click(session, text):
 
 
 def toggle_whitespace(session):
-    row, column, _ = menus.open_item(session, menus.VIEW, 'Visible tabs/spaces')
+    row, column, _ = menus.open_path(session, menus.VIEW, 'Text appearance', 'Visible tabs/spaces', 'Off')
     menus.click(session, row, column)
     session.expect(lambda: not menus.menu_open(session), 'settings action closes the menu')
 

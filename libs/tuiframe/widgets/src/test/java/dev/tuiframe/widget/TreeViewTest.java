@@ -100,8 +100,8 @@ class TreeViewTest {
         var cells = filled(10, 30);
         commit.paint(new Canvas(cells), THEME, new WidgetState(true, true));
         assertEquals("● title", cellText(cells, 5, 2, 7));
-        assertEquals("▼", cells.get(2, 2).grapheme());
-        assertEquals("▼", cells.get(4, 4).grapheme());
+        assertEquals("▾", cells.get(2, 2).grapheme());
+        assertEquals("▾", cells.get(4, 4).grapheme());
         assertEquals(new Point(2, 5), commit.cursorPosition(FOCUSED).orElseThrow());
         assertEquals(5, tree.layout(bounds, new TreeView.State(4, 0, 0)).state().selectedIndex(),
             "normalization skips a continuation toward the next selectable node");
@@ -163,7 +163,7 @@ class TreeViewTest {
 
         CellBuffer buffer = filled(3, 9);
         initial.paint(new Canvas(buffer), THEME, WidgetState.FOCUSED);
-        assertEquals("▶ root", cellText(buffer, 0, 0, 6));
+        assertEquals("▸ root", cellText(buffer, 0, 0, 6));
     }
 
     @Test
@@ -195,7 +195,7 @@ class TreeViewTest {
         CellBuffer scrolledBuffer = filled(4, 10);
         scrolled.paint(new Canvas(scrolledBuffer), THEME, WidgetState.FOCUSED);
 
-        assertEquals("▶ ab|META", cellText(leftBuffer, 0, 0, 9));
+        assertEquals("▸ ab|META", cellText(leftBuffer, 0, 0, 9));
         assertEquals("bcde|META", cellText(scrolledBuffer, 0, 0, 9));
         assertEquals("|META", cellText(leftBuffer, 0, 4, 5));
         assertEquals("|META", cellText(scrolledBuffer, 0, 4, 5));

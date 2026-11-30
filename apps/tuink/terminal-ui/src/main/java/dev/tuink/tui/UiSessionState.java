@@ -74,7 +74,7 @@ final class UiSessionState {
     boolean autoIndentSetting;
     boolean autoPairsSetting;
     boolean autoListSetting;
-    boolean visibleWhitespaceSetting;
+    dev.tuink.tui.flow.WhitespaceMode whitespaceModeSetting;
     boolean syntaxHighlightingSetting;
     boolean rainbowBracketsSetting;
     boolean autoSelectionHighlightSetting;
@@ -108,7 +108,7 @@ final class UiSessionState {
         return new AppSettings(showTabBarSetting, wrapLinesSetting, wrapWordsSetting,
             readingModeSetting, confirmOnCloseSetting, mouseModeSetting, highlightActiveGutterSetting,
             smartHomeEndSetting, autoIndentSetting, autoPairsSetting, autoListSetting,
-            visibleWhitespaceSetting, syntaxHighlightingSetting, rainbowBracketsSetting,
+            whitespaceModeSetting, syntaxHighlightingSetting, rainbowBracketsSetting,
             autoSelectionHighlightSetting, markdownOpenBothTabsSetting, markdownOpenInPreviewSetting,
             markdownCodeHighlightingSetting,
             gutterDiffModeSetting, tabWidthSetting,
@@ -160,7 +160,7 @@ final class UiSessionState {
         autoIndentSetting = settings.autoIndent();
         autoPairsSetting = settings.autoPairs();
         autoListSetting = settings.autoList();
-        visibleWhitespaceSetting = settings.visibleWhitespace();
+        whitespaceModeSetting = settings.whitespaceMode();
         syntaxHighlightingSetting = settings.syntaxHighlighting();
         rainbowBracketsSetting = settings.rainbowBrackets();
         autoSelectionHighlightSetting = settings.autoSelectionHighlight();

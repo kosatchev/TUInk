@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Rect;
@@ -319,24 +320,24 @@ final class OpeningPreviewView implements AutoCloseable {
     }
 
     String status() {
-        String limitation = cache.failure() == null ? "" : " · ошибка подготовки страницы";
+        String limitation = cache.failure() == null ? "" : UiSymbols.drawing(" · ошибка подготовки страницы");
         if (displayedLive != null && (displayedLive.trailingPartial()
             || available.tailCount() > 0 && available.tailSkip == 0 && displayedLive.leadingPartial()))
-            limitation += " · неполная строка";
-        if (log) return "Лог · " + (following ? "слежение" : "пауза")
-            + (latestLive != displayedLive ? " · новые данные" : "")
-            + " · доступно: " + (headCount() + tailCount()) + " строк" + limitation;
-        return "Предпросмотр · " + (available.isTail(first) ? "конец" : "начало")
-            + " · только чтение · " + available.encoding
+            limitation += UiSymbols.drawing(" · неполная строка");
+        if (log) return UiSymbols.drawing("Лог · ") + (following ? "слежение" : "пауза")
+            + (latestLive != displayedLive ? UiSymbols.drawing(" · новые данные") : "")
+            + UiSymbols.drawing(" · доступно: ") + (headCount() + tailCount()) + " строк" + limitation;
+        return UiSymbols.drawing("Предпросмотр · ") + (available.isTail(first) ? "конец" : "начало")
+            + UiSymbols.drawing(" · только чтение · ") + available.encoding
             + (preview != null && preview.provisionalEncoding() ? "?" : "") + limitation;
     }
 
     static String progress(StorageOperation.Progress progress, boolean preview, int width) {
         String amount = progress.totalBytes() < 0 ? size(progress.completedBytes())
             : pair(progress.completedBytes(), progress.totalBytes());
-        String base = "Подготовка файла: " + amount + (preview ? " · предпросмотр" : "") + " · Esc — отмена";
+        String base = "Подготовка файла: " + amount + (preview ? UiSymbols.drawing(" · предпросмотр") : "") + UiSymbols.drawing(" · Esc — отмена");
         String button = " [Cancel]";
-        if (width < CellText.width(button)) return NotificationPresentation.fit("Esc — отмена", width);
+        if (width < CellText.width(button)) return NotificationPresentation.fit(UiSymbols.drawing("Esc — отмена"), width);
         int available = Math.max(0, width - CellText.width(button));
         return CellText.fit(NotificationPresentation.fit(base, available), available) + button;
     }
@@ -587,15 +588,15 @@ final class OpeningPreviewView implements AutoCloseable {
         CellStyle warning = color ? palette.windows().notifyWarning() : CellStyle.DEFAULT;
         canvas.fill(frame.body(), body);
         if (frame.preview() == null && frame.available().count() == 0) {
-            CellText.drawClipped(canvas, frame.body().x(), frame.body().y(), "Подготовка предпросмотра…", body, frame.body().width());
+            CellText.drawClipped(canvas, frame.body().x(), frame.body().y(), UiSymbols.drawing("Подготовка предпросмотра…"), body, frame.body().width());
         } else {
             for (DisplayRow row : frame.rows()) {
                 int y = frame.body().y() + row.index() - frame.first();
                 if (frame.available().isGap(row.index())) {
                     CellText.drawClipped(canvas, frame.body().x(), y,
                         frame.preview() != null && (frame.preview().headTruncated() || frame.preview().tailTruncated())
-                            ? "… фрагменты ограничены; середина подготавливается …"
-                            : "… середина файла подготавливается …", warning, frame.body().width());
+                            ? UiSymbols.drawing("… фрагменты ограничены; середина подготавливается …")
+                            : UiSymbols.drawing("… середина файла подготавливается …"), warning, frame.body().width());
                     continue;
                 }
                 String number = Integer.toString(frame.available().number(row.index()));
@@ -604,7 +605,7 @@ final class OpeningPreviewView implements AutoCloseable {
                 int width = Math.max(0, frame.body().width() - frame.gutterWidth());
                 if (row.text() == null) {
                     CellText.drawClipped(canvas, frame.body().x() + frame.gutterWidth(), y,
-                        "… подготовка страницы …", body, width);
+                        UiSymbols.drawing("… подготовка страницы …"), body, width);
                 } else for (var glyph : row.visible().glyphs()) {
                     CellStyle style = body;
                     for (var match : row.matches()) if (match.startUtf16() < glyph.to() && match.endUtf16() > glyph.from()) {
@@ -630,7 +631,7 @@ final class OpeningPreviewView implements AutoCloseable {
                 }
                 int endColumn = row.visible().endColumn() - frame.left();
                 if (row.clipped() && endColumn >= 0 && endColumn < width)
-                    canvas.put(frame.body().x() + frame.gutterWidth() + endColumn, y, "›", warning);
+                    canvas.put(frame.body().x() + frame.gutterWidth() + endColumn, y, UiSymbols.cell('›'), warning);
                 var selection = frame.selection();
                 if (selection != null && row.index() >= selection.firstRow() && row.index() < selection.lastRow()
                     && row.visible().endColumn() >= 0 && endColumn >= 0 && endColumn < width)
@@ -644,7 +645,7 @@ final class OpeningPreviewView implements AutoCloseable {
             for (int at = 0; at < frame.scrollbar().height(); at++)
                 if (frame.available().gap && at != frame.bar().thumbOffset()
                     && RangeScrollbar.unavailable(at, frame.scrollbar().height(), frame.available()))
-                    canvas.put(frame.scrollbar().x(), frame.scrollbar().y() + at, "▒", gutter);
+                    canvas.put(frame.scrollbar().x(), frame.scrollbar().y() + at, UiSymbols.cell('▒'), gutter);
         }
     }
     @Override public void close() {

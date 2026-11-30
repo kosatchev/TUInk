@@ -1,5 +1,6 @@
 package dev.tuink.tui.ui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.CellText;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -37,7 +38,7 @@ public final class DirtyTabSummary {
             if (included > 0) {
                 candidate.append(String.join(", ", labels.subList(0, included))).append(", ");
             }
-            candidate.append("… +").append(remaining);
+            candidate.append(UiSymbols.label("… +")).append(remaining);
             if (CellText.width(candidate.toString()) <= maxCells) {
                 return candidate.toString();
             }
@@ -92,8 +93,8 @@ public final class DirtyTabSummary {
             return "";
         }
         if (maxCells == 1) {
-            return "…";
+            return UiSymbols.cell('…');
         }
-        return CellText.clip(text, 0, maxCells - 1) + "…";
+        return CellText.clip(text, 0, maxCells - 1) + UiSymbols.cell('…');
     }
 }

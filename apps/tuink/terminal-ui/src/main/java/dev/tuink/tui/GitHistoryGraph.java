@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.RepositoryHistory.Commit;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -14,6 +15,7 @@ final class GitHistoryGraph {
     record Line(int commitIndex, String text, List<Integer> colors) {
         Line { colors = List.copyOf(colors); }
         boolean connector() { return commitIndex < 0; }
+        String displayText() { return UiSymbols.drawing(text); }
     }
     record Layout(List<Line> lines, int width, boolean limited, Line continuation) {
         Layout { lines = List.copyOf(lines); }

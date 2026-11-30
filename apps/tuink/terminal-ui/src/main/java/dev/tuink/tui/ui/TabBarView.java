@@ -1,5 +1,6 @@
 package dev.tuink.tui.ui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.explorer.ui.PathPresentation;
 
 import dev.tuiframe.cell.Canvas;
@@ -72,7 +73,7 @@ public final class TabBarView {
     }
 
     private static String qualifier(String qualifier) {
-        return qualifier == null || qualifier.isBlank() ? "" : " · " + qualifier;
+        return qualifier == null || qualifier.isBlank() ? "" : UiSymbols.label(" · ") + qualifier;
     }
     private static String caption(Path file, String qualifier) { return DocumentCaption.name(file) + qualifier(qualifier); }
 

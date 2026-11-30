@@ -228,8 +228,8 @@ def _create_exit(regressions, result):
                        and "Created PTY.md" in session.screen.lines[0], "creation retaining the original dirty Source")
         _click(session, " Notes ", header=True)
         menus.activate(session, None, "Folder", "Focus files")
-        session.expect(lambda: any(line.startswith("▾ Files") for line in session.screen.lines)
-                       and any(line.startswith("▼ " + root.name + "/") for line in session.screen.lines)
+        session.expect(lambda: any(line.startswith("▼ Files") for line in session.screen.lines)
+                       and any(line.startswith("▾ " + root.name + "/") for line in session.screen.lines)
                        and draft.decode() in session.screen.text and "*" in session.screen.lines[0],
                        "focusing Files retains Notes, its root and the live edit", timeout=8)
         assert occupied.read_bytes() == original

@@ -1569,6 +1569,7 @@ Usage: tuink [options] [--] [file|directory]
   --no-mouse       Disable mouse tracking and mouse interactions
   --no-alt-screen  Do not use the alternate screen buffer
   --no-color       Render without ANSI colors
+  --ascii          Use ASCII interface symbols for this session
   --theme=<name>   Select blue, cyan (default), or monochrome
   --read           Start in reading mode
   --open-as=<encoding>

@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.RepositoryCapabilities;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -12,7 +13,7 @@ final class GitCapabilitiesTab extends GitFileTab {
     final dev.tuink.project.git.RepositorySnapshot.Location repositoryLocation;
     GitCapabilitiesTab(RepositoryCapabilities.Result result, long generation, Path directory,
             dev.tuink.project.git.RepositorySnapshot.Location location, Consumer<String> copy) {
-        super(List.of("Git capabilities", "Local inspection · Settings → Git → Capabilities to refresh", ""),
+        super(List.of("Git capabilities", UiSymbols.label("Local inspection · Settings → Git → Capabilities to refresh"), ""),
             lines(result).stream().map(line -> line + "\n").toList(), "", generation, copy);
         this.result = result; repositoryDirectory = directory; repositoryLocation = location;
     }
@@ -28,5 +29,5 @@ final class GitCapabilitiesTab extends GitFileTab {
     }
     @Override public String qualifier() { return "Git capabilities"; }
     @Override public Path captionPath() { return repositoryDirectory; }
-    @Override String status() { return "Git capabilities · " + positionStatus() + " · Ctrl+F Find · Ctrl+C Copy"; }
+    @Override String status() { return UiSymbols.label("Git capabilities · ") + positionStatus() + UiSymbols.label(" · Ctrl+F Find · Ctrl+C Copy"); }
 }

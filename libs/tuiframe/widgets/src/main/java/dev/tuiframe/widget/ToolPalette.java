@@ -1,5 +1,6 @@
 package dev.tuiframe.widget;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Point;
@@ -140,9 +141,9 @@ public final class ToolPalette implements InteractiveWidget<ToolPalette.Change> 
                 && (widget.focused() || state.pressed() || state.menuOpen()), widget.enabled()));
             canvas.fill(bounds, style);
             if (bounds.isEmpty()) return;
-            CellText.drawClipped(canvas, bounds.x(), bounds.y(), (expanded ? "▾ " : "▸ ") + title + (maximized ? " [full]" : ""),
+            CellText.drawClipped(canvas, bounds.x(), bounds.y(), UiSymbols.control(expanded) + " " + title + (maximized ? " [full]" : ""),
                 style, Math.max(0, bounds.width() - 3));
-            if (bounds.width() >= 3) CellText.drawClipped(canvas, bounds.rightExclusive() - 2, bounds.y(), "⋮", style, 1);
+            if (bounds.width() >= 3) CellText.drawClipped(canvas, bounds.rightExclusive() - 2, bounds.y(), UiSymbols.cell('⋮'), style, 1);
         }
         /** Paint after sibling bodies so the popup can extend beyond this palette's allocation. */
         public void paintMenu(Canvas canvas, Theme theme) {

@@ -1,5 +1,6 @@
 package dev.tuiframe.widget;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Point;
@@ -91,7 +92,7 @@ public final class MultiSelectDropDown<T> implements InteractiveWidget<MultiSele
             if (count++ < 2) labels.add(option.label());
         }
         summary = count == 0 ? emptyLabel : String.join(", ", labels) + (count > 2 ? " +" + (count - 2) : "");
-        controlWidth = new Button(summary + " ▾").width();
+        controlWidth = new Button(summary + " " + UiSymbols.control(true)).width();
     }
     public int width() { return controlWidth; }
     @Override public Size measure(Size available) { return new Size(Math.min(width(), available.width()), Math.min(1, available.height())); }
@@ -107,7 +108,7 @@ public final class MultiSelectDropDown<T> implements InteractiveWidget<MultiSele
             this.bounds = Objects.requireNonNull(bounds); Objects.requireNonNull(viewport);
             placedOptions = options;
             String fitted = CellText.fitMiddle(summary, Math.max(0, bounds.width() - 4), 0, 1).text();
-            control = new Button(fitted + " ▾").layout(bounds);
+            control = new Button(fitted + " " + UiSymbols.control(true)).layout(bounds);
             int preferred = Math.max(width(), optionWidth);
             int width = Math.min(viewport.width(), Math.max(bounds.width(), Math.min(64, preferred)));
             int height = Math.min(options.size(), viewport.height());

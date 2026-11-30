@@ -1,5 +1,6 @@
 package dev.tuink.render.markdown;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.CellText;
 import dev.tuink.markdown.mermaid.Diagram;
 import java.util.List;
@@ -66,22 +67,22 @@ final class MermaidNodeBox {
     }
 
     private void drawRectangle(MermaidLayout.Grid grid, boolean rounded) {
-        grid.text(x, y, (rounded ? "╭" : "┌") + "─".repeat(width - 2) + (rounded ? "╮" : "┐"));
+        grid.text(x, y, (rounded ? UiSymbols.cell('╭') : UiSymbols.cell('┌')) + UiSymbols.cell('─').repeat(width - 2) + (rounded ? UiSymbols.cell('╮') : UiSymbols.cell('┐')));
         for (int row = 1; row < height - 1; row++)
-            grid.text(x, y + row, "│" + " ".repeat(width - 2) + "│");
-        grid.text(x, y + height - 1, (rounded ? "╰" : "└") + "─".repeat(width - 2) + (rounded ? "╯" : "┘"));
+            grid.text(x, y + row, UiSymbols.cell('│') + " ".repeat(width - 2) + UiSymbols.cell('│'));
+        grid.text(x, y + height - 1, (rounded ? UiSymbols.cell('╰') : UiSymbols.cell('└')) + UiSymbols.cell('─').repeat(width - 2) + (rounded ? UiSymbols.cell('╯') : UiSymbols.cell('┘')));
     }
 
     private void drawDecision(MermaidLayout.Grid grid) {
         for (int row = y; row < y + height; row++) {
             int left = leftAt(row), right = rightAt(row);
             if (left == right) {
-                grid.put(left, row, "◇");
+                grid.put(left, row, UiSymbols.cell('◇'));
                 continue;
             }
             grid.text(left + 1, row, " ".repeat(right - left - 1));
-            grid.put(left, row, row == centerY() ? "◇" : row < centerY() ? "╱" : "╲");
-            grid.put(right, row, row == centerY() ? "◇" : row < centerY() ? "╲" : "╱");
+            grid.put(left, row, row == centerY() ? UiSymbols.cell('◇') : row < centerY() ? UiSymbols.cell('╱') : UiSymbols.cell('╲'));
+            grid.put(right, row, row == centerY() ? UiSymbols.cell('◇') : row < centerY() ? UiSymbols.cell('╲') : UiSymbols.cell('╱'));
         }
     }
 

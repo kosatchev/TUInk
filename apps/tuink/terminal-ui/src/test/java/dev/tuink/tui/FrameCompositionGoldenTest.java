@@ -141,7 +141,7 @@ class FrameCompositionGoldenTest {
 
         assertEquals(
             List.of(
-                "·File··Edit··View··Tabs··Explorer··Git" + "·".repeat(5) + "*",
+                "·File··Explorer··Tabs··Edit··Git··Notes" + "·".repeat(4) + "*",
                 "[α.txt·x]·[#中»e\u0301*·x]·························",
                 "··editor:·A中»B·e\u0301····························",
                 "·······┌─·T中»e\u0301·───────────────────X─┐·······",

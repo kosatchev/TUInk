@@ -1,5 +1,7 @@
 """Navigate native command menus by their visible labels, including nested levels."""
 
+import re
+
 VIEW = b"\x1bOR"
 SETTINGS = b"\x1b[15~"
 
@@ -38,24 +40,32 @@ def menu_path(label, *, notes=False):
 
 
 def menu_open(session):
-    return len(session.screen.lines) > 1 and "┌" in session.screen.lines[1] and "┐" in session.screen.lines[1]
+    if len(session.screen.lines) <= 1:
+        return False
+    top = session.screen.lines[1]
+    return ("┌" in top and "┐" in top) or bool(re.search(r"\+-{2,}\+", top))
+
+
+def _glyphs(session):
+    return ("│", "›") if "┌" in session.screen.lines[1] else ("|", ">")
 
 
 def _find(session, label):
+    edge, caret = _glyphs(session)
     for row, line in enumerate(session.screen.lines[1:], 1):
         start = 0
         while (column := line.find(label, start)) >= 0:
             start = column + len(label)
-            left, right = line.rfind("│", 0, column), line.find("│", start)
+            left, right = line.rfind(edge, 0, column), line.find(edge, start)
             if left < 0 or right < 0:
                 continue
-            if line[left + 1:column].strip(" ›[]()✓●"):
+            if line[left + 1:column].strip(" []()✓●x*" + caret):
                 continue
             tail = line[start:right]
             if tail and not tail[0].isspace():
                 continue
             prefix = line[left + 1:column]
-            return row, column, "[✓]" in prefix or "(●)" in prefix
+            return row, column, any(mark in prefix for mark in ("[✓]", "(●)", "[x]", "(*)"))
     return None
 
 
@@ -82,19 +92,21 @@ def focus(session, label):
         if found is not None:
             row, column, _ = found
             line = session.screen.lines[row]
-            left = line.rfind("│", 0, column)
-            if "›" in line[left + 1:column]:
+            edge, caret = _glyphs(session)
+            left = line.rfind(edge, 0, column)
+            if caret in line[left + 1:column]:
                 return found
         _down(session)
     raise AssertionError("Menu item cannot receive keyboard focus: " + label + "\n" + session.screen.text)
 
 
 def _selection(session):
+    edge, caret = _glyphs(session)
     selected = []
     for line in session.screen.lines[1:]:
         start = 0
-        while (left := line.find("│›", start)) >= 0:
-            right = line.find("│", left + 2)
+        while (left := line.find(edge + caret, start)) >= 0:
+            right = line.find(edge, left + 2)
             if right >= 0:
                 selected.append((left, line[left + 2:right].strip()))
             start = left + 2

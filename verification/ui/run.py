@@ -35,33 +35,33 @@ def git_tree_source(session, group, name):
     """Open one source using the visible narrow palette's disclosure arrows."""
     def group_row():
         return next((i for i, row in enumerate(session.screen.lines)
-                     if row[:30].strip() in ("▶ " + group, "▼ " + group)), None)
+                     if row[:30].strip() in ("▸ " + group, "▾ " + group)), None)
     session.expect(lambda: group_row() is not None, group + " category")
     row = group_row()
-    if session.screen.lines[row].startswith("▶"):
+    if session.screen.lines[row].startswith("▸"):
         session.mouse(0, row, 0); session.mouse(0, row, 0, release=True)
-        session.expect(lambda: any(text[:30].strip() == "▼ " + group for text in session.screen.lines),
+        session.expect(lambda: any(text[:30].strip() == "▾ " + group for text in session.screen.lines),
                        "expanded " + group)
     def source_row():
         current = None
         for i, text in enumerate(session.screen.lines):
             text = text[:30].rstrip()
-            if text.startswith(("▶ ", "▼ ")) and text[2:] in ("Local", "Remote", "Tags"):
+            if text.startswith(("▸ ", "▾ ")) and text[2:] in ("Local", "Remote", "Tags"):
                 current = text[2:]
-            if current == group and text.startswith(("  ▶ ", "  ▼ ")) and text[4:].removesuffix(" ★") == name:
+            if current == group and text.startswith(("  ▸ ", "  ▾ ")) and text[4:].removesuffix(" ★") == name:
                 return i
         return None
     session.expect(lambda: source_row() is not None, group + "/" + name)
     row = source_row()
-    column = 2 if session.screen.lines[row].startswith("  ▶ ") else 4
+    column = 2 if session.screen.lines[row].startswith("  ▸ ") else 4
     session.mouse(0, row, column); session.mouse(0, row, column, release=True)
 
 
 def maximize_palette(session, title):
     """Explicitly request full dock height for graph-focused scenarios."""
-    session.expect(lambda: any(row.startswith("▾ " + title) for row in session.screen.lines),
+    session.expect(lambda: any(row.startswith("▼ " + title) for row in session.screen.lines),
                    "expanded " + title)
-    row = next(i for i, text in enumerate(session.screen.lines) if text.startswith("▾ " + title))
+    row = next(i for i, text in enumerate(session.screen.lines) if text.startswith("▼ " + title))
     column = session.screen.lines[row].index("⋮")
     session.mouse(0, row, column); session.mouse(0, row, column, release=True)
     session.expect(lambda: "Maximize" in session.screen.text, "palette Maximize command")
@@ -198,8 +198,8 @@ class Regressions:
         document.write_text(original, encoding="utf-8")
         with self.session("folder-explorer", directory, max_heap_mb=128) as session:
             def sidebar_visible():
-                return ("▾ Files" in session.screen.lines[1][:30]
-                        and session.screen.lines[2].startswith("▼ " + directory.name + "/"))
+                return ("▼ Files" in session.screen.lines[1][:30]
+                        and session.screen.lines[2].startswith("▾ " + directory.name + "/"))
 
             session.expect(lambda: sidebar_visible() and any("src" in line[:30]
                            for line in session.screen.lines[2:]), "CLI directory explorer with its first folder")
@@ -334,7 +334,7 @@ class Regressions:
             session.expect(lambda: any("Find:" in line[:30] for line in session.screen.lines), "project query field")
             session.send(b"needle\r")
             session.expect(lambda: "2 matches in 2 files" in session.screen.text, "disk and hidden-file matches")
-            search_header = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▾ File Search"))
+            search_header = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▼ File Search"))
             assert "ignored.txt" not in "\n".join(line[:30] for line in session.screen.lines[search_header + 1:])
             session.snapshot("closed-file-results")
             session.expect(lambda: any("note.txt (1)" in line[:30] for line in session.screen.lines), "note result group")
@@ -354,9 +354,9 @@ class Regressions:
                            "unsaved Source overriding its on-disk text")
             assert document.read_text(encoding="utf-8") == original
             session.send(b"\x05")
-            session.expect(lambda: session.screen.lines[2].startswith("▼ " + directory.name), "Files palette")
+            session.expect(lambda: session.screen.lines[2].startswith("▾ " + directory.name), "Files palette")
             click_label("Search", sidebar=True)
-            session.expect(lambda: "▸ File Search" in session.screen.text and "Find: DRAFT" not in session.screen.text,
+            session.expect(lambda: "▶ File Search" in session.screen.text and "Find: DRAFT" not in session.screen.text,
                            "single title click collapsing Search")
             click_label("Search", sidebar=True)
             session.expect(lambda: "Find: DRAFT" in session.screen.text and "1 match in 1 file" in session.screen.text,
@@ -369,15 +369,15 @@ class Regressions:
             session.send(b"\x1b", 0.7)
             session.save(document, original.replace("needle", "DRAFT"), "saving only the chosen document")
             session.send(b"\x1b[102;6u")
-            click_label("[Strict ▾]", sidebar=True)
+            click_label("[Strict ▼]", sidebar=True)
             click_label("Wildcard", sidebar=True)
             session.send(b"\x1b[102;6u\x01D?AFT\r")
-            session.expect(lambda: "1 match in 1 file" in session.screen.text and "[Wildcard ▾]" in session.screen.text,
+            session.expect(lambda: "1 match in 1 file" in session.screen.text and "[Wildcard ▼]" in session.screen.text,
                            "wildcard project search")
-            click_label("[Wildcard ▾]", sidebar=True)
+            click_label("[Wildcard ▼]", sidebar=True)
             click_label("Regex", sidebar=True)
             session.send(b"\x1b[102;6u\x01D[A-Z]{3}T\r")
-            session.expect(lambda: "1 match in 1 file" in session.screen.text and "[Regex ▾]" in session.screen.text,
+            session.expect(lambda: "1 match in 1 file" in session.screen.text and "[Regex ▼]" in session.screen.text,
                            "regex project search")
             session.send(b"\x01[\r")
             session.expect(lambda: "Invalid regular expression" in session.screen.text, "visible invalid project regex")
@@ -412,7 +412,7 @@ class Regressions:
 
             def header(name):
                 return next(row for row, line in enumerate(session.screen.lines)
-                            if line.startswith(("▾ " + name, "▸ " + name)))
+                            if line.startswith(("▼ " + name, "▶ " + name)))
 
             def click_arrow(name):
                 row = header(name)
@@ -461,7 +461,7 @@ class Regressions:
             row = header("File Search")
             session.mouse(0, row, 5); session.mouse(0, row, 5, release=True)
             session.expect(lambda: "Find: needle" not in session.screen.text
-                           and "▸ File Search" in session.screen.text, "collapsed search with retained results")
+                           and "▶ File Search" in session.screen.text, "collapsed search with retained results")
             row = header("File Search")
             session.mouse(0, row, 5); session.mouse(0, row, 5, release=True)
             session.expect(lambda: "Find: needle" in session.screen.text
@@ -498,14 +498,14 @@ class Regressions:
             assert session.screen.lines[row][dots] == "⋮", "the open menu covers its header"
             session.mouse(0, menu_row, column); session.mouse(0, menu_row, column, release=True)
             session.expect(lambda: "File Search [full]" in session.screen.text
-                           and not any(line.startswith(("▾ Files", "▸ Files")) for line in session.screen.lines),
+                           and not any(line.startswith(("▼ Files", "▶ Files")) for line in session.screen.lines),
                            "keyboard palette menu maximizing Search")
             session.snapshot("maximized-search")
             session.send(b" \x1b[B\r")
             session.expect(lambda: "[full]" not in session.screen.text and header("File Search") < header("Files"),
                            "restored palette layout")
             click_arrow("Files")
-            session.expect(lambda: "▸ Files" in session.screen.text, "collapsed Files palette")
+            session.expect(lambda: "▶ Files" in session.screen.text, "collapsed Files palette")
             session.snapshot("saved-layout")
             home = session.home
             config = session.config_home / "tuink" / "tuink.properties"
@@ -518,19 +518,19 @@ class Regressions:
             assert b"Exception in thread" not in session.log
         assert document.read_text(encoding="utf-8") == original
         with self.session("tool-palettes-reopened", directory, home=home, wait_for_startup=False) as session:
-            session.expect(lambda: "▸ Files" in session.screen.text and "▾ File Search" in session.screen.text,
+            session.expect(lambda: "▶ Files" in session.screen.text and "▼ File Search" in session.screen.text,
                            "saved expansion restored with an applicable working folder", timeout=10)
-            search = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▾ File Search"))
-            files = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▸ Files"))
+            search = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▼ File Search"))
+            files = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▶ Files"))
             assert search < files
             assert session.screen.lines[search][34] == "│"
             session.send(b"\x02")
-            session.expect(lambda: not any(line.startswith(("▾ File Search", "▸ Files")) for line in session.screen.lines),
+            session.expect(lambda: not any(line.startswith(("▼ File Search", "▶ Files")) for line in session.screen.lines),
                            "hiding the restored dock")
             session.finish()
         assert "palettes.visible=false" in config.read_text(encoding="ascii")
         with self.session("tool-palettes-hidden-reopened", document, home=home) as session:
-            assert not any(line.startswith(("▾ File Search", "▸ Files")) for line in session.screen.lines)
+            assert not any(line.startswith(("▼ File Search", "▶ Files")) for line in session.screen.lines)
             session.finish()
         assert document.read_text(encoding="utf-8") == original
 
@@ -562,13 +562,13 @@ class Regressions:
 
             query("needle")
             session.expect(lambda: "2 matches in 1 file" in session.screen.text, "initial global matches")
-            click("[Strict ▾]")
+            click("[Strict ▼]")
             session.expect(lambda: all(label in session.screen.text for label in ("literal text", "* and ?", "expressions")),
                            "explicit search-mode choices and descriptions")
             session.send(b"\x1b", 0.7)
-            session.expect(lambda: "[Strict ▾]" in session.screen.text and "expressions" not in session.screen.text,
+            session.expect(lambda: "[Strict ▼]" in session.screen.text and "expressions" not in session.screen.text,
                            "Escape cancelling the mode picker")
-            search_row = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▾ File Search"))
+            search_row = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▼ File Search"))
             session.mouse(0, search_row + 2, 30); session.mouse(32, search_row + 2, 60)
             session.mouse(0, search_row + 2, 60, release=True)
             session.expect(lambda: "[✓ Strict]" in session.screen.text and "[  Regex]" in session.screen.text,
@@ -598,10 +598,10 @@ class Regressions:
             query("missing-text")
             session.expect(lambda: "No matches" in session.screen.text, "distinct empty search state")
             session.snapshot("no-matches")
-            search_row = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▾ File Search"))
+            search_row = next(row for row, line in enumerate(session.screen.lines) if line.startswith("▼ File Search"))
             session.mouse(0, search_row + 2, 60); session.mouse(32, search_row + 2, 30)
             session.mouse(0, search_row + 2, 30, release=True)
-            session.expect(lambda: "[Regex ▾]" in session.screen.text, "compact mode selector after narrowing")
+            session.expect(lambda: "[Regex ▼]" in session.screen.text, "compact mode selector after narrowing")
             session.snapshot("compact-search")
             assert b"Exception in thread" not in session.log
             session.finish()
@@ -627,8 +627,8 @@ class Regressions:
 
             query(r"\d+")
             session.expect(lambda: "Find 0" in session.screen.text, "literal interpretation in Strict mode")
-            click("[Strict ▾]"); session.send(b"\x1b[F\r")
-            session.expect(lambda: "Find 2" in session.screen.text and "[Regex ▾]" in session.screen.text,
+            click("[Strict ▼]"); session.send(b"\x1b[F\r")
+            session.expect(lambda: "Find 2" in session.screen.text and "[Regex ▼]" in session.screen.text,
                            "regex character class and quantifier")
             query("[")
             session.expect(lambda: "Invalid regular expression" in session.screen.text, "visible Source regex error")
@@ -743,7 +743,7 @@ class Regressions:
             session.expect(lambda: any("Path:" in line and "docs" in line for line in session.screen.lines),
                            "mouse selection updating the folder Path field")
             click("[Open folder]")
-            session.expect(lambda: session.screen.lines[2].startswith("▼ docs/"), "selected folder as workspace root")
+            session.expect(lambda: session.screen.lines[2].startswith("▾ docs/"), "selected folder as workspace root")
             session.send(b"\x05\x1b[F\r")  # Last entry is note.md; open it from Explorer.
             session.expect(lambda: "PATH_DOCUMENT" in session.screen.text
                            and session.screen.lines[2][31:].strip() == "note.md", "relative document path")
@@ -1115,7 +1115,7 @@ class Regressions:
             session.expect(lambda: startup_ready(session.screen, document, False), "long document ready", timeout=30)
             session.send(b"\x06\x1b[200~" + b"a" * 64 + b"?a\x1b[201~")
             session.send(b"\t" * 3 + b" \x1b[B\r")
-            session.expect(lambda: "[Wildcard ▾]" in session.screen.text, "wildcard search enabled")
+            session.expect(lambda: "[Wildcard ▼]" in session.screen.text, "wildcard search enabled")
             session.send(b"\t" * 2 + b"\x1b[200~" + b"a" * 66 + b"\x1b[201~")
             session.expect(lambda: "Replace: aaaaa" in session.screen.text, "identical replacement text", timeout=10)
             session.expect(lambda: "Find 1" in session.screen.text, "the wildcard count")
@@ -2139,7 +2139,7 @@ class Regressions:
             session.send(b"\t\t\t")
             session.send(b" ")
             session.send(b"\x1b[B\r")
-            session.expect(lambda: "[Wildcard ▾]" in session.screen.text, "wildcard search enabled")
+            session.expect(lambda: "[Wildcard ▼]" in session.screen.text, "wildcard search enabled")
             session.send(b"\x06")
             session.expect(lambda: "Col 5/" in status(session), "wildcard match in a long Unicode line")
             session.send(b"\x1b", 0.7)
@@ -2714,7 +2714,7 @@ class Regressions:
                            and "Refresh" in session.screen.text, "dedicated Git menu while status owns focus")
             session.snapshot("git-menu-status-overlay")
             session.send(b"b")
-            session.expect(lambda: "Topological ▾" in session.screen.text and "main ★" in session.screen.text, "Git menu opens the repository tree")
+            session.expect(lambda: "Topological ▼" in session.screen.text and "main ★" in session.screen.text, "Git menu opens the repository tree")
             session.send(b"\x06main")
             session.expect(lambda: "Find:main" in session.screen.text.replace(" ", ""), "focused repository search")
             session.send(b"\x1b[19~")
@@ -2727,7 +2727,7 @@ class Regressions:
             session.expect(lambda: "Open File" in session.screen.text, "file picker over focused Git branches")
             session.snapshot("git-menu-file-dialog")
             session.send(b"\x1b[27u\x1bk")
-            session.expect(lambda: "Topological ▾" in session.screen.text
+            session.expect(lambda: "Topological ▼" in session.screen.text
                            and "Find:main" in session.screen.text.replace(" ", ""), "repository search survives the file picker")
             session.send(b"\x1b[18~")
             session.expect(lambda: "Close folder" in session.screen.text, "Explorer menu before closing the root")
@@ -2777,8 +2777,8 @@ class Regressions:
         with self.session("git-tree", repository, timeout=90) as session:
             session.resize(40, 120)
             session.send(b"\x05")
-            session.expect(lambda: any(text.startswith("▾ Files") for text in session.screen.lines), "Files palette focus rendered")
-            row = next(i for i, text in enumerate(session.screen.lines) if text.startswith("▾ Files"))
+            session.expect(lambda: any(text.startswith("▼ Files") for text in session.screen.lines), "Files palette focus rendered")
+            row = next(i for i, text in enumerate(session.screen.lines) if text.startswith("▼ Files"))
             dots = session.screen.lines[row].index("⋮")
             session.mouse(0, row, dots); session.mouse(0, row, dots, release=True)
             session.expect(lambda: "Maximize" in session.screen.text, "Files operations menu")
@@ -2794,8 +2794,8 @@ class Regressions:
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~\x1bg")
             session.expect(lambda: "Conflicts (1)" in session.screen.text and "Staged (" in session.screen.text, "saved status with separate dirty Source")
             session.send(b"\x05")
-            session.expect(lambda: any(text.startswith("▾ Files") for text in session.screen.lines), "return to Files palette rendered")
-            files_row = next(i for i, row in enumerate(session.screen.lines) if row.startswith("▾ Files"))
+            session.expect(lambda: any(text.startswith("▼ Files") for text in session.screen.lines), "return to Files palette rendered")
+            files_row = next(i for i, row in enumerate(session.screen.lines) if row.startswith("▼ Files"))
             dots = session.screen.lines[files_row].index("⋮")
             session.mouse(0, files_row, dots); session.mouse(0, files_row, dots, release=True)
             session.expect(lambda: "Maximize" in session.screen.text, "Files palette controls")

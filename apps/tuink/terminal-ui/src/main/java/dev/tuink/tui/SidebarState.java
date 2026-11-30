@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.explorer.Explorer;
@@ -313,7 +314,7 @@ final class SidebarState implements AutoCloseable {
             String title = palette(id).id.title;
             if (id == Content.FOLDERS) title += gitTree.header();
             if (id == Content.SEARCH && slot.body().isEmpty()) title = "File " + ProjectSearchPresentation.collapsedTitle(search);
-            if (expanded(id) && slot.body().isEmpty()) title += " · compact";
+            if (expanded(id) && slot.body().isEmpty()) title += UiSymbols.label(" · compact");
             var view = new ToolPalette(title, expanded(id) || maximized == id, maximized == id, hintsVisible(id), palette(id).header, disabled, reorderable).layout(slot.bounds(), menuViewport);
             var scope = FocusScope.single(id, FocusResetPolicy.CLEARED,
                 new RoutedTarget<>("header", view, FocusSpace.root(left), true, interactive && !view.bounds().isEmpty()));
@@ -332,8 +333,8 @@ final class SidebarState implements AutoCloseable {
     private String filesHint(int width) {
         if (!gitTree.notice().isEmpty()) return gitTree.notice();
         String enter = selectedDirectory() ? "Toggle" : "Open";
-        var hints = List.of("↑↓ Navigate · ←→ Folders · Enter " + enter + " · Esc Editor",
-            "↑↓ Move · Enter " + enter + " · Esc Editor", "↑↓ Move · Enter " + enter);
+        var hints = List.of(UiSymbols.label("↑↓ Navigate · ←→ Folders · Enter ") + enter + UiSymbols.label(" · Esc Editor"),
+            UiSymbols.label("↑↓ Move · Enter ") + enter + UiSymbols.label(" · Esc Editor"), UiSymbols.label("↑↓ Move · Enter ") + enter);
         return hints.stream().filter(text -> CellText.width(text) <= width).findFirst().orElse("Enter " + enter);
     }
     private int minimumHeight(Content id, int width) {
@@ -484,24 +485,24 @@ final class SidebarState implements AutoCloseable {
             }
             filesBody.paintHint(canvas, theme, filesHint);
             if (notes != null) notes.paint(canvas, theme, new WidgetState(focused && !headerFocused && content == Content.NOTES, true));
-            notesBody.paintHint(canvas, theme, "↑↓ Notes · ←→ Groups · Enter Open");
+            notesBody.paintHint(canvas, theme, UiSymbols.label("↑↓ Notes · ←→ Groups · Enter Open"));
             if (search != null) search.paint(canvas, theme);
             if (notesSearch != null) {
                 notesSearch.paint(canvas, theme);
             }
             if (git != null) git.paint(canvas, theme, new WidgetState(focused && !headerFocused && content == Content.GIT, true));
-            gitBody.paintHint(canvas, theme, "Enter Diff · Space Stage/Unstage · Alt+R Refresh");
+            gitBody.paintHint(canvas, theme, UiSymbols.label("Enter Diff · Space Stage/Unstage · Alt+R Refresh"));
             if (branches != null) branches.paint(canvas, theme, new WidgetState(focused && !headerFocused && content == Content.GIT_BRANCHES, true));
-            branchesBody.paintHint(canvas, theme, "←/→ tree · Enter open · S order · C/B compare");
+            branchesBody.paintHint(canvas, theme, UiSymbols.label("←/→ tree · Enter open · S order · C/B compare"));
             if (history != null) history.paint(canvas, theme, new WidgetState(focused && !headerFocused && content == Content.HISTORY, true));
-            historyBody.paintHint(canvas, theme, "Enter Diff · M mode · A mark · B compare · R refresh · Esc Editor");
+            historyBody.paintHint(canvas, theme, UiSymbols.label("Enter Diff · M mode · A mark · B compare · R refresh · Esc Editor"));
             for (var height : heights) height.view().paint(canvas, theme, new WidgetState(false, true));
             if (heights.isEmpty()) for (var line : dock.dividers())
                 new Splitter(line.split(), Splitter.State.initial()).layout().paint(canvas, theme, new WidgetState(false, true));
             for (var header : headers) header.view().paint(canvas, theme,
                 new WidgetState(focused && headerFocused && content == header.id(), true));
             if (insertionRow >= bounds.y() && insertionRow < bounds.bottomExclusive())
-                CellText.drawClipped(canvas, bounds.x(), insertionRow, "━".repeat(bounds.width()),
+                CellText.drawClipped(canvas, bounds.x(), insertionRow, UiSymbols.cell('━').repeat(bounds.width()),
                     theme.resolveStyle(WidgetThemeKeys.PALETTE_INSERTION, theme.resolveStyle(WidgetThemeKeys.BUTTON_FOCUSED, body)), bounds.width());
             divider.paint(canvas, theme, new WidgetState(focused, true));
         }

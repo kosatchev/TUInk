@@ -21,9 +21,9 @@ class NotesMenuTest {
     @Test void notesHasAStableSectionAndExistingFunctionKeyCommandsKeepTheirIdentity() {
         var ui = UiSessionState.from(AppSettings.defaults()); var router = new CommandRouter();
         var view = menu(ui, TestSurfaces.source(ui));
-        assertEquals(List.of(" File", " Edit", " View", " Tabs", " Explorer", " Git", " Notes", " Settings", " Help"),
+        assertEquals(List.of(" File", " Explorer", " Tabs", " Edit", " Git", " Notes", " View", " Settings", " Help"),
             view.menus().stream().map(MenuBar.Menu::label).toList());
-        assertEquals(6, TopMenuController.NOTES_INDEX);
+        assertEquals(5, TopMenuController.NOTES_INDEX);
         List<TuinkCommand> oldCommands = List.of(MENU_FILE, MENU_EDIT, MENU_VIEW, MENU_TABS, MENU_SETTINGS, MENU_HELP, MENU_EXPLORER);
         List<KeyStroke.Key> oldKeys = List.of(KeyStroke.Key.F1, KeyStroke.Key.F2, KeyStroke.Key.F3, KeyStroke.Key.F4,
             KeyStroke.Key.F5, KeyStroke.Key.F6, KeyStroke.Key.F7);

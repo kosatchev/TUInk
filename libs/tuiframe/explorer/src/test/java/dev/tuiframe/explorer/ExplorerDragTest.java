@@ -259,6 +259,13 @@ class ExplorerDragTest {
             assertEquals(8, place(explorer).contentBounds().height());
             explorer.acceptOperation(result, "Redo rename", false, 4_000_000_000L);
             assertNull(explorer.noticeText());
+            var failure = new ExplorerFileService.Result(ExplorerFileService.Action.COPY, file, file,
+                false, false, new java.io.IOException("Destination already exists"));
+            explorer.acceptOperation(failure, null, true, 0L, false);
+            assertNull(explorer.noticeText(), "the visible operation dialog owns the failure");
+            explorer.acceptOperation(failure, null, true, 0L, true);
+            assertEquals("Destination already exists", explorer.noticeText());
+            assertTrue(explorer.noticeIsError());
         }
     }
 

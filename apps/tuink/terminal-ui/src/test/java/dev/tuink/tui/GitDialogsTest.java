@@ -46,10 +46,15 @@ class GitDialogsTest {
             var apply = buttonBounds(placed, GitDialogs.Target.APPLY);
             var refresh = buttonBounds(placed, GitDialogs.Target.REFRESH);
             var cancel = buttonBounds(placed, GitDialogs.Target.CANCEL);
-            assertEquals(apply.rightExclusive() + 1, refresh.x());
-            assertEquals(apply.y(), refresh.y());
+            assertEquals(apply.rightExclusive() + 2, cancel.x());
+            assertEquals(apply.y(), cancel.y());
+            assertEquals(placed.bounds().x() + 1, refresh.x());
+            assertTrue(placed.scope().tabOrder().indexOf(GitDialogs.Target.APPLY)
+                < placed.scope().tabOrder().indexOf(GitDialogs.Target.REFRESH),
+                "Tab after the form fields must reach Apply before Refresh");
             assertEquals(width < 37 ? refresh.y() + 1 : refresh.y(), cancel.y());
-            assertEquals(placed.bounds().rightExclusive() - 2, cancel.rightExclusive());
+            assertEquals(placed.bounds().rightExclusive() - 1, cancel.rightExclusive());
+            assertEquals(placed.bounds().bottomExclusive() - 1, cancel.y());
             assertEquals(GitDialogs.Action.REFRESH, click(placed, refresh));
             assertEquals(GitDialogs.Action.CANCEL, click(placed, cancel));
         }
@@ -66,9 +71,10 @@ class GitDialogsTest {
         var stop = buttonBounds(placed, GitDialogs.Target.STOP);
         var cancel = buttonBounds(placed, GitDialogs.Target.CANCEL);
         assertEquals(details.y(), stop.y());
-        assertEquals(stop.y(), cancel.y());
+        assertEquals(stop.y() + 1, cancel.y());
+        assertEquals(placed.bounds().bottomExclusive() - 1, cancel.y());
         assertTrue(details.rightExclusive() < stop.x());
-        assertTrue(stop.rightExclusive() < cancel.x());
+        assertTrue(stop.bottomExclusive() <= cancel.y());
         assertEquals(GitDialogs.Action.DETAILS, click(placed, details));
         assertEquals(GitDialogs.Action.STOP, click(placed, stop));
         assertEquals(GitDialogs.Action.NONE, click(placed, cancel));
@@ -116,7 +122,7 @@ class GitDialogsTest {
             s.confirmation=java.util.stream.IntStream.range(0,100).mapToObj(i->"Operation detail "+i).toList();
             var p=GitDialogs.place(s,viewport);
             for(var target:p.scope().targets()) {
-                var bounds=target.placement().bounds();assertTrue(bounds.y()>p.bounds().y());assertTrue(bounds.bottomExclusive()<p.bounds().bottomExclusive(),target.id().toString());
+                var bounds=target.placement().bounds();assertTrue(bounds.y()>p.bounds().y());assertTrue(bounds.bottomExclusive()<=p.bounds().bottomExclusive(),target.id().toString());
             }
             focus(s,GitDialogs.Target.FILES);p=GitDialogs.place(s,viewport);p.handle(KeyStroke.of(KeyStroke.Key.END),null,this);
             assertNotEquals(dev.tuiframe.widget.ListView.State.initial(),s.files);
@@ -131,7 +137,7 @@ class GitDialogsTest {
             if(action!=RepositoryStash.Action.CREATE)s.stashEntry=new RepositoryStash.Entry("stash@{0}","b".repeat(40),1,"On main: saved work","main");
             s.refPicker=new dev.tuiframe.widget.DropDown<>(List.of(new dev.tuiframe.widget.DropDown.Option<>("All saved changes","All saved changes")),"All saved changes");s.name.set("restored");
             var p=GitDialogs.place(s,new Rect(0,0,38,17));assertNull(p.compact());
-            for(var target:p.scope().targets()){var b=target.placement().bounds();assertTrue(b.y()>p.bounds().y());assertTrue(b.bottomExclusive()<p.bounds().bottomExclusive(),action+" "+target.id());assertTrue(b.rightExclusive()<p.bounds().rightExclusive(),action+" "+target.id());}
+            for(var target:p.scope().targets()){var b=target.placement().bounds();assertTrue(b.y()>p.bounds().y());assertTrue(b.bottomExclusive()<=p.bounds().bottomExclusive(),action+" "+target.id());assertTrue(b.rightExclusive()<p.bounds().rightExclusive(),action+" "+target.id());}
             p.paint(new Canvas(new CellBuffer(17,38)),role->CellStyle.DEFAULT);
             var compact=GitDialogs.place(s,new Rect(0,0,24,8));assertNotNull(compact.compact());assertEquals(GitDialogs.Action.CANCEL,compact.handle(KeyStroke.of(KeyStroke.Key.ESCAPE),null,this));
         }
@@ -144,7 +150,7 @@ class GitDialogsTest {
             var commits=List.of(new RepositoryRewrite.Commit("b".repeat(40),List.of(HEAD.objectId()),"ONE\n"),new RepositoryRewrite.Commit("c".repeat(40),List.of("b".repeat(40)),"TWO\n"));
             var spec=new RepositoryRewrite.Spec(s.rewriteContext,mode,mode.rebase()?"":"b".repeat(40),mode.rebase()?"main":"","",0,false);
             var draft=new RepositoryRewrite.Draft(spec,before,mode.rebase()?"":"b".repeat(40),mode.rebase()?HEAD.objectId():"",mode.rebase()?HEAD.objectId():"",mode==RepositoryRewrite.Mode.INTERACTIVE?commits:commits.subList(0,1),List.of(),"history");GitRewriteDialog.seed(s,draft,false);
-            var p=GitDialogs.place(s,new Rect(0,0,38,20));assertNull(p.compact());for(var target:p.scope().targets()){var b=target.placement().bounds();assertTrue(b.y()>p.bounds().y(),target.id().toString());assertTrue(b.bottomExclusive()<p.bounds().bottomExclusive(),target.id().toString());assertTrue(b.rightExclusive()<p.bounds().rightExclusive(),target.id().toString());}p.paint(new Canvas(new CellBuffer(20,38)),role->CellStyle.DEFAULT);
+            var p=GitDialogs.place(s,new Rect(0,0,38,20));assertNull(p.compact());for(var target:p.scope().targets()){var b=target.placement().bounds();assertTrue(b.y()>p.bounds().y(),target.id().toString());assertTrue(b.bottomExclusive()<=p.bounds().bottomExclusive(),target.id().toString());assertTrue(b.rightExclusive()<p.bounds().rightExclusive(),target.id().toString());}p.paint(new Canvas(new CellBuffer(20,38)),role->CellStyle.DEFAULT);
             var retained=s.rewriteSteps;var small=GitDialogs.place(s,new Rect(0,0,24,8));assertNotNull(small.compact());small.paint(new Canvas(new CellBuffer(8,24)),role->CellStyle.DEFAULT);assertEquals(retained,s.rewriteSteps);assertEquals(GitDialogs.Action.CANCEL,small.handle(KeyStroke.of(KeyStroke.Key.ESCAPE),null,this));
         }
     }

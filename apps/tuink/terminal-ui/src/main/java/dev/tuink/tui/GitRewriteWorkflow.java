@@ -8,7 +8,7 @@ import java.util.function.Consumer;
 
 /** Retained replay plans; all writes and document decisions use the shared operation owner. */
 final class GitRewriteWorkflow implements AutoCloseable {
-    interface Host {
+    interface Host extends GitMessageHost {
         RepositorySnapshot repository();boolean current(RepositorySnapshot.Location location);boolean writeAvailable();
         Object intent();boolean sameIntent(Object intent);boolean dirty(Plan plan);void confirm(Plan plan);void write(Plan plan);
         void observed(RepositoryMerge.State state);void modal(boolean open);void stop(String id);void details(String id);
@@ -35,7 +35,7 @@ final class GitRewriteWorkflow implements AutoCloseable {
             if(closed||nonce!=token||!host.current(location))return;
             if(result.succeeded())accept.accept(result.value());else {
                 String message=result.failure()==null?"Cannot read replay inputs":result.failure().getMessage();
-                if(form!=null) {form.loading=false;form.error=message;}else host.warning(message);
+                MessageRouting.deliver(message,form!=null&&ui.gitDialog==form&&host.dialogVisible(form),text->{form.loading=false;form.error=text;},host::error);
             }
             host.invalidate();
         });host.invalidate();

@@ -7,6 +7,7 @@ import dev.tuiframe.geometry.Point;
 import dev.tuiframe.style.CellStyle;
 import dev.tuiframe.input.TuiInputEvent;
 import dev.tuiframe.widget.Button;
+import dev.tuiframe.widget.DialogActions;
 import dev.tuiframe.widget.DialogFocusTraversal;
 import dev.tuiframe.widget.FocusContext;
 import dev.tuiframe.widget.FocusManager;
@@ -87,11 +88,11 @@ final class OpenFileDialogView {
         if (folderRoot != null && layout.width() >= 27) {
             String label = "Open folder";
             String cancel = " Cancel ";
-            int total = label.length() + 2 + 2 + cancel.length() + 2;
-            int start = layout.left() + Math.max(1, (layout.width() - 2 - total) / 2);
-            Button ok = new Button(buttons.ok().row(), start, label);
-            buttons = new OpenFileDialogController.OpenDialogButtons(ok,
-                new Button(buttons.cancel().row(), start + ok.width() + 2, cancel));
+            var positions = DialogActions.layout(new Rect(layout.left(), layout.top(), layout.width(), layout.height()),
+                List.of(new Button(label), new Button(cancel)));
+            buttons = new OpenFileDialogController.OpenDialogButtons(
+                new Button(positions.get(0).y(), positions.get(0).x(), label),
+                new Button(positions.get(1).y(), positions.get(1).x(), cancel));
         }
         String hiddenLabel = showHiddenFiles ? "Hidden [x]" : "Hidden [ ]";
         Button hidden = Button.plain(layout.top() + 1,

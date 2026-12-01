@@ -752,15 +752,15 @@ class Regressions:
             session.expect(lambda: session.screen.lines[2].startswith("▾ docs/"), "selected folder as workspace root")
             session.send(b"\x05\x1b[F\r")  # Last entry is note.md; open it from Explorer.
             session.expect(lambda: "PATH_DOCUMENT" in session.screen.text
-                           and session.screen.lines[2][31:].strip() == "note.md", "relative document path")
+                           and session.screen.lines[1][31:].strip() == "note.md", "relative document path")
             session.send(b"\x02")
-            session.expect(lambda: session.screen.lines[2].strip() == "note.md", "relative path with hidden sidebar")
+            session.expect(lambda: session.screen.lines[1].strip() == "note.md", "relative path with hidden sidebar")
             session.send(b"\x02\x10")
-            session.expect(lambda: preview_selected(session.screen.text) and "note.md" in session.screen.lines[2],
+            session.expect(lambda: preview_selected(session.screen.text) and "note.md" in session.screen.lines[1],
                            "Live Preview retaining the relative path")
             session.send(b"\x10\x17")
             session.expect(lambda: preview_selected(session.screen.text, "live")
-                           and "note.md" in session.screen.lines[2], "Live Preview retaining the path after Source closes")
+                           and "note.md" in session.screen.lines[1], "Live Preview retaining the path after Source closes")
 
             session.send(b"\x05\x1b[F")
             explorer_menu("Copy...")
@@ -795,10 +795,10 @@ class Regressions:
             session.expect(lambda: moved.exists() and not document.exists() and "[Move here]" not in session.screen.text,
                            "moved document")
             session.send(b"\x02")
-            session.expect(lambda: session.screen.lines[2].strip() == str(moved), "Live Preview path after outside Move")
+            session.expect(lambda: session.screen.lines[1].strip() == str(moved), "Live Preview path after outside Move")
             row, column, _ = menus.open_item(session, menus.VIEW, "Document Path")
             menus.click(session, row, column)
-            session.expect(lambda: str(moved) not in session.screen.lines[2], "View hiding the path row")
+            session.expect(lambda: str(moved) not in session.screen.lines[1], "View hiding the path row")
             session.snapshot("paths-and-dialogs")
             session.finish()
             saved = dict(line.split("=", 1) for line in (session.home / ".config/tuink/tuink.properties").read_text().splitlines()
@@ -1109,6 +1109,7 @@ class Regressions:
             session.send(b"\x1b[H" + b"\x1b[B" * 5 + b"\r\r")
             session.expect(lambda: "U+1F600" in session.screen.text and "Line endings" in session.screen.text,
                            "the unmappable character without closing the panel")
+            assert sum("U+1F600" in line for line in session.screen.lines) == 1, "the dialog error must have one visible destination"
             assert document.read_bytes() == original
             assert "*" not in session.screen.lines[0], "failed validation made the document dirty"
             session.send(b"\x1b[27u")
@@ -1116,6 +1117,7 @@ class Regressions:
             session.expect(lambda: any("😀" in line and "Привет" in line
                                        for line in session.screen.lines),
                            "the unchanged text after cancelling the format panel")
+            assert "U+1F600" not in session.screen.text, "Cancel must not republish the previous error"
 
             open_format()
             session.send(b"\x1b[H\x1b[B")  # A changed draft must remain unapplied after resize/cancel.

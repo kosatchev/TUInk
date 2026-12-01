@@ -4,6 +4,8 @@ import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.widget.Button;
+import dev.tuiframe.widget.DialogActions;
+import java.util.List;
 import dev.tuiframe.widget.Modal;
 import dev.tuiframe.widget.PlacedModal;
 import dev.tuiframe.widget.Theme;
@@ -30,11 +32,11 @@ final class CompactDialogView {
         }
         Button label = width >= 16 ? new Button(" Esc: close ")
             : width >= 5 ? Button.plain("Esc") : Button.plain("X");
+        Rect action = DialogActions.layout(bounds, List.of(label)).get(0);
         Button close = width >= 16
-            ? new Button(bounds.bottomExclusive() - 1,
-                bounds.x() + (width - label.width()) / 2, label.text())
+            ? new Button(action.y(), action.x(), label.text())
             : Button.plain(bounds.bottomExclusive() - 1,
-                bounds.x() + Math.max(0, (width - label.width()) / 2), label.text());
+                action.isEmpty() ? Math.max(bounds.x(), bounds.rightExclusive() - label.width()) : action.x(), label.text());
         return new Placement(new Modal(width, height, title).layout(bounds), close);
     }
 

@@ -52,6 +52,7 @@ final class TabUiState implements AutoCloseable {
     Explorer openFileTree;
     FilePickerOpenWorkflow.OpenRequest pendingOpen;
     FilePickerOpenWorkflow.Result deferredOpenResult;
+    FilePickerOpenWorkflow.Result announcedOpenResult;
     FileOpenContext deferredOpenContext;
     FileOpenContext encodingOpenContext;
     final SearchPresentation searchPresentation = new SearchPresentation();
@@ -125,6 +126,7 @@ final class TabUiState implements AutoCloseable {
             overwriteApproval = null;
             snapshotOverwriteApproval = null;
             deferredOpenResult = null;
+            announcedOpenResult = null;
             deferredOpenContext = null;
             encodingOpenContext = null;
             if (openFileTree != null) {

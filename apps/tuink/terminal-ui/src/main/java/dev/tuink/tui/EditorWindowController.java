@@ -345,6 +345,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             }
             public void stop(String id) { gitOperationCommand(TuinkCommand.GIT_OPERATION_STOP, new CommandInvocation(TuinkCommand.GIT_OPERATION_STOP.id(), java.util.Map.of("operation", id))); }
             public void warning(String message) { notice().warning(message); }
+            public void error(String message) { notice().error(message); }
+            public boolean dialogVisible(GitDialogs.State owner) {
+                return modalState().isGitDialog() && uiSessionState.gitDialog == owner;
+            }
             public void invalidate() { eventLoop.invalidate(); }
             public List<String> dirtyPaths(RepositorySnapshot.Location location) {
                 return gitDirtyPaths(location).stream().sorted().map(uri->GitPath.display(Path.of(java.net.URI.create(uri)).toString())).toList();
@@ -365,6 +369,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             public void modal(boolean open){cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);topMenu.close();setModal(open?UiModalState.gitDialog():UiModalState.none());}
             public void invalidate(){eventLoop.invalidate();}
             public void warning(String message){notice().warning(message);}
+            public void error(String message) { notice().error(message); }
+            public boolean dialogVisible(GitDialogs.State owner) {
+                return modalState().isGitDialog() && uiSessionState.gitDialog == owner;
+            }
             public void remotes(dev.tuink.project.git.RepositoryNetwork.Catalog catalog){var tab=new GitRemotesTab(catalog,EditorWindowController.this::copyGitText);tab.onRemote(remote->gitNetwork.remote(dev.tuink.project.git.RepositoryNetwork.ConfigAction.EDIT));showGitInspection(tab);}
             public boolean dirty(dev.tuink.project.git.RepositoryNetwork.Plan plan){return !gitWriteDirtyPaths(plan).isEmpty();}
             public void resolveDirty(dev.tuink.project.git.RepositoryNetwork.Plan plan){gitWorkflow.confirm(plan);}
@@ -392,6 +400,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             public void details(String id){setModal(UiModalState.none());uiSessionState.gitDialog=null;gitOperationCommand(TuinkCommand.GIT_OPERATION_DETAILS,new CommandInvocation(TuinkCommand.GIT_OPERATION_DETAILS.id(),java.util.Map.of("operation",id)));}
             public void modal(boolean open){cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);topMenu.close();setModal(open?UiModalState.gitDialog():UiModalState.none());}
             public void warning(String text){notice().warning(text==null?"Git operation is unavailable":text);}
+            public void error(String message) { notice().error(message); }
+            public boolean dialogVisible(GitDialogs.State owner) {
+                return modalState().isGitDialog() && uiSessionState.gitDialog == owner;
+            }
             public void invalidate(){eventLoop.invalidate();}
             public java.util.function.Consumer<String> copy(){return EditorWindowController.this::copyGitText;}
         });
@@ -409,6 +421,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             public void stop(String id){gitOperationCommand(TuinkCommand.GIT_OPERATION_STOP,new CommandInvocation(TuinkCommand.GIT_OPERATION_STOP.id(),java.util.Map.of("operation",id)));}
             public void details(String id){setModal(UiModalState.none());uiSessionState.gitDialog=null;gitOperationCommand(TuinkCommand.GIT_OPERATION_DETAILS,new CommandInvocation(TuinkCommand.GIT_OPERATION_DETAILS.id(),java.util.Map.of("operation",id)));}
             public void warning(String text){notice().warning(text==null?"History replay is unavailable":text);}
+            public void error(String message) { notice().error(message); }
+            public boolean dialogVisible(GitDialogs.State owner) {
+                return modalState().isGitDialog() && uiSessionState.gitDialog == owner;
+            }
             public void invalidate(){eventLoop.invalidate();}
         });
         var localGitHost=new GitLocalToolsWorkflow.Host(){
@@ -429,6 +445,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             public void stop(String id){gitOperationCommand(TuinkCommand.GIT_OPERATION_STOP,new CommandInvocation(TuinkCommand.GIT_OPERATION_STOP.id(),java.util.Map.of("operation",id)));}
             public void details(String id){setModal(UiModalState.none());uiSessionState.gitDialog=null;gitOperationCommand(TuinkCommand.GIT_OPERATION_DETAILS,new CommandInvocation(TuinkCommand.GIT_OPERATION_DETAILS.id(),java.util.Map.of("operation",id)));}
             public void warning(String text){notice().warning(text==null?"Local Git tool is unavailable":text);}
+            public void error(String message) { notice().error(message); }
+            public boolean dialogVisible(GitDialogs.State owner) {
+                return modalState().isGitDialog() && uiSessionState.gitDialog == owner;
+            }
             public void invalidate(){eventLoop.invalidate();}
             public java.util.function.Consumer<String> copy(){return EditorWindowController.this::copyGitText;}
         };
@@ -450,6 +470,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             public void stop(String id){gitOperationCommand(TuinkCommand.GIT_OPERATION_STOP,new CommandInvocation(TuinkCommand.GIT_OPERATION_STOP.id(),java.util.Map.of("operation",id)));}
             public void details(String id){setModal(UiModalState.none());uiSessionState.gitDialog=null;gitOperationCommand(TuinkCommand.GIT_OPERATION_DETAILS,new CommandInvocation(TuinkCommand.GIT_OPERATION_DETAILS.id(),java.util.Map.of("operation",id)));}
             public void warning(String text){notice().warning(text==null?"History recovery is unavailable":text);}
+            public void error(String message) { notice().error(message); }
+            public boolean dialogVisible(GitDialogs.State owner) {
+                return modalState().isGitDialog() && uiSessionState.gitDialog == owner;
+            }
             public void invalidate(){eventLoop.invalidate();}
             public java.util.function.Consumer<String> copy(){return EditorWindowController.this::copyGitText;}
         });
@@ -480,6 +504,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             public void stop(String id){gitOperationCommand(TuinkCommand.GIT_OPERATION_STOP,new CommandInvocation(TuinkCommand.GIT_OPERATION_STOP.id(),java.util.Map.of("operation",id)));}
             public void details(String id){setModal(UiModalState.none());uiSessionState.gitDialog=null;gitOperationCommand(TuinkCommand.GIT_OPERATION_DETAILS,new CommandInvocation(TuinkCommand.GIT_OPERATION_DETAILS.id(),java.util.Map.of("operation",id)));}
             public void warning(String text){notice().warning(text==null?"Stash is unavailable":text);}
+            public void error(String message) { notice().error(message); }
+            public boolean dialogVisible(GitDialogs.State owner) {
+                return modalState().isGitDialog() && uiSessionState.gitDialog == owner;
+            }
             public void invalidate(){eventLoop.invalidate();}
             public java.util.function.Consumer<String> copy(){return EditorWindowController.this::copyGitText;}
         });
@@ -5411,16 +5439,21 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     || coordinator.observation().workingFolder() != null && Path.of(java.net.URI.create(coordinator.observation().workingFolder()))
                         .startsWith(Path.of(java.net.URI.create(run.operation().location().workTree())))) coordinator.refreshAfterWrite();
             invalidateGitSavedViews(run.operation().location());
-            var active = sessionContext.activePresentation();
-            if (active == gitOperationPresentation || active instanceof GitOperationTab details && details.operationId.equals(run.id())) {
-                String message = gitOperation.view().message();
-                if (result.succeeded() && !result.stopped()) notice().info(message);
-                else notice().warning(message);
-            }
         }
         if(GitAdvancedWorkflow.owns(run.operation())){if(!GitAdvancedWorkflow.form(uiSessionState.gitDialog))gitWorkflow.finished(run.operation(),result);gitAdvanced.finished(result);}else if(run.operation() instanceof RepositoryLocal.Request){if(!GitLocalToolsWorkflow.form(uiSessionState.gitDialog))gitWorkflow.finished(run.operation(),result);gitLocalTools.finished(result);}else if(run.operation() instanceof dev.tuink.project.git.RepositoryRecovery.Plan){if(!GitRecoveryWorkflow.form(uiSessionState.gitDialog))gitWorkflow.finished(run.operation(),result);gitRecovery.finished(result);}else if(run.operation() instanceof dev.tuink.project.git.RepositoryRewrite.Plan){if(!GitRewriteWorkflow.form(uiSessionState.gitDialog))gitWorkflow.finished(run.operation(),result);gitRewrite.finished(result);}else if(run.operation() instanceof dev.tuink.project.git.RepositoryStash.Plan stash){if(!GitStashWorkflow.form(uiSessionState.gitDialog))gitWorkflow.finished(run.operation(),result);gitStash.finished(stash,result);}else if(run.operation() instanceof dev.tuink.project.git.RepositoryMerge.Plan){if(!GitMergeWorkflow.form(uiSessionState.gitDialog))gitWorkflow.finished(run.operation(),result);gitMerge.finished(result);}else if(run.operation() instanceof dev.tuink.project.git.RepositoryNetwork.Plan||run.operation() instanceof dev.tuink.project.git.RepositoryNetwork.Change||run.operation() instanceof dev.tuink.project.git.RepositoryNetwork.Creation)gitNetwork.finished(run.operation(),result);else gitWorkflow.finished(run.operation(), result);
         if (run.operation() instanceof dev.tuink.project.git.RepositoryRecovery.Plan ||run.operation() instanceof dev.tuink.project.git.RepositoryRewrite.Plan ||run.operation() instanceof dev.tuink.project.git.RepositoryStash.Plan || run.operation() instanceof dev.tuink.project.git.RepositoryCommit.Request || run.operation() instanceof RepositoryRefs.Change || run.operation() instanceof dev.tuink.project.git.RepositoryNetwork.Plan ||run.operation() instanceof dev.tuink.project.git.RepositoryNetwork.Change) {
             uiSessionState.sidebar.branches.requestCatalog(); uiSessionState.sidebar.history.reload();
+        }
+        var active = sessionContext.activePresentation();
+        boolean detailsOwnResult = active instanceof GitOperationTab details && details.operationId.equals(run.id());
+        boolean formOwnsResult = modalState().isGitDialog() && uiSessionState.gitDialog != null
+            && run.id().equals(uiSessionState.gitDialog.operationId) && !uiSessionState.gitDialog.error.isEmpty();
+        if (result.succeeded() && !result.stopped()) {
+            if (gitOperationContext() && (active == gitOperationPresentation || detailsOwnResult))
+                notice().info(gitOperation.view().message());
+        } else if (!formOwnsResult && !detailsOwnResult) {
+            String repositoryPath = GitPath.display(Path.of(java.net.URI.create(run.operation().location().workTree())).toString());
+            notice().error(run.operation().label() + ": " + gitOperation.view().message() + " (" + repositoryPath + ")");
         }
         if(run.operation() instanceof RepositoryRefs.Change||run.operation() instanceof dev.tuink.project.git.RepositoryRecovery.Plan)for(var view:sessionContext.presentations())
             if(view instanceof GitTextTab text&&!(text instanceof GitOperationTab)&&text.repositoryDirectory!=null
@@ -7076,9 +7109,16 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         // folder change. Its tree, modal and focus effects require the old owner.
         if (!filesUi || fileOperationIntent != inputIntentRevision || uiSessionState.sidebar.notesFocused()
             || tree == null || tree.operations() != outcome.operations()) {
+            if (!result.succeeded()) notice().error(fileOperationFailure(result));
             eventLoop.invalidate(); return;
         }
-        tree.acceptOperation(result, outcome.historyAction(), uiSessionState.showFileHistoryNotificationsSetting, System.nanoTime());
+        boolean dialogOwnsFailure = modalState().isExplorerFiles() && explorerFiles.dialog() != null
+            && globalUi.explorerDialog == explorerFiles.dialog();
+        boolean panelOwnsFailure = !dialogOwnsFailure && uiSessionState.sidebar.visible && modalState().isNone();
+        tree.acceptOperation(result, outcome.historyAction(), uiSessionState.showFileHistoryNotificationsSetting,
+            System.nanoTime(), panelOwnsFailure);
+        if (!result.succeeded() && !dialogOwnsFailure && !panelOwnsFailure)
+            notice().error(fileOperationFailure(result));
         if (result.succeeded()) {
             cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
             globalUi.explorerDialog = null;
@@ -7091,6 +7131,16 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             }
         }
         eventLoop.invalidate();
+    }
+
+    private static String fileOperationFailure(dev.tuiframe.explorer.file.ExplorerFileService.Result result) {
+        String action = switch (result.action()) {
+            case CREATE_FILE -> "Create file"; case CREATE_DIRECTORY -> "Create folder";
+            case COPY -> "Copy"; case MOVE -> "Move"; case RENAME -> "Rename";
+            case DELETE -> "Delete"; case TRASH -> "Move to Trash";
+        };
+        return action + " failed: " + (result.destination() == null ? result.source() : result.destination())
+            + ": " + (result.failure() == null ? "Unknown failure" : result.failure().getMessage());
     }
 
     private void refreshRelocatedPresentations(List<ExplorerFileController.Binding> bindings) {
@@ -8181,8 +8231,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     setModal(recipient, UiModalState.none());
                     UiEffects.notice(notice(recipient), SaveWorkflow.Notice.success(outcome.message()), submittedNoticeRevision);
                 } else {
-                    draft.error = outcome.message();
-                    notice(recipient).error(outcome.message());
+                    MessageRouting.deliver(outcome.message(), !background(recipient) && modalState().isDocumentFormat(),
+                        message -> draft.error = message,
+                        message -> {
+                            Path path = JvmDocumentStorage.pathOf(document.view().state().getCurrentResource());
+                            notice().error("Document format" + (path == null ? "" : " (" + path + ")") + ": " + message);
+                        });
                 }
                 eventLoop.invalidate();
             });
@@ -8247,7 +8301,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if ((documentPromptActive || newerControlFocused) && (restorePicker || result.pendingExplicitOpenPath() != null)) {
             owner.deferredOpenResult = result;
             owner.deferredOpenContext = context;
-            if (result.noticeKind() == FilePickerOpenWorkflow.NoticeKind.ERROR) notice(recipient).error(result.message());
+            if (result.noticeKind() == FilePickerOpenWorkflow.NoticeKind.ERROR) {
+                if (owner.announcedOpenResult != result) notice(recipient).error(result.message());
+                owner.announcedOpenResult = result;
+            }
             else UiEffects.information(notice(recipient), "Finish the current dialog to choose the file encoding", submittedNoticeRevision);
             return;
         }
@@ -8293,7 +8350,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             }
             case ERROR -> {
                 if (owner.openFileMode) owner.pickerNotice = result.notice();
-                else notice(recipient).error(result.message());
+                else if (owner.announcedOpenResult != result) notice(recipient).error(result.message());
+                owner.announcedOpenResult = null;
             }
         }
         // Foreground Open intentionally hands its success to the opened ViewId.
@@ -8346,6 +8404,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     /** Queued/opaque reads keep the old view usable; an actual preview gets its own owner. */
     private void startPickerOpen(UiRecipient origin, FilePickerOpenWorkflow.OpenRequest selected, FileOpenContext context) {
         origin.state().deferredOpenResult = null;
+        origin.state().announcedOpenResult = null;
         origin.state().deferredOpenContext = null;
         origin.state().encodingOpenContext = null;
         origin.state().openFileMode = false;

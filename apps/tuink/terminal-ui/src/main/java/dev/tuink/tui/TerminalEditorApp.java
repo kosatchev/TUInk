@@ -67,6 +67,7 @@ import dev.tuink.tui.style.UiStyles;
 import dev.tuiframe.jline.TerminalSession;
 import dev.tuiframe.jline.TerminalRuntime;
 import dev.tuiframe.widget.Button;
+import dev.tuiframe.widget.DialogActions;
 import dev.tuiframe.widget.DialogAttention;
 import dev.tuiframe.widget.DialogAttentionPainter;
 import dev.tuiframe.widget.FocusManager;
@@ -895,9 +896,9 @@ public class TerminalEditorApp {
 
     private Button helpCloseButton(HelpDialogLayout layout) {
         String closeText = " Close ";
-        int col = layout.left() + Math.max(1, (layout.width() - (closeText.length() + 2)) / 2);
-        int row = layout.top() + layout.height() - 1;
-        return new Button(row, col, closeText);
+        var position = DialogActions.layout(new Rect(layout.left(), layout.top(), layout.width(), layout.height()),
+            List.of(new Button(closeText))).get(0);
+        return new Button(position.y(), position.x(), closeText);
     }
 
     HelpOverlayPlacement helpOverlayPlacement(int rows, int cols, HelpPage page) {

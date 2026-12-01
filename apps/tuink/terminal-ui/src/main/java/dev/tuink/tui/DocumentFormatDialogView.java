@@ -14,6 +14,8 @@ import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TuiInputEvent;
 import dev.tuiframe.text.TerminalPlainText;
 import dev.tuiframe.widget.Button;
+import dev.tuiframe.widget.DialogMessage;
+import dev.tuiframe.widget.DialogActions;
 import dev.tuiframe.widget.FocusManager;
 import dev.tuiframe.widget.FocusResetPolicy;
 import dev.tuiframe.widget.FocusScope;
@@ -225,18 +227,12 @@ final class DocumentFormatDialogView {
             : state.purpose == Purpose.OPEN ? "Choose file" : state.confirmDiscard ? "Discard and reopen" : "Reopen";
         Button apply = new Button(primary);
         Button cancel = new Button("Cancel");
-        int buttonRow = Math.max(bounds.y(), bounds.bottomExclusive() - 2);
-        int cancelX = Math.max(bounds.x(), bounds.rightExclusive() - cancel.width() - 2);
-        int applyX = Math.max(bounds.x(), cancelX - apply.width() - 2);
-        if (!compact) {
-            targets.add(new RoutedTarget<>(Target.APPLY, apply.layout(new Rect(applyX, buttonRow, apply.width(), 1))
-                .mapOutput(ignored -> (Runnable) () -> {}), space, true, applyAllowed && !state.busy));
-        }
-        int cancelWidth = Math.min(cancel.width(), bounds.width());
-        targets.add(new RoutedTarget<>(Target.CANCEL,
-            cancel.layout(new Rect(Math.min(cancelX, Math.max(bounds.x(), bounds.rightExclusive() - cancelWidth)),
-                buttonRow, cancelWidth, Math.min(1, bounds.height())))
-                .mapOutput(ignored -> (Runnable) () -> {}), space, true, bounds.width() >= cancel.width()));
+        var actions = compact ? List.of(cancel) : List.of(apply, cancel);
+        var actionBounds = DialogActions.layout(bounds, actions);
+        if (!compact) targets.add(new RoutedTarget<>(Target.APPLY, apply.layout(actionBounds.get(0))
+            .mapOutput(ignored -> (Runnable) () -> {}), space, true, applyAllowed && !state.busy));
+        targets.add(new RoutedTarget<>(Target.CANCEL, cancel.layout(actionBounds.get(actionBounds.size() - 1))
+            .mapOutput(ignored -> (Runnable) () -> {}), space, true, !actionBounds.get(actionBounds.size() - 1).isEmpty()));
         List<Target> order = targets.stream().map(RoutedTarget::id).toList();
         FocusScope<Target, Runnable> scope = new FocusScope<>(state, FocusResetPolicy.FIRST_FOCUSABLE,
             targets, order, order);
@@ -305,8 +301,7 @@ final class DocumentFormatDialogView {
                     : "Reading document; Esc cancels" : state.error != null ? state.error
                     : state.confirmDiscard ? "Unsaved edits will be discarded. Cancel keeps them."
                     : state.purpose == Purpose.FORMAT ? state.currentDescription : "Read original file bytes with the selected encoding";
-                CellText.drawClipped(canvas, bounds().x() + 2, bounds().bottomExclusive() - 4,
-                    TerminalPlainText.singleLine(note), body, Math.max(0, bounds().width() - 4));
+                DialogMessage.paint(canvas, theme, new Rect(bounds().x() + 2, bounds().bottomExclusive() - 3, Math.max(0, bounds().width() - 4), 1), note, state.error != null);
             }
             for (Target id : scope.tabOrder()) {
                 var target = scope.target(id).orElseThrow();

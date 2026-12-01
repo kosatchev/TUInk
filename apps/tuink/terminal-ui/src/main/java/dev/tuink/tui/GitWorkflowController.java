@@ -7,7 +7,7 @@ import java.util.function.*;
 
 /** Window-owned drafts and bounded asynchronous preparation; all writes share the operation owner. */
 final class GitWorkflowController implements AutoCloseable {
-    interface Host {
+    interface Host extends GitMessageHost {
         RepositorySnapshot repository();
         boolean current(RepositorySnapshot.Location location);
         boolean dirty(RepositoryStage.Request request);
@@ -363,7 +363,7 @@ final class GitWorkflowController implements AutoCloseable {
         if(result.succeeded()){
             cancel();
         }else if(state.mode==GitDialogs.Mode.COMMIT){state.stale=true;nextCheck=clock.getAsLong()+1_000_000_000L;}
-        else if(state.mode==GitDialogs.Mode.IDENTITY)load(state,true);
+        else if(state.mode==GitDialogs.Mode.IDENTITY)state.stale=true;
         else if(state.mode==GitDialogs.Mode.REFS||state.mode==GitDialogs.Mode.WRITE)state.stale=true;
         host.invalidate();
     }

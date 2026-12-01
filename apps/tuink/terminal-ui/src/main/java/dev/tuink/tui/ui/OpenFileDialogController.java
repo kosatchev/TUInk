@@ -2,6 +2,7 @@ package dev.tuink.tui.ui;
 
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.widget.Button;
+import dev.tuiframe.widget.DialogActions;
 
 /** Geometry-only composition helpers for TUInk's open-file dialog. */
 public final class OpenFileDialogController {
@@ -52,11 +53,10 @@ public final class OpenFileDialogController {
     public static OpenDialogButtons buttonsForLayout(OpenDialogLayout layout) {
         String ok = "  OK  ";
         String cancel = " Cancel ";
-        int total = (ok.length() + 2) + 2 + (cancel.length() + 2);
-        int start = layout.left() + Math.max(1, (layout.width() - 2 - total) / 2);
-        int row = layout.top() + Math.max(0, layout.height() - 1);
-        Button okButton = new Button(row, start, ok);
-        Button cancelButton = new Button(row, start + okButton.width() + 2, cancel);
+        var positions = DialogActions.layout(new Rect(layout.left(), layout.top(), layout.width(), layout.height()),
+            java.util.List.of(new Button(ok), new Button(cancel)));
+        Button okButton = new Button(positions.get(0).y(), positions.get(0).x(), ok);
+        Button cancelButton = new Button(positions.get(1).y(), positions.get(1).x(), cancel);
         return new OpenDialogButtons(okButton, cancelButton);
     }
 }

@@ -9,7 +9,7 @@ import java.util.function.Consumer;
 
 /** Recovery reads use workers; writes and unsaved-document choices keep their common owner. */
 final class GitRecoveryWorkflow implements AutoCloseable {
-    interface Host {
+    interface Host extends GitMessageHost {
         RepositorySnapshot repository();boolean current(RepositorySnapshot.Location location);boolean writeAvailable();Object intent();boolean sameIntent(Object intent);
         boolean dirty(Plan plan);void confirm(Plan plan);void write(Plan plan);void show(GitTextTab tab);void updated(GitReflogTab tab,Catalog catalog);void view(RepositoryRefs.Target target);
         void modal(boolean open);void stop(String id);void details(String id);void warning(String text);void invalidate();Consumer<String> copy();
@@ -23,7 +23,7 @@ final class GitRecoveryWorkflow implements AutoCloseable {
     private <T> void read(RepositorySnapshot.Location location,Job<T> job,Consumer<T> accept) {
         long token=++nonce;reads.cancelRead();reads.submit(()->{try{return job.run(token);}finally{host.invalidate();}},result->{
             if(closed||token!=nonce||!host.current(location))return;
-            if(result.succeeded())accept.accept(result.value());else {String message=result.failure()==null?"Recovery read failed":result.failure().getMessage();if(form!=null){form.loading=false;form.error=message;}host.warning(message);}
+            if(result.succeeded())accept.accept(result.value());else {String message=result.failure()==null?"Recovery read failed":result.failure().getMessage();MessageRouting.deliver(message,form!=null&&ui.gitDialog==form&&host.dialogVisible(form),text->{form.loading=false;form.error=text;},host::error);}
             host.invalidate();
         });host.invalidate();
     }

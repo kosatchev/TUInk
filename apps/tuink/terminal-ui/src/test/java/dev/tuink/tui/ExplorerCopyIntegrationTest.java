@@ -177,6 +177,8 @@ class ExplorerCopyIntegrationTest {
             chooseDestination(window, occupied);
             chooseApply(window);
             window.await(() -> !window.documentIo.busy() && dialog.error != null);
+            assertNull(window.ui.sidebar.tree.noticeText(), "no second error beneath the operation dialog");
+            assertFalse(window.controller.notificationState().isError());
             assertSame(dialog, window.controller.explorerFileDialog());
             assertEquals("occupied", dialog.field.text());
             assertEquals("original", Files.readString(window.document));

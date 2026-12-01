@@ -12,6 +12,8 @@ import dev.tuiframe.input.TuiInputEvent;
 import dev.tuiframe.style.CellStyle;
 import dev.tuiframe.text.TerminalPlainText;
 import dev.tuiframe.widget.Button;
+import dev.tuiframe.widget.DialogMessage;
+import dev.tuiframe.widget.DialogActions;
 import dev.tuiframe.widget.FocusManager;
 import dev.tuiframe.widget.FocusResetPolicy;
 import dev.tuiframe.widget.FocusScope;
@@ -170,6 +172,9 @@ final class ExplorerFileDialogView {
         FocusSpace space = FocusSpace.root(viewport);
         ArrayList<RoutedTarget<Target, Runnable>> targets = new ArrayList<>();
         FileTreeView.Placement tree = null;
+        var actionControls = new ArrayList<Button>();
+        var actionIds = new ArrayList<Target>();
+        var actionEnabled = new ArrayList<Boolean>();
         if (!compact) {
             if (state.tree != null) {
                 Rect treeBounds = new Rect(bounds.x() + 2, bounds.y() + 4, Math.max(0, width - 4), Math.max(0, height - 8));
@@ -203,14 +208,14 @@ final class ExplorerFileDialogView {
             boolean ready = !state.busy && state.operationAvailable && (state.creating() || state.inspected != null)
                 && state.destinationAllowed()
                 && (state.tree == null || !state.tree.loading() && state.tree.directoryFailure() == null);
-            targets.add(new RoutedTarget<>(Target.APPLY, apply.layout(new Rect(bounds.x() + 2,
-                bounds.bottomExclusive() - 2, apply.width(), 1)).mapOutput(ignored -> (Runnable) () -> {}), space, true, ready));
+            actionControls.add(apply); actionIds.add(Target.APPLY); actionEnabled.add(ready);
         }
-        Button cancel = new Button("Cancel");
-        targets.add(new RoutedTarget<>(Target.CANCEL, cancel.layout(new Rect(
-            Math.max(bounds.x(), bounds.rightExclusive() - cancel.width() - 2),
-            Math.max(bounds.y(), bounds.bottomExclusive() - 2), Math.min(cancel.width(), width), Math.min(1, height)))
-            .mapOutput(ignored -> (Runnable) () -> {}), space, true, !state.busy));
+        actionControls.add(new Button("Cancel")); actionIds.add(Target.CANCEL); actionEnabled.add(!state.busy);
+        var actionBounds = DialogActions.layout(bounds, actionControls);
+        for (int i = 0; i < actionControls.size(); i++) {
+            targets.add(new RoutedTarget<>(actionIds.get(i), actionControls.get(i).layout(actionBounds.get(i))
+                .mapOutput(ignored -> (Runnable) () -> {}), space, true, actionEnabled.get(i)));
+        }
         var order = targets.stream().map(RoutedTarget::id).sorted().toList();
         var scope = new FocusScope<>(state, FocusResetPolicy.FIRST_FOCUSABLE, targets, order, order);
         state.focus.context(scope, Target.CANCEL);
@@ -286,8 +291,7 @@ final class ExplorerFileDialogView {
                         ? dev.tuiframe.widget.ControlStyles.ink(body, dev.tuiframe.style.CellColor.GRAY_128) : body, 6);
                 String message = state.busy ? "Working; wait for the operation to finish" : state.error;
                 if (message == null && state.tree != null) message = "To: " + state.display(state.destinationFolder());
-                if (message != null) CellText.drawClipped(canvas, x, bounds().bottomExclusive() - 3,
-                    TerminalPlainText.singleLine(message), state.error == null ? body : errorStyle, width);
+                DialogMessage.paint(canvas, theme, new Rect(x, bounds().bottomExclusive() - 3, width, 1), message, !state.busy && state.error != null);
             }
             for (Target id : scope.tabOrder()) {
                 var target = scope.target(id).orElseThrow();

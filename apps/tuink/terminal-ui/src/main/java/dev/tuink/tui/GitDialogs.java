@@ -431,24 +431,24 @@ final class GitDialogs {
         var buttons = new ArrayList<>(actions);
         if (state.details) buttons.add(new FooterButton(Target.DETAILS, "Details", true));
         if (state.canStop) buttons.add(new FooterButton(Target.STOP, "Stop", true));
-        var cancel = new Button("Cancel");
-        int left = bounds.x() + 2;
-        int right = bounds.rightExclusive() - 2;
-        int bottomRow = bounds.bottomExclusive() - 2;
-        int cancelX = right - cancel.width();
-        int width = buttons.stream().mapToInt(action -> action.control().width() + 1).sum();
-        int y = width > cancelX - left ? bottomRow - 1 : bottomRow;
-        int x = left;
+        var main = new ArrayList<FooterButton>();
+        var extra = new ArrayList<FooterButton>();
         for (var action : buttons) {
-            int buttonWidth = action.control().width();
-            if (y < bottomRow && x + buttonWidth > right) {
-                x = left;
-                y = bottomRow;
-            }
-            button(targets, action.id(), action.control(), new Rect(x, y, buttonWidth, 1), space, action.enabled());
-            x += buttonWidth + 1;
+            if (action.id() == Target.APPLY || action.id() == Target.SAVE) main.add(action);
+            else extra.add(action);
         }
-        button(targets, Target.CANCEL, cancel, new Rect(cancelX, bottomRow, cancel.width(), 1), space, !state.busy);
+        main.add(new FooterButton(Target.CANCEL, "Cancel", !state.busy));
+        var positions = DialogActions.layout(bounds, extra.stream().map(FooterButton::control).toList(),
+            main.stream().map(FooterButton::control).toList());
+        var layoutOrder = new ArrayList<>(extra);
+        layoutOrder.addAll(main);
+        var byId = new EnumMap<Target, Rect>(Target.class);
+        for (int i = 0; i < layoutOrder.size(); i++) byId.put(layoutOrder.get(i).id(), positions.get(i));
+        // Relocation must not put Refresh before Apply in keyboard form submission.
+        for (var action : buttons)
+            button(targets, action.id(), action.control(), byId.get(action.id()), space, action.enabled());
+        var dismiss = main.get(main.size() - 1);
+        button(targets, dismiss.id(), dismiss.control(), byId.get(dismiss.id()), space, dismiss.enabled());
     }
 
     static void field(List<RoutedTarget<Target,Runnable>> targets,List<Label> labels,Target id,TextField field,String label,int x,int y,int width,FocusSpace space,boolean enabled){
@@ -512,7 +512,7 @@ final class GitDialogs {
             frame.paint(canvas,theme,WidgetState.NORMAL);var body=theme.resolveStyle(WidgetThemeKeys.MODAL_BODY);
             for(var label:labels)CellText.drawClipped(canvas,bounds().x()+2,label.y(),TerminalPlainText.singleLine(label.text()),body,Math.max(0,bounds().width()-4));
             String status=state.busy?UiSymbols.label("Working… · Details shows Git output"):state.loading?UiSymbols.label("Reading Git…"):!state.error.isEmpty()?state.error:state.validation();
-            CellText.drawClipped(canvas,bounds().x()+2,bounds().bottomExclusive()-4,TerminalPlainText.singleLine(status),body,Math.max(0,bounds().width()-4));
+            DialogMessage.paint(canvas,theme,new Rect(bounds().x()+2,bounds().bottomExclusive()-4,Math.max(0,bounds().width()-4),1),status,!state.busy&&!state.loading&&(!state.error.isEmpty()||!state.validation().isEmpty()));
             for(var target:scope.targets())target.placement().paint(canvas,theme,state.focus.peekContext(scope,target.id()).orElseThrow().widgetState());
             if(picker!=null)picker.paintPopup(canvas,theme,WidgetState.FOCUSED);
             if(refPicker!=null)refPicker.paintPopup(canvas,theme,WidgetState.FOCUSED);

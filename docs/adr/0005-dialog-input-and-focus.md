@@ -21,6 +21,20 @@ their own controls. These require separate input and focus policies.
 
 TUIframe provides the shared behavior in `tuiframe-widgets`:
 
+- `DialogActions` uses one layout policy: primary action followed by Cancel/Close
+  at the right end of the lower frame border; secondary actions at the left.
+  There are two cells between neighboring buttons. Secondary actions wrap above
+  first; the primary pair stays together while it fits. At smaller widths the
+  primary action moves directly above dismiss, which remains on the border.
+  The API returns secondary bounds followed by primary bounds, retaining order
+  within each group. Keyboard submission retains the form's semantic order:
+  the primary action precedes secondary footer actions, so Tab after the last
+  field cannot accidentally activate Refresh and reset the draft.
+  Empty bounds never expose a truncated clickable label.
+  File/folder pickers, help and compact dialogs use this policy too. Field-specific
+  controls and inline confirmation/Save As bars keep their own surface layout.
+- `DialogMessage` renders the application's selected message using the shared
+  modal error/body roles. It does not choose an operation owner or publish notifications.
 - `DialogMode` distinguishes `NON_BLOCKING`, `BLOCKING`, and `EXCLUSIVE`.
   Non-blocking dialogs allow content editing; blocking dialogs allow read-only
   access; exclusive dialogs reject all content input and exclude content from
@@ -282,3 +296,30 @@ resize, focus transitions, and color and monochrome rendering.
 
 TUIframe does not define editor commands, execute document operations, own a
 window stack, or choose an application's dialog mode.
+
+## One visible destination per operation outcome
+
+TUInk's `MessageRouting` sends an error to its captured visible owner, otherwise
+its editor notification fallback. Workflow nonce, repository and form identity
+checks still reject stale results. Visibility includes modal visibility, so a
+retained draft hidden behind another window cannot silently swallow a failure.
+Message text is never used as an operation identity or a suppression key.
+
+- Field/form validation and failures of operations started in an open dialog stay
+  in that dialog's message area. The draft remains available for correction.
+- Panel operations report in the originating panel. Explorer refresh/history
+  effects still run when its operation dialog owns the error, without installing
+  another tree notification.
+- Failures without a visible owner use a persistent editor error, with operation
+  and resource context for background completion. Informational successes may expire.
+- Closing a dialog does not republish its existing error. A new result arriving
+  after its owner is unavailable can use the fallback. Cancellation/stale callbacks
+  retain their existing cancellation rules.
+- Git write completion selects its destination after the workflow updates the
+  form. An open operation-details view owns the result without another editor alert.
+- A deferred file-picker result that was already announced keeps that outcome's
+  identity until replay; restoring the picker does not announce it again.
+
+Logs and explicitly requested details remain available; they are not a second
+automatic notification. `Current` spacing in Document format stays application
+layout and is not a TUIframe message or button policy.

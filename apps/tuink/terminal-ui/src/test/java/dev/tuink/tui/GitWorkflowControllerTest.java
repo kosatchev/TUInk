@@ -60,6 +60,21 @@ class GitWorkflowControllerTest {
             assertEquals("Keep draft",ui.gitDialog.summary.text());assertTrue(ui.gitDialog.stale);assertEquals("hook failed",ui.gitDialog.error);
         }
     }
+    @Test void identityFailureKeepsTheEditedValuesAndErrorUntilExplicitRefresh() {
+        var ui = new UiSessionState(); var host = new Host(); var time = new AtomicLong();
+        try (var flow = new GitWorkflowController(new Service(), ui, host,
+            new DocumentIoController(Runnable::run), time::get)) {
+            flow.identity(); flow.tick();
+            ui.gitDialog.name.set("Edited author"); ui.gitDialog.email.set("edited@example.invalid");
+            flow.action(GitDialogs.Action.APPLY); flow.started("identity-write");
+            flow.finished(host.writes.get(0), new RepositoryWrite.Result(RepositoryStage.Outcome.UNCHANGED,
+                snapshot(A), "", "Configuration write failed", "", false, false, List.of()));
+            flow.tick();
+            assertEquals("Edited author", ui.gitDialog.name.text());
+            assertEquals("edited@example.invalid", ui.gitDialog.email.text());
+            assertEquals("Configuration write failed", ui.gitDialog.error);
+        }
+    }
     @Test void dirtyStageOffersThreeExplicitOutcomesAndIdentityCancelNeverWrites(){
         var ui=new UiSessionState();var host=new Host();var service=new Service();var time=new AtomicLong();
         var snapshot=snapshot(A);var file=new RepositoryComparison.Request(A,snapshot.head(),snapshot.entries().get(0),RepositoryComparison.Kind.UNSTAGED);

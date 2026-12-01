@@ -93,8 +93,9 @@ class PopupSurfaceThemeTest {
             view.handle(KeyStroke.of(KeyStroke.Key.TAB), new WindowPointerCapture(), this);
             var focused = new CellBuffer(24, 80);
             view.paint(new Canvas(focused), theme, theme.resolveStyle(WidgetThemeKeys.MODAL_ERROR));
+            var applyBounds = view.scope().target(ExplorerFileDialogView.Target.APPLY).orElseThrow().placement().bounds();
             assertEquals(theme.resolveStyle(WidgetThemeKeys.BUTTON_FOCUSED),
-                focused.get(bounds.bottomExclusive() - 2, bounds.x() + 3).style());
+                focused.get(applyBounds.y(), applyBounds.x() + 1).style());
             assertEquals(app.styles.windows().inputField(), focused.get(bounds.y() + 3, bounds.x() + 8).style());
             assertEquals(app.styles.windows().inputField(), focused.get(bounds.y() + 3, bounds.x() + 28).style());
         }

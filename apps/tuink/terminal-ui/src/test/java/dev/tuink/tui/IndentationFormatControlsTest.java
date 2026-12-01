@@ -25,6 +25,11 @@ class IndentationFormatControlsTest {
             var placed = DocumentFormatDialogView.place(draft, new Rect(0, 0, 80, 24), true);
             assertEquals(placed.indentation().bounds().x(), placed.sourceStep().bounds().x());
             assertEquals(5, placed.indentation().bounds().height());
+            assertTrue(window.screenRow(placed.sourceStep().bounds().y() + 1)
+                .substring(placed.bounds().x() + 1, placed.bounds().rightExclusive() - 1).isBlank(),
+                "blank content row before Current");
+            assertEquals(placed.bounds().bottomExclusive() - 1,
+                placed.scope().target(DocumentFormatDialogView.Target.APPLY).orElseThrow().placement().bounds().y());
             assertEquals(placed.indentation().bounds().bottomExclusive() + 2, placed.sourceStep().bounds().y());
             assertEquals(List.of(DocumentFormatDialogView.Target.ENCODING, DocumentFormatDialogView.Target.EOL,
                 DocumentFormatDialogView.Target.INDENTATION, DocumentFormatDialogView.Target.SOURCE_STEP,

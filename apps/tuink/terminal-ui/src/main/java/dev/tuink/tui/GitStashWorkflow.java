@@ -9,7 +9,7 @@ import java.util.function.Consumer;
 /** Stash drafts and worker reads; writes, dirty decisions and document reconciliation are shared. */
 final class GitStashWorkflow implements AutoCloseable {
     record Selected(Catalog catalog, Entry entry) {}
-    interface Host {
+    interface Host extends GitMessageHost {
         RepositorySnapshot repository(); RepositorySnapshot paletteRepository(); boolean current(RepositorySnapshot.Location location); boolean writeAvailable();
         Object intent(); boolean sameIntent(Object intent); Selected selected(); GitPath selectedFile();
         List<GitPath> dirtyPaths(RepositorySnapshot.Location location);
@@ -41,8 +41,7 @@ final class GitStashWorkflow implements AutoCloseable {
             if (result.succeeded()) accept.accept(result.value());
             else {
                 String message=result.failure()==null?"Cannot read Stash":result.failure().getMessage();
-                if (!background&&form!=null) { form.loading=false; form.error=message; }
-                if(!background)host.warning(message);
+                if (!background) MessageRouting.deliver(message,form!=null&&ui.gitDialog==form&&host.dialogVisible(form),text->{form.loading=false;form.error=text;},host::error);
             }
             host.invalidate();
         },GitStashWorkflow::discard); host.invalidate();

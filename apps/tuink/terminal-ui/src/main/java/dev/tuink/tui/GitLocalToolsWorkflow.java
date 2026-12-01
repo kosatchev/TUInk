@@ -24,7 +24,7 @@ final class GitLocalToolsWorkflow implements AutoCloseable {
         String title(){return switch(tool){case WORKTREE->UiSymbols.label("Worktree · ")+action.toString().toLowerCase(Locale.ROOT);case PATCH->switch((RepositoryPatchTransfer.Action)action){case EXPORT_DIFF->"Export patch";case IMPORT_PATCH->"Import patch";case EXPORT_COMMITS->"Export commits";case APPLY_SERIES->"Apply commit series";};case IGNORE->"Add to .gitignore";case BISECT->UiSymbols.label("Bisect · ")+action.toString().toLowerCase(Locale.ROOT);};}
         List<String> details(){return plan instanceof RepositoryWorktrees.Plan p?p.details():plan instanceof RepositoryPatchTransfer.Plan p?p.details():plan instanceof RepositoryBisect.Plan p?p.details():rule!=null?List.of("Pattern: "+rule.pattern(),rule.scope(),rule.tracked()?"Already tracked: ignore does not untrack this path":"Untracked path", UiSymbols.label("Edit the ordinary document · Undo / Save / Cancel remain available")):List.of("Review captures native Git state before any write.");}
     }
-    interface Host {
+    interface Host extends GitMessageHost {
         RepositorySnapshot repository();boolean current(RepositorySnapshot.Location location);boolean writeAvailable();
         Object intent();boolean sameIntent(Object intent);void modal(boolean open);void show(GitTextTab tab);
         void confirm(RepositoryWrite.Request plan);void write(RepositoryWrite.Request plan);boolean dirty(RepositoryLocal.Request plan);
@@ -40,7 +40,7 @@ final class GitLocalToolsWorkflow implements AutoCloseable {
     private <T> void read(RepositorySnapshot.Location location,Job<T> job,Consumer<T> accept){
         long token=++nonce;reads.cancelRead();reads.submit(()->{try{return job.run(token);}finally{host.invalidate();}},r->{
             if(closed||token!=nonce||!host.current(location)){discard(r.value());return;}
-            if(r.succeeded())accept.accept(r.value());else {String message=r.failure()==null?"Local Git tool failed":Objects.toString(r.failure().getMessage(),"Local Git tool failed");if(form!=null){form.loading=false;form.error=message;}host.warning(message);}
+            if(r.succeeded())accept.accept(r.value());else {String message=r.failure()==null?"Local Git tool failed":Objects.toString(r.failure().getMessage(),"Local Git tool failed");MessageRouting.deliver(message,form!=null&&ui.gitDialog==form&&host.dialogVisible(form),text->{form.loading=false;form.error=text;},host::error);}
             host.invalidate();
         },GitLocalToolsWorkflow::discard);host.invalidate();
     }
@@ -98,7 +98,7 @@ final class GitLocalToolsWorkflow implements AutoCloseable {
         if(s.local.plan==null||!s.local.reviewed.equals(key)){s.loading=true;s.local.edited();read(s.location,t->prepare(s,t),plan->{if(form==s){s.local.plan=plan;s.local.reviewed=key;s.loading=false;s.focusRequested=true;}else plan.close();});return;}
         apply(s.local.plan);
     }
-    void apply(RepositoryLocal.Request plan){if(!host.writeAvailable())return;String refusal=host.guard(plan);if(!refusal.isEmpty()){host.warning(refusal);if(form!=null)form.error=refusal;return;}if(host.dirty(plan)){dismiss();host.confirm(plan);}else if(form!=null)host.write(plan);else host.confirm(plan);}
+    void apply(RepositoryLocal.Request plan){if(!host.writeAvailable())return;String refusal=host.guard(plan);if(!refusal.isEmpty()){MessageRouting.deliver(refusal,form!=null&&ui.gitDialog==form&&host.dialogVisible(form),text->form.error=text,host::error);return;}if(host.dirty(plan)){dismiss();host.confirm(plan);}else if(form!=null)host.write(plan);else host.confirm(plan);}
     void messages(RepositoryPatchTransfer.Plan plan){var tab=new GitFileTab(List.of(plan.label(),plan.commitCount()+" commit messages and patch details"),plan.details().stream().map(v->v+"\n").toList(),"",-1,host.copy()){@Override public String qualifier(){return "Patch messages";}@Override String status(){return UiSymbols.label("Commit series · Ctrl+F Find · Ctrl+C Copy");}};tab.repositoryDirectory=Path.of(URI.create(plan.location().workTree()));host.show(tab);}
     void resume(RepositoryLocal.Request previous){Object intent=host.intent();previous.close();read(previous.location(),t->{var context=fresh(previous.location(),t);if(!context.head().equals(previous.head()))throw new IOException("HEAD changed while saving; Review the action again");RepositoryLocal.Request next;
         if(previous instanceof RepositoryPatchTransfer.Plan p){var spec=p.spec();var r=service.preparePatchTransfer(new RepositoryPatchTransfer.Spec(context,spec.action(),spec.file(),spec.scope(),spec.before(),spec.after(),spec.path()),()->closed||nonce!=t);if(!(r instanceof RepositoryPatchTransfer.PlanReady ready))throw new IOException(r instanceof RepositoryPatchTransfer.Failure f?f.message():"Patch unavailable");next=ready.plan();var n=(RepositoryPatchTransfer.Plan)next;if(!Arrays.equals(p.payload(),n.payload())||!p.beforeId().equals(n.beforeId())||!p.afterId().equals(n.afterId())){next.close();throw new IOException("Patch changed while saving; Review again");}}

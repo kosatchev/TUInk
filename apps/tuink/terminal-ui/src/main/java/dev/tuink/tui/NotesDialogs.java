@@ -280,12 +280,14 @@ final class NotesDialogs {
                 button(targets, Target.INSERT, "Insert link", x + 18, y, space, enabled && selected != null);
                 button(targets, Target.REMOVE, "Remove", x + 35, y, space, enabled && selected != null);
             }
-            if (state.mode != Mode.ATTACHMENTS)
-                button(targets, Target.APPLY, state.mode == Mode.NEW ? "Create" : state.mode == Mode.DELETE ? "Delete" : "Apply",
-                    x, bounds.bottomExclusive() - 2, space, enabled);
-            Button cancel = new Button(state.mode == Mode.ATTACHMENTS ? "Close" : "Cancel");
-            targets.add(new RoutedTarget<>(Target.CANCEL, cancel.layout(new Rect(bounds.rightExclusive() - cancel.width() - 2,
-                bounds.bottomExclusive() - 2, cancel.width(), 1)).mapOutput(ignored -> (Runnable) () -> {}), space, true, !state.busy));
+            var primary = new Button(state.mode == Mode.NEW ? "Create" : state.mode == Mode.DELETE ? "Delete" : "Apply");
+            var cancel = new Button(state.mode == Mode.ATTACHMENTS ? "Close" : "Cancel");
+            var controls = state.mode == Mode.ATTACHMENTS ? List.of(cancel) : List.of(primary, cancel);
+            var positions = DialogActions.layout(bounds, controls);
+            if (state.mode != Mode.ATTACHMENTS) targets.add(new RoutedTarget<>(Target.APPLY,
+                primary.layout(positions.get(0)).mapOutput(ignored -> (Runnable) () -> {}), space, true, enabled));
+            targets.add(new RoutedTarget<>(Target.CANCEL, cancel.layout(positions.get(positions.size() - 1))
+                .mapOutput(ignored -> (Runnable) () -> {}), space, true, !state.busy));
         } else {
             if (state.existingTags != null) state.existingTags.dismissPopup();
             Button close = compactView.closeButton();
@@ -367,8 +369,7 @@ final class NotesDialogs {
             for (Label label : labels) CellText.drawClipped(canvas, bounds().x() + 2, label.y(),
                 TerminalPlainText.singleLine(label.text()), style, Math.max(0, bounds().width() - 4));
             String message = state.error != null ? state.error : state.warning;
-            if (message != null) CellText.drawClipped(canvas, bounds().x() + 2, bounds().bottomExclusive() - 3,
-                TerminalPlainText.singleLine(message), style, Math.max(0, bounds().width() - 4));
+            DialogMessage.paint(canvas, theme, new Rect(bounds().x() + 2, bounds().bottomExclusive() - 3, Math.max(0, bounds().width() - 4), 1), message, state.error != null);
             for (var target : scope.targets()) target.placement().paint(canvas, theme,
                 state.focus.peekContext(scope, target.id()).orElseThrow().widgetState());
             if (existingTags != null) existingTags.paintPopup(canvas, theme, WidgetState.FOCUSED);

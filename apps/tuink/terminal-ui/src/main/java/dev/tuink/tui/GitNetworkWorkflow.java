@@ -12,7 +12,7 @@ import java.util.function.*;
 
 /** Network forms, authentication and creation share the existing Git modal and write-operation owner. */
 final class GitNetworkWorkflow implements AutoCloseable {
-    interface Host {
+    interface Host extends GitMessageHost {
         RepositorySnapshot repository();boolean current(RepositorySnapshot.Location location);boolean writeAvailable();
         void write(RepositoryWrite.Request request);void modal(boolean open);void invalidate();void warning(String message);
         void remotes(Catalog catalog);void resolveDirty(Plan plan);boolean dirty(Plan plan);void openFolder(Path folder);

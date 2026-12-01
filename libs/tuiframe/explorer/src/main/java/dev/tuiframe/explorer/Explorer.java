@@ -395,6 +395,12 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
     /** Accepts a worker receipt on the UI owner, independently of the active document presentation. */
     public void acceptOperation(ExplorerFileService.Result result, String historyAction,
         boolean showHistoryNotices, long now) {
+        acceptOperation(result, historyAction, showHistoryNotices, now, true);
+    }
+
+    /** A visible operation dialog can own its failure while the tree still accepts refresh/history effects. */
+    public void acceptOperation(ExplorerFileService.Result result, String historyAction,
+        boolean showHistoryNotices, long now, boolean showFailure) {
         Objects.requireNonNull(result);
         cancelPointerInteraction(PointerCaptureCancellation.SURFACE_CHANGED);
         if (!(result.action() == ExplorerFileService.Action.RENAME && result.succeeded() && !result.destinationPublished())) {
@@ -411,7 +417,7 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
         }
         if (!result.succeeded()) {
             String message = result.failure() == null ? "File operation failed" : result.failure().getMessage();
-            notice = new Notice(TerminalPlainText.singleLine(message), true, 0L, false);
+            notice = showFailure ? new Notice(TerminalPlainText.singleLine(message), true, 0L, false) : null;
         } else if (result.action() == ExplorerFileService.Action.COPY && !operations.canUndo() && operations.historyBarrier() != null) {
             notice = new Notice(TerminalPlainText.singleLine("Copied; undo unavailable: " + operations.historyBarrier()), false, 0L, false);
         } else if (historyAction != null && showHistoryNotices) {

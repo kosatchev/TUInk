@@ -12,6 +12,8 @@ import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TuiInputEvent;
 import dev.tuiframe.text.TerminalPlainText;
 import dev.tuiframe.widget.Button;
+import dev.tuiframe.widget.DialogMessage;
+import dev.tuiframe.widget.DialogActions;
 import dev.tuiframe.widget.CheckButton;
 import dev.tuiframe.widget.DropDown;
 import dev.tuiframe.widget.FocusContext;
@@ -83,18 +85,17 @@ final class ProjectSearchSettingsDialog {
             field(targets, labels, Target.SIZE, state.size, UiSymbols.label("File size (MiB, 1–64): "), x, y++, width - 4, space);
             field(targets, labels, Target.MATCHES, state.matches, UiSymbols.label("Results (1–100000): "), x, y++, width - 4, space);
         }
-        int row = Math.max(bounds.y(), bounds.bottomExclusive() - 2);
-        if (!compact) toggle(targets, Target.APPLY, "Apply", () -> {}, x, row, space);
-        toggle(targets, Target.CANCEL, "Cancel", () -> {}, Math.max(bounds.x(), bounds.rightExclusive() - 12), row, space);
+        var apply = new Button("Apply"); var cancel = new Button("Cancel");
+        var controls = compact ? List.of(cancel) : List.of(apply, cancel);
+        var positions = DialogActions.layout(bounds, controls);
+        if (!compact) targets.add(new RoutedTarget<>(Target.APPLY, apply.layout(positions.get(0))
+            .mapOutput(ignored -> (Runnable) () -> {}), space, true, true));
+        targets.add(new RoutedTarget<>(Target.CANCEL, cancel.layout(positions.get(positions.size() - 1))
+            .mapOutput(ignored -> (Runnable) () -> {}), space, true, true));
         var ids = targets.stream().map(RoutedTarget::id).toList();
         var scope = new FocusScope<>(state, FocusResetPolicy.FIRST_FOCUSABLE, targets, ids, ids);
         state.focus.context(scope, compact ? Target.CANCEL : Target.AUTOMATIC);
         return new Placement(state, bounds, frame, scope, labels, compact, encoding);
-    }
-    private static void toggle(ArrayList<RoutedTarget<Target, Runnable>> targets, Target id, String label, Runnable action,
-                               int x, int y, FocusSpace space) {
-        Button button = new Button(label);
-        targets.add(new RoutedTarget<>(id, button.layout(new Rect(x, y, button.width(), 1)).mapOutput(ignored -> action), space, true, true));
     }
     private static void check(ArrayList<RoutedTarget<Target, Runnable>> targets, Target id, String label, boolean checked,
                               Runnable action, int x, int y, FocusSpace space) {
@@ -148,8 +149,7 @@ final class ProjectSearchSettingsDialog {
             else {
                 for (var label : labels) CellText.drawClipped(canvas, bounds.x() + 2, label.y(), label.text(), body, bounds.width() - 4);
                 String note = state.error == null ? "Current filters retained; typing and limits apply next run" : state.error;
-                CellText.drawClipped(canvas, bounds.x() + 2, bounds.bottomExclusive() - 4,
-                    TerminalPlainText.singleLine(note), body, Math.max(0, bounds.width() - 4));
+                DialogMessage.paint(canvas, theme, new Rect(bounds.x() + 2, bounds.bottomExclusive() - 4, Math.max(0, bounds.width() - 4), 1), note, state.error != null);
             }
             for (var target : scope.targets()) target.placement().paint(canvas, theme,
                 state.focus.peekContext(scope, target.id()).orElseThrow().widgetState());

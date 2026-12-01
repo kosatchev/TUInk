@@ -204,6 +204,13 @@ Python f-string replacement fields retain nested string and format-spec boundari
 Interpolation grammars without a boundary parser (Kotlin/Groovy `${...}`, Dart
 `${...}` and C# interpolated strings) give an explicit refusal before conversion.
 
+Document format leaves one blank row between its fields and the current-format
+description. Modal dialogs place their primary action and Cancel/Close at the
+right end of the lower frame border, with secondary actions on the left. Narrow
+windows wrap secondary actions first. Errors stay in the dialog or panel that
+owns the operation; without a visible owner they use an editor notification.
+Closing a dialog does not repeat an error already shown there.
+
 **Edit → Autoformat indentation** uses the file's predominant indentation style
 and step. It runs in the background, supports cancellation with Esc, and adds one
 Undo step. Save writes the result to disk. Unsupported or ambiguous contexts give

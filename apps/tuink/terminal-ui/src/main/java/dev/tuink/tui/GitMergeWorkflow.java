@@ -9,7 +9,7 @@ import java.util.function.*;
 
 /** Operation discovery and preparation use a worker; Result text remains owned by Source. */
 final class GitMergeWorkflow implements AutoCloseable {
-    interface Host {
+    interface Host extends GitMessageHost {
         RepositorySnapshot repository(); boolean current(RepositorySnapshot.Location location); boolean writeAvailable();
         Object intent(); boolean sameIntent(Object intent); Conflict selected(); String savedFingerprint(Conflict conflict);
         boolean dirty(Plan plan); void confirm(Plan plan); void write(Plan plan); void commit();
@@ -31,7 +31,7 @@ final class GitMergeWorkflow implements AutoCloseable {
     private <T> void read(RepositorySnapshot.Location location,Job<T> job,Consumer<T> accept){
         this.location=location;long token=++nonce;reads.cancelRead();reads.submit(()->{try{return job.run(token);}finally{host.invalidate();}},result->{
             if(closed||token!=nonce||!host.current(location))return;
-            if(result.succeeded())accept.accept(result.value());else{if(form!=null){form.loading=false;form.error=result.failure()==null?"Git read failed":result.failure().getMessage();}host.warning(result.failure()==null?"Git read failed":result.failure().getMessage());}
+            if(result.succeeded())accept.accept(result.value());else{MessageRouting.deliver(result.failure()==null?"Git read failed":result.failure().getMessage(),form!=null&&ui.gitDialog==form&&host.dialogVisible(form),message->{form.loading=false;form.error=message;},host::error);}
             host.invalidate();
         });host.invalidate();
     }

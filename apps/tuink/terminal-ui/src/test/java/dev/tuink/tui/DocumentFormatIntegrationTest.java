@@ -105,9 +105,29 @@ class DocumentFormatIntegrationTest {
             assertTrue(window.active().uiState().modalState.isDocumentFormat());
             assertTrue(window.active().uiState().formatDialog.error.contains("U+1F600"));
             assertTrue(window.active().uiState().formatDialog.error.contains("1251"));
+            assertFalse(window.controller.notificationState().isError(), "the dialog owns this failure");
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertFalse(window.controller.notificationState().isError(), "closing must not republish the failure");
             assertEquals(DocumentEncoding.UTF8, window.active().documentSession().document().formatSummary().encoding());
             assertEquals(List.of("😀"), window.active().tabSession().model().snapshotLines());
             assertFalse(window.active().state().isDirty());
+        }
+    }
+
+    @Test
+    void aBackgroundFormatFailureHasOneNotificationWithTheOriginalFilename() throws Exception {
+        ArrayDeque<Runnable> tasks = new ArrayDeque<>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("😀"), tasks::addLast)) {
+            var owner = window.active();
+            window.command(TuinkCommand.DOCUMENT_FORMAT);
+            for (int i = 0; i < 5; i++) window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+            window.command(TuinkCommand.DOCUMENT_FORMAT_APPLY);
+            window.command(TuinkCommand.TAB_NEW);
+            tasks.removeFirst().run();
+            window.await(() -> window.controller.notificationState().isError());
+            assertTrue(window.controller.notificationState().message.contains(window.document.getFileName().toString()));
+            assertTrue(window.controller.notificationState().message.contains("U+1F600"));
+            assertNull(owner.uiState().formatDialog.error, "the hidden dialog must not receive a second copy");
         }
     }
 

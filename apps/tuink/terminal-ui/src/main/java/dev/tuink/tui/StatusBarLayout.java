@@ -9,7 +9,7 @@ import java.util.Map;
 
 /** One cell-based layout for complete status fields and their optional actions. */
 final class StatusBarLayout {
-    enum Key { POSITION, TABS, SWITCH, DETAIL, PROGRESS, ACCESS, ENCODING, ENDINGS, MODE }
+    enum Key { POSITION, TABS, SWITCH, DETAIL, PROGRESS, ACCESS, INDENTATION, ENCODING, ENDINGS, MODE }
     /** Lower priorities shorten first; required fields outlive all optional fields. */
     record Field(Key key, String text, String compact, int priority, int compactPriority, boolean required) {
         Field { text = text == null ? "" : text; compact = compact == null ? text : compact; }

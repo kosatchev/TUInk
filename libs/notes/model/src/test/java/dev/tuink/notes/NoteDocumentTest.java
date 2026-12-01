@@ -11,6 +11,69 @@ import org.junit.jupiter.params.provider.ValueSource;
 class NoteDocumentTest {
     private static final Instant CREATED = Instant.parse("2019-11-03T19:34:20.783Z");
 
+    @ParameterizedTest @ValueSource(strings = {"", "# metadata comment\n", "\n# comment\n\n", "!!map "})
+    void rootFlowMappingsAreReadOnlyRegardlessOfCommentsOrTags(String prefix) {
+        String raw = "---\n" + prefix + "{title: Old, tags: [keep], custom: valuable}\n---\n# Old\n";
+        var note = NoteDocument.parse(raw, "note.md");
+        assertEquals("Old", note.metadata().title());
+        assertEquals(List.of("keep"), note.metadata().tags());
+        assertFalse(note.editableMetadata());
+        assertThrows(IllegalStateException.class, () -> note.patchModified(CREATED));
+        assertThrows(IllegalStateException.class, () -> note.patch(title(note.metadata(), null)));
+        assertEquals(raw, note.raw());
+    }
+
+    @Test void patchPostconditionsKeepNestedUnknownValuesAndTheCompleteBody() {
+        String raw = "---\n# metadata\ncustom: {nested: [true, {key: '🙂'}], count: 3}\n"
+            + "title: Old\ntags: [keep]\n---\n# Old\nbody  \n";
+        var note = NoteDocument.parse(raw, "note.md");
+        String removed = note.patch(title(note.metadata(), null)).applyTo(raw);
+        assertEquals(raw.replace("title: Old\n", ""), removed);
+        var desired = new NoteMetadata("New", List.of("one", "two"), CREATED, CREATED, true, false, List.of("a.png"));
+        String updated = note.patch(desired).applyTo(raw);
+        assertEquals(desired, NoteDocument.parse(updated, "note.md").metadata());
+        assertTrue(updated.contains("custom: {nested: [true, {key: '🙂'}], count: 3}"));
+        assertTrue(updated.endsWith("# New\nbody  \n"));
+    }
+
+    @Test void aLayoutWhoseInsertionWouldChangeItsStructureRefusesBeforeReturningAPatch() {
+        String raw = "---\n  title: Kept\n  custom: valuable\n---\nbody\n";
+        var note = NoteDocument.parse(raw, "note.md");
+        assertThrows(IllegalStateException.class, () -> note.patchModified(CREATED));
+        assertEquals(raw, note.raw());
+    }
+
+    @Test void titlesAndRenameShareMarkdownHtmlAndContainerRules() {
+        String hidden = "<pre>\n# Hidden\n</pre>\n\n";
+        String raw = hidden + "> # Visible\n";
+        var note = NoteDocument.parse(raw, "fallback.md");
+        assertEquals("Visible", note.effectiveTitle());
+        var span = note.titleProjection().rawSpan().orElseThrow(); assertEquals("Visible", raw.substring(span.start(), span.end()));
+        assertTrue(note.patch(title(note.metadata(), "Renamed")).applyTo(raw).endsWith(hidden + "> # Renamed\n"));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"\n","\r\n","\r"})
+    void titleAndRenameIgnoreHeadingsAndFencesInsideHtmlComments(String newline) {
+        String comment=String.join(newline,"<!--","# Hidden","```","-->","");
+        String raw=comment+"# Visible"+newline+"body"+newline;
+        var note=NoteDocument.parse(raw,"note.md");
+        assertEquals("Visible",note.effectiveTitle());
+        assertEquals("Visible",raw.substring(note.titleProjection().rawSpan().orElseThrow().start(),
+            note.titleProjection().rawSpan().orElseThrow().end()));
+        String renamed=note.patch(title(note.metadata(),"Renamed")).applyTo(raw);
+        assertTrue(renamed.endsWith(comment+"# Renamed"+newline+"body"+newline),renamed);
+    }
+
+    @Test void commentedSetextTitlesAndUnclosedCommentsCannotSupplyANoteTitle() {
+        for(String body:List.of("<!--\nHidden\n===\n-->\n","<!--\n# Hidden\n")) {
+            var note=NoteDocument.parse(body,"Fallback.md");
+            assertEquals("Fallback",note.effectiveTitle());assertEquals(TitleProjection.Origin.FILE,note.titleProjection().origin());
+            assertTrue(note.patch(title(note.metadata(),"Renamed")).applyTo(body).endsWith(body));
+        }
+        var note=NoteDocument.parse("<!-- # hidden -->\nReal\n====\n","note.md");
+        assertEquals("Real",note.effectiveTitle());
+    }
+
     @Test void decodesKnownMetadataAndBothStringListPresentationsWithoutChangingSource() {
         String raw = "---\ntitle: Java Maven\ntags: [Обучение, 'Java']\nattachments:\n"
             + "  - 150x100.png\n  - 'two files.png'\nfavorited: true\ndeleted: false\n"
@@ -160,6 +223,36 @@ class NoteDocumentTest {
         NoteDocument parsed = NoteDocument.parse(changed, "note.md");
         assertTrue(parsed.editableMetadata());
         assertEquals("New title", parsed.effectiveTitle());
+    }
+
+    @ParameterizedTest @ValueSource(strings = {
+        "1. New title", "# New title", "<!-- hidden -->", "[name](target.md)",
+        "*bold* and _italic_", "&amp; 🙂 \\path", "Title ###", "---", "~~~~"
+    })
+    void renamedHeadingKeepsItsLevelAndDisplaysTheLiteralTitle(String title) {
+        String rest = "\n\nBody text  \n";
+        for (String heading : List.of("Old title\n=========", "# Old title", "# Old title ###", "> # Old title")) {
+            String raw = heading + rest;
+            var note = NoteDocument.parse(raw, "note.md");
+            String changed = note.patch(title(note.metadata(), title)).applyTo(raw);
+            var parsed = NoteDocument.parse(changed, "note.md");
+            assertEquals(title, parsed.metadata().title());
+            String body = changed.substring(parsed.bodyStart());
+            var bodyNote = NoteDocument.parse(body, "note.md");
+            assertEquals(TitleProjection.Origin.H1, bodyNote.titleProjection().origin(), changed);
+            assertEquals(title, bodyNote.effectiveTitle(), changed);
+            assertTrue(body.endsWith(rest), changed);
+        }
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"Java / Tools", "C++ and C#", "What's new?", "snake_case", "1. Title"})
+    void addingTitleMetadataDoesNotRewriteAnAlreadyMatchingHeading(String title) {
+        String body = "# " + title + "\n\nBody text\n";
+        var note = NoteDocument.parse(body, "note.md");
+        String changed = note.patch(title(note.metadata(), title)).applyTo(body);
+        var parsed = NoteDocument.parse(changed, "note.md");
+        assertEquals(title, parsed.metadata().title());
+        assertEquals(body, changed.substring(parsed.bodyStart()));
     }
 
     @Test void foldedTitleChangesDoNotJoinTheFollowingPropertyToItsReplacement() {

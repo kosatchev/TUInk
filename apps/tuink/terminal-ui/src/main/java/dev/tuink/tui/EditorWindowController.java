@@ -43,7 +43,7 @@ import dev.tuink.editor.storage.FrozenDocumentSource;
 import dev.tuink.editor.document.TextPosition;
 import dev.tuink.core.DocumentEditLimitException;
 import dev.tuink.core.EditorState;
-import dev.tuink.core.LanguageProfiles;
+import dev.tuink.language.LanguageProfiles;
 import dev.tuink.core.Position;
 import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.editor.session.application.ApplicationCloseWorkflow;
@@ -1484,7 +1484,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (openingUi != before) return;
         }
         var preview = openingUi.request.operation().preview();
-        if (preview != null && !preview.reconciled() && openingUi.view.preview() == null)
+        if (preview != null && openingUi.view.preview() == null)
             materializeOpeningView();
         boolean changed = openingUi.view.adopt(preview) | openingUi.view.adoptReady(openingUi.request.operation().readyRange())
             | openingUi.view.collect() | openingUi.search.collect();
@@ -1913,6 +1913,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         reconcileGitDocuments();
         collectDeferredOpening();
         updateOpeningUi();
+        synchronizeActiveLanguage();
+        settleLanguageAnchor();
         if (searchNavigation.collect() | partialClipboard.collect()) eventLoop.invalidate();
         updateLogs();
         var searchRevisions = new java.util.HashMap<dev.tuink.editor.document.DocumentId, Long>();
@@ -2355,6 +2357,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             focus = (modal.isSaveAs() && host.saveAsFocusManager().focused().orElse(null) == SaveAsBarView.Target.FIELD
                 || modal.isProjectSearchSettings() && uiSessionState.searchSettingsDialog != null
                     && uiSessionState.searchSettingsDialog.focusedField() != null
+                || modal.isDocumentFormat() && ui().formatDialog != null && ui().formatDialog.focusedField() != null
                 || modal.isGitDialog() && uiSessionState.gitDialog != null && !uiSessionState.gitDialog.busy
                     && uiSessionState.gitDialog.focusedField() != null
                 || modal.isNotesDialog() && uiSessionState.notesDialog != null && !uiSessionState.notesDialog.busy
@@ -2536,6 +2539,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         renderer.setHighlightCursorColumn(uiSessionState.textOptions(dev.tuink.tui.flow.TextViewPreferences.View.EDITOR).cursorColumn());
         renderer.setWhitespaceMode(uiSessionState.whitespaceModeSetting);
         renderer.setTabWidth(uiSessionState.tabWidthSetting);
+        renderer.setIndentationStep(uiSessionState.whitespaceModeSetting == dev.tuink.tui.flow.WhitespaceMode.SIMPLIFIED
+            ? model.spaceIndentStep() : 0);
+        renderPlanBuilder.setIndentationGuidesEnabled(uiSessionState.whitespaceModeSetting == dev.tuink.tui.flow.WhitespaceMode.SIMPLIFIED);
         var decorations = sourceSyntax();
         renderPlanBuilder.setSyntaxStyleResolver(host.styles.syntax());
         renderPlanBuilder.setSyntaxHighlightingEnabled(decorations.enabled());
@@ -2566,12 +2572,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             ? initialOpenCaption() : pendingRecoveryRestore != null ? recoveryRestoreCaption() : pagedTextCaption;
         var status = !preparation.isEmpty()
             ? new DocumentStatusBarView.Placement(preparation, new Rect(0, rows - 1, 0, 1),
-                new Rect(0, rows - 1, 0, 1))
+                new Rect(0, rows - 1, 0, 1), new Rect(0, rows - 1, 0, 1))
             : host.buildStatusBar(state, model, chromePreparation.documentPane().width(), uiSessionState.readingModeSetting,
                 sessionContext.activePresentationIndex(), sessionContext.presentations().size(), searchSnapshot.summary()
                     + (ui().searchMode && renderPlanBuilder.searchHighlightLimited() ? UiSymbols.label(" · подсветка ограничена") : ""),
                 activeDocument().document().formatSummary(), rows - 1);
         statusBarPlacement = new DocumentStatusBarView.Placement(status.text(),
+            status.indentation().translate(chromePreparation.documentPane().x(), 0),
             status.encoding().translate(chromePreparation.documentPane().x(), 0),
             status.endings().translate(chromePreparation.documentPane().x(), 0));
         var chrome = chromePreparation.finish(new WindowChrome.Content(activeSurface(),
@@ -3667,10 +3674,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             && uiSessionState.mouseModeSetting && terminal.mouseAvailable()) {
             boolean encoding = statusBarPlacement.encoding().contains(pointer.column(), pointer.row());
             boolean endings = statusBarPlacement.endings().contains(pointer.column(), pointer.row());
-            if (encoding || endings) {
+            boolean indentation = statusBarPlacement.indentation().contains(pointer.column(), pointer.row());
+            if (encoding || endings || indentation) {
                 invokeCommand(CommandInvocation.of(TuinkCommand.DOCUMENT_FORMAT.id()), currentRecipient());
                 if (ui().formatDialog != null) ui().formatDialog.requestedFocus = encoding
-                    ? DocumentFormatDialogView.Target.ENCODING : DocumentFormatDialogView.Target.EOL;
+                    ? DocumentFormatDialogView.Target.ENCODING
+                    : endings ? DocumentFormatDialogView.Target.EOL : DocumentFormatDialogView.Target.INDENTATION;
                 eventLoop.invalidate();
                 return WindowInput.Consumed.INSTANCE;
             }
@@ -4068,6 +4077,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     private TextField clipboardField(ActiveSurface surface) {
         if (!surface.editableField()) return null;
+        if (modalState().isDocumentFormat()) return ui().formatDialog == null ? null : ui().formatDialog.focusedField();
         if (modalState().isGitDialog()) return uiSessionState.gitDialog == null ? null : uiSessionState.gitDialog.focusedField();
         if (modalState().isNotesDialog()) return uiSessionState.notesDialog == null ? null : uiSessionState.notesDialog.focusedField();
         if (modalState().isProjectSearchSettings()) return uiSessionState.searchSettingsDialog.focusedField();
@@ -4146,6 +4156,190 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private Path gitPaletteDirectory(TuinkCommand command) {
         Path file = command == TuinkCommand.FILE_HISTORY ? fileHistoryPath() : null;
         return command == TuinkCommand.FILE_HISTORY ? file == null ? null : file.getParent() : directoryContext();
+    }
+
+    private record LanguageAnchor(Path path, String anchor, long intent) {}
+    private record NavigationRead(dev.tuink.editor.language.LanguageNavigation navigation,
+                                  dev.tuink.editor.language.LanguageId language, String name) {}
+    private LanguageAnchor pendingLanguageAnchor;
+
+    private void synchronizeActiveLanguage() {
+        if (!(sessionContext.activePresentation() instanceof TerminalEditorApp.EditorTab source) || source.uiState().log != null) return;
+        var resource = source.state().getCurrentResource();
+        String name = resource == null ? null : resource.nameHint();
+        if (dev.tuink.editor.language.LanguageRegistry.forFileName(name) != dev.tuink.editor.language.LanguageId.UNKNOWN) {
+            source.uiState().contentLanguage = dev.tuink.editor.language.LanguageId.UNKNOWN;
+            return;
+        }
+        var module = dev.tuink.language.LanguageModules.detect(name, source.tabSession().model().lineText(0));
+        if (source.uiState().contentLanguage == module.language()) return;
+        var builder = source.documentSession().newRenderPlanBuilder(new dev.tuink.render.SemanticHighlighterAdapter(module.highlighter(sourceSyntax().codeLanguages())));
+        source.uiState().contentLanguage = module.language();
+        sessionContext.update(source.withRenderPlanBuilder(builder));
+        renderPlanBuilder = builder;
+    }
+
+    private boolean handleAutoformat(TuinkCommand command) {
+        if (command != TuinkCommand.EDIT_AUTOFORMAT) return false;
+        topMenu.close();
+        var source = gitSource();
+        if (source == null || !activeSurface().documentWritable()) {
+            notice().warning("Use a writable source tab to format indentation"); return true;
+        }
+        if (documentIo.busy() || source.documentSession().document().io().busy()) {
+            notice().info("A file operation is already in progress"); return true;
+        }
+        var recipient = currentRecipient();
+        notice(recipient).info(UiSymbols.label("Formatting indentation… Esc cancels"));
+        long revision = notice(recipient).revision();
+        formatWorkflow.autoformat(source.documentSession(), () -> !disposed && current(recipient), outcome -> {
+            if (!current(recipient)) return;
+            if (outcome.succeeded()) UiEffects.notice(notice(recipient), SaveWorkflow.Notice.success(outcome.message()), revision);
+            else notice(recipient).error(outcome.message());
+            eventLoop.invalidate();
+        });
+        eventLoop.invalidate();
+        return true;
+    }
+
+    private boolean handleLanguageNavigation(TuinkCommand command) {
+        if (command != TuinkCommand.LANGUAGE_SYMBOLS && command != TuinkCommand.LANGUAGE_DEFINITION
+            && command != TuinkCommand.LANGUAGE_REFERENCE && command != TuinkCommand.LANGUAGE_NEXT_SYMBOL
+            && command != TuinkCommand.LANGUAGE_PREVIOUS_SYMBOL) return false;
+        var source = gitSource();
+        if (source == null || !activeSurface().allows(command) || documentIo.busy()) return true;
+        readLanguageNavigation(source, command, null);
+        return true;
+    }
+
+    private void readLanguageNavigation(TerminalEditorApp.EditorTab source, TuinkCommand command, String anchor) {
+        topMenu.close();
+        var snapshot = source.documentSession().document().snapshot();
+        var path = JvmDocumentStorage.pathOf(source.state().getCurrentResource());
+        var position = source.state().getCursor();
+        long intent = inputIntentRevision;
+        var operation = dev.tuink.editor.storage.StorageOperation.untracked();
+        documentIo.submit(() -> {
+            var view = snapshot.forRead(operation);
+            var module = dev.tuink.language.LanguageModules.detect(path == null ? null : path.getFileName().toString(), view.lineText(0));
+            var navigation = module.navigation(view, operation);
+            String name = "";
+            if (command == TuinkCommand.LANGUAGE_DEFINITION) {
+                CharSequence line = view.lineText(position.line());
+                name = dev.tuink.language.LanguageNames.at(module.language(), line, position.col());
+            }
+            return new NavigationRead(navigation, module.language(), name);
+        }, result -> {
+            if (disposed || inputIntentRevision != intent || !(sessionContext.activePresentation() instanceof TerminalEditorApp.EditorTab active)
+                || !active.documentSession().viewId().equals(source.documentSession().viewId())
+                || source.tabSession().model().revision() != snapshot.revision()
+                || !Objects.equals(path, JvmDocumentStorage.pathOf(source.state().getCurrentResource()))) return;
+            if (result.failure() != null) { notice().warning("Cannot analyze document navigation: " + result.failure().getMessage()); return; }
+            var navigation = result.value().navigation();
+            if (command == TuinkCommand.LANGUAGE_REFERENCE) {
+                var caret = new dev.tuink.editor.document.TextPosition(position.line(), position.col());
+                var references = navigation.references().stream().filter(reference -> reference.range().start().compareTo(caret) <= 0
+                    && reference.range().end().compareTo(caret) > 0).toList();
+                if (references.isEmpty()) { notice().info("No literal file reference at the cursor"); return; }
+                var reference = references.getFirst();
+                Path base = reference.documentRelative() ? path == null ? null : path.getParent() : uiSessionState.project.root();
+                if (reference.path().isEmpty()) { selectLanguageSymbol(source, navigation, navigation.symbols().stream()
+                    .filter(symbol -> symbol.anchor().equals(decodeReference(reference.anchor()))).toList()); return; }
+                try {
+                    String decoded = reference.documentRelative() ? decodeReference(reference.path()) : reference.path();
+                    Path target = Path.of(decoded);
+                    if (base == null && !target.isAbsolute()) { notice().info("Open a folder to resolve this working-directory path"); return; }
+                    if (!target.isAbsolute()) target = base.resolve(target);
+                    target = target.toAbsolutePath().normalize();
+                    if (!reference.anchor().isEmpty()) pendingLanguageAnchor = new LanguageAnchor(target, reference.anchor(), inputIntentRevision);
+                    var resultOpen = FilePickerOpenWorkflow.apply(new OpenFileInputRouter.OpenFile(target),
+                        uiSessionState.sidebar.tree, host.toTabSessions(tabs), sessionContext.activeTabIndex(),
+                        () -> TuiDocumentSession.create(host.clipboard), dev.tuink.editor.storage.DocumentOpenMode.DETECT);
+                    applyOpenFileResult(currentRecipient(), resultOpen, -1,
+                        new FileOpenContext(FileOpenContext.Origin.REFERENCE, inputIntentRevision));
+                } catch (IllegalArgumentException invalid) { notice().warning("Invalid file reference"); }
+                return;
+            }
+            var symbols = navigation.symbols();
+            if (anchor != null) symbols = symbols.stream().filter(symbol -> symbol.anchor().equals(decodeReference(anchor))).toList();
+            else if (command == TuinkCommand.LANGUAGE_DEFINITION) {
+                String name = result.value().name();
+                symbols = symbols.stream().filter(symbol -> dev.tuink.language.LanguageNames.matches(
+                    result.value().language(), symbol.name(), name)).toList();
+            } else if (command == TuinkCommand.LANGUAGE_NEXT_SYMBOL) {
+                symbols = symbols.stream().filter(symbol -> symbol.position().line() > position.line()).limit(1).toList();
+            } else if (command == TuinkCommand.LANGUAGE_PREVIOUS_SYMBOL) {
+                symbols = symbols.stream().filter(symbol -> symbol.position().line() < position.line())
+                    .sorted(java.util.Comparator.comparingInt((dev.tuink.editor.language.LanguageNavigation.Symbol symbol) -> symbol.position().line()).reversed())
+                    .limit(1).toList();
+            }
+            if (anchor == null && command == TuinkCommand.LANGUAGE_SYMBOLS && !symbols.isEmpty()) showLanguageSymbols(source, navigation, symbols);
+            else selectLanguageSymbol(source, navigation, symbols);
+            eventLoop.invalidate();
+        });
+        notice().info(dev.tuiframe.text.UiSymbols.label("Reading document symbols…"));
+        eventLoop.invalidate();
+    }
+
+    private static String decodeReference(String value) {
+        try { return java.net.URLDecoder.decode(value.replace("+", "%2B"), java.nio.charset.StandardCharsets.UTF_8); }
+        catch (IllegalArgumentException invalid) { return value; }
+    }
+
+    private void selectLanguageSymbol(TerminalEditorApp.EditorTab source, dev.tuink.editor.language.LanguageNavigation navigation,
+                                     List<dev.tuink.editor.language.LanguageNavigation.Symbol> symbols) {
+        if (symbols.isEmpty()) { notice().info(navigation.limited() ? "No target in the analyzed document prefix" : "No document-local target found"); return; }
+        if (symbols.size() > 1) { showLanguageSymbols(source, navigation, symbols); return; }
+        revealSource(source, symbols.getFirst().position()); focusDocument(); eventLoop.invalidate();
+    }
+
+    private void showLanguageSymbols(TerminalEditorApp.EditorTab source, dev.tuink.editor.language.LanguageNavigation navigation,
+                                    List<dev.tuink.editor.language.LanguageNavigation.Symbol> symbols) {
+        var path = JvmDocumentStorage.pathOf(source.state().getCurrentResource());
+        showGitInspection(new LanguageSymbolsTab(path, symbols, navigation.limited(), this::copyGitText, symbol -> {
+            var currentSource = sessionContext.source(source.documentSession().viewId());
+            if (currentSource == null || currentSource.tabSession().model().revision() != navigation.revision()) {
+                notice().info("Document changed. Open its symbols again"); return;
+            }
+            activateTab(tabs.indexOf(currentSource)); revealSource(currentSource, symbol.position()); focusDocument(); eventLoop.invalidate();
+        }));
+    }
+
+    private void settleLanguageAnchor() {
+        var pending = pendingLanguageAnchor;
+        if (pending == null || documentIo.busy()) return;
+        if (pending.intent() != inputIntentRevision) { pendingLanguageAnchor = null; return; }
+        if (sessionContext.activePresentation() instanceof PreviewTab preview && pending.path().equals(currentPresentationPath())) {
+            pendingLanguageAnchor = null;
+            readPreviewLanguageAnchor(preview, pending);
+            return;
+        }
+        var source = gitSource();
+        if (source == null || !pending.path().equals(JvmDocumentStorage.pathOf(source.state().getCurrentResource()))) return;
+        pendingLanguageAnchor = null;
+        readLanguageNavigation(source, TuinkCommand.LANGUAGE_SYMBOLS, pending.anchor());
+    }
+
+    private void readPreviewLanguageAnchor(PreviewTab preview, LanguageAnchor pending) {
+        var snapshot = previewSource(preview).text();
+        long generation = preview.generation();
+        var operation = dev.tuink.editor.storage.StorageOperation.untracked();
+        documentIo.submit(() -> {
+            var view = snapshot.forRead(operation);
+            return dev.tuink.language.LanguageModules.detect(pending.path().getFileName().toString(), view.lineText(0))
+                .navigation(view, operation);
+        }, result -> {
+            if (disposed || sessionContext.activePresentation() != preview || preview.generation() != generation
+                || pending.intent() != inputIntentRevision) return;
+            if (result.failure() != null) { notice().warning("Cannot read document anchor: " + result.failure().getMessage()); return; }
+            var navigation = result.value();
+            var current = previewSource(preview).text();
+            if (!current.documentId().equals(navigation.document()) || current.revision() != navigation.revision()) return;
+            var target = navigation.symbols().stream().filter(symbol -> symbol.anchor().equals(decodeReference(pending.anchor()))).findFirst();
+            if (target.isEmpty()) { notice().info("Document anchor not found"); return; }
+            preview.uiState().preview.sourceCaret(navigation.document(), navigation.revision(), target.get().position());
+            focusDocument(); eventLoop.invalidate();
+        });
     }
 
     private void showGitInspection(GitTextTab tab) {
@@ -7217,6 +7411,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 applyMenuValue(availability, key.invocation().argument("value").orElseThrow());
                 return;
             }
+            if (handleAutoformat(availability)) return;
+            if (handleLanguageNavigation(availability)) return;
             if (handleGitCommand(availability)) return;
             if (fileHistoryFocused() && ControlCommandRouter.owns(availability)) {
                 if (availability == TuinkCommand.UI_ESCAPE || availability == TuinkCommand.SEARCH_CLOSE) focusDocument();
@@ -7396,7 +7592,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (resolvedCommand == TuinkCommand.APP_QUIT) closeFormatDialog();
             else if (handleFormatCommand(resolvedCommand)) return;
             else {
-                KeyStroke control = ControlCommandRouter.eventFor(resolvedCommand).orElse(null);
+                var editing = FieldInputDispatcher.command(resolvedCommand, ui().formatDialog.focusedField(), host.clipboard, 16);
+                if (editing instanceof FieldInputDispatcher.Applied applied) {
+                    ui().formatDialog.error = applied.inputRejected() ? "Input too large" : null;
+                    eventLoop.invalidate(); return;
+                }
+                KeyStroke control = editing instanceof FieldInputDispatcher.Forward forward ? forward.event()
+                    : ControlCommandRouter.eventFor(resolvedCommand).orElse(null);
                 if (control != null && formatPlacement != null) {
                     var action = formatPlacement.handle(control, pointerCapture, this);
                     if (action != DocumentFormatDialogView.Action.NONE)
@@ -7907,7 +8109,15 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             } else if (source != null) summary = source.documentSession().document().formatSummary();
             else summary = dev.tuink.editor.format.DocumentFormatSummary.from(
                 dev.tuink.editor.storage.DocumentFileMetadata.newDocument(1), false);
-            ui().formatDialog = new DocumentFormatDialogView.State(purpose, summary, DocumentFormatDialogView.Target.ENCODING);
+            String indentation = purpose == DocumentFormatDialogView.Purpose.FORMAT
+                ? source.tabSession().model().indentationStyle().label() : "";
+            ui().formatDialog = new DocumentFormatDialogView.State(purpose, summary, DocumentFormatDialogView.Target.ENCODING,
+                indentation, uiSessionState.tabWidthSetting,
+                purpose == DocumentFormatDialogView.Purpose.FORMAT ? source.tabSession().model().spaceIndentStep() : 0,
+                dev.tuink.language.LanguageModules.detect(
+                    source == null || source.state().getCurrentResource() == null ? null : source.state().getCurrentResource().nameHint(),
+                    source == null ? "" : source.tabSession().model().lineText(0)));
+            if (purpose == DocumentFormatDialogView.Purpose.FORMAT) ui().formatDialog.analysis(source.tabSession().model().indentationSummary());
             UiModalState modal = UiModalState.documentFormat();
             setModal(activeEditingView() == null ? modal : modal.bindTo(activeEditingView()));
             cancelDocumentPointerInteraction();
@@ -7922,6 +8132,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         var draft = ui().formatDialog;
         if (draft.busy) return true;
+        String validation = draft.validationError();
+        if (validation != null) {
+            draft.error = validation;
+            eventLoop.invalidate(); return true;
+        }
         var access = DocumentFormatPolicy.apply(draft.purpose, activeSurface());
         if (!access.allowed()) {
             draft.error = access.refusal();
@@ -8094,6 +8309,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             var newlyOpened = sessionContext.source(result.openedDocument().viewId());
             applyMarkdownOpenPolicy(newlyOpened, !documentPromptActive && publishToOpenedView);
         }
+        if (context.origin() == FileOpenContext.Origin.REFERENCE && pendingLanguageAnchor != null
+            && pendingLanguageAnchor.intent() == context.intentRevision() && openedView != null) {
+            var opened = sessionContext.source(openedView);
+            Path actual = opened == null ? currentPresentationPath() : JvmDocumentStorage.pathOf(opened.state().getCurrentResource());
+            if (actual != null) pendingLanguageAnchor = new LanguageAnchor(actual, pendingLanguageAnchor.anchor(), pendingLanguageAnchor.intent());
+        }
         if (context.fromExplorer() && openedView != null) {
             focusDocument();
             var original = sessionContext.presentation(recipient.presentationId());
@@ -8153,8 +8374,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             var opening = openingUi != null && openingUi.request == request ? openingUi : null;
             UiRecipient recipient = opening == null ? origin : opening.recipient;
             ViewId createdView = opening == null ? null : opening.createdView;
-            var destination = opening == null || opening.view.preview() == null && recipient.state().log == null || recipient.viewId() == null
-                ? null : sessionContext.source(recipient.viewId());
+            var openingOwner = opening == null || recipient.viewId() == null ? null : sessionContext.source(recipient.viewId());
+            // A sampled preview does not prove that its owner was allocated for this open.
+            // In particular, a reconciled sample can arrive before the worker's final receipt.
+            boolean reusableOwner = openingOwner != null && (opening.createdView != null || recipient.state().log != null
+                || openingOwner.state().getCurrentResource() == null && !openingOwner.state().isDirty()
+                    && openingOwner.tabSession().model().lineCount() == 1 && openingOwner.tabSession().model().getLine(0).isEmpty());
+            var destination = reusableOwner ? openingOwner : null;
             boolean currentAttempt = pendingOpen == request && recipient.state().pendingOpen == request;
             if (currentAttempt) { pendingOpen = null; recipient.state().pendingOpen = null; openingUi = null; }
             if (!disposed && currentAttempt && current(recipient)) {
@@ -8360,9 +8586,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         for (int index = 0; index < tabs.size(); index++) {
             TerminalEditorApp.EditorTab tab = tabs.get(index);
             if (selected.test(tab)) {
+                var resource = tab.state().getCurrentResource();
+                var module = dev.tuink.language.LanguageModules.detect(resource == null ? null : resource.nameHint(), tab.tabSession().model().lineText(0));
                 RenderPlanBuilder builder = tab.documentSession().newRenderPlanBuilder(
-                    host.resolveHighlighter(JvmDocumentStorage.pathOf(tab.state().getCurrentResource()),
-                        sourceSyntax()));
+                    new dev.tuink.render.SemanticHighlighterAdapter(module.highlighter(sourceSyntax().codeLanguages())));
                 sessionContext.update(tab.withRenderPlanBuilder(builder));
                 if (sessionContext.activePresentation() instanceof TerminalEditorApp.EditorTab
                     && index == sessionContext.activeTabIndex()) renderPlanBuilder = builder;
@@ -9048,6 +9275,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private void cancelCurrentOperation() {
+        if (formatWorkflow.autoformatting() && sessionContext.active() != null && formatWorkflow.affects(activeDocument())) {
+            formatWorkflow.cancel(); notice().info("Indentation formatting cancelled; current text kept"); return;
+        }
         if (pendingRecoveryRestore != null) {
             cancelRecoveryRestore(); notice().info("Recovery preparation cancelled; drafts were kept"); return;
         }

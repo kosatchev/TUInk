@@ -13,7 +13,7 @@ class MarkdownBlockContextMemoryTest {
     @Test
     void millionLineContextFitsInABoundedHeap() throws Exception {
         String classpath = String.join(File.pathSeparator,
-            location(MarkdownBlockContextMemoryTest.class), location(MarkdownBlockContext.class));
+            location(MarkdownBlockContextMemoryTest.class), location(MarkdownBlockContext.class), location(dev.tuink.language.MarkdownBlockContext.class));
         Process process = new ProcessBuilder(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-Xmx32m", "-cp", classpath, MemoryProbe.class.getName()

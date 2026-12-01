@@ -11,7 +11,6 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
@@ -68,8 +67,8 @@ public final class MarkdownNavigation {
         if (depth > MAX_DEPTH) return;
         for (MarkdownBlock block : blocks) {
             if (block instanceof MarkdownBlock.Heading heading) {
-                String label = TextProjection.from(List.of(heading)).text();
-                String base = slug(label);
+                String label = TextProjection.from(List.of(heading)).text().strip();
+                String base = dev.tuink.editor.document.HeadingAnchors.slug(label);
                 int suffix = nextSuffix.getOrDefault(base, 0);
                 String unique = suffix == 0 ? base : base + "-" + suffix;
                 while (!used.add(unique)) unique = base + "-" + (++suffix);
@@ -85,18 +84,6 @@ public final class MarkdownNavigation {
     private static int offset(MarkdownDocument document, TextRange source, NavigableMap<TextPosition, Integer> offsets) {
         var next = offsets.ceilingEntry(source.start());
         return next == null ? document.projection().text().length() : next.getValue();
-    }
-
-    private static String slug(String label) {
-        StringBuilder result = new StringBuilder();
-        label.strip().toLowerCase(Locale.ROOT).codePoints().forEach(codepoint -> {
-            int type = Character.getType(codepoint);
-            if (Character.isLetterOrDigit(codepoint) || codepoint == '-' || codepoint == '_'
-                || type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK)
-                result.appendCodePoint(codepoint);
-            else if (Character.isWhitespace(codepoint)) result.append('-');
-        });
-        return result.toString();
     }
 
     private static MarkdownInline.Link find(List<MarkdownBlock> blocks, TextRange source, int depth) {

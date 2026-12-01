@@ -17,6 +17,24 @@ class CommonmarkMarkdownParserTest {
         return new DocumentSnapshot(new DocumentId("markdown-test"), 42, List.of(text.split("\n", -1)));
     }
     private MarkdownDocument parse(String text) { return parser.parse(source(text)); }
+    @Test void editSemanticsRetainInvisibleDefinitionsAndListProperties() {
+        var adapter = new CommonmarkMarkdownParser();
+        var before = source("- root\n   - child\n\n    [unused]: target.md");
+        var after = source("- root\n  - child\n\n    [unused]: target.md");
+        assertNotEquals(adapter.editStructure(before, ParseLimits.DEFAULT, ParseControl.NONE).nodes(),
+            adapter.editStructure(after, ParseLimits.DEFAULT, ParseControl.NONE).nodes());
+        var one = source("[unused]: first.md"); var two = source("[unused]: second.md");
+        assertTrue(adapter.parse(one).blocks().isEmpty()); assertTrue(adapter.parse(two).blocks().isEmpty());
+        assertNotEquals(adapter.editStructure(one, ParseLimits.DEFAULT, ParseControl.NONE).nodes(),
+            adapter.editStructure(two, ParseLimits.DEFAULT, ParseControl.NONE).nodes());
+    }
+    @Test void markerColumnsComeFromMarkerTokensRatherThanAnEnclosingSourceSpan() {
+        var adapter = new CommonmarkMarkdownParser(); var input = source("  - root\n- tail");
+        var markers = adapter.editStructure(input, ParseLimits.DEFAULT, ParseControl.NONE).containers().getFirst().items();
+        assertEquals(2, markers.getFirst().column()); assertEquals(2, markers.getFirst().prefixColumns());
+        assertEquals(0, markers.get(1).column());
+        assertEquals(0, ((MarkdownBlock.ListBlock)adapter.parse(input).blocks().getFirst()).source().start().utf16Offset());
+    }
 
     @Test void convertsBlockAndInlineSemanticsWithoutExportingEngineNodes() {
         MarkdownDocument doc = parse("# Title\n\nA **bold** and *soft* ~~gone~~ `code` [link](https://example.org).\n\n> quote\n>\n> - nested\n\n3. first\n4. second\n\n---");

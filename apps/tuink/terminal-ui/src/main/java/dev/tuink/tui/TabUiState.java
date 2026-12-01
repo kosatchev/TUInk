@@ -16,6 +16,7 @@ import java.util.Objects;
 
 /** Retained controls, dialog state, and Help reflow anchor for one terminal view. */
 final class TabUiState implements AutoCloseable {
+    dev.tuink.editor.language.LanguageId contentLanguage = dev.tuink.editor.language.LanguageId.UNKNOWN;
     GitMergeView merge;
     final GitBlameState blame=new GitBlameState();
     MarkdownPreviewState preview = new MarkdownPreviewState();

@@ -24,6 +24,8 @@ def projectDirectories = [
     ':editor-session': 'libs/editor/session',
     ':editor-storage-jvm': 'libs/editor/storage-jvm',
     ':editor-diff-jgit': 'libs/editor/diff-jgit',
+    ':language-modules': 'libs/editor/languages',
+    ':language-structure': 'libs/editor/structure',
     ':highlight-regex': 'libs/editor/highlight-regex',
     ':tuiframe-core': 'libs/tuiframe/core',
     ':tuiframe-jline': 'libs/tuiframe/jline',

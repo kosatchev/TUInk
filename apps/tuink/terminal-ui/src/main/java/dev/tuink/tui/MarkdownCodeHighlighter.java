@@ -61,7 +61,7 @@ final class MarkdownCodeHighlighter implements MarkdownLayout.CodeHighlighter {
         // of a previously used language. The view borrows immutable code strings and
         // never touches an editing engine, source buffer or source presentation.
         remainingBlocks--;
-        var highlighter = RegexHighlighter.forLanguageTag(language);
+        var highlighter = dev.tuink.language.LanguageModules.forLanguageTag(language);
         var document = new CodeDocument(List.copyOf(lines));
         List<List<TokenSpan>> styled = null;
         int previousLength = 0;

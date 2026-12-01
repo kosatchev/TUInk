@@ -23,8 +23,15 @@ public record LineVisual(
     int leadingClippedCells,
     int baseSpanCount,
     BaseStyleIdentity baseStyleKey,
-    Style lineBreakSelectionStyle
+    Style lineBreakSelectionStyle,
+    int indentationColumns
 ) {
+    public LineVisual(String gutter, CharSequence text, List<StyleSpan> spans, GutterDiffMarker gutterDiff,
+        int sourceVisualColumn, int leadingClippedCells, int baseSpanCount, BaseStyleIdentity baseStyleKey,
+        Style lineBreakSelectionStyle) {
+        this(gutter, text, spans, gutterDiff, sourceVisualColumn, leadingClippedCells, baseSpanCount,
+            baseStyleKey, lineBreakSelectionStyle, Integer.MAX_VALUE);
+    }
     public LineVisual(
         String gutter,
         CharSequence text,

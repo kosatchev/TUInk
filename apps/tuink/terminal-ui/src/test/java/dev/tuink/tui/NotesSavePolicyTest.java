@@ -124,6 +124,24 @@ class NotesSavePolicyTest {
         }
     }
 
+    @Test void unsupportedMappingsAndARejectedPatchStillAllowRawSaveWithoutMetadataLoss() throws Exception {
+        for (var metadata : List.of(List.of("# metadata comment", "{title: Old, tags: [keep], custom: valuable}"),
+                List.of("  title: Old", "  custom: valuable"))) {
+            var lines = new ArrayList<String>(); lines.add("---"); lines.addAll(metadata); lines.addAll(List.of("---", "body"));
+            try (var window = new EditorWindowFixture(directory, "guarded.md", false, lines)) {
+                var session = window.active().documentSession(); append(session, " draft");
+                String original = text(session); var notices = new ArrayList<String>();
+                var policy = policy(window, notices, new AtomicInteger()); policy.beginIntent();
+                prepare(policy, session); policy.prepare(session);
+                assertEquals(1, notices.size()); assertTrue(notices.getFirst().contains("raw Save"));
+                assertEquals(original, text(session));
+                var context = context(session).withPrepareSave(policy);
+                assertEquals(SaveWorkflow.NoticeKind.SUCCESS, finish(context, SaveWorkflow.saveCurrent(context)).notice().kind());
+                assertEquals(original, Files.readString(window.document));
+            }
+        }
+    }
+
     @Test void successfulSaveKeepsTheDateInItsOwnUndoEntryAndANewIntentCanSetItAgain() throws Exception {
         try (var window = note()) {
             var session = window.active().documentSession();

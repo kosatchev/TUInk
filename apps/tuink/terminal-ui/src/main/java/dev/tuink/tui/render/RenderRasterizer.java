@@ -128,7 +128,7 @@ public class RenderRasterizer implements AutoCloseable {
     }
 
     public void setTabWidth(int tabWidth) {
-        int normalized = tabWidth <= 2 ? 2 : 4;
+        int normalized = Math.max(1, Math.min(32, tabWidth));
         if (this.tabWidth == normalized) {
             return;
         }
@@ -219,13 +219,14 @@ public class RenderRasterizer implements AutoCloseable {
             var glyphs = whitespaceMode == WhitespaceMode.SIMPLIFIED
                 ? PreparedRowPainter.WhitespaceGlyphs.SIMPLIFIED : PreparedRowPainter.WhitespaceGlyphs.DETAILED;
             int step = indentationStep > 0 ? indentationStep : tabWidth;
+            int indentationColumns = Math.max(0, line.indentationColumns() - line.sourceVisualColumn());
             int endColumn = handle == null
                 ? PreparedRowPainter.paintStreaming(canvas, text, tabWidth, Math.floorMod(line.sourceVisualColumn(), tabWidth),
                     bodyStyle(), row, startCol, Math.max(0, cols - startCol), line.leadingClippedCells(), dynamic,
-                    visibleWhitespace && markLeadingWhitespace, visibleWhitespace, styles.windows().renderLeadingWhitespace(), glyphs, step)
+                    visibleWhitespace && markLeadingWhitespace, visibleWhitespace, styles.windows().renderLeadingWhitespace(), glyphs, step, indentationColumns)
                 : PreparedRowPainter.paint(canvas, handle.row(), row, startCol, Math.max(0, cols - startCol),
                     line.leadingClippedCells(), dynamic, visibleWhitespace && markLeadingWhitespace,
-                    visibleWhitespace, styles.windows().renderLeadingWhitespace(), glyphs, step);
+                    visibleWhitespace, styles.windows().renderLeadingWhitespace(), glyphs, step, indentationColumns);
             if (endColumn >= 0 && line.lineBreakSelectionStyle() != null) {
                 int column = startCol + endColumn - line.leadingClippedCells();
                 if (column >= startCol && column < cols) canvas.put(column, row, " ", cellStyle(line.lineBreakSelectionStyle()));

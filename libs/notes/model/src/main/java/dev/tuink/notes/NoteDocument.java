@@ -46,10 +46,15 @@ public final class NoteDocument {
     private final int bom, yamlStart, yamlEnd, bodyStart, bodyStartLine;
     private final Span frontmatter;
     private final Map<String, Property> properties;
+    private final NoteYamlStructure.Metadata structure;
     private final Heading heading;
     private final TitleProjection title;
 
     private NoteDocument(String raw, String fileName) {
+        this(raw, fileName, true);
+    }
+
+    private NoteDocument(String raw, String fileName, boolean analyzeHeading) {
         this.raw = Objects.requireNonNull(raw, "raw");
         Objects.requireNonNull(fileName, "fileName");
         bom = raw.startsWith("\uFEFF") ? 1 : 0;
@@ -57,6 +62,7 @@ public final class NoteDocument {
         var warnings = new ArrayList<String>();
         var properties = new LinkedHashMap<String, Property>();
         NoteMetadata metadata = NoteMetadata.empty();
+        var structure = NoteYamlStructure.empty();
         int yamlStart = -1, yamlEnd = -1, bodyStart = bom, bodyLine = 0;
         Span frontmatter = null;
         boolean editable = true;
@@ -88,6 +94,7 @@ public final class NoteDocument {
                         if (!(composed.get() instanceof MappingNode mapping))
                             throw new IllegalArgumentException("Frontmatter must be a mapping");
                         validateTree(mapping, new IdentityHashMap<>(), 0, new int[1]);
+                        structure = NoteYamlStructure.capture(mapping);
                         var values = new LinkedHashMap<String, Node>();
                         for (NodeTuple entry : mapping.getValue()) {
                             ScalarNode key = (ScalarNode) entry.getKeyNode();
@@ -106,9 +113,9 @@ public final class NoteDocument {
                         }
                         metadata = decode(values, warnings);
                         if (!warnings.isEmpty()) editable = false;
-                        if (yaml.stripLeading().startsWith("{")) {
+                        if (!NoteYamlStructure.editable(mapping)) {
                             editable = false;
-                            warnings.add("Flow-style frontmatter mappings require manual editing");
+                            warnings.add("Frontmatter needs an ordinary block mapping for automatic editing");
                         }
                     }
                 } catch (RuntimeException | StackOverflowError invalid) {
@@ -121,9 +128,10 @@ public final class NoteDocument {
         this.bodyStart = bodyStart; bodyStartLine = bodyLine;
         this.frontmatter = frontmatter;
         this.metadata = metadata;
+        this.structure = structure;
         this.warnings = List.copyOf(warnings); this.properties = Map.copyOf(properties);
         this.editable = editable;
-        heading = firstHeading(raw, bodyStart);
+        heading = analyzeHeading ? firstHeading(raw, bodyStart) : null;
         if (metadata.title() != null && !metadata.title().isBlank()) {
             Property property = properties.get("title");
             title = new TitleProjection(metadata.title().strip(), TitleProjection.Origin.YAML,
@@ -164,6 +172,7 @@ public final class NoteDocument {
         if (metadata.deleted() != desired.deleted()) changes.put("deleted", desired.deleted());
         if (!metadata.attachments().equals(desired.attachments())) changes.put("attachments", desired.attachments());
         var edits = new ArrayList<NotePatch.Edit>();
+        NotePatch.Edit bodyEdit = null;
         var additions = new StringBuilder();
         for (String name : FIELDS) {
             if (!changes.containsKey(name)) continue;
@@ -191,8 +200,10 @@ public final class NoteDocument {
         }
         if (changes.containsKey("title") && desired.title() != null && !desired.title().isBlank()
             && desired.title().indexOf('\n') < 0 && desired.title().indexOf('\r') < 0
-            && heading != null && heading.value().equals(effectiveTitle())) {
-            String replacement = desired.title().strip();
+            && heading != null && heading.value().equals(effectiveTitle())
+            && !heading.value().equals(desired.title().strip())) {
+            String replacement = escapeHeading(desired.title().strip());
+            bodyEdit = new NotePatch.Edit(heading.span().start() - bodyStart, heading.span().end() - bodyStart, replacement);
             for (int index = 0; index < edits.size(); index++) {
                 NotePatch.Edit edit = edits.get(index);
                 if (edit.start() == heading.span().start() && edit.start() == edit.end()) {
@@ -202,7 +213,18 @@ public final class NoteDocument {
             }
             edits.add(new NotePatch.Edit(heading.span().start(), heading.span().end(), replacement));
         }
-        return new NotePatch(edits);
+        var patch = new NotePatch(edits);
+        if (!patch.isEmpty()) {
+            var candidate = new NoteDocument(patch.applyTo(raw), "", bodyEdit != null);
+            String expectedBody = raw.substring(bodyStart);
+            if (bodyEdit != null) expectedBody = new NotePatch(List.of(bodyEdit)).applyTo(expectedBody);
+            if (!candidate.editable || !structure.changed(changes).equals(candidate.structure)
+                    || !expectedBody.equals(candidate.raw.substring(candidate.bodyStart)))
+                throw new IllegalStateException("Metadata edit would change unrelated YAML or body text; source was kept");
+            if (bodyEdit != null && (candidate.heading == null || !candidate.heading.value().equals(desired.title().strip())))
+                throw new IllegalStateException("Title edit would change its Markdown heading; source was kept");
+        }
+        return patch;
     }
 
     public NotePatch patchModified(Instant modified) {
@@ -272,6 +294,21 @@ public final class NoteDocument {
             : left.truncatedTo(ChronoUnit.MILLIS).equals(right.truncatedTo(ChronoUnit.MILLIS));
     }
 
+    /** Escapes a literal single-line title for creation or replacement of a Markdown heading. */
+    public static String escapeHeading(String title) {
+        Objects.requireNonNull(title, "title");
+        if (title.indexOf('\n') >= 0 || title.indexOf('\r') >= 0)
+            throw new IllegalArgumentException("A heading title must fit on one line");
+        var out = new StringBuilder();
+        for (int index = 0; index < title.length(); index++) {
+            char c = title.charAt(index);
+            if (c >= '!' && c <= '/' || c >= ':' && c <= '@'
+                || c >= '[' && c <= '`' || c >= '{' && c <= '~') out.append('\\');
+            out.append(c);
+        }
+        return out.toString();
+    }
+
     private static String render(Object value) {
         if (value instanceof String text) return quote(text);
         if (value instanceof Instant instant) return quote(DATE.format(instant));
@@ -323,41 +360,36 @@ public final class NoteDocument {
     }
 
     private static Heading firstHeading(String raw, int bodyStart) {
-        char fence = 0;
-        int fenceLength = 0;
-        Heading previous = null;
+        var lines = new ArrayList<String>();
+        var starts = new ArrayList<Integer>();
+        int units = 0;
         for (int offset = bodyStart; offset < raw.length();) {
-            Line line = line(raw, offset); offset = line.next();
-            String text = raw.substring(line.start(), line.end());
-            int indent = 0;
-            while (indent < text.length() && text.charAt(indent) == ' ') indent++;
-            String content = text.substring(indent);
-            if (indent >= 4 || content.startsWith("\t")) { previous = null; continue; }
-            char marker = content.isEmpty() ? 0 : content.charAt(0);
-            int run = 0;
-            while (run < content.length() && content.charAt(run) == marker) run++;
-            if ((marker == '`' || marker == '~') && run >= 3) {
-                if (fence == 0) { fence = marker; fenceLength = run; }
-                else if (marker == fence && run >= fenceLength && content.substring(run).isBlank()) fence = 0;
-                previous = null; continue;
+            if (lines.size() >= 100_000 || Thread.currentThread().isInterrupted()) break;
+            Line current = line(raw, offset);
+            int count = current.end() - current.start();
+            if (count > 65_536 || count + 1L > 2_000_000 - units) break;
+            units += count + 1; starts.add(current.start());
+            lines.add(raw.substring(current.start(), current.end())); offset = current.next();
+        }
+        if (lines.isEmpty()) return null;
+        var operation = new dev.tuink.editor.document.TextReadOperation() {
+            @Override public boolean cancelled() { return Thread.currentThread().isInterrupted(); }
+            @Override public void checkCancelled() throws java.io.InterruptedIOException {
+                if (cancelled()) throw new java.io.InterruptedIOException("Note title analysis cancelled");
             }
-            if (fence != 0) continue;
-            if (content.startsWith("#") && (content.length() == 1 || Character.isWhitespace(content.charAt(1)))) {
-                int start = indent + 1;
-                while (start < text.length() && Character.isWhitespace(text.charAt(start))) start++;
-                int end = text.length();
-                while (end > start && Character.isWhitespace(text.charAt(end - 1))) end--;
-                int hash = end;
-                while (hash > start && text.charAt(hash - 1) == '#') hash--;
-                if (hash > start && hash < end && Character.isWhitespace(text.charAt(hash - 1))) {
-                    end = hash;
-                    while (end > start && Character.isWhitespace(text.charAt(end - 1))) end--;
-                }
-                if (end > start) return new Heading(text.substring(start, end), new Span(line.start() + start, line.start() + end));
+        };
+        try {
+            var source = new dev.tuink.editor.document.DocumentSnapshot(
+                new dev.tuink.editor.document.DocumentId("note-title"), 0, lines);
+            var analysis = dev.tuink.language.structure.MarkdownStructure.analyzeBody(source, operation);
+            for (var heading : analysis.headings()) {
+                if (heading.level() != 1 || heading.label().isBlank()) continue;
+                var range = heading.labelRange();
+                return new Heading(heading.label(), new Span(starts.get(range.start().line()) + range.start().utf16Offset(),
+                    starts.get(range.end().line()) + range.end().utf16Offset()));
             }
-            if (previous != null && content.matches("=+[ \\t]*")) return previous;
-            previous = content.isBlank() ? null : new Heading(content.strip(),
-                new Span(line.start() + indent, line.end() - (content.length() - content.stripTrailing().length())));
+        } catch (java.io.IOException unavailable) {
+            // Metadata and raw Source remain usable when bounded title analysis cannot finish.
         }
         return null;
     }

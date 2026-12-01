@@ -70,6 +70,25 @@ class RenderColdPrefixTest {
             "a proven quoted bracket must remain excluded from decoration");
     }
 
+    @Test void optionalIndentationGuidesDoNotReadColdOffscreenPagesOrHideResidentText() {
+        AtomicInteger pageReads = new AtomicInteger();
+        ImmutableLineSource source = new ImmutableLineSource() {
+            public int lineCount() { return 10_001; }
+            public ImmutableText lineText(int index) {
+                if (index == 10_000) return ImmutableText.of("    resident tail");
+                throw new TextReadPendingException(operation -> pageReads.incrementAndGet());
+            }
+        };
+        TextModel model = new TextModel(new SimpleLineBuffer());
+        model.replaceLineSource(source, DocumentFileMetadata.newDocument(source.lineCount()));
+        var builder = builder(model); builder.setIndentationGuidesEnabled(true);
+        var state = new EditorState(); state.setTopLine(10_000); state.setCursor(new Position(10_000, 4));
+        var plan = assertDoesNotThrow(() -> builder.build(model, state, 6, 80, "", ""));
+        assertTrue(plan.lines().getFirst().sequence().toString().contains("resident tail"));
+        assertEquals(0, pageReads.get());
+        assertFalse(builder.hasPendingSyntaxWork());
+    }
+
     private static RenderPlanBuilder builder(TextModel model) {
         var builder = RenderPlanBuilder.standalone(line -> List.of(), new TerminalEditorTextLayout(model));
         builder.setSyntaxHighlightingEnabled(false);

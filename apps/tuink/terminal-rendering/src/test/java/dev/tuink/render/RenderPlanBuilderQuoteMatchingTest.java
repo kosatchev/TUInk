@@ -3,7 +3,7 @@ package dev.tuink.render;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import dev.tuink.core.CommentSyntaxProfile;
+import dev.tuink.language.CommentSyntaxProfile;
 import dev.tuink.core.EditorState;
 import dev.tuink.core.Position;
 import dev.tuink.core.SimpleLineBuffer;

@@ -6,9 +6,37 @@ plugins {
 dependencies {
     implementation project(':unicode-text')
     api project(':editor-contract')
+    api project(':language-modules')
     api project(':editor-search-text')
     testImplementation project(':editor-diff-jgit')
     testImplementation project(':editor-storage-jvm')
+    testImplementation 'org.commonmark:commonmark:0.24.0'
+    testImplementation 'org.commonmark:commonmark-ext-gfm-tables:0.24.0'
+    testImplementation 'org.commonmark:commonmark-ext-gfm-strikethrough:0.24.0'
+    testImplementation 'org.commonmark:commonmark-ext-task-list-items:0.24.0'
+    testImplementation 'org.snakeyaml:snakeyaml-engine:2.10'
 }
 
 sourceSets.test.java.srcDir(rootProject.file('verification/fixtures/java'))
+
+tasks.named('test') {
+    if (providers.gradleProperty('structureSeed').isPresent())
+        systemProperty 'tuink.structure.seed', providers.gradleProperty('structureSeed').get()
+    systemProperty 'tuink.structure.variants', providers.gradleProperty('structureVariants').getOrElse('6')
+}
+
+tasks.register('semanticCorpusTest', Test) {
+    description = 'Extended deterministic semantic corpus with independent parsers and counterexample shrinking.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    filter { includeTestsMatching '*SemanticIndentationCorpusTest'; includeTestsMatching '*PythonLiteralBoundaryTest'; includeTestsMatching '*LiteralDialectRegressionTest' }
+    def seed = providers.gradleProperty('structureSeed').getOrElse('362208448075')
+    systemProperty 'tuink.structure.seed', seed
+    systemProperty 'tuink.structure.variants', providers.gradleProperty('structureVariants').getOrElse('30')
+    systemProperty 'tuink.requirePythonOracle', 'true'
+    reports.junitXml.outputLocation = layout.buildDirectory.dir("test-results/semantic-corpus/${seed}")
+    reports.html.outputLocation = layout.buildDirectory.dir("reports/tests/semantic-corpus/${seed}")
+    testLogging { events 'failed', 'skipped'; exceptionFormat = 'full' }
+    doFirst { logger.lifecycle("Semantic corpus seed=${seed}, variants=${systemProperties['tuink.structure.variants']}") }
+}

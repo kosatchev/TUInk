@@ -121,6 +121,9 @@ record ActiveSurface(PresentationId presentationId, Kind kind, Focus focus, Moda
             case EDIT_REDO -> documentWritable() && capabilities.history() == PresentationCommands.HistoryOwner.DOCUMENT_TEXT
                 || subjectHistoryReady() && frozenCanRedo;
             case EDIT_TOGGLE_LINE_COMMENT -> documentWritable();
+            case EDIT_AUTOFORMAT -> documentWritable() && !windowIoBusy;
+            case LANGUAGE_SYMBOLS, LANGUAGE_DEFINITION, LANGUAGE_REFERENCE, LANGUAGE_NEXT_SYMBOL, LANGUAGE_PREVIOUS_SYMBOL ->
+                kind == Kind.SOURCE && !logMode && modalScope == ModalScope.NONE && !windowIoBusy && focus == Focus.CONTENT;
             case DOCUMENT_UPDATE_EXTERNAL -> externalBound && externalReady();
             case SEARCH_REPLACE, SEARCH_REPLACE_ALL -> documentEditable();
             case EDIT_COPY, EDIT_SELECT_ALL -> editableField() || focus == Focus.CONTENT && capabilities.copy();

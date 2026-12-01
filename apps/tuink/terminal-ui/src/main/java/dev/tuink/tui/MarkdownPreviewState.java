@@ -137,15 +137,34 @@ final class MarkdownPreviewState implements AutoCloseable {
         dev.tuink.core.Position match = null;
         var caret = resultCaret();
         if (textOptions.bracketPair() && caret != null && !result.lines().isEmpty()) {
-            brackets.bind(result, 0, result.lines().size(), row -> result.lines().get(row).text());
             int offset;
             try (var handle = geometry == null ? null : geometry.acquire(caret.row())) {
                 var metrics = handle == null ? dev.tuiframe.text.TerminalText.streamingGeometry(result.lines().get(caret.row()).text(), 4) : handle.metrics();
                 offset = metrics.offsetForVisualColumn(caret.column(), dev.tuiframe.text.TerminalText.Bias.FLOOR);
             }
-            match = brackets.partner(caret.row(), offset);
+            var current = result.lines().get(caret.row());
+            if (current.kind().equals("code")) {
+                int first = caret.row(), end = first + 1;
+                while (first > 0 && sameCodeBlock(current, result.lines().get(first - 1))) first--;
+                while (end < result.lines().size() && sameCodeBlock(current, result.lines().get(end))) end++;
+                brackets.bindLanguageTag(result, first, end, row -> result.lines().get(row).copyText(), current.language());
+                int prefix = current.text().length() - current.copyText().length();
+                match = offset < prefix ? null : brackets.partner(caret.row(), offset - prefix);
+                if (match != null) {
+                    var partnerLine = result.lines().get(match.line());
+                    match = new dev.tuink.core.Position(match.line(), match.col()
+                        + partnerLine.text().length() - partnerLine.copyText().length());
+                }
+            } else {
+                brackets.bind(result, 0, result.lines().size(), row -> result.lines().get(row).text());
+                match = brackets.partner(caret.row(), offset);
+            }
         }
         return new Decorations(textOptions, gutterWidth(), automaticRanges, match);
+    }
+
+    private static boolean sameCodeBlock(MarkdownLayout.Line first, MarkdownLayout.Line next) {
+        return next.kind().equals("code") && java.util.Objects.equals(first.source(), next.source());
     }
 
     void notesBodyOnly(boolean value) {

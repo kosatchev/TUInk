@@ -71,7 +71,7 @@ public final class VaultFiles {
             VaultPaths.checked(configuration.root(), path, true);
             if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) continue;
             String noteTitle = untitled ? baseTitle + suffix : requestedTitle;
-            String body = "# " + noteTitle + "\n";
+            String body = "# " + NoteDocument.escapeHeading(noteTitle) + "\n";
             String raw = NoteDocument.parse(body, name).patch(new NoteMetadata(noteTitle, tags, captured, captured,
                 favorited, false, List.of())).applyTo(body);
             List<String> lines = List.of(raw.split("\n", -1));

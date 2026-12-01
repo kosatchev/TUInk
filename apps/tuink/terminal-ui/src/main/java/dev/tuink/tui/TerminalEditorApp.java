@@ -1351,7 +1351,7 @@ public class TerminalEditorApp {
             case CRLF -> "CRLF";
             case CR -> "CR";
         };
-        return DocumentStatusBarView.place(left, ro, enc, eol, readingMode, cols, row);
+        return DocumentStatusBarView.place(left, ro, DocumentStatusBarView.indentationLabel(model.indentationSummary()), enc, eol, readingMode, cols, row);
     }
 
     private void paintFrameOverlays(CellBuffer current, Canvas canvas, int rows, int cols,
@@ -1407,6 +1407,9 @@ public class TerminalEditorApp {
             .map(point -> new ResolvedCursor(new ScreenCursor(point, true), false))
             .orElseGet(() -> new ResolvedCursor(ScreenCursor.hidden(), false));
         if (layers.explorerDialog() != null) return layers.explorerDialog().cursor()
+            .map(point -> new ResolvedCursor(new ScreenCursor(point, true), false))
+            .orElseGet(() -> new ResolvedCursor(ScreenCursor.hidden(), false));
+        if (layers.format() != null) return layers.format().cursor()
             .map(point -> new ResolvedCursor(new ScreenCursor(point, true), false))
             .orElseGet(() -> new ResolvedCursor(ScreenCursor.hidden(), false));
         Point point = contentCursor.position();
@@ -2608,10 +2611,8 @@ public class TerminalEditorApp {
     }
 
     LineHighlighter resolveHighlighter(Path file, PresentationSyntaxPolicy.Source syntax) {
-        return new SemanticHighlighterAdapter(MarkdownOpenPolicy.isMarkdown(file)
-            ? RegexHighlighter.forMarkdownDocument(syntax.codeLanguages())
-            : file == null ? RegexHighlighter.withDefaults()
-            : RegexHighlighter.forFileName(file.getFileName().toString()));
+        return new SemanticHighlighterAdapter(dev.tuink.language.LanguageModules
+            .forFileName(file == null ? null : file.getFileName().toString()).highlighter(syntax.codeLanguages()));
     }
 
     static void runWithRecovery(

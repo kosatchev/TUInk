@@ -29,7 +29,7 @@ class TextModelSaveMemoryTest {
         throws Exception {
         String classpath = String.join(File.pathSeparator, location(TextModelSaveMemoryTest.class),
             location(EditorEngine.class), location(dev.tuink.core.SearchMatcher.class), location(GraphemeText.class),
-            location(LanguageRegistry.class), LinuxXattrTestRuntime.classpath());
+            location(LanguageRegistry.class), location(dev.tuink.language.LanguageModules.class), LinuxXattrTestRuntime.classpath());
         Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "--enable-native-access=ALL-UNNAMED", "-Xmx" + heapMiB + "m", "-cp", classpath, MemoryProbe.class.getName(),
             directory.toString(), Integer.toString(blocks)).redirectErrorStream(true).start();

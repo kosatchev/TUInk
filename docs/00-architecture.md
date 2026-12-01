@@ -16,7 +16,8 @@ TUInk объединяет переносимый движок редактир�
 |---|---|
 | `unicode-text` | Независимые Unicode/grapheme primitives и границы слов |
 | `editor-contract` | Документные snapshots, команды, storage и provider ports |
-| `core` | Текст, история, поиск, формат и правила редактирования |
+| `core` | Текст, история, поиск, применение языковых отношений отступов и версионных правок |
+| `language-modules` | Реестр, лексеры, подсветка, роли отступов, анализ преобладающего стиля, ограничения преобразований и навигация одного документа, Java 17 |
 | `editor-search-text` | Общий matcher, Unicode ranges, вычислительные лимиты и отмена |
 | `project-search` | Переносимый поиск по источникам текста, события и полнота выдачи |
 | `project-search-jvm` | Обход файлов, ignore-правила, потоковое чтение и кодировки |
@@ -27,7 +28,7 @@ TUInk объединяет переносимый движок редактир�
 | `file-operations-jvm` | Нейтральные файловые операции, receipts, история и порт системной корзины |
 | `editor-session` | Документы, views, presentations, I/O и recovery coordination |
 | `editor-storage-jvm` | Файловая система, атомарная запись и Linux metadata |
-| `editor-diff-jgit`, `highlight-regex` | Конкретные diff и syntax providers |
+| `editor-diff-jgit`, `highlight-regex` | Провайдер diff и совместимый экспорт подсветки из `language-modules` |
 | `markdown-preview` | Immutable Markdown, Math и Mermaid models и provider ports |
 | `markdown-commonmark`, `markdown-math`, `markdown-mermaid` | Парсеры и поддержанные поднаборы синтаксиса |
 | `tuiframe-core`, `tuiframe-jline`, `tuiframe-widgets` | Terminal runtime, cells, text surfaces, geometry, input, presenter и widgets |

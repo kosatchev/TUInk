@@ -1,6 +1,6 @@
 package dev.tuink.render;
 
-import dev.tuink.core.CommentSyntaxProfile;
+import dev.tuink.language.CommentSyntaxProfile;
 import dev.tuink.core.EditorState;
 import dev.tuink.core.EditorTextLayout;
 import dev.tuink.core.GutterDiffFlag;
@@ -60,6 +60,8 @@ public class RenderPlanBuilder {
     private final long baseStyleOwnerId = NEXT_BASE_STYLE_OWNER_ID.incrementAndGet();
     private long baseStyleGeneration;
     private int tabWidth = 4;
+    private boolean indentationGuidesEnabled;
+    public void setIndentationGuidesEnabled(boolean enabled) { indentationGuidesEnabled = enabled; }
     private boolean syntaxHighlightingEnabled = true;
     private boolean bracketMatchingEnabled = true;
     private boolean rainbowBracketsEnabled = true;
@@ -274,7 +276,7 @@ public class RenderPlanBuilder {
     public boolean searchHighlightLimited() { return searchHighlightLimited; }
 
     public void setTabWidth(int tabWidth) {
-        int normalized = tabWidth <= 2 ? 2 : 4;
+        int normalized = Math.max(1, Math.min(32, tabWidth));
         if (this.tabWidth == normalized) {
             return;
         }
@@ -608,6 +610,8 @@ public class RenderPlanBuilder {
             textLayout, layoutWidth, wrapLines, wrapByWords, tabWidth
         );
         EditorViewCoordinates.Top viewportTop = coordinates.normalizeTop(EditorViewCoordinates.Top.from(state));
+        if (indentationGuidesEnabled) pendingSyntaxWork |= model.prepareIndentationGuides(viewportTop.line(),
+            (int) Math.min(model.lineCount(), (long) viewportTop.line() + contentRows));
         int topVisualRow = coordinates.rowOffset(viewportTop);
         // Reuse the injected per-model layout cache instead of scanning all lines on every frame.
         Position layoutCursor = model.clamp(state.getCursor());
@@ -683,7 +687,8 @@ public class RenderPlanBuilder {
                                 lineLeftColumn,
                                 visibleText.length()
                             ),
-                            selectionStyleForLineBreak(state, model, lineIndex, leftVisualColumn, textWidth)
+                            selectionStyleForLineBreak(state, model, lineIndex, leftVisualColumn, textWidth),
+                            indentationGuidesEnabled ? model.indentationGuideColumns(lineIndex) : Integer.MAX_VALUE
                         )
                     );
                 } else {
@@ -767,7 +772,8 @@ public class RenderPlanBuilder {
                                     state, model, lineIndex,
                                     textLayout.visualColumnAt(lineIndex, start, tabWidth), textWidth
                                 )
-                                : null
+                                : null,
+                            indentationGuidesEnabled ? model.indentationGuideColumns(lineIndex) : Integer.MAX_VALUE
                         )
                     );
                 }

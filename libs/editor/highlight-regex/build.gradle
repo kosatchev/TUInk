@@ -5,6 +5,6 @@ plugins {
 sourceSets.test.java.srcDir(rootProject.file('verification/fixtures/java'))
 
 dependencies {
-    api project(':editor-contract')
+    api project(':language-modules')
     testImplementation project(':render')
 }

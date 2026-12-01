@@ -8,5 +8,5 @@ public interface PreparedFormatChange {
     Validation perform(StorageOperation operation) throws IOException;
 
     /** Opaque proof issued only by the matching prepared backend operation. */
-    interface Validation {}
+    interface Validation { default String description() { return ""; } }
 }

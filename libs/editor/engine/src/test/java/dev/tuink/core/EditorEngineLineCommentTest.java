@@ -1,5 +1,9 @@
 package dev.tuink.core;
 
+import dev.tuink.language.CommentSyntaxProfile;
+
+import dev.tuink.language.LanguageProfiles;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;

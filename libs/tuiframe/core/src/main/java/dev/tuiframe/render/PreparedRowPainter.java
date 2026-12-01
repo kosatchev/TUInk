@@ -41,6 +41,13 @@ public final class PreparedRowPainter {
     public static int paint(Canvas canvas, PreparedStyledRow prepared, int row, int startColumn,
         int columns, int hiddenCells, Overlay overlay, boolean markLeading, boolean markTrailing, CellStyle marker,
         WhitespaceGlyphs glyphs, int indentStep) {
+        return paint(canvas, prepared, row, startColumn, columns, hiddenCells, overlay, markLeading, markTrailing,
+            marker, glyphs, indentStep, Integer.MAX_VALUE);
+    }
+
+    public static int paint(Canvas canvas, PreparedStyledRow prepared, int row, int startColumn,
+        int columns, int hiddenCells, Overlay overlay, boolean markLeading, boolean markTrailing, CellStyle marker,
+        WhitespaceGlyphs glyphs, int indentStep, int indentationColumns) {
         Objects.requireNonNull(canvas); Objects.requireNonNull(prepared);
         int width = Math.max(0, columns), hidden = Math.max(0, hiddenCells);
         if (width == 0) return prepared.visualWidth();
@@ -57,7 +64,8 @@ public final class PreparedRowPainter {
                     && (prepared.isTab(index) || prepared.isExactSpace(index));
                 if (whitespace && glyphs == WhitespaceGlyphs.SIMPLIFIED && !prepared.isTab(index)) {
                     whitespace = markLeading && prepared.visualOffset(index) % indentStep == 0
-                        && indentStep <= prepared.leadingWhitespaceEnd() - index;
+                        && indentStep <= prepared.leadingWhitespaceEnd() - index
+                        && (long) prepared.visualOffset(index) + indentStep <= indentationColumns;
                     for (int cell = 1; whitespace && cell < indentStep; cell++) {
                         whitespace = prepared.isExactSpace(index + cell);
                     }
@@ -127,6 +135,13 @@ public final class PreparedRowPainter {
     public static int paintStreaming(Canvas canvas, CharSequence text, int tabWidth, int tabPhase,
         CellStyle defaultStyle, int row, int startColumn, int columns, int hiddenCells, Overlay overlay,
         boolean markLeading, boolean markTrailing, CellStyle marker, WhitespaceGlyphs glyphs, int indentStep) {
+        return paintStreaming(canvas, text, tabWidth, tabPhase, defaultStyle, row, startColumn, columns, hiddenCells,
+            overlay, markLeading, markTrailing, marker, glyphs, indentStep, Integer.MAX_VALUE);
+    }
+
+    public static int paintStreaming(Canvas canvas, CharSequence text, int tabWidth, int tabPhase,
+        CellStyle defaultStyle, int row, int startColumn, int columns, int hiddenCells, Overlay overlay,
+        boolean markLeading, boolean markTrailing, CellStyle marker, WhitespaceGlyphs glyphs, int indentStep, int indentationColumns) {
         Objects.requireNonNull(canvas); Objects.requireNonNull(text); Objects.requireNonNull(defaultStyle);
         if (tabWidth < 1 || tabPhase < 0 || tabPhase >= tabWidth) throw new IllegalArgumentException("Invalid tab geometry");
         int width = Math.max(0, columns), hidden = Math.max(0, hiddenCells);
@@ -149,7 +164,8 @@ public final class PreparedRowPainter {
                     boolean whitespace = marker != null && (markLeading && cursor.end() <= leadingEnd
                         || markTrailing && cursor.start() >= trailingStart) && (cursor.isTab() || space);
                     if (whitespace && glyphs == WhitespaceGlyphs.SIMPLIFIED && space) {
-                        whitespace = markLeading && visual % indentStep == 0 && indentStep <= leadingEnd - cursor.start();
+                        whitespace = markLeading && visual % indentStep == 0 && indentStep <= leadingEnd - cursor.start()
+                            && (long) visual + indentStep <= indentationColumns;
                         for (int cell = 1; whitespace && cell < indentStep; cell++) {
                             whitespace = text.charAt(cursor.start() + cell) == ' ';
                         }

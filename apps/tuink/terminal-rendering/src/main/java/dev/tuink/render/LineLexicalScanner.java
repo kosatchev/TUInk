@@ -1,6 +1,6 @@
 package dev.tuink.render;
 
-import dev.tuink.core.CommentSyntaxProfile;
+import dev.tuink.language.CommentSyntaxProfile;
 import dev.tuink.editor.highlight.LexicalScanner;
 
 /** Render-side lexical capability with TUInk's conservative fallback factories. */

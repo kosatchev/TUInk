@@ -74,7 +74,7 @@ final class UiSessionState {
     boolean autoIndentSetting;
     boolean autoPairsSetting;
     boolean autoListSetting;
-    dev.tuink.tui.flow.WhitespaceMode whitespaceModeSetting;
+    dev.tuink.tui.flow.WhitespaceMode whitespaceModeSetting = dev.tuink.tui.flow.WhitespaceMode.OFF;
     boolean syntaxHighlightingSetting;
     boolean rainbowBracketsSetting;
     boolean autoSelectionHighlightSetting;

@@ -40,7 +40,7 @@ class VaultFilesTest {
         assertTrue(parsed.metadata().favorited()); assertFalse(parsed.metadata().deleted());
         assertEquals(intentTime.truncatedTo(ChronoUnit.MILLIS), parsed.metadata().created());
         assertEquals(parsed.metadata().created(), parsed.metadata().modified());
-        assertTrue(original.substring(parsed.bodyStart()).contains("# Java / Tools"));
+        assertEquals("Java / Tools", NoteDocument.parse(original.substring(parsed.bodyStart()), "body.md").effectiveTitle());
         assertEquals(FileBaseline.fromBytes(first.path(), Files.readAllBytes(first.path())), first.receipt().baseline());
 
         var untitled = VaultFiles.createNote(configuration, "", List.of(), false, intentTime, StorageOperation.untracked());
@@ -48,6 +48,20 @@ class VaultFilesTest {
         assertEquals("Untitled.md", untitled.path().getFileName().toString());
         assertEquals("Untitled (2).md", another.path().getFileName().toString());
         assertEquals("Untitled (2)", NoteDocument.parse(Files.readString(another.path()), "ignored").metadata().title());
+    }
+
+    @Test void createdHeadingsDisplayTheLiteralTitleEvenWhenItIsOnlyMarkdownSyntax() throws Exception {
+        var configuration = VaultConfiguration.defaults(root);
+        VaultConfiguration.create(configuration, StorageOperation.untracked());
+        for (String title : List.of("###", "<!-- draft -->", "[name](target.md)", "![image](image.png)",
+                "*bold* and _italic_", "&amp; 🙂 \\path", "Title ###", "`code`", "---")) {
+            var created = VaultFiles.createNote(configuration, title, List.of(), false, Instant.EPOCH, StorageOperation.untracked());
+            var note = NoteDocument.parse(Files.readString(created.path()), "note.md");
+            assertEquals(title, note.metadata().title());
+            var body = NoteDocument.parse(note.raw().substring(note.bodyStart()), "body.md");
+            assertEquals(dev.tuink.notes.TitleProjection.Origin.H1, body.titleProjection().origin(), title);
+            assertEquals(title, body.effectiveTitle());
+        }
     }
 
     @Test void cancelledCreationDoesNotPublishANote() throws Exception {

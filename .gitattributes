@@ -5,3 +5,6 @@ licenses/** -text whitespace=-blank-at-eof
 
 # The upstream SDK manual also keeps its original trailing spaces.
 licenses/oracle-graalvm-25.0.4/license-information-user-manual.html -whitespace
+
+# Upstream entity data includes a literal tab value and comment-prefixed license bytes.
+verification/fixtures/resources/dev/tuink/language/html-entities.txt whitespace=-blank-at-eol

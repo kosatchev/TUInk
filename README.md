@@ -135,6 +135,11 @@ and change markers also use neutral styles in the monochrome theme.
 - switchable line/word wrapping, auto-indent, autopairs, and automatic lists;
 - line gutter markers for additions (`+`), deletions (`-`) and changes (`~`).
 
+Document-local navigation supports Python declarations with Unicode names,
+Shell functions with braced or subshell bodies, and Markdown headings and literal
+links. Definition lookup retains complete names, including Shell names with dashes.
+Python lookup compares NFKC-normalized names while keeping their original spelling in the symbol list.
+
 In a Git file, colored gutter markers show edits since the last save, and gray
 markers show saved text changes relative to `HEAD`. An unsaved change takes
 priority on the same line. Gray markers remain after staging and reopening the
@@ -155,8 +160,61 @@ code fences, including fences nested in list items.
 List markers accept spaces or tabs; continuation preserves their padding and
 resets task checkboxes for `-`, `*`, `+`, and numbered lists.
 
-For heavily changed documents, gutter markers can use a broader changed range
-to keep editing responsive; unchanged lines inside that range may also be marked.
+For heavily changed buffers, markers for edits since the last save or opening
+can use a broader changed range to keep editing responsive.
+Choose **Exact gutter** in the **Gutter diff** menu to calculate these markers
+with Histogram on a background worker after a 250 ms pause in editing. If the
+comparison reaches its work limit, that layer omits the approximate marks.
+
+**View → Text appearance → Visible tabs/spaces** offers separate markers
+for tabs and spaces, a simplified vertical bar per tab or structural indentation
+step, and Off. Alignment spaces and protected literal data do not add structural
+guides where the language analysis can distinguish them.
+These choices cover indentation and trailing whitespace. **TAB** in the
+Source status bar shows the detected indentation style. Click it to open the
+indentation field in **Document format**.
+For example, **TAB:4Sp** means a detected four-space step; **?Sp** means spaces
+with an unknown step, **Tabs** means tabs, and **Mix** means mixed indentation.
+
+**View → Text appearance → UI symbols** selects Unicode or ASCII decorations.
+Use `--ascii` to start a session with ASCII decorations. Tree rows use small
+disclosure marks and palette headers and controls use large arrows. The
+ASCII profile also covers Markdown table borders, diagrams and common math
+symbols. Source text and names retain their original characters.
+
+Encoding, line endings and indentation each default to **Keep existing**.
+In **Document format**, choose **Tabs**, **2 spaces**, **4 spaces** or **8 spaces**.
+The **Source step** input sits one blank row below the compact indentation list.
+Its empty value shows the detected
+step, such as **4 (auto)**, or **Unknown**; enter a number to override detection.
+Structural conversion and autoformat correct misplaced prefixes. Extra alignment
+is preserved when a token or a group of peer lines supports it. Literal data stays protected.
+Multiline Shell command substitutions outside a recognized heredoc are refused
+before changing indentation; single-line substitutions remain supported.
+Plain text supports column-preserving Tabs/Spaces conversion without assuming blocks.
+Python uses semantic tab stops of eight columns independently of the display width.
+YAML and Markdown conversions require complete bounded structure analysis and
+validate the full candidate before applying it. A 2,000,000-unit document,
+65,536-unit line, 100,000-line/node or 96-level analysis limit gives a safe refusal.
+Markdown checks a conservative node estimate before allocating its syntax tree.
+YAML preserves collection relationships, tags, aliases and scalar values; Markdown
+preserves block nesting, link targets and literal content. Protected text still
+advances syntax state through closing quotes, comments and brackets.
+Python f-string replacement fields retain nested string and format-spec boundaries.
+Interpolation grammars without a boundary parser (Kotlin/Groovy `${...}`, Dart
+`${...}` and C# interpolated strings) give an explicit refusal before conversion.
+
+**Edit → Autoformat indentation** uses the file's predominant indentation style
+and step. It runs in the background, supports cancellation with Esc, and adds one
+Undo step. Save writes the result to disk. Unsupported or ambiguous contexts give
+a reason before applying any changes. See the [indentation model and format
+policies](docs/indentation-model-plan.md) for supported operations and limits.
+Braced control bodies retain their owning header across multiline conditions.
+Shell keywords are recognized as complete words in command position, including
+continued commands and separate `then`/`do` lines. C-style switch labels support
+explicit braced bodies and Java arrow arms. Property names and ordinary calls
+use the current language's grammar. Before applying autoformat, the editor
+checks that block depths and owners still match the captured source.
 
 ### Markdown preview
 
@@ -650,7 +708,8 @@ continuations are reserved for their respective later workflows.
 
 **Settings → Git → Identity...** reads Git's author name/email, offers an explicit
 **Repository / Global** scope, and writes only on Apply. Cancel leaves config
-unchanged; the effective inherited identity is displayed separately. TUInk does
+unchanged; Global honors `GIT_CONFIG_GLOBAL`, resolving relative overrides from
+the repository's working directory. The effective inherited identity is displayed separately. TUInk does
 not install an implicit author or disable configured signing.
 
 **Git → Current operation** shows **Operation details**, **Stop**, and **Check
@@ -862,7 +921,9 @@ use local branches only, excluding remote-tracking refs and tags. Latest shows
 the last file-changing commit in each branch, combines branch labels for the
 same commit, and keeps different commits with identical bytes separate. Branches
 without file history are listed explicitly. Rename following uses Git's rename
-detection in each branch. Comparisons remain available for versions outside the
+detection in each branch. All local branches streams the ordering graph and retains
+only the bounded file-history results; unrelated commits do not consume its output buffer.
+Comparisons remain available for versions outside the
 current branch. A moved, created or removed local ref revokes the captured view
 until refresh. Local session snapshots remain separate and independent of View.
 The second selector, **Compare**, retains **Diff to current** and **Diff to
@@ -1760,7 +1821,9 @@ libs/
     session/                # :editor-session
     storage-jvm/            # :editor-storage-jvm
     diff-jgit/              # :editor-diff-jgit
-    highlight-regex/        # :highlight-regex
+    languages/              # :language-modules — language policies, syntax and local navigation
+    structure/              # :language-structure — bounded semantic parsers and edit validation
+    highlight-regex/        # :highlight-regex — compatibility export
   project/
     search/                 # :project-search — portable search over text sources
     search-jvm/             # :project-search-jvm — filesystem and ignore adapter

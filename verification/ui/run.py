@@ -31,6 +31,11 @@ def diff_layout(session, name):
     menus.activate(session, menus.VIEW, "Diff layout", name)
 
 
+def has_order_control(text, name):
+    """Assert the selected order without coupling behavior to the caret's icon size."""
+    return re.search(r"Order:\s*\[" + re.escape(name) + r"\s+[▼▾]\]", text) is not None
+
+
 def git_tree_source(session, group, name):
     """Open one source using the visible narrow palette's disclosure arrows."""
     def group_row():
@@ -663,11 +668,12 @@ class Regressions:
                            for line in session.screen.lines)
 
             def folder_position():
-                session.expect(lambda: any(re.search(r"[▶▼] inner/", line) for line in session.screen.lines),
+                marker = re.compile(r"[▸▾] inner/")
+                session.expect(lambda: any(marker.search(line) for line in session.screen.lines),
                                "visible inner directory in the parent tree")
-                return next((row, re.search(r"[▶▼] inner/", line).start())
+                return next((row, marker.search(line).start())
                             for row, line in enumerate(session.screen.lines)
-                            if re.search(r"[▶▼] inner/", line))
+                            if marker.search(line))
 
             def click(row, column, count=1):
                 press = f"\x1b[<0;{column + 1};{row + 1}M".encode()
@@ -910,6 +916,129 @@ class Regressions:
         assert not list((session.home / ".config/tuink/recovery").glob("*.meta.properties")), \
             "the clean UTF-8 document left recovery entries"
 
+    def autoformat_indentation(self):
+        original = ("f() {\n    local x=one\n    case \"$x\" in\n"
+                    "         one) echo one ;;\n         two) echo two ;;\n  three) echo three ;;\n        *) echo other ;;\n    esac\n"
+                    "       echo misplaced\n    cat <<'EOF'\n       literal Привет\nEOF\n}\n")
+        formatted = original.replace("       echo misplaced", "    echo misplaced").replace("\n  three)", "\n        three)")
+        document = self.root / "autoformat.sh"
+        before = b"\xef\xbb\xbf" + original.encode("utf-8")
+        after = b"\xef\xbb\xbf" + formatted.encode("utf-8")
+        document.write_bytes(before)
+        with self.session("autoformat-indentation", document) as session:
+            menus.activate(session, b"\x1bOQ", "Autoformat indentation")
+            session.expect(lambda: "Indentation formatted:" in session.screen.text and "4/level" in session.screen.text,
+                           "autoformat with the predominant four-column step")
+            assert document.read_bytes() == before, "autoformat saved without an explicit Save"
+            session.send(b"\x1a")
+            session.expect(lambda: "*" not in session.screen.lines[0], "one Undo restores the clean source")
+            session.send(b"\x19")
+            session.expect(lambda: "*" in session.screen.lines[0], "Redo restores formatting")
+            session.send(b"\x13")
+            session.expect_saved(document, after, "formatted Shell source with BOM, LF and literal bytes retained")
+            menus.activate(session, b"\x1bOQ", "Autoformat indentation")
+            session.expect(lambda: "Indentation already matches" in session.screen.text, "idempotent autoformat")
+            assert "*" not in session.screen.lines[0]
+            session.send(b"\x1a")
+            session.expect(lambda: "*" in session.screen.lines[0], "no-op formatting did not add an Undo entry")
+            assert document.read_bytes() == after
+            session.send(b"\x19")
+            session.expect(lambda: "*" not in session.screen.lines[0], "Redo returns to the saved formatted state")
+            session.snapshot("predominant-indent-and-literal-data")
+            session.finish()
+
+        crlf_shell = self.root / "autoformat-crlf.sh"
+        crlf_bytes = before.replace(b"\n", b"\r\n")
+        crlf_shell.write_bytes(crlf_bytes)
+        with self.session("autoformat-shell-physical-lines", crlf_shell) as session:
+            menus.activate(session, b"\x1bOQ", "Autoformat indentation")
+            session.expect(lambda: "physical line" in session.screen.text,
+                           "safe refusal when Shell CR may be literal data")
+            assert "*" not in session.screen.lines[0]
+            assert crlf_shell.read_bytes() == crlf_bytes
+            session.finish()
+
+        mixed = self.root / "autoformat-mixed.c"
+        mixed_text = "// Привет\r\nvoid f() {\n    if (ready) {\r       consume();\r\n    }\n}"
+        mixed_before = b"\xef\xbb\xbf" + mixed_text.encode("utf-8")
+        mixed_after = b"\xef\xbb\xbf" + mixed_text.replace("       consume();", "        consume();").encode("utf-8")
+        mixed.write_bytes(mixed_before)
+        with self.session("autoformat-physical-lines", mixed) as session:
+            menus.activate(session, b"\x1bOQ", "Autoformat indentation")
+            session.expect(lambda: "Indentation formatted:" in session.screen.text,
+                           "format C with mixed physical line endings")
+            assert mixed.read_bytes() == mixed_before
+            session.send(b"\x13")
+            session.expect_saved(mixed, mixed_after, "BOM, each line ending and the missing final newline retained")
+            session.snapshot("mixed-endings-and-bom")
+            session.finish()
+
+        data = self.root / "autoformat.tsv"
+        data.write_bytes(b"\tfirst\tsecond\n")
+        with self.session("autoformat-protected-data", data) as session:
+            menus.activate(session, b"\x1bOQ", "Autoformat indentation")
+            session.expect(lambda: "unavailable" in session.screen.text, "explicit refusal for data prefixes")
+            assert "*" not in session.screen.lines[0]
+            assert data.read_bytes() == b"\tfirst\tsecond\n"
+            session.finish()
+
+        controls = self.root / "indentation-controls.c"
+        original_controls = "void f() {\n    before();\n    after();\n}\n"
+        controls.write_text(original_controls, encoding="utf-8")
+        with self.session("indentation-format-controls", controls) as session:
+            session.expect(lambda: "TAB:4Sp" in session.screen.text, "compact four-space indentation status")
+            footer = next((row, line) for row, line in enumerate(session.screen.lines) if "TAB:4Sp" in line)
+            session.mouse(0, footer[0], footer[1].index("TAB:") + 1)
+            session.mouse(0, footer[0], footer[1].index("TAB:") + 1, release=True)
+            session.expect(lambda: "Source step" in session.screen.text and "4 (auto)" in session.screen.text,
+                           "source step field below the short indentation list")
+            assert "Spaces..." not in session.screen.text and "Target step" not in session.screen.text
+            source_row = next(row for row, line in enumerate(session.screen.lines) if "Source step" in line)
+            space_row, space_line = next((row, line) for row, line in enumerate(session.screen.lines) if "8 spaces" in line)
+            assert source_row == space_row + 2, "a blank row separates the list from Source step"
+            session.mouse(0, space_row, space_line.index("8 spaces") + 1)
+            session.mouse(0, space_row, space_line.index("8 spaces") + 1, release=True)
+            session.expect(lambda: "Source step" in session.screen.lines[source_row], "space selection keeps Source step in place")
+            session.send(b"\t4\r\r")
+            session.expect(lambda: "Source step" not in session.screen.text and "TAB:8Sp" in session.screen.text,
+                           "eight-space preset and typed source step applied in memory")
+            assert controls.read_text(encoding="utf-8") == original_controls
+            session.send(b"\x1a")
+            session.expect(lambda: "TAB:4Sp" in session.screen.text and "*" not in session.screen.lines[0],
+                           "one Undo restores the original indentation")
+            session.send(b"\x19\x13")
+            session.expect_saved(controls, original_controls.replace("\n    ", "\n        ").encode("utf-8"),
+                                 "eight-space indentation saved without inserting field text into Source")
+            session.snapshot("source-step-and-space-preset")
+            session.finish()
+
+    def language_navigation(self):
+        document = self.root / "language.py"
+        document.write_text("def first():\n    pass\n\ndef second():\n    pass\n\nsecond()\n", encoding="utf-8")
+        with self.session("language-navigation", document) as session:
+            menus.activate(session, b"\x1bOQ", "Navigate", "Document symbols...")
+            session.expect(lambda: "Document symbols" in session.screen.text and "def  second" in session.screen.text,
+                           "document-local Python symbols")
+            session.send(b"\x1b[B\r")
+            session.expect(lambda: "Ln 4/" in session.screen.text, "selected Python declaration")
+            menus.activate(session, b"\x1bOQ", "Navigate", "Previous symbol")
+            session.expect(lambda: "Ln 1/" in session.screen.text, "previous Python declaration")
+            session.send(b"\x1b[1;5F\x1b[A\x1b[H")
+            menus.activate(session, b"\x1bOQ", "Navigate", "Go to local definition")
+            session.expect(lambda: "Ln 4/" in session.screen.text, "local definition under cursor")
+            session.snapshot("local-navigation")
+            session.finish()
+        target = self.root / "target.sh"
+        target.write_text("target() { :; }\n", encoding="utf-8")
+        reference = self.root / "reference.sh"
+        reference.write_text("source '" + str(target) + "'\n", encoding="utf-8")
+        with self.session("language-reference", reference) as session:
+            menus.activate(session, b"\x1bOQ", "Navigate", "Open referenced file")
+            session.expect(lambda: "target.sh" in session.screen.lines[0] and "target()" in session.screen.text,
+                           "literal Shell file reference")
+            session.snapshot("literal-reference")
+            session.finish()
+
     def document_format(self):
         original = "Привет\r\nмир\nконец\r"
         normalized = "Привет\nмир\nконец\n"
@@ -934,8 +1063,8 @@ class Regressions:
                 session.mouse(0, footer[0], footer[1].index("ENC:") + 1, release=True)
                 session.expect(lambda: "Document format" in session.screen.text and "Line endings" in session.screen.text,
                                "the encoding and EOL panel")
-                # Encoding -> EOL -> Apply. EOL list is Keep/LF/CRLF/CR.
-                session.send(b"\x1b[H" + b"\x1b[B" * index + b"\t\x1b[H\x1b[B\t\r")
+                # Encoding and EOL start at Keep existing. Enter from a list focuses Apply.
+                session.send(b"\x1b[H" + b"\x1b[B" * (index + 1) + b"\t\x1b[H\x1b[B\r\r")
                 session.expect(lambda: "Line endings" not in session.screen.text and "*" in session.screen.lines[0],
                                label + " applied in memory")
                 assert document.read_bytes() == saved, "Apply wrote the file before Save"
@@ -977,7 +1106,7 @@ class Regressions:
                                "the format panel")
 
             open_format()
-            session.send(b"\x1b[H" + b"\x1b[B" * 5 + b"\t\t\r")
+            session.send(b"\x1b[H" + b"\x1b[B" * 5 + b"\r\r")
             session.expect(lambda: "U+1F600" in session.screen.text and "Line endings" in session.screen.text,
                            "the unmappable character without closing the panel")
             assert document.read_bytes() == original
@@ -2878,7 +3007,7 @@ class Regressions:
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
             session.send(b"\x1bl")
             maximize_palette(session, "Git Branches & Tags")
-            session.expect(lambda: "Topological ▾" in session.screen.text
+            session.expect(lambda: has_order_control(session.screen.text, "Topological")
                            and any("●" in row[:30] and "page commit" in row[:30] for row in session.screen.lines),
                            "current history in the narrow palette")
             session.send(b"\x1b[C\r")
@@ -2930,10 +3059,10 @@ class Regressions:
             session.expect(lambda: "unsaved prefix" in session.screen.text and "*" in session.screen.lines[0], "Source and its unsaved text survive history")
             session.save(document, buffer, "the exact dirty Source survives all history views")
             session.send(b"\x1bk")
-            session.expect(lambda: "Topological ▾" in session.screen.text and "topic" in session.screen.text, "branches before selected history")
+            session.expect(lambda: has_order_control(session.screen.text, "Topological") and "topic" in session.screen.text, "branches before selected history")
             session.send(b"topic\x1bl")
             session.expect(lambda: any("changed subject" in row[:30] for row in session.screen.lines)
-                           and "▼ topic" in session.screen.text, "history of the selected branch in the palette")
+                           and "▾ topic" in session.screen.text, "history of the selected branch in the palette")
             session.finish()
 
     def git_files_diff(self):
@@ -3142,7 +3271,7 @@ class Regressions:
             session.expect(lambda: "unsaved GRAPH_SOURCE" in session.screen.text, "dirty Source before History")
             session.send(b"\x1bl")
             maximize_palette(session, "Git Branches & Tags")
-            session.expect(lambda: "Topological ▾" in palette(session) and "GRAPH_MERGE" in palette(session)
+            session.expect(lambda: has_order_control(palette(session), "Topological") and "GRAPH_MERGE" in palette(session)
                            and "●" in palette(session) and "─" in palette(session) and "main ★" in palette(session),
                            "current branch graph in the narrow palette")
             assert "GRAPH_UNMERGED" not in palette(session)
@@ -3159,7 +3288,7 @@ class Regressions:
             session.expect(lambda: "GRAPH_MERGE" in palette(session) and "[v0.20]" in palette(session)
                            and "GRAPH_REMOTE" not in palette(session), "annotated tag opens its marked commit")
             session.send(b"s")
-            session.expect(lambda: "Chronological ▾" in palette(session) and "GRAPH_MERGE" in palette(session), "global chronological order")
+            session.expect(lambda: has_order_control(palette(session), "Chronological") and "GRAPH_MERGE" in palette(session), "global chronological order")
             session.snapshot("graph-tag-date")
             git_tree_source(session, "Local", "work/unmerged")
             session.expect(lambda: "GRAPH_UNMERGED" in palette(session), "one graph after changing the source")
@@ -3233,7 +3362,7 @@ class Regressions:
             session.send(b"\x01\x1b[200~" + buffer.encode() + b"\x1b[201~")
             session.send(b"\x1bk")
             maximize_palette(session, "Git Branches & Tags")
-            session.expect(lambda: "Topological ▾" in session.screen.text and "main commit" in session.screen.text
+            session.expect(lambda: has_order_control(session.screen.text, "Topological") and "main commit" in session.screen.text
                            and "topic" in session.screen.text,
                            "local branches with commit metadata")
             session.send(b"topic\rc")
@@ -3260,7 +3389,7 @@ class Regressions:
             session.expect(lambda: "unsaved prefix" in session.screen.text and "*" in session.screen.lines[0], "dirty Source survives branch Diff")
             session.save(document, buffer, "the exact unsaved Source survives branch comparisons")
             session.send(b"\x1bk")
-            session.expect(lambda: "Topological ▾" in session.screen.text and "topic commit" in session.screen.text, "reopened branch catalog")
+            session.expect(lambda: has_order_control(session.screen.text, "Topological") and "topic commit" in session.screen.text, "reopened branch catalog")
             session.send(b"\x06\x01topic\r")
             session.expect(lambda: not session.screen.cursor_visible or "Find:" not in session.screen.lines[session.screen.row], "branch filter accepted before comparison")
             session.send(b"c")
@@ -3269,7 +3398,7 @@ class Regressions:
             session.send(b"\r")
             session.expect(lambda: "Selected branch changed" in session.screen.text, "moved branch refuses stale file Diff")
             session.send(b"\x1br")
-            session.expect(lambda: "Topological ▾" in session.screen.text and "topic commit" not in session.screen.text
+            session.expect(lambda: has_order_control(session.screen.text, "Topological") and "topic commit" not in session.screen.text
                            and head[:12] in session.screen.lines[-1], "Refresh rereads moved refs")
             session.send(b"\x06\x01topic\r")
             session.expect(lambda: not session.screen.cursor_visible or "Find:" not in session.screen.lines[session.screen.row], "refreshed branch selected")
@@ -3422,7 +3551,7 @@ class Regressions:
             session.finish()
 
 
-SCENARIOS = ("reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-actions", "git-stage", "git-workflow", "git-workflow-compact", "git-batch", "git-fragments", "git-history-actions", "git-milestone-m2", "git-network", "git-network-auth", "git-merge", "git-merge-external", "git-stash", "git-stash-branch", "git-milestone-m4", "git-versions", "git-refs", "git-switch", "git-operation", "git-foundation", "git-graph", "file-history", "git-files-diff", "session-history", "palette-scrollbars", "history-views", "git-rewrite", "git-interactive-rebase", "git-replay-resume", "git-rebase-pull", "git-reset", "git-reflog", "git-push-lease", "git-milestone-m5", "git-worktrees", "git-patches", "git-commit-series", "git-ignore", "git-bisect", "git-submodules", "git-lfs", "git-signing", "git-rebase-merges", "git-bisect-run", "git-changed-text")
+SCENARIOS = ("autoformat-indentation", "language-navigation", "reading", "focus", "external-file-changes", "selected-text-move", "field", "resize", "large-wrap", "tabs", "folder-explorer", "project-search", "notes", "search-views", "reordering", "regex-search", "tool-palettes", "palette-layouts", "search-interface", "picker-navigation", "path-dialogs", "tab-scoped-ui", "history", "grapheme-edit-caret", "selection-autoscroll", "long-copy-name", "navigation", "fragmented-keys", "quit-confirmation", "gutter-idle", "paste", "settings", "settings-conflict", "recovery", "recovery-format5", "recovery-memory", "linux-keys", "enhanced-text", "long-unicode-edit", "save-as-workspace", "settings-memory", "syntax-memory", "unix-path-recovery", "cli-path-identity", "save-as-retarget", "legacy-encoding", "document-format", "format-errors", "format-reopen", "field-edit-caret", "field-memory-growth", "identical-replace-budget", "clipboard-memory", "cpp-raw-indentation", "terminal-diagnostics", "terminal-attributes", "startup-dependencies", "git-workspace", "git-status", "git-diff", "git-branches", "git-history", "git-tree", "git-menu", "git-actions", "git-stage", "git-workflow", "git-workflow-compact", "git-batch", "git-fragments", "git-history-actions", "git-milestone-m2", "git-network", "git-network-auth", "git-merge", "git-merge-external", "git-stash", "git-stash-branch", "git-milestone-m4", "git-versions", "git-refs", "git-switch", "git-operation", "git-foundation", "git-graph", "file-history", "git-files-diff", "session-history", "palette-scrollbars", "history-views", "git-rewrite", "git-interactive-rebase", "git-replay-resume", "git-rebase-pull", "git-reset", "git-reflog", "git-push-lease", "git-milestone-m5", "git-worktrees", "git-patches", "git-commit-series", "git-ignore", "git-bisect", "git-submodules", "git-lfs", "git-signing", "git-rebase-merges", "git-bisect-run", "git-changed-text")
 
 
 def classpath_manifest(classpath):
@@ -3457,6 +3586,8 @@ def main():
     repository_root = next(parent for parent in Path(__file__).resolve().parents
                            if (parent / 'settings.gradle').is_file() and (parent / 'gradlew').is_file())
     parser, args = parse_arguments(repository_root)
+    if "git-lfs" in (args.scenarios or SCENARIOS) and shutil.which("git-lfs") is None:
+        parser.error("The git-lfs scenario requires Git LFS on PATH; check prerequisites before the full PTY run")
     java = shutil.which(args.java)
     if not java:
         parser.error(f"Java executable not found: {args.java}")

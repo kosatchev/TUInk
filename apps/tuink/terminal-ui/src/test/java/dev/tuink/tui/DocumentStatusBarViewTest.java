@@ -55,14 +55,15 @@ class DocumentStatusBarViewTest {
             "Tab 1/2", "Ctrl+P: Preview", "");
         var moved = new DocumentStatusBarView.Reading("Ln 104/120, Col 99/300", "Ln 104/120, Col 99",
             "Tab 1/2", "Ctrl+P: Preview", "");
-        var before = DocumentStatusBarView.place(first, "RW", "UTF-8", "LF", false, 100, 23);
-        var after = DocumentStatusBarView.place(moved, "RW", "UTF-8", "LF", false, 100, 23);
+        var before = DocumentStatusBarView.place(first, "RW", "4Sp", "UTF-8", "LF", false, 100, 23);
+        var after = DocumentStatusBarView.place(moved, "RW", "4Sp", "UTF-8", "LF", false, 100, 23);
+        assertEquals(before.indentation(), after.indentation());
         assertEquals(before.encoding(), after.encoding());
         assertEquals(before.endings(), after.endings());
         assertTrue(after.text().contains("Tab 1/2  Ctrl+P: Preview"));
         assertEquals("ENC:UTF-8", after.text().substring(after.encoding().x(), after.encoding().rightExclusive()));
         assertEquals("EOL:LF", after.text().substring(after.endings().x(), after.endings().rightExclusive()));
-        assertTrue(after.text().endsWith("RW | ENC:UTF-8 | EOL:LF | INS "));
+        assertTrue(after.text().endsWith("RW | TAB:4Sp | ENC:UTF-8 | EOL:LF | INS "));
     }
 
     @Test
@@ -70,7 +71,7 @@ class DocumentStatusBarViewTest {
         var left = new DocumentStatusBarView.Reading("Ln 104/120, Col 99/300", "Ln 104/120, Col 99",
             "Tab 1/2", "Ctrl+P: Preview", "Find 3 in 2 tabs");
         for (int width : new int[] {35, 45, 80}) {
-            var placed = DocumentStatusBarView.place(left, "RW", "UTF-8+BOM", "Mixed", false, width, 23);
+            var placed = DocumentStatusBarView.place(left, "RW", "Tabs", "UTF-8+BOM", "Mixed", false, width, 23);
             assertTrue(placed.text().contains("Tab 1/2  Ctrl+P"), placed.text());
             assertEquals(width, dev.tuiframe.cell.CellText.width(placed.text()));
             if (!placed.encoding().isEmpty())
@@ -85,7 +86,7 @@ class DocumentStatusBarViewTest {
         for (String summary : new String[] {"Search is too complex", "Find 262144"}) {
             var left = new DocumentStatusBarView.Reading("Ln 104/120, Col 99/300", "Ln 104/120, Col 99",
                 "Tab 1/2", "Ctrl+P: Preview", summary);
-            var placed = DocumentStatusBarView.place(left, "RW", "UTF-8+BOM", "Mixed", false, 80, 23);
+            var placed = DocumentStatusBarView.place(left, "RW", "Tabs", "UTF-8+BOM", "Mixed", false, 80, 23);
             assertTrue(placed.text().contains(summary), placed.text());
             assertTrue(placed.text().contains("Tab 1/2  Ctrl+P"), placed.text());
             assertEquals(80, dev.tuiframe.cell.CellText.width(placed.text()));
@@ -96,7 +97,8 @@ class DocumentStatusBarViewTest {
     @Test
     void partiallyClippedLabelsNeverCreateActionableHitRegions() {
         var bar = DocumentStatusBarView.place(new DocumentStatusBarView.Reading("L", "L", "", "", ""),
-            "RW", "UTF-8+BOM", "Mixed", false, 12, 3);
+            "RW", "Tabs", "UTF-8+BOM", "Mixed", false, 12, 3);
+        assertTrue(bar.indentation().isEmpty());
         assertTrue(bar.encoding().isEmpty());
         assertTrue(bar.endings().isEmpty());
         assertEquals(12, dev.tuiframe.cell.CellText.width(bar.text()));

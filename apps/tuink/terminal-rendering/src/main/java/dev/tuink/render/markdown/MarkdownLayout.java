@@ -26,7 +26,7 @@ public final class MarkdownLayout {
         public Run(int start, int end, Role role, TextRange source) { this(start, end, role, source, -1, -1); }
     }
     public record Line(String text, List<Run> runs, String copyText, TextRange source, String kind,
-                       List<TokenSpan> syntax) {
+                       List<TokenSpan> syntax, String language) {
         public Line {
             runs = List.copyOf(runs);
             syntax = List.copyOf(syntax);
@@ -39,6 +39,9 @@ public final class MarkdownLayout {
         }
         public Line(String text, List<Run> runs, String copyText, TextRange source, String kind) {
             this(text, runs, copyText, source, kind, List.of());
+        }
+        public Line(String text, List<Run> runs, String copyText, TextRange source, String kind, List<TokenSpan> syntax) {
+            this(text, runs, copyText, source, kind, syntax, "");
         }
     }
     /** Copy boundaries are recorded while laying out; they never depend on painted screen cells. */
@@ -246,7 +249,7 @@ public final class MarkdownLayout {
                     projectionStart += start - run.start();
                 runs.add(new Run(start, run.end(), run.role(), run.source(), projectionStart, run.projectionEnd()));
             }
-            result.add(new Line(line.text(), runs, line.copyText(), line.source(), line.kind(), line.syntax()));
+            result.add(new Line(line.text(), runs, line.copyText(), line.source(), line.kind(), line.syntax(), line.language()));
         }
         return List.copyOf(result);
     }
@@ -260,7 +263,7 @@ public final class MarkdownLayout {
             String value = body.get(row), text = prefix + value;
             List<TokenSpan> spans = highlighted == null || row >= highlighted.size() ? List.of() : highlighted.get(row);
             add(new Line(text, List.of(new Run(0, text.length(), Role.CODE_BLOCK, block.source())), value,
-                block.source(), "code", codeSyntax(spans, value.length(), prefix.length())));
+                block.source(), "code", codeSyntax(spans, value.length(), prefix.length()), block.language()));
         }
     }
     /** Refused or malformed highlighting does not remove any of the code's text or semantic mapping. */

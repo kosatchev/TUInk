@@ -1,5 +1,9 @@
 package dev.tuink.core;
 
+import dev.tuink.language.LanguageProfile;
+
+import dev.tuink.language.LanguageProfiles;
+
 import dev.tuink.unicode.GraphemeText;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -14,6 +18,8 @@ final class IndentationDecisions {
     private final int tabWidth;
     private final TabInsertMode tabInsertMode;
     private final IndentationContext syntax;
+    private final java.util.function.Supplier<dev.tuink.editor.language.IndentationSummary> sharedAnalysis;
+    private dev.tuink.editor.language.IndentationSummary sampled;
 
     IndentationDecisions(int lineCount, IntFunction<? extends CharSequence> lines, String file, int tabWidth, TabInsertMode tabInsertMode) {
         this(lineCount, lines, file, tabWidth, tabInsertMode, initialContext(lineCount, lines, file));
@@ -21,12 +27,19 @@ final class IndentationDecisions {
 
     IndentationDecisions(int lineCount, IntFunction<? extends CharSequence> lines, String file, int tabWidth,
                          TabInsertMode tabInsertMode, IndentationContext syntax) {
+        this(lineCount, lines, file, tabWidth, tabInsertMode, syntax, null);
+    }
+
+    IndentationDecisions(int lineCount, IntFunction<? extends CharSequence> lines, String file, int tabWidth,
+                         TabInsertMode tabInsertMode, IndentationContext syntax,
+                         java.util.function.Supplier<dev.tuink.editor.language.IndentationSummary> sharedAnalysis) {
         this.lineCount = lineCount;
         this.lines = lines;
         this.file = file;
         this.tabWidth = tabWidth;
         this.tabInsertMode = tabInsertMode;
         this.syntax = syntax;
+        this.sharedAnalysis = sharedAnalysis;
     }
 
     private static IndentationContext initialContext(int count, IntFunction<? extends CharSequence> lines, String file) {
@@ -130,52 +143,11 @@ final class IndentationDecisions {
     }
 
     private boolean isPythonBlockIntro(String before) {
-        if (!before.endsWith(":") || before.endsWith("::")) {
-            return false;
-        }
-        String head = before.substring(0, before.length() - 1).strip();
-        if (head.isEmpty() || head.endsWith(";")) {
-            return false;
-        }
-        boolean async = head.startsWith("async") && head.length() > 5
-            && Character.isWhitespace(head.charAt(5));
-        if (async) {
-            head = head.substring(5).stripLeading();
-        }
-        int end = 0;
-        while (end < head.length() && Character.isUnicodeIdentifierPart(head.charAt(end))) {
-            end++;
-        }
-        String keyword = head.substring(0, end);
-        if (async && !keyword.equals("def") && !keyword.equals("for") && !keyword.equals("with")) {
-            return false;
-        }
-        boolean hasExpression = end < head.length()
-            && (Character.isWhitespace(head.charAt(end)) || head.charAt(end) == '(');
-        return switch (keyword) {
-            case "if", "elif", "for", "while", "def", "class", "with", "match", "case" -> hasExpression;
-            case "except" -> end == head.length() || hasExpression || head.charAt(end) == '*';
-            case "else", "try", "finally" -> end == head.length();
-            default -> false;
-        };
+        return dev.tuink.language.LanguageEditingRules.isPythonBlockIntro(before);
     }
 
     private boolean isYamlBlockIntro(String before) {
-        if (!before.endsWith(":")) {
-            return false;
-        }
-        String head = before.substring(0, before.length() - 1).stripTrailing();
-        if (head.isEmpty() || head.startsWith("#")) {
-            return false;
-        }
-        // Allow list-style mapping items: "- key:"
-        if (head.startsWith("-")) {
-            head = head.substring(1).stripLeading();
-            if (head.isEmpty()) {
-                return false;
-            }
-        }
-        return true;
+        return dev.tuink.language.LanguageEditingRules.isYamlBlockIntro(before);
     }
 
     private boolean startsWithStandaloneClosing(String text) {
@@ -224,180 +196,39 @@ final class IndentationDecisions {
         };
     }
 
-    private String autoIndentUnit(int lineIndex, String currentIndent) {
-        if (currentIndent.length() > IndentationContext.MAX_SCAN_CODE_UNITS) {
-            currentIndent = "";
-        }
-        int tabs = 0;
-        int spaces = 0;
-        for (int i = 0; i < currentIndent.length(); i++) {
-            char ch = currentIndent.charAt(i);
-            if (ch == '\t') {
-                tabs++;
-            } else if (ch == ' ') {
-                spaces++;
+    private dev.tuink.editor.language.IndentationSummary analysis() {
+        if (sharedAnalysis != null) return sharedAnalysis.get();
+        if (sampled == null) {
+            try {
+                sampled = dev.tuink.language.IndentationAnalyzer.sample(dev.tuink.language.LanguageModules.detect(file,
+                    lineCount == 0 ? "" : lines.apply(0)), lineCount, lines::apply, tabWidth,
+                    dev.tuink.editor.storage.StorageOperation.untracked());
+            } catch (java.io.IOException problem) {
+                sampled = new dev.tuink.editor.language.IndentationSummary(dev.tuink.editor.language.IndentationSummary.Style.UNKNOWN,
+                    dev.tuink.editor.language.IndentationSummary.Style.SPACES, 0,
+                    dev.tuink.editor.language.IndentationSummary.Confidence.NONE, true, false, problem.getMessage(),
+                    java.util.List.of(), java.util.Map.of());
             }
         }
-        if (tabs > 0 && spaces == 0) {
-            return "\t";
-        }
-        if (tabs > 0 && spaces > 0) {
-            return currentIndent.charAt(currentIndent.length() - 1) == '\t'
-                ? "\t"
-                : " ".repeat(detectIndentSize(lineIndex, currentIndent));
-        }
-        if (preferTabsByContext(lineIndex)) {
-            return "\t";
-        }
+        return sampled;
+    }
+
+    private String autoIndentUnit(int lineIndex, String currentIndent) {
+        var observed = analysis();
+        if (observed.predominantStyle() == dev.tuink.editor.language.IndentationSummary.Style.TABS
+            || observed.style() == dev.tuink.editor.language.IndentationSummary.Style.NONE && currentIndent.startsWith("\t")) return "\t";
         return " ".repeat(detectIndentSize(lineIndex, currentIndent));
     }
 
     private int detectIndentSize(int lineIndex, String currentIndent) {
-        int fallback = tabWidth <= 2 ? 2 : 4;
-        int score2 = 0;
-        int score4 = 0;
-        int observed = 0;
-        int prevIndent = -1;
-        int start = Math.max(0, lineIndex - 256);
-        int end = Math.min(lineCount - 1, lineIndex);
-        AssistScanBudget budget = new AssistScanBudget();
-        for (int i = start; i <= end; i++) {
-            CharSequence text = lines.apply(i);
-            int leadingSpaces = leadingSpacesOnly(text, budget);
-            if (budget.exhausted()) break;
-            if (leadingSpaces < 0 || leadingSpaces >= text.length()) {
-                continue;
-            }
-            if (leadingSpaces > 0) {
-                observed++;
-                if (leadingSpaces % 2 == 0) {
-                    score2++;
-                }
-                if (leadingSpaces % 4 == 0) {
-                    score4++;
-                }
-            }
-            if (prevIndent >= 0) {
-                int delta = leadingSpaces - prevIndent;
-                if (delta > 0) {
-                    observed++;
-                    if (delta % 2 == 0) {
-                        score2++;
-                    }
-                    if (delta % 4 == 0) {
-                        score4++;
-                    }
-                }
-            }
-            prevIndent = leadingSpaces;
+        var observed = analysis();
+        var line = observed.line(lineIndex);
+        if (line != null) {
+            Integer local = observed.regionSteps().get(line.indent().relation().region());
+            if (local != null) return local;
         }
-        if (observed > 0) {
-            if (score4 > 0 && score4 * 2 >= observed) {
-                return 4;
-            }
-            if (score2 > 0) {
-                return 2;
-            }
-        }
-        int trailingSpaces = trailingSpaces(currentIndent);
-        if (trailingSpaces >= 4 && trailingSpaces % 4 == 0) {
-            return 4;
-        }
-        if (trailingSpaces >= 2 && trailingSpaces % 2 == 0) {
-            return 2;
-        }
-        int docFallback = detectIndentFromDocumentStart();
-        if (docFallback > 0) {
-            return docFallback;
-        }
-        return fallback;
-    }
-
-    private int detectIndentFromDocumentStart() {
-        int score2 = 0;
-        int score4 = 0;
-        int observed = 0;
-        int limit = Math.min(lineCount, 256);
-        AssistScanBudget budget = new AssistScanBudget();
-        for (int i = 0; i < limit; i++) {
-            CharSequence text = lines.apply(i);
-            int leadingSpaces = leadingSpacesOnly(text, budget);
-            if (budget.exhausted()) break;
-            if (leadingSpaces <= 0 || leadingSpaces >= text.length()) {
-                continue;
-            }
-            observed++;
-            if (leadingSpaces % 2 == 0) {
-                score2++;
-            }
-            if (leadingSpaces % 4 == 0) {
-                score4++;
-            }
-        }
-        if (observed == 0) {
-            return -1;
-        }
-        if (score4 > 0 && score4 * 2 >= observed) {
-            return 4;
-        }
-        if (score2 > 0) {
-            return 2;
-        }
-        return -1;
-    }
-
-    private boolean preferTabsByContext(int lineIndex) {
-        int tabIndented = 0;
-        int spaceIndented = 0;
-        int start = Math.max(0, lineIndex - 256);
-        int end = Math.min(lineCount - 1, lineIndex + 256);
-        AssistScanBudget budget = new AssistScanBudget();
-        for (int i = start; i <= end; i++) {
-            CharSequence text = lines.apply(i);
-            if (text.length() == 0 || (text.charAt(0) != '\t' && text.charAt(0) != ' ')) {
-                continue;
-            }
-            int first = firstNonWhitespaceColumn(text, budget);
-            if (budget.exhausted()) break;
-            if (first <= 0 || first >= text.length()) {
-                continue;
-            }
-            char indentLead = text.charAt(0);
-            if (indentLead == '\t') {
-                tabIndented++;
-            } else if (indentLead == ' ') {
-                spaceIndented++;
-            }
-        }
-        return tabIndented > spaceIndented && tabIndented > 0;
-    }
-
-    private static int leadingSpacesOnly(CharSequence line, AssistScanBudget budget) {
-        int spaces = 0;
-        while (spaces < line.length()) {
-            if (!budget.readUnit()) return -1;
-            char ch = line.charAt(spaces);
-            if (ch == ' ') {
-                spaces++;
-                continue;
-            }
-            if (ch == '\t') {
-                return -1;
-            }
-            break;
-        }
-        return spaces;
-    }
-
-    private static int trailingSpaces(String text) {
-        int spaces = 0;
-        for (int i = text.length() - 1; i >= 0; i--) {
-            if (text.charAt(i) != ' ') {
-                break;
-            }
-            spaces++;
-        }
-        return spaces;
+        if (observed.step() > 1 || observed.confidentStep() > 0) return observed.step();
+        return tabWidth <= 2 ? 2 : 4;
     }
 
     String removeUnit(String indent, int lineIndex) {
@@ -532,29 +363,7 @@ final class IndentationDecisions {
     }
 
     private static int pythonClauseColon(String header) {
-        char quote = 0;
-        Deque<Character> brackets = new ArrayDeque<>();
-        for (int index = 0; index < header.length(); index++) {
-            char ch = header.charAt(index);
-            if (quote != 0) {
-                if (ch == '\\') {
-                    index++;
-                } else if (ch == quote) {
-                    quote = 0;
-                }
-            } else if (ch == '\'' || ch == '"') {
-                quote = ch;
-            } else if (ch == '(' || ch == '[' || ch == '{') {
-                brackets.push(ch);
-            } else if (isClosingBracket(ch)) {
-                if (brackets.isEmpty() || !isMatchingPair(brackets.pop(), ch)) {
-                    return -1;
-                }
-            } else if (ch == ':' && brackets.isEmpty()) {
-                return index;
-            }
-        }
-        return -1;
+        return dev.tuink.language.LanguageEditingRules.pythonClauseColon(header);
     }
 
     private boolean shouldDedentCodeClause(int lineIndex, String keyword, String currentIndent, String reduced) {
@@ -617,31 +426,7 @@ final class IndentationDecisions {
     }
 
     private boolean startsWithDedentKeyword(String line, int leading, int cursorCol, LanguageProfile profile) {
-        int tokenEnd = leading;
-        while (tokenEnd < line.length() && isWordChar(line.charAt(tokenEnd))) {
-            tokenEnd++;
-        }
-        // A token still being typed may grow into an identifier such as "elsewhere".
-        if (tokenEnd <= leading || cursorCol <= tokenEnd) {
-            return false;
-        }
-        String keyword = line.substring(leading, tokenEnd);
-        if (!profile.dedentKeywords().contains(keyword)) {
-            return false;
-        }
-        if (profile == LanguageProfile.PYTHON && keyword.equals("case")) {
-            String before = line.substring(leading, cursorCol).stripTrailing();
-            return !before.substring(keyword.length()).stripLeading().startsWith("=") && isPythonBlockIntro(before);
-        }
-        for (int i = tokenEnd; i < cursorCol; i++) {
-            char ch = line.charAt(i);
-            if (!Character.isWhitespace(ch)) {
-                return i == cursorCol - 1 && (ch == ':' || ch == '('
-                    || (profile == LanguageProfile.GENERIC_CODE && ch == '{')
-                    || (profile == LanguageProfile.PYTHON && keyword.equals("except") && ch == '*'));
-            }
-        }
-        return true;
+        return dev.tuink.language.LanguageEditingRules.startsWithDedentKeyword(line, leading, cursorCol, profile);
     }
 
     private static int leadingIndentLength(CharSequence line) {
@@ -660,7 +445,7 @@ final class IndentationDecisions {
         return i;
     }
 
-    private int firstNonWhitespaceColumn(CharSequence line, AssistScanBudget budget) {
+    private static int firstNonWhitespaceColumn(CharSequence line, AssistScanBudget budget) {
         for (int offset = 0; offset < line.length();) {
             if (!budget.readUnit()) return 0;
             int codePoint = Character.codePointAt(line, offset);

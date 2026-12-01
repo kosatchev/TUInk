@@ -583,6 +583,13 @@ final class TopMenuView {
             separator(),
             item(EDIT_SELECT_ALL, "Select All"),
             item(EDIT_TOGGLE_LINE_COMMENT, "Toggle Line Comment", surface.documentWritable()),
+            item(TuinkCommand.EDIT_AUTOFORMAT, "Autoformat indentation", surface.allows(TuinkCommand.EDIT_AUTOFORMAT)),
+            submenu("document-navigation", "Navigate", List.of(
+                item(TuinkCommand.LANGUAGE_SYMBOLS, "Document symbols...", surface.allows(TuinkCommand.LANGUAGE_SYMBOLS)),
+                item(TuinkCommand.LANGUAGE_NEXT_SYMBOL, "Next symbol", surface.allows(TuinkCommand.LANGUAGE_NEXT_SYMBOL)),
+                item(TuinkCommand.LANGUAGE_PREVIOUS_SYMBOL, "Previous symbol", surface.allows(TuinkCommand.LANGUAGE_PREVIOUS_SYMBOL)),
+                item(TuinkCommand.LANGUAGE_DEFINITION, "Go to local definition", surface.allows(TuinkCommand.LANGUAGE_DEFINITION)),
+                item(TuinkCommand.LANGUAGE_REFERENCE, "Open referenced file", surface.allows(TuinkCommand.LANGUAGE_REFERENCE)))),
             separator(),
             item(SEARCH_OPEN, "Find..."),
             item(TuinkCommand.PROJECT_SEARCH_OPEN, "Find in project...")

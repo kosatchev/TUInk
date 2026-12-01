@@ -44,7 +44,7 @@ public class LinuxXattrProviderIsolationTest {
                 : FirstProvider.class.getName() + "\n" + SecondProvider.class.getName() + "\n");
         }
         String classpath = String.join(File.pathSeparator, location(getClass()), location(TextModel.class), location(SearchMatcher.class),
-            location(GraphemeText.class), location(LanguageRegistry.class), 
+            location(GraphemeText.class), location(LanguageRegistry.class), location(dev.tuink.language.LanguageModules.class),
             location(JvmDocumentStorage.class), LinuxXattrTestRuntime.classesOnly(directory), servicesRoot.toString());
         Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-Xmx64m", "-Duser.home=" + directory.resolve("home"), "-cp", classpath,

@@ -121,7 +121,13 @@ final class NotesSavePolicy implements SaveWorkflow.PrepareSave {
             if (!note.editableMetadata()) {
                 result = new Prepared(null, "Automatic modified date skipped: invalid or unsupported note frontmatter; raw Save remains available");
             } else {
-                NotePatch patch = note.patchModified(timestamp);
+                NotePatch patch;
+                try { patch = note.patchModified(timestamp); }
+                catch (IllegalStateException refused) {
+                    operation.checkCancelled();
+                    prepared = new Prepared(null, "Automatic modified date skipped: " + refused.getMessage() + "; raw Save remains available");
+                    return;
+                }
                 var edits = new ArrayList<TextEdit>();
                 for (NotePatch.Edit edit : patch.edits()) {
                     edits.add(new TextEdit(new TextRange(position(prefix, edit.start()), position(prefix, edit.end())), edit.text()));

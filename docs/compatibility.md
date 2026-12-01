@@ -19,6 +19,11 @@ compatibility for them.
 `editor-contract`, `unicode-text`, `core`, `editor-session` and `highlight-regex`
 use the Java 17 API and bytecode baseline. Their production runtime dependency
 graph excludes terminal libraries, JGit and the Java 25 Linux FFM provider.
+The portable `language-structure` adapter supplies bounded semantic validation
+using CommonMark 0.24.0 and SnakeYAML Engine 2.10. These are implementation
+dependencies in the engine runtime graph; parser AST types stay outside editor
+contracts. Semantic admission is scoped to the captured immutable source and
+precedes applying a candidate.
 The packaged terminal application still requires Java 25. This separation does
 not promise Android support: the [external engine probe](../verification/compatibility/android/README.md)
 checks JVM execution and D8/R8 processing; ART, Android storage and lifecycle

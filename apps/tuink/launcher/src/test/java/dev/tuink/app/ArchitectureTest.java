@@ -83,6 +83,7 @@ class ArchitectureTest {
             "dev.tuink.editor.diff..",
             "dev.tuink.editor.storage..",
             "dev.tuink.editor.language..",
+            "dev.tuink.language..",
             "dev.tuink.unicode.."
         );
 
@@ -180,7 +181,7 @@ class ArchitectureTest {
         .and().resideOutsideOfPackage("dev.tuink.notes.jvm..")
         .should().onlyDependOnClassesThat(
             JavaClass.Predicates.resideInAnyPackage("java..", "dev.tuink.editor.document..", "dev.tuink.editor.search..",
-                "org.snakeyaml.engine..")
+                "org.snakeyaml.engine..", "dev.tuink.language.structure..")
                 .or(JavaClass.Predicates.resideInAPackage("dev.tuink.notes..")
                     .and(JavaClass.Predicates.resideOutsideOfPackage("dev.tuink.notes.jvm..")))
                 .or(JavaClass.Predicates.resideInAPackage("dev.tuink.project.search..")
@@ -192,8 +193,8 @@ class ArchitectureTest {
 
     static final ArchRule NOTES_PARSER_STAYS_BEHIND_NOTE_DOCUMENT = noClasses()
         .that().resideInAPackage("dev.tuink.notes..")
-        .and().haveNameNotMatching("dev\\.tuink\\.notes\\.NoteDocument(?:\\$.*)?")
-        .should().dependOnClassesThat().resideInAPackage("org.snakeyaml.engine..");
+        .and().haveNameNotMatching("dev\\.tuink\\.notes\\.(?:NoteDocument|NoteYamlStructure)(?:\\$.*)?")
+        .should().dependOnClassesThat().resideInAnyPackage("org.snakeyaml.engine..", "dev.tuink.language.structure..");
 
     static final ArchRule NOTES_MODEL_HAS_NO_PLATFORM_ACCESS = noClasses()
         .that().resideInAPackage("dev.tuink.notes..")
@@ -375,7 +376,25 @@ class ArchitectureTest {
         .that().resideInAPackage("dev.tuink.editor.language..")
         .should().onlyDependOnClassesThat().resideInAnyPackage(
             "java..",
-            "dev.tuink.editor.language.."
+            "dev.tuink.editor.language..",
+            "dev.tuink.editor.document..",
+            "dev.tuink.editor.highlight..",
+            "dev.tuink.editor.format.."
+        );
+
+    static final ArchRule LANGUAGE_IMPLEMENTATIONS_STAY_PORTABLE = classes()
+        .that().resideInAnyPackage("dev.tuink.language..", "dev.tuink.highlight..")
+        .and().resideOutsideOfPackage("dev.tuink.language.structure..")
+        .should().onlyDependOnClassesThat().resideInAnyPackage(
+            "java..", "dev.tuink.language..", "dev.tuink.highlight..", "dev.tuink.editor.language..",
+            "dev.tuink.editor.document..", "dev.tuink.editor.highlight..", "dev.tuink.editor.format.."
+        );
+
+    static final ArchRule LANGUAGE_STRUCTURE_ADAPTER_STAYS_PORTABLE = classes()
+        .that().resideInAPackage("dev.tuink.language.structure..")
+        .should().onlyDependOnClassesThat().resideInAnyPackage(
+            "java..", "dev.tuink.language.structure..", "dev.tuink.editor.document..",
+            "dev.tuink.editor.language..", "dev.tuink.markdown..", "org.snakeyaml.engine.."
         );
 
     static final ArchRule EDITOR_SESSION_STAYS_FRONTEND_INDEPENDENT = classes()
@@ -518,6 +537,8 @@ class ArchitectureTest {
             String relative = packageName.substring(prefix.length());
             if (javaClass.getName().matches(FILE_ATTRIBUTE_TYPES))
                 return SliceIdentifier.of("file-attributes-jvm");
+            if (relative.equals("language") || relative.startsWith("language.")
+                || relative.equals("highlight") || relative.startsWith("highlight.")) return SliceIdentifier.of("language-modules");
             if (relative.equals("project.search.jvm") || relative.startsWith("project.search.jvm."))
                 return SliceIdentifier.of("project-search-jvm");
             if (relative.equals("project.search") || relative.startsWith("project.search."))
@@ -574,6 +595,8 @@ class ArchitectureTest {
         HIGHLIGHTERS_DO_NOT_DEPEND_ON_FRONTENDS.check(PRODUCTION_CLASSES);
         CONTEXTUAL_HIGHLIGHTER_DOES_NOT_EXPOSE_MUTABLE_MODEL.check(PRODUCTION_CLASSES);
         HIGHLIGHTER_IMPLEMENTATIONS_STAY_CORE_INDEPENDENT.check(PRODUCTION_CLASSES);
+        LANGUAGE_IMPLEMENTATIONS_STAY_PORTABLE.check(PRODUCTION_CLASSES);
+        LANGUAGE_STRUCTURE_ADAPTER_STAYS_PORTABLE.check(PRODUCTION_CLASSES);
         DIFF_PROVIDER_STAYS_BEHIND_ITS_CONTRACT.check(PRODUCTION_CLASSES);
         JVM_STORAGE_DEPENDS_ONLY_ON_SHARED_SERVICES.check(PRODUCTION_CLASSES);
         FILE_ATTRIBUTES_STAY_PLATFORM_ONLY.check(PRODUCTION_CLASSES);

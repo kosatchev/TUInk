@@ -17,7 +17,7 @@ class IndentationContextMemoryTest {
     void oversizedUnicodePrefixesAndMillionsOfPriorLinesStayBoundedOnSmallHeap() throws Exception {
         String classpath = String.join(File.pathSeparator, location(IndentationContextMemoryTest.class),
             location(IndentationContext.class), location(TabInsertMode.class),
-            location(LanguageRegistry.class), location(GraphemeText.class));
+            location(LanguageRegistry.class), location(dev.tuink.language.IndentationLexer.class), location(GraphemeText.class));
         Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-Xmx64m", "-cp", classpath, MemoryProbe.class.getName()).redirectErrorStream(true).start();
         try {

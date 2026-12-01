@@ -1,5 +1,9 @@
 package dev.tuink.core;
 
+import dev.tuink.language.IndentationLexer;
+
+import dev.tuink.language.LanguageProfiles;
+
 import dev.tuink.editor.language.LanguageId;
 import java.util.Map;
 import java.util.Objects;

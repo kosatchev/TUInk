@@ -3,6 +3,7 @@ plugins {
 }
 
 sourceSets.test.java.srcDir(rootProject.file('verification/fixtures/java'))
+sourceSets.test.resources.srcDir(rootProject.file('verification/fixtures/resources'))
 
 // File-backed UI scenarios must never inspect or reap the developer's editor cache.
 tasks.named('test') {

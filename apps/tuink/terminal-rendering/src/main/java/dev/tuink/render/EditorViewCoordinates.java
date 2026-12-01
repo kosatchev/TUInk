@@ -228,7 +228,7 @@ public final class EditorViewCoordinates implements TextSurfaceGeometry<Position
     public record Geometry(int columns, boolean wrapLines, boolean wrapByWords, int tabWidth) {
         public Geometry {
             columns = Math.max(1, columns);
-            tabWidth = tabWidth <= 2 ? 2 : 4;
+            tabWidth = Math.max(1, Math.min(32, tabWidth));
         }
     }
 

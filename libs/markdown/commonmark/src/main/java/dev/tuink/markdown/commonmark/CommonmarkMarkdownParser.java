@@ -31,6 +31,18 @@ import org.commonmark.parser.block.*;
 public final class CommonmarkMarkdownParser implements MarkdownParser {
     @Override
     public MarkdownDocument parse(DocumentSnapshot source, ParseLimits limits, ParseControl control) {
+        var parsed = tree(source, limits, control);
+        Converter converter = new Converter(source, parsed.budget());
+        List<MarkdownBlock> blocks = converter.blocks(parsed.node(), 0);
+        return new MarkdownDocument(source.documentId(), source.revision(), blocks, converter.diagnostics);
+    }
+    public MarkdownEditStructure editStructure(DocumentSnapshot source, ParseLimits limits, ParseControl control) {
+        var parsed = tree(source, limits, control);
+        var capture = new EditCapture(source, parsed.budget()); capture.visit(parsed.node(), 0);
+        return new MarkdownEditStructure(capture.nodes, capture.containers);
+    }
+    private record ParsedTree(Node node, Budget budget) {}
+    private ParsedTree tree(DocumentSnapshot source, ParseLimits limits, ParseControl control) {
         Objects.requireNonNull(source); Objects.requireNonNull(limits); Objects.requireNonNull(control);
         Budget budget = new Budget(limits, control);
         long size = source.lineCount() - 1L;
@@ -55,9 +67,72 @@ public final class CommonmarkMarkdownParser implements MarkdownParser {
         try (Reader reader = new SnapshotReader(source, control)) { tree = parser.parseReader(reader); }
         catch (IOException e) { throw new MarkdownParseException("Could not read Markdown snapshot", e); }
         control.check();
-        Converter converter = new Converter(source, budget);
-        List<MarkdownBlock> blocks = converter.blocks(tree, 0);
-        return new MarkdownDocument(source.documentId(), source.revision(), blocks, converter.diagnostics);
+        return new ParsedTree(tree, budget);
+    }
+
+    private static final class EditCapture {
+        final DocumentSnapshot source;
+        final Budget budget;
+        final List<MarkdownEditStructure.Node> nodes = new ArrayList<>();
+        final List<MarkdownEditStructure.Container> containers = new ArrayList<>();
+        EditCapture(DocumentSnapshot source, Budget budget) { this.source = source; this.budget = budget; }
+        void visit(Node node, int depth) {
+            budget.node(depth); int children = 0;
+            for (Node child = node.getFirstChild(); child != null; child = child.getNext()) children++;
+            List<MarkdownEditStructure.Value> attributes;
+            if (node instanceof Heading n) attributes = values(n.getLevel());
+            else if (node instanceof org.commonmark.node.ListBlock n) {
+                attributes = n instanceof OrderedList ordered ? values(n.isTight(), ordered.getStartNumber(), ordered.getMarkerDelimiter())
+                    : values(n.isTight(), ((BulletList)n).getMarker());
+                var markers = new ArrayList<MarkdownEditStructure.Marker>(); boolean known = true;
+                for (Node item = n.getFirstChild(); item != null; item = item.getNext()) {
+                    var marker = marker(item); if (marker == null) { known = false; break; } markers.add(marker);
+                }
+                if (known) containers.add(new MarkdownEditStructure.Container(markers));
+            } else if (node instanceof Text n) attributes = values(n.getLiteral());
+            else if (node instanceof Code n) attributes = values(n.getLiteral());
+            else if (node instanceof FencedCodeBlock n) attributes = values(n.getInfo(), n.getLiteral());
+            else if (node instanceof IndentedCodeBlock n) attributes = values(n.getLiteral());
+            else if (node instanceof HtmlBlock n) attributes = values(n.getLiteral());
+            else if (node instanceof HtmlInline n) attributes = values(n.getLiteral());
+            else if (node instanceof LinkReferenceDefinition n) attributes = values(n.getLabel(), n.getDestination(), n.getTitle());
+            else if (node instanceof Link n) attributes = values(n.getDestination(), n.getTitle());
+            else if (node instanceof Image n) attributes = values(n.getDestination(), n.getTitle());
+            else if (node instanceof TaskListItemMarker n) attributes = values(n.isChecked());
+            else if (node instanceof TableCell n) { budget.cell(); attributes = values(n.getAlignment(), n.isHeader()); }
+            else if (node instanceof MathNode n) attributes = values(n.expression, n.display);
+            else if (node instanceof DollarMathBlock n) attributes = values(n.expression.toString(), n.closed);
+            else if (node instanceof Document || node instanceof Paragraph || node instanceof BlockQuote || node instanceof ListItem
+                || node instanceof Emphasis || node instanceof StrongEmphasis || node instanceof Strikethrough
+                || node instanceof SoftLineBreak || node instanceof HardLineBreak || node instanceof ThematicBreak
+                || node instanceof TableBlock || node instanceof TableHead || node instanceof TableBody || node instanceof TableRow) attributes = List.of();
+            else throw MarkdownParseException.unsupported("No complete edit semantics for " + node.getClass().getSimpleName());
+            nodes.add(new MarkdownEditStructure.Node(node.getClass().getSimpleName(), attributes, children));
+            for (Node child = node.getFirstChild(); child != null; child = child.getNext()) visit(child, depth + 1);
+        }
+        private static List<MarkdownEditStructure.Value> values(Object... values) {
+            return java.util.Arrays.stream(values).map(value -> new MarkdownEditStructure.Value(value == null ? null : value.toString())).toList();
+        }
+        private MarkdownEditStructure.Marker marker(Node item) {
+            if (item.getSourceSpans().isEmpty()) return null;
+            SourceSpan span = item.getSourceSpans().get(0); int row = span.getLineIndex();
+            var line = source.lineText(row); int at = span.getColumnIndex();
+            while (at < line.length() && (line.charAt(at) == ' ' || line.charAt(at) == '\t')) at++;
+            if (at >= line.length()) return null;
+            char c = line.charAt(at); int end = at + 1;
+            if (c >= '0' && c <= '9') {
+                while (end < line.length() && end - at < 9 && line.charAt(end) >= '0' && line.charAt(end) <= '9') end++;
+                if (end == line.length() || line.charAt(end) != '.' && line.charAt(end) != ')') return null;
+                end++;
+            } else if (c != '-' && c != '+' && c != '*') return null;
+            if (end < line.length() && line.charAt(end) != ' ' && line.charAt(end) != '\t') return null;
+            int prefix = 0; while (prefix < line.length() && (line.charAt(prefix) == ' ' || line.charAt(prefix) == '\t')) prefix++;
+            return new MarkdownEditStructure.Marker(new TextPosition(row, at), columns(line, at), columns(line, prefix), prefix);
+        }
+        private static int columns(CharSequence line, int end) {
+            int column = 0; for (int at = 0; at < end; at++) column = line.charAt(at) == '\t' ? column + 4 - column % 4 : column + 1;
+            return column;
+        }
     }
 
     private static final class Budget {
@@ -171,7 +246,9 @@ public final class CommonmarkMarkdownParser implements MarkdownParser {
                 else if (node instanceof Image n) result.add(new MarkdownInline.Link(inlines(n, depth + 1), n.getDestination(), n.getTitle(), true, range));
                 else if (node instanceof SoftLineBreak) result.add(new MarkdownInline.Break(false, range));
                 else if (node instanceof HardLineBreak) result.add(new MarkdownInline.Break(true, range));
-                else if (node instanceof HtmlInline n) result.add(new MarkdownInline.Text(n.getLiteral(), range));
+                else if (node instanceof HtmlInline n) {
+                    if (!n.getLiteral().startsWith("<!--")) result.add(new MarkdownInline.Text(n.getLiteral(), range));
+                }
                 else if (!(node instanceof TaskListItemMarker)) result.add(new MarkdownInline.Text(MarkdownSource.text(source, range), range));
             }
             return List.copyOf(result);

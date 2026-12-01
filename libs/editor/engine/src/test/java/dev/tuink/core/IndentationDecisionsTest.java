@@ -159,7 +159,8 @@ class IndentationDecisionsTest {
             // whereas a tab remains a separate whitespace grapheme.
             assertEquals("\t", autoUnit(List.of(" " + extension + "value", "\tvalue")));
             assertEquals("\t", autoUnit(List.of("\t" + extension + "value")));
-            assertEquals("  ", autoUnit(List.of("  " + extension + "value", "\tvalue")));
+            // Only one space is a whitespace grapheme; it cannot establish a two-space unit.
+            assertEquals("    ", autoUnit(List.of("  " + extension + "value", "\tvalue")));
         }
         assertEquals("\t", autoUnit(List.of(" \t\u2003", "\tvalue")));
         assertEquals("    ", autoUnit(List.of(" \r\nvalue", "\tvalue")));

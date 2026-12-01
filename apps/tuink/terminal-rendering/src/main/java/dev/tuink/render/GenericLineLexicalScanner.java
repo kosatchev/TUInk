@@ -1,6 +1,6 @@
 package dev.tuink.render;
 
-import dev.tuink.core.CommentSyntaxProfile;
+import dev.tuink.language.CommentSyntaxProfile;
 import dev.tuink.editor.highlight.GenericLexicalScanner;
 import dev.tuink.editor.highlight.LexicalConfig;
 import java.util.Objects;

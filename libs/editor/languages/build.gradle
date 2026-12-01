@@ -1,0 +1,6 @@
+plugins { id 'java-library' }
+
+dependencies {
+    api project(':editor-contract')
+    implementation project(':language-structure')
+}

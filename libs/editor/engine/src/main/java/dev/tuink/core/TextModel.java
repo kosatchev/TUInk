@@ -33,6 +33,15 @@ public class TextModel {
     private TextBuffer buffer;
     private final LineChange[] lineChanges = new LineChange[CHANGE_HISTORY_CAPACITY];
     private long revision = 0L;
+    private long indentationStyleRevision = -1;
+    private IndentationStyle indentationStyle;
+    private int spaceIndentStep;
+    private int indentationTabColumns = 4;
+    private String indentationName;
+    private boolean indentationProtected;
+    private dev.tuink.editor.language.LanguageId indentationLanguage;
+    private dev.tuink.editor.language.IndentationSummary indentationSummary;
+    private final IndentationGuides indentationGuides = new IndentationGuides();
     private long contentEpoch = 0L;
     private long lastContentReplacementRevision;
     private final long cacheIdentity = NEXT_CACHE_ID.incrementAndGet();
@@ -168,6 +177,82 @@ public class TextModel {
 
     public int lineCount() {
         return buffer.lineCount();
+    }
+
+    /** Bounded document sample shared with the automatic indentation heuristics. */
+    public IndentationStyle indentationStyle() {
+        String name = documentOwner == null || documentOwner.state.currentResource == null ? null
+            : documentOwner.state.currentResource.nameHint();
+        if (indentationStyleRevision != revision || !Objects.equals(indentationName, name)) {
+            try {
+                if (indentationSummary == null || !Objects.equals(indentationName, name)
+                    || firstChangedLineSince(indentationStyleRevision) < dev.tuink.language.IndentationAnalyzer.SAMPLE_LINES) {
+                    var module = dev.tuink.language.LanguageModules.detect(name, lineText(0));
+                    indentationProtected = !module.indentationCapabilities().columns();
+                    indentationLanguage = module.language();
+                    indentationSummary = dev.tuink.language.IndentationAnalyzer.sample(module, lineCount(), this::lineText,
+                        indentationTabColumns, StorageOperation.untracked());
+                    indentationStyle = IndentationStyle.valueOf(indentationSummary.style().name());
+                    spaceIndentStep = indentationSummary.confidentStep();
+                }
+                indentationName = name;
+                indentationStyleRevision = revision;
+            } catch (dev.tuink.editor.document.TextReadPendingException pending) {
+                return IndentationStyle.UNKNOWN;
+            } catch (IOException unavailable) {
+                return IndentationStyle.UNKNOWN;
+            }
+        }
+        return indentationStyle;
+    }
+
+    /** Zero indicates that the bounded sample has no clear space indentation step. */
+    public int spaceIndentStep() {
+        return indentationStyle() == IndentationStyle.UNKNOWN ? 0 : spaceIndentStep;
+    }
+
+    /** Shared sample; incomplete reads return an explicit limited result and are retried later. */
+    public dev.tuink.editor.language.IndentationSummary indentationSummary() {
+        if (indentationStyle() == IndentationStyle.UNKNOWN || indentationSummary == null)
+            return new dev.tuink.editor.language.IndentationSummary(dev.tuink.editor.language.IndentationSummary.Style.UNKNOWN,
+                dev.tuink.editor.language.IndentationSummary.Style.SPACES, 0, dev.tuink.editor.language.IndentationSummary.Confidence.NONE,
+                true, false, "Indentation sample is not resident", List.of(), java.util.Map.of());
+        return indentationSummary;
+    }
+
+    void indentationTabColumns(int width) {
+        if (width != indentationTabColumns) { indentationTabColumns = width; indentationSummary = null; indentationStyleRevision = -1; }
+    }
+
+    /** Prepares current viewport relationships independently of the bounded style sample. */
+    public boolean prepareIndentationGuides(int first, int end) {
+        String name = documentOwner == null || documentOwner.state.currentResource == null ? null
+            : documentOwner.state.currentResource.nameHint();
+        try {
+            return indentationGuides.prepare(contentEpoch, revision, firstChangedLineSince(indentationGuides.revision()),
+                name, indentationTabColumns, Math.max(0, first), Math.min(lineCount(), end), this::lineText);
+        } catch (dev.tuink.editor.document.TextReadPendingException unavailable) {
+            // Optional guides must not request offscreen pages or prevent a resident viewport from painting.
+            return false;
+        }
+    }
+
+    /** Maximum proven structural prefix column; literal data and unknown relationships omit guides. */
+    public int indentationGuideColumns(int row) {
+        var summary = indentationSummary();
+        if (indentationProtected) return 0;
+        var line = indentationGuides.revision() == revision ? indentationGuides.line(row) : null;
+        if (line == null) line = summary.line(row);
+        if (line == null) return 0;
+        var facts = line.indent(); var relation = facts.relation();
+        if (facts.preserve() || relation.role() == dev.tuink.editor.language.IndentationRole.DATA) return 0;
+        if (!relation.certain() || relation.depth() < 0) {
+            var language = indentationLanguage;
+            return language == dev.tuink.editor.language.LanguageId.UNKNOWN || language == dev.tuink.editor.language.LanguageId.PLAIN_TEXT
+                ? Integer.MAX_VALUE : 0;
+        }
+        int step = summary.regionSteps().getOrDefault(relation.region(), summary.confidentStep());
+        return step > 0 ? (int) Math.min(line.columns(), (long) relation.depth() * step) : 0;
     }
 
     public String getLine(int line) {

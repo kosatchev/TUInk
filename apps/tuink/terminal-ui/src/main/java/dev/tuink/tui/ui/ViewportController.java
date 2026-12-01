@@ -100,7 +100,7 @@ public final class ViewportController {
         TextModel model = engine.model();
         EditorState state = engine.state();
         EditorTextLayout layout = engine.textLayout();
-        int safeTabWidth = tabWidth <= 2 ? 2 : 4;
+        int safeTabWidth = Math.max(1, Math.min(32, tabWidth));
         Geometry geometry = new Geometry(contentCols, wrapLines, wrapByWords, safeTabWidth);
         EditorViewCoordinates coordinates = new EditorViewCoordinates(layout, geometry);
         Position anchor = null;

@@ -263,14 +263,20 @@ Artifacts, each version 0.24.0:
 - `org.commonmark:commonmark-ext-gfm-strikethrough`
 - `org.commonmark:commonmark-ext-task-list-items`
 
-These components parse Markdown for preview. Their AST and dependencies are
-isolated in the `markdown-commonmark` adapter.
+These components parse Markdown for Preview, source navigation, Notes titles
+and indentation preservation checks. Their AST remains isolated in the
+`markdown-commonmark` adapter; `language-structure` consumes neutral semantics.
+The HTML entity table from CommonMark Java 0.24.0 is also redistributed in
+`verification/fixtures/resources/dev/tuink/language/html-entities.txt`
+for the complete named-entity regression corpus. Its original Atlassian BSD 2-Clause
+copyright and license are retained in that file.
 
 Source: https://github.com/commonmark/commonmark-java/tree/commonmark-parent-0.24.0
 
 License: BSD 2-Clause, reproduced below.
 
 Copyright (c) 2015, Robin Stocker
+Copyright (c) 2015, Atlassian Pty Ltd
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
@@ -307,8 +313,9 @@ Source:
 - [Official source JAR](https://repo.maven.apache.org/maven2/org/snakeyaml/snakeyaml-engine/2.10/snakeyaml-engine-2.10-sources.jar)
 
 Notes:
-- Parses bounded YAML frontmatter for Notes. Parser types remain internal to
-  the Notes model implementation; this dependency has no runtime dependencies.
+- Parses bounded YAML frontmatter for Notes and complete bounded YAML structure
+  for indentation validation. Parser types remain internal to the Notes model
+  and `language-structure` adapters; this dependency has no runtime dependencies.
 - The source headers identify Copyright (c) 2018, SnakeYAML, and the three
   vendored Google escaper classes identify Copyright (c) 2008 Google Inc.
 - Neither the binary nor source JAR contains a standalone LICENSE or NOTICE.

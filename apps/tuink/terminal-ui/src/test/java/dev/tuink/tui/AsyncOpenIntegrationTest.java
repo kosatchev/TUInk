@@ -31,6 +31,28 @@ class AsyncOpenIntegrationTest {
     @TempDir Path directory;
 
     @Test
+    void aReconciledSampleBeforeReceiptCollectionNeverReplacesTheOriginDocument() throws Exception {
+        try (Scenario scenario = scenario()) {
+            var window = scenario.window;
+            var original = window.active();
+            Path selected = Files.writeString(directory.resolve("z-selected.txt"), "target\n".repeat(200));
+            requestOpen(window, selected);
+            scenario.executor.runNextOnWorker();
+            // Exercise the event-loop turn between the final sample publication and
+            // collection of the completed file operation.
+            var update = EditorWindowController.class.getDeclaredMethod("updateOpeningUi");
+            update.setAccessible(true);
+            update.invoke(window.controller);
+            window.frame();
+            assertEquals(2, window.tabs.size());
+            assertEquals(window.document, JvmDocumentStorage.pathOf(original.state().getCurrentResource()));
+            assertEquals(List.of("original"), original.tabSession().model().snapshotLines());
+            assertEquals(selected, JvmDocumentStorage.pathOf(window.active().state().getCurrentResource()));
+            assertEquals("target", window.active().tabSession().model().getLine(0));
+        }
+    }
+
+    @Test
     void detachedReadAllowsEditingAndTabNavigationUntilTheOwnerPublishesTheDocument() throws Exception {
         try (Scenario scenario = scenario()) {
             EditorWindowFixture window = scenario.window;

@@ -172,7 +172,7 @@ class PagedDocumentMemoryTest {
 
     private static String classpath() throws Exception {
         return String.join(File.pathSeparator, location(PagedDocumentMemoryTest.class),
-            location(JvmDocumentStorage.class), location(EditorEngine.class), location(DocumentSnapshot.class),
+            location(JvmDocumentStorage.class), location(EditorEngine.class), location(dev.tuink.language.LanguageModules.class), location(DocumentSnapshot.class),
             location(GraphemeText.class), location(Class.forName("dev.tuink.core.SearchMatcher")));
     }
 

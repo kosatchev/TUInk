@@ -26,6 +26,38 @@ final class DocumentFormatWorkflow {
         return owner != null && owner.document() == session.document();
     }
 
+    boolean autoformatting() { return owner != null && dialog == null && format != null; }
+
+    void autoformat(TuiDocumentSession session, BooleanSupplier live, Consumer<Outcome> complete) {
+        if (io.busy()) { complete.accept(new Outcome(false, "A file operation is already in progress")); return; }
+        try {
+            startFormat(session, null, session.document().prepareFormatChange(session.viewId(),
+                dev.tuink.editor.format.DocumentFormatSpec.autoIndentation()), live, complete, true);
+        } catch (DocumentEditLimitException | IllegalStateException | IllegalArgumentException failure) {
+            clear(); complete.accept(new Outcome(false, error(failure)));
+        }
+    }
+
+    private void startFormat(TuiDocumentSession session, DocumentFormatDialogView.State state, PreparedDocumentFormat prepared,
+                             BooleanSupplier live, Consumer<Outcome> complete, boolean inferred) {
+        begin(session, state); format = prepared;
+        io.submit(prepared::perform, result -> {
+            clear();
+            if (!live.getAsBoolean()) { prepared.cancel(); return; }
+            if (result.failure() != null) complete.accept(new Outcome(false, error(result.failure())));
+            else publish(complete, () -> {
+                DocumentCommandResult accepted = session.document().completeFormatChange(prepared, result.value());
+                if (!(accepted instanceof DocumentCommandResult.Applied applied))
+                    return new Outcome(false, "Document changed; review the indentation and try again");
+                String message = inferred
+                    ? applied.performed() ? "Indentation formatted: " + result.value().description() + "; save to write the file"
+                        : "Indentation already matches " + result.value().description()
+                    : applied.performed() ? "Document format changed; save to write the file" : "Document format is unchanged";
+                return new Outcome(true, message);
+            });
+        });
+    }
+
     void apply(TuiDocumentSession session, DocumentFormatDialogView.State state,
                BooleanSupplier live, Predicate<DocumentLoad> reopenAllowed, Consumer<Outcome> complete) {
         apply(session, state, dev.tuink.editor.storage.ResourceMode.AUTO, live, reopenAllowed, complete);
@@ -40,22 +72,8 @@ final class DocumentFormatWorkflow {
         }
         try {
             if (state.purpose == DocumentFormatDialogView.Purpose.FORMAT) {
-                var prepared = session.document().prepareFormatChange(session.viewId(), state.specification());
-                begin(session, state);
-                format = prepared;
-                io.submit(prepared::perform, result -> {
-                    clear();
-                    if (!live.getAsBoolean()) { prepared.cancel(); return; }
-                    if (result.failure() != null) complete.accept(new Outcome(false, error(result.failure())));
-                    else {
-                        publish(complete, () -> {
-                            DocumentCommandResult accepted = session.document().completeFormatChange(prepared, result.value());
-                            return accepted instanceof DocumentCommandResult.Applied applied
-                            ? new Outcome(true, applied.performed() ? "Document format changed; save to write the file" : "Document format is unchanged")
-                            : new Outcome(false, "Document changed; review the format and try again");
-                        });
-                    }
-                });
+                startFormat(session, state, session.document().prepareFormatChange(session.viewId(), state.specification()),
+                    live, complete, false);
             } else {
                 var prepared = session.document().prepareReopen(session.viewId(), state.openMode(), state.confirmDiscard, resourceMode);
                 begin(session, state);
@@ -90,8 +108,7 @@ final class DocumentFormatWorkflow {
     private void begin(TuiDocumentSession session, DocumentFormatDialogView.State state) {
         owner = session;
         dialog = state;
-        state.busy = true;
-        state.error = null;
+        if (state != null) { state.busy = true; state.error = null; }
     }
 
     private void clear() {

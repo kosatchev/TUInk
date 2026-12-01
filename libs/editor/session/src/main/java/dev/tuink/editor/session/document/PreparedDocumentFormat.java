@@ -57,5 +57,6 @@ public final class PreparedDocumentFormat {
     public static final class Completion {
         final PreparedFormatChange.Validation validation;
         private Completion(PreparedFormatChange.Validation validation) { this.validation = validation; }
+        public String description() { return validation.description(); }
     }
 }

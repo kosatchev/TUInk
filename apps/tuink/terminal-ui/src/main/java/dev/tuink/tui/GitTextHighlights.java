@@ -32,7 +32,7 @@ final class GitTextHighlights implements AutoCloseable {
         partner = null; caretLine = selected.caret.line(); caretOffset = selected.caret.offset();
         if (content.diff == null) {
             source = content; sourceRows = null; first = end = -1;
-            brackets.bind(content, 0, content.size(), content::text);
+            brackets.bindFile(content, 0, content.size(), content::text, fileName(selected));
             partner = brackets.partner(selected.caret.line(), selected.caret.offset());
             return;
         }
@@ -53,7 +53,7 @@ final class GitTextHighlights implements AutoCloseable {
             }
             source = content; first = from; end = to; before = side;
             sourceRows = indexes.stream().mapToInt(Integer::intValue).toArray();
-            brackets.bind(new Object(), 0, lines.size(), lines::get);
+            brackets.bindFile(new Object(), 0, lines.size(), lines::get, fileName(selected));
         }
         int line = Arrays.binarySearch(sourceRows, row);
         var match = brackets.partner(line, selected.caret.offset());
@@ -63,6 +63,10 @@ final class GitTextHighlights implements AutoCloseable {
         return content == source && partner != null && line == partner.line() && start <= partner.col() && end > partner.col();
     }
     private static boolean textRow(char marker) { return marker == ' ' || marker == '-' || marker == '+'; }
+    private static String fileName(GitTextSelection selection) {
+        var path = selection.owner.captionPath();
+        return path == null ? null : path.getFileName().toString();
+    }
     private void clearBrackets() { partner = null; caretLine = caretOffset = -1; brackets.close(); source = null; sourceRows = null; first = end = -1; }
     @Override public void close() { clearBrackets(); selection.clear(); }
 }

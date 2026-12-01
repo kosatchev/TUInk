@@ -8,6 +8,9 @@ import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.editor.format.DocumentEncoding;
 import dev.tuink.editor.format.DocumentFormatSummary;
+import dev.tuink.editor.format.IndentationPolicy;
+import dev.tuink.editor.format.LineEndingPolicy;
+import dev.tuink.core.Position;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
 import dev.tuink.tui.command.TuinkCommand;
@@ -26,11 +29,12 @@ class DocumentFormatIntegrationTest {
         try (var window = new EditorWindowFixture(directory, false, List.of("one", "two"))) {
             window.command(TuinkCommand.DOCUMENT_FORMAT);
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+            window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
             assertEquals(DocumentEncoding.UTF8_BOM, window.active().uiState().formatDialog.specification().encoding());
             window.event(KeyStroke.of(KeyStroke.Key.TAB));
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
-            window.event(KeyStroke.of(KeyStroke.Key.TAB));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
 
             assertTrue(window.active().uiState().modalState.isNone());
@@ -58,7 +62,13 @@ class DocumentFormatIntegrationTest {
             assertEquals(DocumentFormatDialogView.Target.EOL,
                 window.active().uiState().formatDialog.focus.focused().orElseThrow());
             window.event(KeyStroke.of(KeyStroke.Key.TAB));
+            assertEquals(DocumentFormatDialogView.Target.INDENTATION,
+                window.active().uiState().formatDialog.focus.focused().orElseThrow());
+            window.event(KeyStroke.of(KeyStroke.Key.TAB));
             window.frame();
+            assertEquals(DocumentFormatDialogView.Target.SOURCE_STEP,
+                window.active().uiState().formatDialog.focus.focused().orElseThrow());
+            window.event(KeyStroke.of(KeyStroke.Key.TAB));
             assertEquals(DocumentFormatDialogView.Target.APPLY,
                 window.active().uiState().formatDialog.focus.focused().orElseThrow());
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
@@ -90,7 +100,7 @@ class DocumentFormatIntegrationTest {
     void unrepresentableCharacterKeepsTextHistoryAndPreviousFormat() throws Exception {
         try (var window = new EditorWindowFixture(directory, false, List.of("😀"))) {
             window.command(TuinkCommand.DOCUMENT_FORMAT);
-            for (int i = 0; i < 4; i++) window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+            for (int i = 0; i < 5; i++) window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
             window.command(TuinkCommand.DOCUMENT_FORMAT_APPLY);
             assertTrue(window.active().uiState().modalState.isDocumentFormat());
             assertTrue(window.active().uiState().formatDialog.error.contains("U+1F600"));
@@ -161,6 +171,7 @@ class DocumentFormatIntegrationTest {
             var owner = window.active();
             window.command(TuinkCommand.DOCUMENT_FORMAT);
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+            window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
             window.command(TuinkCommand.DOCUMENT_FORMAT_APPLY);
             assertTrue(window.documentIo.busy());
             window.command(TuinkCommand.TAB_NEW);
@@ -181,6 +192,114 @@ class DocumentFormatIntegrationTest {
             assertEquals(DocumentEncoding.UTF8_BOM, owner.documentSession().document().formatSummary().encoding());
             assertFalse(window.documentIo.busy());
         }
+    }
+
+    @Test
+    void footerIndentationOpensConversionAndKeepExistingPreservesTheOtherFields() throws Exception {
+        String original = "    one\tmid  \r\n\tsecond\n      third\r";
+        String tabs = "\tone\tmid  \r\n\tsecond\n\t  third\r";
+        String spaces = "    one\tmid  \r\n    second\n      third\r";
+        try (var window = new EditorWindowFixture(directory, false, List.of("start"))) {
+            Files.writeString(window.document, original);
+            var source = window.active();
+            source.tabSession().engine().open(JvmDocumentStorage.resource(window.document));
+            source.state().setCursor(new Position(0, 4));
+            window.await(() -> window.screenRow(window.height - 1).contains("RW | TAB:Mix | ENC:UTF-8 | EOL:Mixed | INS"));
+            String footer = window.screenRow(window.height - 1);
+            assertTrue(footer.contains("RW | TAB:Mix | ENC:UTF-8 | EOL:Mixed | INS"), footer);
+            window.pointer(PointerEvent.Kind.PRESS, window.height - 1, footer.indexOf("TAB:") + 2);
+            var dialog = source.uiState().formatDialog;
+            assertEquals(DocumentFormatDialogView.Target.INDENTATION, dialog.focus.focused().orElseThrow());
+            assertNull(dialog.specification().encoding());
+            assertEquals(LineEndingPolicy.KEEP, dialog.specification().lineEndings());
+            assertEquals(IndentationPolicy.KEEP, dialog.specification().indentation());
+            window.command(TuinkCommand.DOCUMENT_FORMAT_APPLY);
+            assertFalse(source.state().isDirty());
+
+            window.pointer(PointerEvent.Kind.PRESS, window.height - 1, footer.indexOf("TAB:") + 2);
+            window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+            window.command(TuinkCommand.DOCUMENT_FORMAT_APPLY);
+            assertNull(source.uiState().formatDialog);
+            assertEquals(new Position(0, 1), source.state().getCursor());
+            assertTrue(window.screenRow(window.height - 1).contains("TAB:Tabs"));
+            assertTrue(source.state().isDirty());
+            assertEquals(original, Files.readString(window.document));
+            window.command(TuinkCommand.EDIT_UNDO);
+            assertEquals(new Position(0, 4), source.state().getCursor());
+            assertTrue(window.screenRow(window.height - 1).contains("TAB:Mix"));
+            assertFalse(source.state().isDirty());
+            window.command(TuinkCommand.EDIT_REDO);
+            window.event(KeyStroke.of(KeyStroke.Key.S, KeyStroke.Modifier.CTRL));
+            assertEquals(tabs, Files.readString(window.document));
+
+            footer = window.screenRow(window.height - 1);
+            window.pointer(PointerEvent.Kind.PRESS, window.height - 1, footer.indexOf("TAB:") + 2);
+            window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+            window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+            window.command(TuinkCommand.DOCUMENT_FORMAT_APPLY);
+            assertTrue(window.screenRow(window.height - 1).contains("TAB:?Sp"));
+            window.event(KeyStroke.of(KeyStroke.Key.S, KeyStroke.Modifier.CTRL));
+            assertEquals(spaces, Files.readString(window.document));
+        }
+    }
+
+    @Test
+    void pythonConversionUsesDocumentLevelsAndKeepsContinuationAndStringContent() throws Exception {
+        var original = List.of("def f():", "  if ready:", "    call(", "         argument,", "    )",
+            "  value = \"\"\"first", "    literal spaces", "  \"\"\"");
+        var expanded = List.of("def f():", "    if ready:", "        call(", "             argument,", "        )",
+            "    value = \"\"\"first", "    literal spaces", "  \"\"\"");
+        try (var window = new EditorWindowFixture(directory, "format.py", false, original)) {
+            chooseIndentation(window, IndentationPolicy.SPACES, 4);
+            assertEquals(expanded, window.active().tabSession().model().snapshotLines());
+            chooseIndentation(window, IndentationPolicy.SPACES, 8);
+            chooseIndentation(window, IndentationPolicy.TABS, 0);
+            assertEquals(List.of("def f():", "\tif ready:", "\t\tcall(", "\t\t     argument,", "\t\t)",
+                "\tvalue = \"\"\"first", "    literal spaces", "  \"\"\""), window.active().tabSession().model().snapshotLines());
+            chooseIndentation(window, IndentationPolicy.SPACES, 2);
+            assertEquals(original, window.active().tabSession().model().snapshotLines());
+        }
+    }
+
+    @Test
+    void documentFormatHandlesThreeSpaceLevelsAndEightSpaceTargets() throws Exception {
+        var original = List.of("void f() {", "   if (true) {", "      call();", "   }", "}", "");
+        try (var window = new EditorWindowFixture(directory, "indent.c", false, original)) {
+            chooseIndentation(window, IndentationPolicy.SPACES, 8);
+            assertEquals(List.of("void f() {", "        if (true) {", "                call();", "        }", "}", ""),
+                window.active().tabSession().model().snapshotLines());
+            window.command(TuinkCommand.EDIT_UNDO);
+            assertEquals(original, window.active().tabSession().model().snapshotLines());
+            window.active().state().setCursor(new Position(5, 0));
+            window.event(KeyStroke.of(KeyStroke.Key.TAB));
+            assertEquals("   ", window.active().tabSession().model().getLine(5));
+        }
+    }
+
+    @Test
+    void yamlOffersSpacesAndKeepsTheBlockScalarContentAtTheSameRelativeIndent() throws Exception {
+        var original = List.of("root:", "  section:", "    key: |", "      value", "        literal spaces", "    other: 42");
+        try (var window = new EditorWindowFixture(directory, "format.yaml", false, original)) {
+            chooseIndentation(window, IndentationPolicy.SPACES, 4);
+            assertEquals(List.of("root:", "    section:", "        key: |", "          value", "            literal spaces",
+                "        other: 42"), window.active().tabSession().model().snapshotLines());
+        }
+    }
+
+    private static void chooseIndentation(EditorWindowFixture window, IndentationPolicy policy, int step) {
+        window.command(TuinkCommand.DOCUMENT_FORMAT);
+        window.event(KeyStroke.of(KeyStroke.Key.TAB));
+        window.event(KeyStroke.of(KeyStroke.Key.TAB));
+        var dialog = window.active().uiState().formatDialog;
+        for (int i = 0; i < dialog.indentChoices.size(); i++) {
+            var spec = dialog.specification();
+            if (spec.indentation() == policy && spec.targetIndentStep() == step) break;
+            window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+        }
+        assertEquals(policy, dialog.specification().indentation());
+        assertEquals(step, dialog.specification().targetIndentStep());
+        window.command(TuinkCommand.DOCUMENT_FORMAT_APPLY);
+        assertNull(dialog.error);
     }
 
     @Test
@@ -246,6 +365,7 @@ class DocumentFormatIntegrationTest {
                 second.newRenderPlanBuilder(line -> List.of()))));
             window.frame();
             window.command(TuinkCommand.DOCUMENT_FORMAT);
+            window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
             window.command(TuinkCommand.DOCUMENT_FORMAT_APPLY);
             window.command(TuinkCommand.TAB_NEXT);

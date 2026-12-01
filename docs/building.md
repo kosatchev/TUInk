@@ -28,7 +28,9 @@ JDK and compiles them with Android D8/R8. `check` compiles separate Java 17 API
 consumers depending only on `core` or `editor-session`. Actual ART,
 Android storage/IME and Windows platform acceptance are separate gates.
 
-The four Markdown modules have the same Java 17 baseline. `check` also compiles
+The `language-structure` semantic adapter and the four Markdown modules have
+the same Java 17 baseline. The editor runtime includes the pinned CommonMark
+and SnakeYAML implementations through this adapter; their AST types are private. `check` also compiles
 and runs an external Markdown/Math/Mermaid consumer on an installed Java 17
 toolchain. `./gradlew writeMarkdownRuntimeClasspath` exports their complete
 portable runtime graph for the Android probe's `--markdown` mode. See the
@@ -67,6 +69,10 @@ Native builds and release tasks additionally require:
 - a musl-capable toolchain for the static musl target.
 
 Benchmark tasks require Python 3.10+ available as `python3` on a POSIX system.
+The extended `:core:semanticCorpusTest` additionally requires Python 3.12+ as
+`/usr/bin/python3` for the independent AST oracle. Use `-PstructureSeed=12345`
+and `-PstructureVariants=30` to reproduce or broaden the deterministic corpus.
+Its reports remain in the module's `build` directory, grouped by seed.
 The standalone `:app:perfHarnessTest` and `:app:pgoHarnessTest` validate their
 harnesses without building or launching the native editor. They are separate
 from `check` and run explicitly in CI. `:app:perfSmoke` and `:app:perfCheck` also
@@ -135,6 +141,8 @@ Run only a specific module's tests when iterating:
 ./gradlew :editor-session:test
 ./gradlew :render:test
 ./gradlew :tui:test
+# Optional explicit Git LFS binary; the test input includes its path and contents.
+TUINK_TEST_LFS=/absolute/path/to/git-lfs ./gradlew :project-git-jvm:test
 ```
 
 Run the canonical application entrypoint:

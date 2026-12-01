@@ -213,7 +213,8 @@ class SessionHistoryIntegrationTest {
         int target = java.util.stream.IntStream.range(0, panel.rows().size()).filter(i -> panel.rows().get(i).local() != null
             && !panel.rows().get(i).metadata() && panel.rows().get(i).local().id() == id).findFirst().orElseThrow();
         window.event(KeyStroke.of(KeyStroke.Key.HOME));
-        for (int i = 0; panel.selectedIndex() < target && i < panel.rows().size(); i++) window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+        for (int i = 0; panel.selectedIndex() != target && i < panel.rows().size() * 2; i++)
+            window.event(KeyStroke.of(panel.selectedIndex() < target ? KeyStroke.Key.ARROW_DOWN : KeyStroke.Key.ARROW_UP));
         assertEquals(target, panel.selectedIndex());
     }
     private static String screen(EditorWindowFixture window) {

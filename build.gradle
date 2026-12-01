@@ -27,7 +27,7 @@ apply from: rootProject.file('gradle/scripts/clean.gradle')
 // modules already checked against Java 17 belong here; this is not an Android
 // compatibility claim for the remaining editor runtime.
 def java17Libraries = [':editor-search-text', ':project-search', ':unicode-text', ':editor-contract', ':core', ':editor-session',
-                       ':highlight-regex', ':editor-diff-jgit', ':markdown-preview',
+                       ':highlight-regex', ':language-modules', ':language-structure', ':editor-diff-jgit', ':markdown-preview',
                        ':markdown-commonmark', ':markdown-math', ':markdown-mermaid', ':notes', ':project-git'] as Set
 
 subprojects {
@@ -87,23 +87,26 @@ def allowedProjectDependencies = [
     ':project-search-jvm': [':project-search', ':core', ':editor-storage-jvm', ':editor-contract'] as Set,
     ':project-git': [':editor-contract'] as Set,
     ':project-git-jvm': [':project-git', ':editor-diff-jgit', ':file-attributes-jvm'] as Set,
-    ':notes': [':project-search'] as Set,
+    ':notes': [':project-search', ':language-structure'] as Set,
     ':notes-jvm': [':notes', ':core', ':editor-contract', ':editor-storage-jvm', ':file-operations-jvm'] as Set,
     ':file-operations-jvm': [] as Set,
     ':file-attributes-jvm': [] as Set,
-    ':core'            : [':unicode-text', ':editor-contract', ':editor-search-text'] as Set,
+    ':core'            : [':unicode-text', ':editor-contract', ':editor-search-text', ':language-modules'] as Set,
     ':editor-session'  : [':editor-contract', ':core'] as Set,
     ':editor-diff-jgit': [':editor-contract'] as Set,
     ':editor-storage-jvm': [':core', ':editor-contract', ':file-attributes-jvm'] as Set,
     ':render'          : [':tuiframe-core', ':editor-contract', ':core', ':markdown-preview'] as Set,
-    ':highlight-regex' : [':editor-contract', ':render'] as Set,
+    ':language-modules': [':editor-contract', ':language-structure'] as Set,
+    ':language-structure': [':editor-contract', ':markdown-commonmark'] as Set,
+    ':highlight-regex' : [':language-modules'] as Set,
     ':tui'             : [':tuiframe-core', ':tuiframe-jline', ':tuiframe-widgets', ':tuiframe-explorer', ':editor-contract', ':core',
-                         ':editor-session', ':project-search', ':project-search-jvm', ':render', ':highlight-regex', ':editor-diff-jgit',
+                         ':editor-session', ':project-search', ':project-search-jvm', ':render', ':highlight-regex', ':language-modules', ':editor-diff-jgit',
                          ':editor-storage-jvm', ':notes', ':notes-jvm', ':file-operations-jvm', ':markdown-preview', ':markdown-commonmark',
                          ':markdown-math', ':markdown-mermaid', ':project-git', ':project-git-jvm'] as Set,
     ':app'            : [':tui'] as Set
 ]
 def allowedTestProjectDependencies = [
+    ':highlight-regex': [':render'] as Set,
     ':core': [':editor-diff-jgit', ':editor-storage-jvm'] as Set,
     ':editor-storage-jvm': [':unicode-text'] as Set,
     ':editor-session': [':editor-storage-jvm', ':unicode-text'] as Set,
@@ -127,6 +130,7 @@ def externallyDependencyFreeProductionConfigurations = [
 ] as Set
 def projectsByPath = subprojects.collectEntries { [(it.path): it] }
 def portableRuntimeProjects = [
+    ':language-modules': [':language-modules', ':editor-contract'] as Set,
     ':project-git': [':project-git', ':editor-contract'] as Set,
     ':notes': [':notes', ':project-search', ':editor-search-text', ':editor-contract'] as Set,
     ':markdown-preview': [':markdown-preview', ':editor-contract'] as Set,
@@ -137,10 +141,16 @@ def portableRuntimeProjects = [
     ':editor-contract': [':editor-contract'] as Set,
     ':editor-search-text': [':editor-search-text', ':editor-contract'] as Set,
     ':project-search': [':project-search', ':editor-search-text', ':editor-contract'] as Set,
-    ':core': [':core', ':editor-search-text', ':unicode-text', ':editor-contract'] as Set,
-    ':editor-session': [':editor-session', ':core', ':editor-search-text', ':unicode-text', ':editor-contract'] as Set,
-    ':highlight-regex': [':highlight-regex', ':editor-contract'] as Set
+    ':core': [':core', ':editor-search-text', ':unicode-text', ':editor-contract', ':language-modules'] as Set,
+    ':editor-session': [':editor-session', ':core', ':editor-search-text', ':unicode-text', ':editor-contract', ':language-modules'] as Set,
+    ':highlight-regex': [':highlight-regex', ':editor-contract', ':language-modules'] as Set
 ]
+// Semantic parser adapters are portable Java 17 runtime dependencies, kept outside the editor contracts.
+def structuredRuntime = [':language-structure', ':markdown-commonmark', ':markdown-preview', ':editor-contract'] as Set
+portableRuntimeProjects[':language-structure'] = structuredRuntime
+portableRuntimeProjects.each { projectPath, runtime ->
+    if (runtime.contains(':language-modules') || projectPath == ':notes') runtime.addAll(structuredRuntime)
+}
 def rootVersionForHelp = rootProject.version.toString()
 def java17Consumer = configurations.create('portableJava17Consumer') {
     description = 'External Java 17 runtime variant selection for the shared engine.'
@@ -285,7 +295,7 @@ def verifyProjectDependencies = tasks.register('verifyProjectDependencies') {
                             )
                         }
                         if ([':unicode-text', ':tuiframe-core', ':tuiframe-widgets', ':tuiframe-explorer', ':editor-contract',
-                             ':editor-session', ':editor-search-text', ':project-search', ':project-git'].contains(sourceProject.path)
+                             ':editor-session', ':editor-search-text', ':project-search', ':project-git', ':language-modules'].contains(sourceProject.path)
                             && externallyDependencyFreeProductionConfigurations.contains(configuration.name)) {
                             violations.add(
                                 "${sourceProject.path}:${configuration.name} -> "
@@ -316,12 +326,12 @@ def verifyProjectDependencies = tasks.register('verifyProjectDependencies') {
                         if (!allowedRuntime.contains(component.id.projectPath)) {
                             violations.add("${projectPath}:runtimeClasspath -> ${component.id.projectPath}")
                         }
-                    } else if (!(projectPath == ':markdown-commonmark'
+                    } else if (!((projectPath == ':markdown-commonmark' || allowedRuntime.contains(':language-structure'))
                         && component.moduleVersion?.group == 'org.commonmark'
                         && component.moduleVersion?.version == '0.24.0'
                         && component.moduleVersion?.name in ['commonmark', 'commonmark-ext-gfm-tables',
                             'commonmark-ext-gfm-strikethrough', 'commonmark-ext-task-list-items'])
-                        && !(projectPath == ':notes' && component.moduleVersion?.group == 'org.snakeyaml'
+                        && !((projectPath == ':notes' || allowedRuntime.contains(':language-structure')) && component.moduleVersion?.group == 'org.snakeyaml'
                             && component.moduleVersion?.name == 'snakeyaml-engine' && component.moduleVersion?.version == '2.10')) {
                         violations.add("${projectPath}:runtimeClasspath -> ${component.id.displayName}")
                     }

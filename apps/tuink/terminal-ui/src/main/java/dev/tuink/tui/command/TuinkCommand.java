@@ -30,6 +30,12 @@ public enum TuinkCommand {
     EDIT_PASTE("tuink.edit.paste", "Paste"),
     EDIT_SELECT_ALL("tuink.edit.select-all", "Select all"),
     EDIT_TOGGLE_LINE_COMMENT("tuink.edit.toggle-line-comment", "Toggle line comment"),
+    EDIT_AUTOFORMAT("tuink.edit.autoformat", "Autoformat indentation"),
+    LANGUAGE_SYMBOLS("tuink.language.symbols", "Document symbols"),
+    LANGUAGE_DEFINITION("tuink.language.definition", "Go to local definition"),
+    LANGUAGE_REFERENCE("tuink.language.reference", "Open referenced file"),
+    LANGUAGE_NEXT_SYMBOL("tuink.language.next-symbol", "Next symbol"),
+    LANGUAGE_PREVIOUS_SYMBOL("tuink.language.previous-symbol", "Previous symbol"),
     EDIT_INSERT_TAB("tuink.edit.insert-tab", "Insert tab"),
     EDIT_INSERT_NEWLINE("tuink.edit.insert-newline", "Insert newline"),
     EDIT_BACKSPACE("tuink.edit.backspace", "Backspace"),
@@ -358,7 +364,7 @@ public enum TuinkCommand {
     /** Whether this command requests a change to document text or its edit history. */
     public boolean editsDocumentText() {
         return switch (this) {
-            case EDIT_UNDO, EDIT_REDO, EDIT_CUT, EDIT_PASTE, EDIT_TOGGLE_LINE_COMMENT,
+            case EDIT_UNDO, EDIT_REDO, EDIT_CUT, EDIT_PASTE, EDIT_TOGGLE_LINE_COMMENT, EDIT_AUTOFORMAT,
                 EDIT_INSERT_TAB, EDIT_INSERT_NEWLINE, EDIT_BACKSPACE, EDIT_DELETE_FORWARD,
                 SEARCH_REPLACE, SEARCH_REPLACE_ALL -> true;
             default -> false;

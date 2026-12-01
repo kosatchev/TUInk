@@ -18,6 +18,20 @@ public final class LanguageRegistry {
 
     private LanguageRegistry() {}
 
+    public static LanguageId detect(String fileName, CharSequence firstLine) {
+        LanguageId named = forFileName(fileName);
+        if (named != LanguageId.UNKNOWN || firstLine == null || firstLine.length() > 4096) return named;
+        String line = firstLine.toString();
+        if (!line.startsWith("#!")) return named;
+        String command = line.substring(2).strip().toLowerCase(Locale.ROOT);
+        if (command.matches(".*(?:/|\\s)(?:ba|z|da|k)?sh(?:\\s.*)?")) return LanguageId.SHELL;
+        if (command.matches(".*(?:/|\\s)python[0-9.]*(?:\\s.*)?")) return LanguageId.PYTHON;
+        if (command.matches(".*(?:/|\\s)node(?:js)?(?:\\s.*)?")) return LanguageId.JAVASCRIPT;
+        if (command.matches(".*(?:/|\\s)ruby(?:\\s.*)?")) return LanguageId.RUBY;
+        if (command.matches(".*(?:/|\\s)perl(?:\\s.*)?")) return LanguageId.PERL;
+        return named;
+    }
+
     public static LanguageId forFileName(String fileName) {
         if (fileName == null || fileName.isBlank()) return LanguageId.UNKNOWN;
         String name = fileName.toLowerCase(Locale.ROOT);

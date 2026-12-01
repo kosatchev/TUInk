@@ -29,6 +29,7 @@ class GitPaletteIntegrationTest {
             var sidebar = window.ui.sidebar;
             if (branches) window.await(() -> sidebar.branches.selectionStatus().startsWith("main ·"));
             else window.await(() -> sidebar.git.rows().stream().anyMatch(row -> row.contains("document.txt")));
+            // The clean Source also follows the disk edit; settle that update before testing overlay input.
             window.await(() -> window.active().tabSession().model().snapshotLines().equals(List.of("disk change")));
             window.await(() -> sidebar.git.rows().stream().noneMatch(row -> row.startsWith("Refreshing")));
             if (filterFocused) {
@@ -85,6 +86,7 @@ class GitPaletteIntegrationTest {
         }
     }
     private static List<String> statusRows(List<String> rows) {
+        // A periodic refresh may start while the overlay is open; repository contents must stay intact.
         return rows.stream().filter(row -> !row.startsWith("Refreshing")).toList();
     }
 

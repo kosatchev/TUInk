@@ -89,7 +89,7 @@ public final class EditorView {
     public boolean movingSelectedText() { return textMove != null; }
 
     public void setTabWidth(int tabWidth) {
-        this.tabWidth = tabWidth <= 2 ? 2 : 4;
+        this.tabWidth = Math.max(1, Math.min(32, tabWidth));
     }
 
     public boolean handleMousePress(

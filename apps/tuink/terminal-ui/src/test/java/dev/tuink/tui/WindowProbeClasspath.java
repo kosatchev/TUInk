@@ -12,7 +12,7 @@ final class WindowProbeClasspath {
         for (String name : List.of(
             "dev.tuiframe.explorer.Explorer",
             "dev.tuiframe.explorer.file.ExplorerFileService",
-            "dev.tuink.core.SearchMatcher",
+            "dev.tuink.core.SearchMatcher", "dev.tuink.language.LanguageModules",
             "dev.tuink.project.search.ProjectSearch",
             "dev.tuink.project.search.jvm.JvmSearchSources",
             "dev.tuink.project.git.RepositoryService",

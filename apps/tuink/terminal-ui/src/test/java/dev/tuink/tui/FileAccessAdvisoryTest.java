@@ -40,7 +40,7 @@ class FileAccessAdvisoryTest {
             state.setDirty(true);
             TextModel model = new TextModel(new SimpleLineBuffer());
 
-            assertTrue(host.buildBottomBar(state, model, 120, false, 0, 1, "").contains("?? | ENC:"));
+            assertTrue(host.buildBottomBar(state, model, 120, false, 0, 1, "").contains("?? | TAB:- | ENC:"));
             // Confirmation labels also validate the displayed path's native URI
             // round trip, which deliberately rejects a proxy Path. Use an
             // ordinary absent path here: the injected RO observation must win
@@ -55,7 +55,7 @@ class FileAccessAdvisoryTest {
             assertEquals(0, probes.get());
             executor.runNext();
             host.refreshFileAccess(state);
-            assertTrue(host.buildBottomBar(state, model, 120, false, 0, 1, "").contains("RO | ENC:"));
+            assertTrue(host.buildBottomBar(state, model, 120, false, 0, 1, "").contains("RO | TAB:- | ENC:"));
             assertTrue(host.buildQuitConfirmBar(List.of(tab), 120, 22).row().contains("[Save As]"));
             assertTrue(host.buildCloseTabConfirmBar(List.of(tab), 0, 120, 22).row().contains("[Save As]"));
             assertEquals(1, probes.get());

@@ -348,7 +348,7 @@ class FileTreeModelTest {
             new IOException(), new IllegalStateException(),
             new java.nio.file.FileSystemException("selected.txt", null, longReason));
         List<String> reasons = List.of("file no longer exists", "device unavailable", "IOException",
-            "IllegalStateException", "r".repeat(240) + "…");
+            "IllegalStateException", "r".repeat(237) + "...");
         for (int index = 0; index < failures.size(); index++) {
             Exception failure = failures.get(index);
             String reason = reasons.get(index);

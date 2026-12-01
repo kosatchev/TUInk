@@ -1,15 +1,23 @@
 package dev.tuink.core;
 
+import dev.tuink.language.CommentSyntaxProfile;
+
+import dev.tuink.language.LanguageProfile;
+
+import dev.tuink.language.LanguageProfiles;
+
 import dev.tuink.core.TextModel.ReplacementDelta;
 import dev.tuink.editor.command.DocumentCommand;
 import dev.tuink.editor.command.DocumentCommandResult;
 import dev.tuink.editor.command.DocumentCommandTarget;
 import dev.tuink.editor.document.TextPosition;
 import dev.tuink.editor.document.ImmutableLineSource;
+import dev.tuink.editor.document.ImmutableLineSources;
 import dev.tuink.editor.document.ImmutableText;
 import dev.tuink.editor.document.PreparedTextRead;
 import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.editor.format.DocumentFormatSpec;
+import dev.tuink.editor.format.IndentationPolicy;
 import dev.tuink.editor.format.PreparedFormatChange;
 import dev.tuink.editor.storage.DocumentResource;
 import dev.tuink.editor.storage.ResourceBinding;
@@ -480,8 +488,9 @@ public class EditorEngine {
         Objects.requireNonNull(spec, "spec");
         try {
             return new FormatPreparation(document.preparationOwner, model.revision(), recoveryRevision(),
-                dev.tuink.editor.document.ImmutableLineSources.immutableLines(model.captureLineSource()),
-                model.fileMetadata(), spec);
+                model.captureLineSource(), model.fileMetadata(), spec, tabWidth,
+                state.getCurrentResource() == null ? null : state.getCurrentResource().nameHint(),
+                spec.indentation() == IndentationPolicy.KEEP ? List.of() : document.captureViewPositions());
         } catch (OutOfMemoryError exhausted) {
             throw new DocumentEditLimitException();
         }
@@ -498,6 +507,10 @@ public class EditorEngine {
         }
         if (plan.operation.cancelled()) throw new IllegalStateException("Format preparation was cancelled");
         DocumentFileMetadata after = plan.validation.metadata;
+        boolean textChanged = plan.source != plan.validation.source;
+        if (textChanged && !document.matchesViewPositions(plan.views)) {
+            throw new IllegalStateException("The document views changed while preparing its indentation");
+        }
         if (!plan.validation.changed) {
             plan.consumed = true;
             if (commandExecution != null) commandExecution.performed = false;
@@ -507,11 +520,25 @@ public class EditorEngine {
             DocumentFileMetadata before = model.fileMetadata();
             long afterStateId = history.nextDocumentStateId + 1;
             Deque<HistoryEntry> undo = copyHistory(history.undoStack);
-            pushWithLimit(undo, new FormatHistoryEntry(before, after, history.currentDocumentStateId, afterStateId));
-            model.restoreFileMetadata(after);
+            if (textChanged) {
+                Snapshot previous = new Snapshot(ImmutableLineSources.strings(plan.source), before, state.viewMemento());
+                model.replaceLineSource(plan.validation.source, after);
+                for (var view : plan.validation.projected) {
+                    if (view.viewId() == state.viewId()) {
+                        state.setCursor(view.cursor());
+                        state.setSelectionAnchor(view.anchor());
+                        break;
+                    }
+                }
+                pushWithLimit(undo, new SnapshotHistoryEntry(previous, captureSnapshot(), history.currentDocumentStateId, afterStateId));
+            } else {
+                pushWithLimit(undo, new FormatHistoryEntry(before, after, history.currentDocumentStateId, afterStateId));
+                model.restoreFileMetadata(after);
+            }
             if (commandExecution != null) commandExecution.performed = true;
             return new PreparedDocumentHistory(undo, new ArrayDeque<>(0), afterStateId, afterStateId, false);
-        }, result -> result, () -> new EditorDocument.PreparedChange(List.of()));
+        }, result -> result, () -> textChanged ? document.prepareProjectedChange(plan.views, plan.validation.projected, state)
+            : new EditorDocument.PreparedChange(List.of()));
         plan.consumed = true;
         return changed;
     }
@@ -520,23 +547,29 @@ public class EditorEngine {
         private final Object owner;
         private final long revision;
         private final long stateRevision;
-        private final List<? extends CharSequence> lines;
+        private final ImmutableLineSource source;
         private final DocumentFileMetadata original;
         private final DocumentFormatSpec spec;
+        private final int tabWidth;
+        private final String fileName;
+        private final List<EditorDocument.ViewPosition> views;
         private boolean started;
         private volatile FormatValidation validation;
         private StorageOperation operation;
         private boolean consumed;
 
         private FormatPreparation(Object owner, long revision, long stateRevision,
-                                  List<? extends CharSequence> lines, DocumentFileMetadata original,
-                                  DocumentFormatSpec spec) {
+                                  ImmutableLineSource source, DocumentFileMetadata original, DocumentFormatSpec spec,
+                                  int tabWidth, String fileName, List<EditorDocument.ViewPosition> views) {
             this.owner = owner;
             this.revision = revision;
             this.stateRevision = stateRevision;
-            this.lines = lines;
+            this.source = source;
             this.original = original;
             this.spec = spec;
+            this.tabWidth = tabWidth;
+            this.fileName = fileName;
+            this.views = views;
         }
 
         @Override
@@ -546,10 +579,19 @@ public class EditorEngine {
             this.operation = Objects.requireNonNull(operation, "operation");
             operation.checkCancelled();
             try {
-                DocumentFileMetadata target = spec.metadata(original, lines.size());
-                DocumentCodec.EncodedContent encoded = DocumentCodec.write(OutputStream.nullOutputStream(), lines, target, operation);
+                var indentation = IndentationConversion.convert(source, spec, tabWidth, fileName, original, operation);
+                ImmutableLineSource converted = indentation.source();
+                boolean textChanged = source != converted;
+                DocumentFileMetadata target = spec.metadata(original, converted.lineCount());
+                if (!textChanged && sameFormat(original, target, operation)) {
+                    validation = new FormatValidation(source, original, views, false, indentation.description());
+                    return validation;
+                }
+                DocumentCodec.EncodedContent encoded = DocumentCodec.write(OutputStream.nullOutputStream(),
+                    ImmutableLineSources.immutableLines(converted), target, operation);
+                var projected = textChanged ? IndentationConversion.project(views, source, indentation, operation) : views;
                 operation.checkCancelled();
-                validation = new FormatValidation(encoded.metadata(), !sameFormat(original, encoded.metadata(), operation));
+                validation = new FormatValidation(converted, encoded.metadata(), projected, true, indentation.description());
                 return validation;
             } catch (UnsupportedCharsetException unavailable) {
                 throw new IOException("Requested document encoding unavailable: " + unavailable.getCharsetName(), unavailable);
@@ -562,14 +604,9 @@ public class EditorEngine {
         }
     }
 
-    private static final class FormatValidation implements PreparedFormatChange.Validation {
-        private final DocumentFileMetadata metadata;
-        private final boolean changed;
-        private FormatValidation(DocumentFileMetadata metadata, boolean changed) {
-            this.metadata = metadata;
-            this.changed = changed;
-        }
-    }
+    private record FormatValidation(ImmutableLineSource source, DocumentFileMetadata metadata,
+                                    List<EditorDocument.ViewPosition> projected, boolean changed, String description)
+        implements PreparedFormatChange.Validation {}
 
     /** Allocation seam used to verify that a mandatory result cannot follow the text commit. */
     protected DocumentCommandResult.Applied prepareCommandResult(DocumentCommandTarget target, long revision,
@@ -988,11 +1025,12 @@ public class EditorEngine {
     }
 
     public void setTabWidth(int tabWidth) {
-        int nextWidth = tabWidth <= 2 ? 2 : 4;
+        int nextWidth = Math.max(1, Math.min(32, tabWidth));
         if (this.tabWidth != nextWidth) {
             state.invalidateNavigation();
         }
         this.tabWidth = nextWidth;
+        model.indentationTabColumns(nextWidth);
     }
 
     public void setTabInsertMode(TabInsertMode mode) {
@@ -2419,7 +2457,7 @@ public class EditorEngine {
 
     private IndentationDecisions indentationDecisions() {
         return new IndentationDecisions(model.lineCount(), model::lineText, currentNameHint(), tabWidth,
-            tabInsertMode, indentationContext());
+            tabInsertMode, indentationContext(), model::indentationSummary);
     }
 
     private IndentationContext indentationContext() {
@@ -2593,24 +2631,8 @@ public class EditorEngine {
     }
 
     private String yamlContinuationMarker(int lineIndex, LineText line, int column) {
-        if (column > IndentationContext.MAX_SCAN_CODE_UNITS) return "";
-        int leading = 0;
-        while (leading < column && (line.charAt(leading) == ' ' || line.charAt(leading) == '\t')) leading++;
-        if (leading + 2 > column || !line.startsWith("- ", leading)) {
-            return "";
-        }
-        String code = indentationContext().codeBeforeCursor(lineIndex, column);
-        // Both the marker and the insertion point must be outside a scalar.
-        // A quote can close later on this line while its initial "- " remains
-        // literal; conversely, a real marker can introduce an unfinished scalar.
-        if (code == null || !code.startsWith("- ", leading)) return "";
-        String rest = line.substring(leading, column);
-        if (rest.startsWith("- [ ] ") || rest.startsWith("- [x] ") || rest.startsWith("- [X] ")) {
-            String tail = rest.substring(6).trim();
-            return tail.isEmpty() ? "" : "- [ ] ";
-        }
-        String tail = rest.substring(2).trim();
-        return tail.isEmpty() ? "" : "- ";
+        return dev.tuink.language.LanguageEditingRules.yamlContinuationMarker(line, column,
+            () -> indentationContext().codeBeforeCursor(lineIndex, column));
     }
 
     private SelectionRange indentUnitBackwardRange() {
@@ -2673,7 +2695,9 @@ public class EditorEngine {
 
     private String currentNameHint() {
         DocumentResource resource = state.getCurrentResource();
-        return resource == null ? null : resource.nameHint();
+        String name = resource == null ? null : resource.nameHint();
+        return dev.tuink.editor.language.LanguageRegistry.forFileName(name) != dev.tuink.editor.language.LanguageId.UNKNOWN
+            ? name : dev.tuink.language.LanguageModules.effectiveName(name, model.lineText(0));
     }
 
     private LanguageProfile languageProfile() {

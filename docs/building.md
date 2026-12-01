@@ -348,8 +348,9 @@ compatible CPU generation. CPU-specific binaries use
 `compatibility` value.
 
 All native variants use Oracle `-O3`, at most two compiler worker threads and
-a 3 GiB compiler heap. These build limits do not change the resulting binary's
-runtime heap defaults.
+a 3 GiB compiler heap. The compiler JVM uses `-XX:NewRatio=16` so long-lived
+image metadata can use most of that heap. These build limits do not change
+the resulting binary's runtime heap defaults.
 
 Notes freezes its immutable tag tree with an explicit postorder stack. This
 keeps Oracle O3 recursive inlining bounded while preserving tag order, note

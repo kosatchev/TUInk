@@ -58,6 +58,12 @@ jobs:
       - name: Check and package sources
         id: checks
         run: python3 -B .github/scripts/release_ci.py checks --mode ci
+      - name: Verify transformations with independent semantic oracles
+        run: |
+          for seed in 439041101 12345 987654321; do
+            ./gradlew --no-daemon --stacktrace --warning-mode=fail \
+              :core:semanticCorpusTest -PstructureSeed="$seed" -PstructureVariants=30
+          done
       - name: Preserve JVM package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

@@ -20,7 +20,7 @@ class NotesSidebarStateTest {
         sidebar.activate(SidebarState.Content.SEARCH); sidebar.search.query.set("ordinary query");
         var ordinary = sidebar.preferences();
         sidebar.notesMode(true);
-        sidebar.notes.selectScope(new NotesPanel.Scope(NotesPanel.Group.FAVORITE, ""));
+        sidebar.notes.selectScope(new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.FAVORITE, ""));
         sidebar.notesSearch.query().set("notes query");
         sidebar.adopt(SidebarState.Content.NOTE_SEARCH, change(ToolPalette.Action.MOVE_UP));
         sidebar.adopt(SidebarState.Content.NOTE_SEARCH, change(ToolPalette.Action.TOGGLE));
@@ -40,7 +40,7 @@ class NotesSidebarStateTest {
         assertTrue(sidebar.expanded(SidebarState.Content.NOTE_SEARCH));
         assertFalse(sidebar.hintsVisible(SidebarState.Content.NOTES));
         assertTrue(sidebar.hintsVisible(SidebarState.Content.FOLDERS));
-        assertEquals(NotesPanel.Group.FAVORITE, sidebar.notes.scope().group());
+        assertEquals(dev.tuink.notes.NoteGroups.Group.FAVORITE, sidebar.notes.scope().group());
         assertEquals("notes query", sidebar.notesSearch.query().text());
         assertEquals(generation, ui.project.generation()); assertEquals(Path.of("/notes"), ui.project.root());
         sidebar.close(); assertEquals(generation, ui.project.generation());
@@ -90,7 +90,7 @@ class NotesSidebarStateTest {
         sidebar.notesMode(true); sidebar.preferredWidth = 39;
         sidebar.activate(SidebarState.Content.NOTES);
         var preferences = sidebar.preferences();
-        sidebar.notes.selectScope(new NotesPanel.Scope(NotesPanel.Group.TAGS, "Work/Java"));
+        sidebar.notes.selectScope(new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.TAGS, "Work/Java"));
         assertNull(sidebar.place(sidebar.prepareLayout(new Rect(0, 0, 30, 8)), new Rect(0, 0, 30, 8), true));
         assertEquals(39, sidebar.preferredWidth); assertEquals("Work/Java", sidebar.notes.scope().tag());
         assertEquals(preferences, sidebar.preferences());

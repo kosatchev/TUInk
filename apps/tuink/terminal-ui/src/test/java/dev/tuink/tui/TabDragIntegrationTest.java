@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
@@ -96,7 +96,7 @@ class TabDragIntegrationTest {
                 window.context.presentations().stream().map(WindowTab::presentationId).toList());
             assertEquals(preview.presentationId(), window.selected().presentationId());
             assertEquals(source.documentSession().viewId(),
-                assertInstanceOf(PreviewTab.LiveSource.class, ((PreviewTab) window.selected()).source()).viewId());
+                assertInstanceOf(DocumentPreview.LiveSource.class, ((PreviewTab) window.selected()).source()).viewId());
             assertSame(source.documentSession().document(), window.context.source(source.documentSession().viewId()).documentSession().document());
             window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
             assertEquals(source.presentationId(), window.selected().presentationId());

@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuink.editor.document.ImmutableLineSource;
 import dev.tuink.editor.document.ImmutableText;
 import dev.tuink.editor.document.TextPosition;

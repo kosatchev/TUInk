@@ -10,6 +10,8 @@ final class WindowProbeClasspath {
 
     static void addTo(Set<String> locations) throws Exception {
         for (String name : List.of(
+            "dev.tuink.workbench.save.DocumentSaveWorkflow",
+            "dev.tuink.workbench.jvm.recovery.RecoveryStore",
             "dev.tuiframe.explorer.Explorer",
             "dev.tuiframe.explorer.file.ExplorerFileService",
             "dev.tuink.core.SearchMatcher", "dev.tuink.language.LanguageModules",

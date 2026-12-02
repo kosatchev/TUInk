@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
@@ -139,7 +139,7 @@ class NotesWindowIntegrationTest {
             assertSame(source, window.selected());
             window.command(TuinkCommand.TAB_CLOSE);
             window.await(() -> window.selected() instanceof PreviewTab && window.context.presentations().size() == 1);
-            assertInstanceOf(PreviewTab.LiveSource.class, ((PreviewTab) window.selected()).source());
+            assertInstanceOf(DocumentPreview.LiveSource.class, ((PreviewTab) window.selected()).source());
             assertEquals(previewId, window.selected().presentationId());
             assertSame(session, window.context.source(view).documentSession());
             assertTrue(session.document().ownsView(view));
@@ -157,7 +157,7 @@ class NotesWindowIntegrationTest {
         var settings = new AppSettingsSession(ui.settingsSnapshot(defaults.theme()), TuiCliOptions.parse(new String[0]));
         try (var window = new EditorWindowFixture(vault.notesRoot(), "note.md", lines("Title", "body"), settings)) {
             assertTrue(window.tabs.isEmpty());
-            var frozen = assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source()).subject();
+            var frozen = assertInstanceOf(DocumentPreview.ClosedSnapshot.class, ((PreviewTab) window.selected()).source()).subject();
             openVault(window, vault);
             window.await(() -> window.preview().ready());
             String raw = String.join("\n", frozen.source().text().lines());
@@ -171,7 +171,7 @@ class NotesWindowIntegrationTest {
             assertFalse(window.ui.sidebar.focused);
             assertEquals(ActiveSurface.Kind.FROZEN_PREVIEW, window.controller.activeSurface().kind());
             assertEquals(ActiveSurface.Focus.CONTENT, window.controller.activeSurface().focus());
-            assertSame(frozen, ((PreviewTab.ClosedSnapshot) ((PreviewTab) window.selected()).source()).subject());
+            assertSame(frozen, ((DocumentPreview.ClosedSnapshot) ((PreviewTab) window.selected()).source()).subject());
             assertTrue(frozen.canUndoExternal(), "The external update must retain snapshot history for the content owner");
             window.event(ctrl(KeyStroke.Key.Z));
             window.await(frozen::unsavedExternalChanges);

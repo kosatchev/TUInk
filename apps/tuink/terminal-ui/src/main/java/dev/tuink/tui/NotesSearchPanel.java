@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.notes.NotesSearchController;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.geometry.Point;
 import dev.tuiframe.geometry.Rect;
@@ -19,16 +20,16 @@ import java.util.Set;
 /** Notes data/Scope adapter over the same controls, state, renderer and input as Files. */
 final class NotesSearchPanel extends ProjectSearchPanel {
     enum Kind { NONE, CHANGED, REQUEST, STOP, SCOPE, OPEN_HIT }
-    record Action(Kind kind, NotesPanel.Scope scope, NotesSearch.Hit hit, long generation, Set<NotesPanel.Scope> scopes) {
+    record Action(Kind kind, dev.tuink.notes.NoteGroups.Scope scope, NotesSearch.Hit hit, long generation, Set<dev.tuink.notes.NoteGroups.Scope> scopes) {
         Action { scopes = Set.copyOf(scopes); }
-        Action(Kind kind, NotesPanel.Scope scope, NotesSearch.Hit hit, long generation) {
+        Action(Kind kind, dev.tuink.notes.NoteGroups.Scope scope, NotesSearch.Hit hit, long generation) {
             this(kind, scope, hit, generation, scope == null ? Set.of() : Set.of(scope));
         }
     }
     record Row(String text, String group, NotesSearch.Hit hit, int prefixLength) {}
-    private NotesPanel.Scope noteScope = NotesPanel.Scope.all();
+    private dev.tuink.notes.NoteGroups.Scope noteScope = dev.tuink.notes.NoteGroups.Scope.all();
     private List<String> tags = List.of();
-    private MultiSelectDropDown<NotesPanel.Scope> scopes;
+    private MultiSelectDropDown<dev.tuink.notes.NoteGroups.Scope> scopes;
     private Map<String, String> titles = Map.of();
     private List<NotesSearch.Hit> adoptedHits = List.of();
     private List<NotesSearch.Issue> adoptedIssues = List.of();
@@ -38,15 +39,15 @@ final class NotesSearchPanel extends ProjectSearchPanel {
     TextField query() { return query; }
     boolean caseSensitive() { return caseSensitive; }
     @Override boolean notes() { return true; }
-    @Override MultiSelectDropDown<NotesPanel.Scope> scopeControl() { return scopes; }
+    @Override MultiSelectDropDown<dev.tuink.notes.NoteGroups.Scope> scopeControl() { return scopes; }
     @Override String groupTitle(Group group) { return titles.getOrDefault(group.target.key(), group.target.label()); }
-    NotesPanel.Scope scope() { return noteScope; }
-    void scope(NotesPanel.Scope scope) {
+    dev.tuink.notes.NoteGroups.Scope scope() { return noteScope; }
+    void scope(dev.tuink.notes.NoteGroups.Scope scope) {
         this.noteScope = Objects.requireNonNull(scope);
         selectScopes(Set.of(scope));
     }
-    Set<NotesPanel.Scope> selectedScopes() { return scopes.selectedValues(); }
-    void selectScopes(Set<NotesPanel.Scope> values) {
+    Set<dev.tuink.notes.NoteGroups.Scope> selectedScopes() { return scopes.selectedValues(); }
+    void selectScopes(Set<dev.tuink.notes.NoteGroups.Scope> values) {
         var next = Set.copyOf(values);
         if (next.equals(selectedScopes())) return;
         rebuildScopes(next);
@@ -99,17 +100,17 @@ final class NotesSearchPanel extends ProjectSearchPanel {
         dirty = finished == null && !pending && !running;
     }
     private void rebuildScopes() {
-        rebuildScopes(scopes == null ? Set.of(NotesPanel.Scope.all()) : selectedScopes());
+        rebuildScopes(scopes == null ? Set.of(dev.tuink.notes.NoteGroups.Scope.all()) : selectedScopes());
     }
-    private void rebuildScopes(Set<NotesPanel.Scope> selected) {
-        ArrayList<MultiSelectDropDown.Option<NotesPanel.Scope>> options = new ArrayList<>();
-        options.add(new MultiSelectDropDown.Option<>(NotesPanel.Scope.all(), "All notes"));
-        options.add(new MultiSelectDropDown.Option<>(new NotesPanel.Scope(NotesPanel.Group.FAVORITE, ""), "Favorite"));
-        options.add(new MultiSelectDropDown.Option<>(new NotesPanel.Scope(NotesPanel.Group.TAGS, ""), "Tags"));
-        options.add(new MultiSelectDropDown.Option<>(new NotesPanel.Scope(NotesPanel.Group.TRASH, ""), "Trash"));
+    private void rebuildScopes(Set<dev.tuink.notes.NoteGroups.Scope> selected) {
+        ArrayList<MultiSelectDropDown.Option<dev.tuink.notes.NoteGroups.Scope>> options = new ArrayList<>();
+        options.add(new MultiSelectDropDown.Option<>(dev.tuink.notes.NoteGroups.Scope.all(), "All notes"));
+        options.add(new MultiSelectDropDown.Option<>(new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.FAVORITE, ""), "Favorite"));
+        options.add(new MultiSelectDropDown.Option<>(new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.TAGS, ""), "Tags"));
+        options.add(new MultiSelectDropDown.Option<>(new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.TRASH, ""), "Trash"));
         var paths = new java.util.TreeSet<>(tags);
-        selected.stream().map(NotesPanel.Scope::tag).filter(tag -> !tag.isEmpty()).forEach(paths::add);
-        for (String tag : paths) options.add(new MultiSelectDropDown.Option<>(new NotesPanel.Scope(NotesPanel.Group.TAGS, tag),
+        selected.stream().map(dev.tuink.notes.NoteGroups.Scope::tag).filter(tag -> !tag.isEmpty()).forEach(paths::add);
+        for (String tag : paths) options.add(new MultiSelectDropDown.Option<>(new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.TAGS, tag),
             tag + (tags.contains(tag) ? "" : " (0)")));
         if (scopes == null) scopes = new MultiSelectDropDown<>(options, selected, "No areas");
         else { scopes.options(options); scopes.setSelectedValues(selected); }
@@ -130,8 +131,8 @@ final class NotesSearchPanel extends ProjectSearchPanel {
         boolean popupOpen() { return shared.popupOpen(); }
         Optional<Point> cursor() { return shared.cursor(); }
         @SuppressWarnings("unchecked")
-        MultiSelectDropDown<NotesPanel.Scope>.Placement selector() {
-            return (MultiSelectDropDown<NotesPanel.Scope>.Placement) shared.popups().stream()
+        MultiSelectDropDown<dev.tuink.notes.NoteGroups.Scope>.Placement selector() {
+            return (MultiSelectDropDown<dev.tuink.notes.NoteGroups.Scope>.Placement) shared.popups().stream()
                 .filter(popup -> popup.target() == Target.SCOPE).map(ProjectSearchView.Popup::placement).findFirst().orElse(null);
         }
         List<Row> rows() {

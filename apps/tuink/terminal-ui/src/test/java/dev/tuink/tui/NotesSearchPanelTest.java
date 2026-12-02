@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.notes.NotesSearchController;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellBuffer;
 import dev.tuiframe.geometry.Rect;
@@ -47,11 +47,11 @@ class NotesSearchPanelTest {
         panel.place(BOUNDS, true, true).handle(KeyStroke.of(KeyStroke.Key.ARROW_DOWN), null, this);
         var action = panel.place(BOUNDS, true, true).handle(KeyStroke.of(KeyStroke.Key.ENTER), null, this);
         assertEquals(NotesSearchPanel.Kind.SCOPE, action.kind());
-        assertEquals(NotesPanel.Group.FAVORITE, action.scope().group());
-        assertEquals(Set.of(NotesPanel.Scope.all(), new NotesPanel.Scope(NotesPanel.Group.FAVORITE, "")), action.scopes());
+        assertEquals(dev.tuink.notes.NoteGroups.Group.FAVORITE, action.scope().group());
+        assertEquals(Set.of(dev.tuink.notes.NoteGroups.Scope.all(), new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.FAVORITE, "")), action.scopes());
         assertTrue(panel.place(BOUNDS, true, true).popupOpen());
         assertEquals("x", panel.query().text());
-        panel.scope(new NotesPanel.Scope(NotesPanel.Group.TAGS, "Missing/Tag"));
+        panel.scope(new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.TAGS, "Missing/Tag"));
         assertEquals("Missing/Tag", panel.scope().tag());
         assertDoesNotThrow(() -> panel.place(BOUNDS, true, true));
     }
@@ -65,14 +65,14 @@ class NotesSearchPanelTest {
         panel.place(BOUNDS, true, true).handle(KeyStroke.of(KeyStroke.Key.ARROW_DOWN), null, this);
         var tags = panel.place(BOUNDS, true, true).handle(KeyStroke.of(KeyStroke.Key.ENTER), null, this);
         assertTrue(panel.place(BOUNDS, true, true).popupOpen());
-        var favoriteScope = new NotesPanel.Scope(NotesPanel.Group.FAVORITE, "");
-        var tagsScope = new NotesPanel.Scope(NotesPanel.Group.TAGS, "");
-        assertEquals(Set.of(NotesPanel.Scope.all(), favoriteScope), favorite.scopes());
-        assertEquals(Set.of(NotesPanel.Scope.all(), favoriteScope, tagsScope), tags.scopes());
+        var favoriteScope = new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.FAVORITE, "");
+        var tagsScope = new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.TAGS, "");
+        assertEquals(Set.of(dev.tuink.notes.NoteGroups.Scope.all(), favoriteScope), favorite.scopes());
+        assertEquals(Set.of(dev.tuink.notes.NoteGroups.Scope.all(), favoriteScope, tagsScope), tags.scopes());
         assertThrows(UnsupportedOperationException.class, () -> favorite.scopes().clear());
-        panel.scope(NotesPanel.Scope.all());
-        assertEquals(Set.of(NotesPanel.Scope.all()), panel.selectedScopes(), "Overview selection explicitly resets multiple areas");
-        assertEquals(Set.of(NotesPanel.Scope.all(), favoriteScope), favorite.scopes());
+        panel.scope(dev.tuink.notes.NoteGroups.Scope.all());
+        assertEquals(Set.of(dev.tuink.notes.NoteGroups.Scope.all()), panel.selectedScopes(), "Overview selection explicitly resets multiple areas");
+        assertEquals(Set.of(dev.tuink.notes.NoteGroups.Scope.all(), favoriteScope), favorite.scopes());
         panel.selectScopes(Set.of());
         panel.place(BOUNDS, true, true).handle(KeyStroke.of(KeyStroke.Key.ARROW_LEFT), null, this);
         assertFalse(panel.place(BOUNDS, true, true).popupOpen());
@@ -98,8 +98,8 @@ class NotesSearchPanelTest {
 
     @Test void catalogAndResultRefreshPreserveMultipleAreasAndTheOpenTagPopup() {
         var panel = new NotesSearchPanel(); panel.scopes(List.of("Work/Java", "Personal")); panel.update(state(1, List.of()));
-        var java = new NotesPanel.Scope(NotesPanel.Group.TAGS, "Work/Java");
-        var favorite = new NotesPanel.Scope(NotesPanel.Group.FAVORITE, "");
+        var java = new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.TAGS, "Work/Java");
+        var favorite = new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.FAVORITE, "");
         panel.selectScopes(Set.of(java, favorite));
         var placed = panel.place(BOUNDS, true, true); panel.focus.focus(placed.scope(), NotesSearchPanel.Target.SCOPE);
         placed.handle(KeyStroke.of(KeyStroke.Key.ENTER), null, this);
@@ -120,7 +120,7 @@ class NotesSearchPanelTest {
 
     @Test void disabledOrUnfocusedPanelsDismissThePopupWithoutLosingTheSelectionAndNarrowLayoutsPaintSafely() {
         var panel = new NotesSearchPanel(); panel.update(state(1, List.of()));
-        var selected = Set.of(NotesPanel.Scope.all(), new NotesPanel.Scope(NotesPanel.Group.TRASH, ""));
+        var selected = Set.of(dev.tuink.notes.NoteGroups.Scope.all(), new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.TRASH, ""));
         panel.selectScopes(selected);
         var placed = panel.place(BOUNDS, true, true); panel.focus.focus(placed.scope(), NotesSearchPanel.Target.SCOPE);
         placed.handle(KeyStroke.of(KeyStroke.Key.ENTER), null, this);
@@ -130,13 +130,13 @@ class NotesSearchPanelTest {
             var cells = new CellBuffer(7, Math.max(1, width));
             assertDoesNotThrow(() -> narrow.paint(new Canvas(cells), role -> CellStyle.DEFAULT));
         }
-        var legacy = new NotesSearchPanel.Action(NotesSearchPanel.Kind.SCOPE, NotesPanel.Scope.all(), null, 1);
-        assertEquals(Set.of(NotesPanel.Scope.all()), legacy.scopes());
+        var legacy = new NotesSearchPanel.Action(NotesSearchPanel.Kind.SCOPE, dev.tuink.notes.NoteGroups.Scope.all(), null, 1);
+        assertEquals(Set.of(dev.tuink.notes.NoteGroups.Scope.all()), legacy.scopes());
     }
 
     @Test void nestedTagScopesIncludeRealParentBranchesWithoutTheMissingTagBadge() {
         var panel = new NotesSearchPanel(); panel.scopes(List.of("Work/Java/JVM"));
-        panel.scope(new NotesPanel.Scope(NotesPanel.Group.TAGS, "Work/Java"));
+        panel.scope(new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.TAGS, "Work/Java"));
         var buffer = new CellBuffer(BOUNDS.height(), BOUNDS.width());
         panel.place(BOUNDS, true, true).paint(new Canvas(buffer), role -> CellStyle.DEFAULT);
         StringBuilder row = new StringBuilder();

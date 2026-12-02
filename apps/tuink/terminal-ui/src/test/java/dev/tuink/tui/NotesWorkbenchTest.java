@@ -1,8 +1,11 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.jvm.notes.NotesCatalogController;
+import dev.tuink.workbench.notes.NotesSearchController;
+import dev.tuink.workbench.jvm.files.FileOperationWorkflow;
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-
 import dev.tuink.core.EditorClipboard;
 import dev.tuink.editor.command.DocumentCommand;
 import dev.tuink.editor.document.TextPosition;
@@ -228,7 +231,7 @@ class NotesWorkbenchTest {
             assertEquals(b, h.host.opens.peek().path()); h.admit(); h.pages();
             assertFalse(NoteDocument.parse(text(first), "a.md").metadata().favorited());
             assertTrue(NoteDocument.parse(text(second), "b.md").metadata().favorited());
-            assertEquals(List.of(b.toString()), h.workbench.catalog.searchSources(new NotesPanel.Scope(NotesPanel.Group.FAVORITE, ""))
+            assertEquals(List.of(b.toString()), h.workbench.catalog.searchSources(new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.FAVORITE, ""))
                 .stream().map(NotesSearch.Source::id).toList());
             h.ui.readingModeSetting = true;
             h.workbench.action(action(NotesPanel.Kind.FAVORITE, b)); h.admit(); h.pages();
@@ -317,9 +320,9 @@ class NotesWorkbenchTest {
         Path b = Files.writeString(root.resolve("notes/b.md"), raw("B", false).replace("favorited:", "tags: [Work/Java]\nfavorited:") + " needle");
         Files.writeString(root.resolve("notes/c.md"), raw("C", false).replace("favorited:", "tags: [Home]\nfavorited:") + " needle");
         Files.writeString(root.resolve("notes/trash.md"), raw("Trash", true).replace("favorited:", "tags: [Work]\ndeleted: true\nfavorited:") + " needle");
-        var selected = Set.of(new NotesPanel.Scope(NotesPanel.Group.FAVORITE, ""), new NotesPanel.Scope(NotesPanel.Group.TAGS, "Work"));
+        var selected = Set.of(new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.FAVORITE, ""), new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.TAGS, "Work"));
         try (var h = new Harness(root)) {
-            h.drain(); NotesPanel.Scope overview = h.ui.sidebar.notes.scope();
+            h.drain(); dev.tuink.notes.NoteGroups.Scope overview = h.ui.sidebar.notes.scope();
             h.scopedSearch(selected, "needle");
             assertEquals(selected, h.ui.sidebar.notesSearch.selectedScopes());
             assertEquals(overview, h.ui.sidebar.notes.scope(), "Search selection must not select a different overview group");
@@ -333,7 +336,7 @@ class NotesWorkbenchTest {
             h.workbench.mode(false); h.workbench.mode(true);
             assertEquals(selected, h.ui.sidebar.notesSearch.selectedScopes(), "Reopening Notes/Search preserves the current user's scope set");
 
-            var favorite = new NotesPanel.Scope(NotesPanel.Group.FAVORITE, "");
+            var favorite = new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.FAVORITE, "");
             h.ui.sidebar.notes.selectScope(favorite);
             h.workbench.action(new NotesPanel.Action(NotesPanel.Kind.SCOPE_CHANGED, null, favorite));
             assertEquals(Set.of(favorite), h.ui.sidebar.notesSearch.selectedScopes(), "An explicit overview group change intentionally resets the search scope");
@@ -357,23 +360,23 @@ class NotesWorkbenchTest {
 
     @Test void changingSearchScopesRejectsBothOldRowsAndAnAlreadyPreparedHitNavigation() throws Exception {
         Path root = vault("scope-navigation"), path = Files.writeString(root.resolve("notes/note.md"), raw("A", true) + " needle");
-        var favorite = new NotesPanel.Scope(NotesPanel.Group.FAVORITE, "");
+        var favorite = new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.FAVORITE, "");
         try (var h = new Harness(root)) {
             h.drain(); var source = h.source(path); h.drain();
-            h.scopedSearch(Set.of(NotesPanel.Scope.all(), favorite), "needle");
+            h.scopedSearch(Set.of(dev.tuink.notes.NoteGroups.Scope.all(), favorite), "needle");
             var hit = h.workbench.search.state().hits().getFirst(); long generation = h.workbench.search.generation();
             var cursor = source.view().state().getCursor();
-            h.workbench.searchAction(new NotesSearchPanel.Action(NotesSearchPanel.Kind.OPEN_HIT, NotesPanel.Scope.all(), hit, generation,
+            h.workbench.searchAction(new NotesSearchPanel.Action(NotesSearchPanel.Kind.OPEN_HIT, dev.tuink.notes.NoteGroups.Scope.all(), hit, generation,
                 h.ui.sidebar.notesSearch.selectedScopes()));
             assertFalse(h.host.opens.peek().applyOpeningPreferences(), "Raw hit navigation must retain the Source and its selection coordinates");
             h.admit(); assertFalse(h.pageJobs.isEmpty());
-            h.workbench.searchAction(new NotesSearchPanel.Action(NotesSearchPanel.Kind.SCOPE, NotesPanel.Scope.all(), null, -1, Set.of()));
+            h.workbench.searchAction(new NotesSearchPanel.Action(NotesSearchPanel.Kind.SCOPE, dev.tuink.notes.NoteGroups.Scope.all(), null, -1, Set.of()));
             assertTrue(h.workbench.search.state().stale()); assertNull(h.workbench.search.state().finished());
             h.pages();
             assertEquals(cursor, source.view().state().getCursor()); assertFalse(source.view().state().hasSelection());
             assertFalse(source.view().state().isDirty());
-            h.workbench.searchAction(new NotesSearchPanel.Action(NotesSearchPanel.Kind.OPEN_HIT, NotesPanel.Scope.all(), hit, generation,
-                Set.of(NotesPanel.Scope.all(), favorite)));
+            h.workbench.searchAction(new NotesSearchPanel.Action(NotesSearchPanel.Kind.OPEN_HIT, dev.tuink.notes.NoteGroups.Scope.all(), hit, generation,
+                Set.of(dev.tuink.notes.NoteGroups.Scope.all(), favorite)));
             assertTrue(h.host.opens.isEmpty());
             assertTrue(h.host.notices.stream().anyMatch(message -> message.contains("Search results changed")));
             assertEquals(raw("A", true) + " needle", Files.readString(path));
@@ -407,7 +410,7 @@ class NotesWorkbenchTest {
             var hit = h.workbench.search.state().hits().get(0); long generation = h.workbench.search.generation();
             var cursor = source.view().state().getCursor();
             h.workbench.searchAction(new NotesSearchPanel.Action(NotesSearchPanel.Kind.OPEN_HIT,
-                new NotesPanel.Scope(NotesPanel.Group.FAVORITE, ""), hit, generation));
+                new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.FAVORITE, ""), hit, generation));
             h.admit(); assertFalse(h.pageJobs.isEmpty());
             Files.writeString(other, raw("Other", true) + " needle"); h.workbench.catalog.refresh(other);
             for (int turn = 0; turn < 20 && !h.workbench.catalog.note(other).metadata().favorited(); turn++) {
@@ -428,7 +431,7 @@ class NotesWorkbenchTest {
     }
     private static String raw(String title, boolean favorite) { return "---\ntitle: '" + title + "'\nfavorited: " + favorite + "\n---\nBody"; }
     private static String text(TuiDocumentSession source) { return String.join("\n", source.document().snapshot().lines()); }
-    private static NotesPanel.Action action(NotesPanel.Kind kind, Path path) { return new NotesPanel.Action(kind, path, NotesPanel.Scope.all()); }
+    private static NotesPanel.Action action(NotesPanel.Kind kind, Path path) { return new NotesPanel.Action(kind, path, dev.tuink.notes.NoteGroups.Scope.all()); }
 
     private static final class Harness implements AutoCloseable {
         final UiSessionState ui = new UiSessionState();
@@ -477,17 +480,17 @@ class NotesWorkbenchTest {
             fail("Deterministic Notes workflow did not drain");
         }
         void favoriteSearch() throws InterruptedException {
-            var scope = new NotesPanel.Scope(NotesPanel.Group.FAVORITE, "");
+            var scope = new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.FAVORITE, "");
             workbench.searchAction(new NotesSearchPanel.Action(NotesSearchPanel.Kind.SCOPE, scope, null, -1));
             ui.sidebar.notesSearch.query().set("needle");
             workbench.searchAction(new NotesSearchPanel.Action(NotesSearchPanel.Kind.CHANGED, scope, null, -1));
             workbench.searchAction(new NotesSearchPanel.Action(NotesSearchPanel.Kind.REQUEST, scope, null, -1));
             awaitSearch();
         }
-        void scopedSearch(Set<NotesPanel.Scope> scopes, String query) throws InterruptedException {
-            workbench.searchAction(new NotesSearchPanel.Action(NotesSearchPanel.Kind.SCOPE, NotesPanel.Scope.all(), null, -1, scopes));
+        void scopedSearch(Set<dev.tuink.notes.NoteGroups.Scope> scopes, String query) throws InterruptedException {
+            workbench.searchAction(new NotesSearchPanel.Action(NotesSearchPanel.Kind.SCOPE, dev.tuink.notes.NoteGroups.Scope.all(), null, -1, scopes));
             ui.sidebar.notesSearch.query().set(query); workbench.searchChanged();
-            workbench.searchAction(new NotesSearchPanel.Action(NotesSearchPanel.Kind.REQUEST, NotesPanel.Scope.all(), null, -1, scopes));
+            workbench.searchAction(new NotesSearchPanel.Action(NotesSearchPanel.Kind.REQUEST, dev.tuink.notes.NoteGroups.Scope.all(), null, -1, scopes));
             awaitSearch();
         }
         void awaitSearch() throws InterruptedException {
@@ -513,8 +516,8 @@ class NotesWorkbenchTest {
         @Override public void modal(boolean visible) {}
         @Override public void focus(TuiDocumentSession source) { active = source; }
         @Override public void notice(String text, boolean error) { notices.add(text); }
-        @Override public List<ExplorerFileController.Binding> bindings() { return sources.stream().map(source -> new ExplorerFileController.Binding(source.document(), source.document().binding())).toList(); }
-        @Override public void fileReceipt(ExplorerFileController.Outcome outcome) {
+        @Override public List<FileOperationWorkflow.Binding> bindings() { return sources.stream().map(source -> new FileOperationWorkflow.Binding(source.document(), source.document().binding())).toList(); }
+        @Override public void fileReceipt(FileOperationWorkflow.Outcome outcome) {
             for (var update : outcome.bindings()) update.binding().subject().relocateResource(update.binding().expected(), update.replacement());
         }
         @Override public void invalidate() {}

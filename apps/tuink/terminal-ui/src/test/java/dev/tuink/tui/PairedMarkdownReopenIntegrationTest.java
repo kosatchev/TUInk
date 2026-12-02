@@ -1,11 +1,12 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static dev.tuink.tui.PairedMarkdownSaveIntegrationTest.ctrl;
 import static dev.tuink.tui.PairedMarkdownSaveIntegrationTest.closed;
 import static dev.tuink.tui.PairedMarkdownSaveIntegrationTest.open;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.core.Position;
@@ -77,7 +78,7 @@ class PairedMarkdownReopenIntegrationTest {
             assertSame(session, window.active().documentSession());
             assertEquals(1, window.tabs.size()); assertEquals(2, window.context.presentations().size());
             assertEquals(frozen.presentationId(), window.context.presentations().get(1).presentationId());
-            assertInstanceOf(PreviewTab.LiveSource.class, ((PreviewTab) window.context.presentation(frozen.presentationId())).source());
+            assertInstanceOf(DocumentPreview.LiveSource.class, ((PreviewTab) window.context.presentation(frozen.presentationId())).source());
             assertEquals(List.of("dirty original"), window.active().tabSession().model().snapshotLines());
             assertEquals(revision, window.active().tabSession().model().revision());
             assertEquals(new Position(0, 0), window.active().state().getCursor()); assertTrue(window.active().state().isDirty());
@@ -117,7 +118,7 @@ class PairedMarkdownReopenIntegrationTest {
             assertEquals(selected, window.selected().presentationId());
             assertEquals(2, window.tabs.size()); assertEquals(3, window.context.presentations().size());
             var linked = (PreviewTab) window.context.presentation(preview.presentationId());
-            var live = assertInstanceOf(PreviewTab.LiveSource.class, linked.source());
+            var live = assertInstanceOf(DocumentPreview.LiveSource.class, linked.source());
             assertEquals(linked.groupId(), window.context.source(live.viewId()).groupId());
             assertEquals(linked.presentationId(), window.context.presentations().get(1).presentationId());
         } finally { drain(queue); }
@@ -145,7 +146,7 @@ class PairedMarkdownReopenIntegrationTest {
             long revision = first.tabSession().model().revision();
             assertSame(first.documentSession().document(), secondSession.document());
             assertEquals(0, WorkspaceDocuments.findOpenFile(window.host.toTabSessions(window.tabs), -1, window.document));
-            assertEquals(secondSession.viewId(), ((PreviewTab.LiveSource) existing.source()).viewId());
+            assertEquals(secondSession.viewId(), ((DocumentPreview.LiveSource) existing.source()).viewId());
 
             select(window, frozen.presentationId());
             // Resuming a suspended Preview requests a new worker layout. Search

@@ -9,7 +9,7 @@ import java.util.function.Consumer;
 /** Stash drafts and worker reads; writes, dirty decisions and document reconciliation are shared. */
 final class GitStashWorkflow implements AutoCloseable {
     record Selected(Catalog catalog, Entry entry) {}
-    interface Host extends GitMessageHost {
+    interface Host extends GitReadController.Host {
         RepositorySnapshot repository(); RepositorySnapshot paletteRepository(); boolean current(RepositorySnapshot.Location location); boolean writeAvailable();
         Object intent(); boolean sameIntent(Object intent); Selected selected(); GitPath selectedFile();
         List<GitPath> dirtyPaths(RepositorySnapshot.Location location);
@@ -17,40 +17,27 @@ final class GitStashWorkflow implements AutoCloseable {
         void observed(Catalog catalog); void show(GitTextTab tab); void modal(boolean open);
         void stop(String id); void details(String id); void warning(String text); void invalidate(); Consumer<String> copy();
     }
-    private final RepositoryService service;
+    private final RepositoryService service;private final dev.tuink.workbench.git.GitPreparation preparation;
     private final UiSessionState ui;
     private final Host host;
-    private final DocumentIoController reads = new DocumentIoController();
-    private volatile long nonce;
-    private volatile boolean closed;
+    private final GitReadController reads;
     private RepositorySnapshot.Location paletteLocation;
     private final LinkedHashMap<RepositorySnapshot.Location,Catalog> catalogs=new LinkedHashMap<>();
     private GitDialogs.State form;
     private long nextRead;
-    GitStashWorkflow(RepositoryService service, UiSessionState ui, Host host) { this.service=service; this.ui=ui; this.host=host; }
+    GitStashWorkflow(RepositoryService service, UiSessionState ui, Host host) { this.service=service;this.preparation=new dev.tuink.workbench.git.GitPreparation(service); this.ui=ui; this.host=host;this.reads = new GitReadController(ui, host); }
     static boolean form(GitDialogs.State state) { return state!=null && state.mode==GitDialogs.Mode.STASH; }
     boolean ready() { return reads.ready(); }
-    @FunctionalInterface private interface Job<T> { T run(long token) throws Exception; }
-    private <T> void read(RepositorySnapshot.Location location, Job<T> job, Consumer<T> accept) {
-        read(location,job,accept,false);
+    private <T> void read(RepositorySnapshot.Location location, GitReadController.Job<T> job, Consumer<T> accept) {
+        reads.read(location, form, job, accept);
     }
-    private <T> void read(RepositorySnapshot.Location location, Job<T> job, Consumer<T> accept, boolean background) {
-        long token=++nonce; reads.cancelRead();
-        reads.submit(()-> { try { return job.run(token); } finally { host.invalidate(); } }, result -> {
-            if (closed || token!=nonce || !host.current(location)) { discard(result.value());return; }
-            if (result.succeeded()) accept.accept(result.value());
-            else {
-                String message=result.failure()==null?"Cannot read Stash":result.failure().getMessage();
-                if (!background) MessageRouting.deliver(message,form!=null&&ui.gitDialog==form&&host.dialogVisible(form),text->{form.loading=false;form.error=text;},host::error);
-            }
-            host.invalidate();
-        },GitStashWorkflow::discard); host.invalidate();
+    private <T> void read(RepositorySnapshot.Location location, GitReadController.Job<T> job, Consumer<T> accept, boolean background) {
+        reads.read(location, form, job, accept, background);
     }
-    private static void discard(Object value){if(value instanceof RepositoryWrite.Request request)request.close();}
-    private Catalog catalog(RepositorySnapshot.Location location,long token) throws IOException {
-        var status=service.status(location.workTree(),()->closed||nonce!=token);
+    private Catalog catalog(RepositorySnapshot.Location location,java.util.function.BooleanSupplier token) throws IOException {
+        var status=service.status(location.workTree(),token);
         if (!(status instanceof RepositoryService.Ready ready) || !ready.snapshot().location().equals(location)) throw new IOException("Repository context changed");
-        var result=service.stashes(new RepositoryBranches.Request(location,ready.snapshot().head()),()->closed||nonce!=token);
+        var result=service.stashes(new RepositoryBranches.Request(location,ready.snapshot().head()),token);
         if (result instanceof CatalogReady data) return data.catalog();
         throw new IOException(result instanceof Failure failure?failure.message():"Cannot read Stash");
     }
@@ -90,7 +77,7 @@ final class GitStashWorkflow implements AutoCloseable {
         if (selected==null) { host.warning("Select a stash in Git Changes or Stashes"); return; }
         Object intent=host.intent(); var captured=selected.catalog().snapshot().location();
         read(captured,token->{
-            var result=service.stashView(selected.catalog(),selected.entry(),()->closed||nonce!=token);
+            var result=service.stashView(selected.catalog(),selected.entry(),token);
             if (result instanceof ViewReady ready) return ready.view();
             throw new IOException(result instanceof Failure failure?failure.message():"Stash is unavailable");
         },view->{ if (host.sameIntent(intent)) host.show(new GitStashTab(view,host.copy())); });
@@ -103,43 +90,43 @@ final class GitStashWorkflow implements AutoCloseable {
         if (!host.writeAvailable()) return;
         if (action!=Action.CREATE && selected==null) { host.warning("Select a stash in Git Changes or Stashes"); return; }
         var snapshot=selected==null?host.repository():selected.catalog().snapshot(); if (snapshot==null) return;
-        form=new GitDialogs.State(GitDialogs.Mode.STASH,snapshot.location()); form.stashAction=action;form.stashRestoreIndex=action==Action.BRANCH;
-        form.stashEntry=selected==null?null:selected.entry(); form.stashFile=host.selectedFile();
+        form=new GitDialogs.State(GitDialogs.Mode.STASH,snapshot.location()); form.stash().action=action;form.stash().restoreIndex=action==Action.BRANCH;
+        form.stash().entry=selected==null?null:selected.entry(); form.stash().file=host.selectedFile();
         form.refPicker=new dev.tuiframe.widget.DropDown<>(List.of(new dev.tuiframe.widget.DropDown.Option<>("All saved changes","All saved changes"),
             new dev.tuiframe.widget.DropDown.Option<>("Selected file","Selected file")),"All saved changes");
         form.branch=snapshot.head().label(); ui.gitDialog=form; host.modal(true); loadForm();
     }
     private void loadForm() {
         var owner=form; if (owner==null) return; owner.loading=true; owner.discardStashPlan(); owner.error="";
-        var entry=owner.stashEntry;
+        var entry=owner.stash().entry;
         read(owner.location,token->catalog(owner.location,token),catalog->{
             if (form!=owner) return;
             if (entry!=null) {
                 var exact=catalog.selected(entry.selector());
-                if(entry.equals(exact))owner.stashEntry=exact;
+                if(entry.equals(exact))owner.stash().entry=exact;
                 else {
                     var matches=catalog.entries().stream().filter(e->e.objectId().equals(entry.objectId())).toList();
                     if (matches.size()!=1) { owner.loading=false; owner.error="Selected stash moved, disappeared or is ambiguous; select it again"; return; }
-                    owner.stashEntry=matches.getFirst();
+                    owner.stash().entry=matches.getFirst();
                 }
             }
-            observe(catalog); owner.stashCatalog=catalog; owner.loading=false; owner.branch=catalog.snapshot().head().label(); owner.focusRequested=true;
+            observe(catalog); owner.stash().catalog=catalog; owner.loading=false; owner.branch=catalog.snapshot().head().label(); owner.focusRequested=true;
         });
     }
     private Selection selection(GitDialogs.State owner) {
         var paths=new LinkedHashSet<GitPath>();
-        if (owner.stashAction==Action.CREATE) {
-            if (owner.refPicker.value().equals("Selected file")) { if (owner.stashFile!=null) paths.add(owner.stashFile); }
+        if (owner.stash().action==Action.CREATE) {
+            if (owner.refPicker.value().equals("Selected file")) { if (owner.stash().file!=null) paths.add(owner.stash().file); }
             else {
-                for (var entry:owner.stashCatalog.snapshot().entries()) { paths.add(entry.path()); if (entry.originalPath()!=null) paths.add(entry.originalPath()); }
+                for (var entry:owner.stash().catalog.snapshot().entries()) { paths.add(entry.path()); if (entry.originalPath()!=null) paths.add(entry.originalPath()); }
                 paths.addAll(host.dirtyPaths(owner.location));
             }
         }
-        return new Selection(owner.stashCatalog,owner.stashEntry,owner.stashAction,owner.summary.text(),List.copyOf(paths),
-            owner.stashUntracked,owner.stashKeepIndex,owner.stashRestoreIndex,owner.name.text(),owner.stashAction==Action.CREATE&&owner.refPicker.value().equals("All saved changes"));
+        return new Selection(owner.stash().catalog,owner.stash().entry,owner.stash().action,owner.stash().message.text(),List.copyOf(paths),
+            owner.stash().untracked,owner.stash().keepIndex,owner.stash().restoreIndex,owner.stash().branchName.text(),owner.stash().action==Action.CREATE&&owner.refPicker.value().equals("All saved changes"));
     }
-    private Plan prepare(Selection selection,long token) throws IOException {
-        var result=service.prepareStash(selection,()->closed||nonce!=token);
+    private Plan prepare(Selection selection,java.util.function.BooleanSupplier token) throws IOException {
+        var result=service.prepareStash(selection,token);
         if (result instanceof PlanReady ready) return ready.plan();
         throw new IOException(result instanceof Failure failure?failure.message():"Cannot prepare Stash action");
     }
@@ -150,26 +137,19 @@ final class GitStashWorkflow implements AutoCloseable {
         if (action==GitDialogs.Action.STOP) { host.stop(owner.operationId); return; }
         if (action==GitDialogs.Action.DETAILS) { host.details(owner.operationId); return; }
         if (action!=GitDialogs.Action.APPLY || owner.loading || owner.busy) return;
-        if (owner.stashPlan==null) {
+        if (owner.stash().plan==null) {
             var selection=selection(owner); owner.loading=true; owner.error="";
             read(owner.location,token->prepare(selection,token),plan->{
-                if (form!=owner) {plan.close();return;} owner.stashPlan=plan; owner.loading=false; owner.focusRequested=true;
+                if (form!=owner) {plan.close();return;} owner.stash().plan=plan; owner.loading=false; owner.focusRequested=true;
             });
-        } else if (host.dirty(owner.stashPlan)) {
-            var plan=owner.stashPlan; form=null; ui.gitDialog=null; host.modal(false); host.confirm(plan);
-        } else host.write(owner.stashPlan);
+        } else if (host.dirty(owner.stash().plan)) {
+            var plan=owner.stash().plan; form=null; ui.gitDialog=null; host.modal(false); host.confirm(plan);
+        } else host.write(owner.stash().plan);
     }
     void resume(Plan plan) {
         var captured=plan.selection(); Object intent=host.intent();
         plan.close();
-        read(plan.location(),token->{
-            var catalog=catalog(plan.location(),token);
-            if (!catalog.version().equals(captured.catalog().version())) throw new IOException("Stash list changed while saving; select the entry again");
-            // Freeze the reviewed scope: a newly saved copy must never be swept into Include untracked.
-            var selection=new Selection(catalog,captured.entry(),captured.action(),captured.message(),
-                captured.action()==Action.CREATE?plan.paths():captured.paths(),captured.includeUntracked(),captured.keepIndex(),captured.restoreIndex(),captured.branch());
-            return prepare(selection,token);
-        },fresh->{ if (host.sameIntent(intent)) host.confirm(fresh);else fresh.close(); });
+        read(plan.location(),token->preparation.resumeStash(plan,token),fresh->{ if (host.sameIntent(intent)) host.confirm(fresh);else fresh.close(); });
     }
     void started(String id) { if (form!=null) { form.busy=true; form.operationId=id; form.details=true; form.canStop=ui.gitOperation.canStop(); } }
     void finished(Plan plan,RepositoryWrite.Result result) {
@@ -185,7 +165,7 @@ final class GitStashWorkflow implements AutoCloseable {
     void cancel() {
         if (form!=null && form.busy) return;
         if(form!=null)form.discardStashPlan();
-        ++nonce; reads.cancelRead(); form=null; ui.gitDialog=null; host.modal(false); host.invalidate();
+        reads.cancel(); form=null; ui.gitDialog=null; host.modal(false); host.invalidate();
     }
-    @Override public void close() { closed=true; ++nonce; reads.close(0);if(form!=null&&!form.busy)form.discardStashPlan(); }
+    @Override public void close() { reads.close();if(form!=null&&!form.busy)form.discardStashPlan(); }
 }

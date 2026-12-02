@@ -10,6 +10,9 @@ import dev.tuiframe.input.TuiInputEvent;
 import dev.tuiframe.text.TerminalPlainText;
 import dev.tuiframe.widget.*;
 import dev.tuink.notes.NoteGroups;
+import dev.tuink.notes.NoteGroups.Group;
+import dev.tuink.notes.NoteGroups.Sort;
+import dev.tuink.notes.NoteGroups.Scope;
 import dev.tuink.notes.NoteMetadata;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -25,19 +28,9 @@ import java.util.Set;
 
 /** Window-owned Notes presentation. The host supplies observations and executes returned intents. */
 final class NotesPanel {
-    enum Group { ALL, FAVORITE, TAGS, TRASH }
-    enum Sort { TITLE, CREATED, MODIFIED }
     enum Command { OPEN, PROPERTIES, FAVORITE, TRASH, RESTORE, DELETE, CREATE, ATTACHMENTS, REFRESH, SETTINGS,
         SORT_TITLE, SORT_CREATED, SORT_MODIFIED, REVERSE, TOGGLE_DATES }
     enum Kind { NONE, SCOPE_CHANGED, OPEN, PROPERTIES, FAVORITE, TRASH, RESTORE, DELETE, CREATE, ATTACHMENTS, REFRESH, SETTINGS }
-    record Scope(Group group, String tag) {
-        Scope {
-            Objects.requireNonNull(group);
-            tag = tag == null ? "" : tag;
-            if (group != Group.TAGS && !tag.isEmpty()) throw new IllegalArgumentException("Only a tag scope has a tag path");
-        }
-        static Scope all() { return new Scope(Group.ALL, ""); }
-    }
     record Note(Path path, String title, List<String> tags, boolean favorite, boolean deleted, boolean dirty,
                 Instant created, Instant modified, Instant fileModified, String warning) {
         Note {

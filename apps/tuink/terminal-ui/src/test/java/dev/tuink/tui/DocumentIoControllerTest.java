@@ -1,7 +1,9 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.concurrent.DocumentIoController;
+import dev.tuink.workbench.concurrent.SearchCoordinator;
+import dev.tuink.workbench.concurrent.SearchWorker;
 import static org.junit.jupiter.api.Assertions.*;
-
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.Queue;
@@ -375,7 +377,12 @@ class DocumentIoControllerTest {
         try (DocumentIoController io = new DocumentIoController(queued::add)) {
             io.submitSave(() -> "saved", result -> completed.set(result.operation()));
             var pending = io.pendingOperation();
-            var foreign = new DocumentIoController.Operation(pending.sequence(), pending.kind());
+            var otherHost = new DocumentIoController(Runnable::run);
+            otherHost.submitSave(() -> "other", result -> {});
+            var foreign = otherHost.pendingOperation();
+            assertEquals(pending.sequence(), foreign.sequence());
+            assertEquals(pending.kind(), foreign.kind());
+            otherHost.close();
             assertFalse(io.collect(foreign));
             assertDoesNotThrow(() -> io.expireSave(foreign));
             assertSame(pending, io.pendingOperation());

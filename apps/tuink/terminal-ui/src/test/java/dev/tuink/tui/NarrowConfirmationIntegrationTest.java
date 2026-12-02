@@ -3,7 +3,6 @@ package dev.tuink.tui;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
@@ -11,7 +10,7 @@ import dev.tuink.core.EditorClipboard;
 import dev.tuink.core.TabSession;
 import dev.tuink.render.TerminalEditorTextLayout;
 import dev.tuink.tui.command.TuinkCommand;
-import dev.tuink.tui.flow.RecoveryStore;
+import dev.tuink.workbench.jvm.recovery.RecoveryStore;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;

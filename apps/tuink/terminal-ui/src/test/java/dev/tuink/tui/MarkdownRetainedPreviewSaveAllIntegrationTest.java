@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
@@ -27,7 +27,7 @@ class MarkdownRetainedPreviewSaveAllIntegrationTest {
             window.command(TuinkCommand.TAB_PREVIOUS);
             window.command(TuinkCommand.TAB_CLOSE);
             window.await(() -> window.selected() instanceof PreviewTab && window.preview().ready());
-            assertInstanceOf(PreviewTab.LiveSource.class, ((PreviewTab) window.selected()).source());
+            assertInstanceOf(DocumentPreview.LiveSource.class, ((PreviewTab) window.selected()).source());
             assertEquals(1, window.context.presentations().size());
             assertSame(session, window.context.source(session.viewId()).documentSession());
 

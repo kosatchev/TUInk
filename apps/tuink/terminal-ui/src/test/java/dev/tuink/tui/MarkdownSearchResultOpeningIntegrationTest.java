@@ -1,7 +1,8 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
+import dev.tuink.workbench.open.ResourceRangeRequest;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
@@ -55,7 +56,7 @@ class MarkdownSearchResultOpeningIntegrationTest {
                 assertFalse(window.preview().selection.snapshot().selected());
                 assertEquals("", window.preview().searchQuery);
                 if (!both) {
-                    var frozen = assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
+                    var frozen = assertInstanceOf(DocumentPreview.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
                     assertEquals(List.of("# Header", "before **needle** after", ""), frozen.source().text().lines());
                     assertEquals(BomKind.UTF_8, frozen.source().metadata().bomKind());
                     assertEquals(List.of("\r\n", "\r\n"), frozen.source().metadata().lineSeparators());
@@ -78,7 +79,7 @@ class MarkdownSearchResultOpeningIntegrationTest {
             window.ui.markdownReplaceTabOnToggleSetting = true;
             window.controller.openFolder(directory); search(window, "needle"); openHit(window, window.document);
             window.await(() -> window.selected() instanceof PreviewTab && window.preview().ready() && window.preview().resultProjection() != null);
-            var first = assertInstanceOf(PreviewTab.LiveSource.class, ((PreviewTab) window.selected()).source());
+            var first = assertInstanceOf(DocumentPreview.LiveSource.class, ((PreviewTab) window.selected()).source());
             assertEquals(view, first.viewId()); assertEquals(1, window.tabs.size());
             assertSame(source.documentSession(), window.context.source(view).documentSession());
             assertTrue(source.state().isDirty()); assertEquals("# Heading", Files.readAllLines(window.document).get(0));
@@ -151,17 +152,17 @@ class MarkdownSearchResultOpeningIntegrationTest {
                 new dev.tuink.editor.storage.ResourceBinding(resource, loaded.disposition(), loaded.baseline()),
                 dev.tuink.editor.storage.DocumentOpenMode.forMetadata(loaded.metadata()));
             var retained = new PreviewTab(window.active()).freeze(captured);
-            assertFalse(((PreviewTab.ClosedSnapshot) retained.source()).subject().hasLocalEdits());
+            assertFalse(((DocumentPreview.ClosedSnapshot) retained.source()).subject().hasLocalEdits());
             assertFalse(retained.provesRead(captured));
             window.context.addStandalonePreview(retained);
             window.ui.markdownOpenInPreviewSetting = true;
             window.controller.openFolder(directory); search(window, "needle"); openHit(window, note);
             window.await(() -> window.selected() instanceof PreviewTab && window.selected() != retained
                 && window.preview().ready() && window.preview().resultProjection() != null);
-            var current = assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
+            var current = assertInstanceOf(DocumentPreview.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
             assertEquals(captured.binding(), current.source().binding());
             assertEquals(List.of("# Disk", "needle original"), current.source().text().lines());
-            assertEquals(List.of("# Fake", "needle retained"), ((PreviewTab.ClosedSnapshot) retained.source()).source().text().lines());
+            assertEquals(List.of("# Fake", "needle retained"), ((DocumentPreview.ClosedSnapshot) retained.source()).source().text().lines());
             assertEquals(1, window.tabs.size(), "Neither frozen view constructs a hidden editing owner");
         }
     }
@@ -171,7 +172,7 @@ class MarkdownSearchResultOpeningIntegrationTest {
             var source = window.active(); long revision = source.tabSession().model().revision();
             window.controller.openFolder(directory); search(window, "needle");
             var old = window.ui.sidebar.search.groups.values().iterator().next().matches.get(0);
-            var expected = new ResourceRangeOpenRequest.Version(old.target().documentId(), old.target().revision(), -1,
+            var expected = new ResourceRangeRequest.Version(old.target().documentId(), old.target().revision(), -1,
                 old.target().readVersion().version(), old.target().resource().id());
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
             Path renamed = directory.resolve("renamed.md");
@@ -224,7 +225,7 @@ class MarkdownSearchResultOpeningIntegrationTest {
         if (window.selected() instanceof TerminalEditorApp.EditorTab source)
             return JvmDocumentStorage.boundPhysicalPath(source.documentSession().document().binding());
         var preview = (PreviewTab) window.selected();
-        return preview.source() instanceof PreviewTab.ClosedSnapshot frozen ? JvmDocumentStorage.boundPhysicalPath(frozen.source().binding())
-            : JvmDocumentStorage.boundPhysicalPath(window.context.source(((PreviewTab.LiveSource) preview.source()).viewId()).documentSession().document().binding());
+        return preview.source() instanceof DocumentPreview.ClosedSnapshot frozen ? JvmDocumentStorage.boundPhysicalPath(frozen.source().binding())
+            : JvmDocumentStorage.boundPhysicalPath(window.context.source(((DocumentPreview.LiveSource) preview.source()).viewId()).documentSession().document().binding());
     }
 }

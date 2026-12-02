@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import dev.tuink.editor.document.ImmutableLineSources;
 import dev.tuink.editor.storage.ByteIndexedLineSource;
 import dev.tuink.editor.storage.DocumentReadyRange;

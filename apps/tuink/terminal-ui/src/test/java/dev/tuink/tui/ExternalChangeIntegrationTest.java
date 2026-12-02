@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
@@ -76,7 +76,7 @@ class ExternalChangeIntegrationTest {
     @Test void frozenPreviewAlsoRequiresExplicitSaveConfirmationAndKeepsItsWarningOnCancel() throws Exception {
         try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# Original"))) {
             window.ui.autoReloadUnmodifiedFilesSetting = false;
-            var preview = freeze(window); var subject = ((PreviewTab.ClosedSnapshot) preview.source()).subject();
+            var preview = freeze(window); var subject = ((DocumentPreview.ClosedSnapshot) preview.source()).subject();
             Files.writeString(window.document, "# External"); awaitNotice(window, subject.documentId());
             window.event(ctrl(KeyStroke.Key.S));
             window.await(() -> preview.uiState().modalState.isSaveOverwriteConfirm());
@@ -263,7 +263,7 @@ class ExternalChangeIntegrationTest {
         try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# Original"))) {
             window.ui.autoReloadUnmodifiedFilesSetting = false;
             PreviewTab preview = freeze(window);
-            var subject = ((PreviewTab.ClosedSnapshot) preview.source()).subject();
+            var subject = ((DocumentPreview.ClosedSnapshot) preview.source()).subject();
             var id = subject.documentId();
             Files.writeString(window.document, "# External");
             awaitNotice(window, id);

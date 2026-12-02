@@ -32,7 +32,6 @@ import java.util.concurrent.TimeUnit;
 final class MarkdownPreviewService implements AutoCloseable {
     private record Key(DocumentId id, long revision, boolean bodyOnly) {}
     private record LayoutKey(Key source, int width, UiSymbols symbols) {}
-    private record CachedModel(MarkdownDocument document, MarkdownPreviewBudget.Lease lease) {}
     private record Rendered(MarkdownLayout.Result result, MarkdownPreviewBudget.Lease lease) {}
     private static final class StartGate {
         volatile long deadline;
@@ -44,10 +43,9 @@ final class MarkdownPreviewService implements AutoCloseable {
         }
     }
     private final Object lock = new Object();
-    private final MarkdownParser parser;
+    private final dev.tuink.workbench.markdown.MarkdownSemanticService semantics;
     private final Runnable wakeup;
     private final ThreadPoolExecutor worker;
-    private final Map<Key, CachedModel> models = new LinkedHashMap<>(4, .75f, true);
     private final Map<LayoutKey, Work> work = new HashMap<>();
     private final Set<Task> consumers = new HashSet<>();
     private final MarkdownPreviewBudget budget;
@@ -60,8 +58,9 @@ final class MarkdownPreviewService implements AutoCloseable {
         this(parser, wakeup, MarkdownPreviewBudget.Limits.DEFAULT);
     }
     MarkdownPreviewService(MarkdownParser parser, Runnable wakeup, MarkdownPreviewBudget.Limits limits) {
-        this.parser = parser; this.wakeup = wakeup;
+        this.wakeup = wakeup;
         budget = new MarkdownPreviewBudget(limits);
+        semantics = new dev.tuink.workbench.markdown.MarkdownSemanticService(parser, budget::model, () -> closed);
         embeddedUnitsLimit = Math.max(1, limits.layoutBytes() / 4);
         codeStyleBytesLimit = limits.layoutBytes() / 4;
         worker = new ThreadPoolExecutor(1, 1, 15, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1), operation -> {
@@ -213,23 +212,9 @@ final class MarkdownPreviewService implements AutoCloseable {
     long retainedBytes() { return budget.usedBytes(); }
     long retainedSourceBytes() { return budget.usedBytes(MarkdownPreviewBudget.Kind.SOURCE); }
     long retainedLayoutBytes() { return budget.usedBytes(MarkdownPreviewBudget.Kind.LAYOUT); }
-    int cachedModelCount() { synchronized (lock) { return models.size(); } }
+    int cachedModelCount() { synchronized (lock) { return semantics.cachedModelCount(); } }
     private Rendered render(DocumentSnapshot snapshot, int width, StartGate consumer, boolean bodyOnly) {
-        Key key = new Key(snapshot.documentId(), snapshot.revision(), bodyOnly);
-        MarkdownDocument document;
-        synchronized (lock) { var cached = models.get(key); document = cached == null ? null : cached.document(); }
-        if (document == null) {
-            DocumentSnapshot readable = readableSnapshot(snapshot);
-            document = parser.parse(bodyOnly ? notesBody(readable) : readable, ParseLimits.DEFAULT, () -> Thread.currentThread().isInterrupted());
-            synchronized (lock) {
-                checkRunning();
-                MarkdownPreviewBudget.Lease lease;
-                try { lease = budget.model(document); }
-                catch (MarkdownPreviewBudget.Refused refused) { clearModels(); lease = budget.model(document); }
-                models.put(key, new CachedModel(document, lease));
-                while (models.size() > 2) evictOldestModel();
-            }
-        }
+        MarkdownDocument document = semantics.model(snapshot, bodyOnly);
         checkRunning();
         if (!consumer.layoutNeeded) throw new java.util.concurrent.CancellationException("Preview layout consumer retired");
         var result = new MarkdownLayout(width, embeddedRenderer(embeddedUnitsLimit),
@@ -243,68 +228,10 @@ final class MarkdownPreviewService implements AutoCloseable {
         }
     }
 
-    /** Only the parser input changes. Equal-length blanks preserve every full-Source line, column and UTF-16 offset. */
-    private DocumentSnapshot notesBody(DocumentSnapshot snapshot) {
-        ImmutableText first = snapshot.lineText(0);
-        if (!(first.length() == 3 && first.toString().equals("---")
-            || first.length() == 4 && first.toString().equals("\uFEFF---"))) return snapshot;
-        var prefix = new StringBuilder(); int closing = -1;
-        // The parser's own limit excludes the first delimiter; leave only that small delimiter overhead here.
-        int maximum = NoteDocument.MAX_FRONTMATTER_UNITS + 16;
-        for (int line = 0; line < snapshot.lineCount(); line++) {
-            checkRunning();
-            ImmutableText text = snapshot.lineText(line);
-            if ((long) prefix.length() + text.length() + 1 > maximum) return snapshot;
-            prefix.append(text);
-            if (line + 1 < snapshot.lineCount()) prefix.append('\n');
-            if (line > 0 && text.length() == 3 && text.toString().equals("---")) { closing = line; break; }
-        }
-        if (closing < 0) return snapshot;
-        NoteDocument note = NoteDocument.parse(prefix.toString(), "preview.md");
-        if (!note.editableMetadata() || note.frontmatterRange().isEmpty()) return snapshot;
-        var blanks = new ArrayList<ImmutableText>(closing + 1);
-        for (int line = 0; line <= closing; line++) {
-            checkRunning();
-            blanks.add(ImmutableText.of(" ".repeat(snapshot.lineText(line).length())));
-        }
-        List<ImmutableText> masked = List.copyOf(blanks);
-        ImmutableLineSource source = new ImmutableLineSource() {
-            @Override public int lineCount() { return snapshot.lineCount(); }
-            @Override public ImmutableText lineText(int line) {
-                return line < masked.size() ? masked.get(line) : snapshot.lineText(line);
-            }
-            @Override public int residentLineLength(int line) { return lineText(line).length(); }
-            @Override public long utf16Length() { return snapshot.source().utf16Length(); }
-        };
-        return DocumentSnapshot.fromSource(snapshot.documentId(), snapshot.revision(), source);
-    }
-
-    /** The parser's snapshot port remains resident; only this worker may load its bounded input. */
-    private static DocumentSnapshot readableSnapshot(DocumentSnapshot snapshot) {
-        if (dev.tuink.editor.document.ImmutableLineSources.isInMemory(snapshot.source())) return snapshot;
-        var operation = dev.tuink.editor.storage.StorageOperation.untracked();
-        var lines = new ArrayList<dev.tuink.editor.document.ImmutableText>(snapshot.lineCount());
-        long units = snapshot.lineCount() - 1L;
-        try {
-            for (int line = 0; line < snapshot.lineCount(); line++) {
-                operation.checkCancelled();
-                var text = dev.tuink.editor.document.ImmutableLineSources.readLine(snapshot.source(), line, operation);
-                units += text.length();
-                if (units > ParseLimits.DEFAULT.maxCodeUnits())
-                    throw new MarkdownPreviewBudget.Refused("Markdown preview input exceeds its size budget");
-                lines.add(text);
-            }
-            return DocumentSnapshot.fromImmutableLines(snapshot.documentId(), snapshot.revision(), lines);
-        } catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
-    }
     private void checkRunning() {
         if (closed || Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Preview cancelled");
     }
-    private void evictOldestModel() {
-        var iterator = models.entrySet().iterator();
-        var cached = iterator.next().getValue(); iterator.remove(); cached.lease().close();
-    }
-    private void clearModels() { while (!models.isEmpty()) evictOldestModel(); }
+    private void clearModels() { semantics.clear(); }
     private static MarkdownLayout.EmbeddedRenderer embeddedRenderer(long unitsLimit) {
         var math = new BuiltinMathProvider();
         var mermaid = new BuiltinMermaidProvider();
@@ -353,7 +280,7 @@ final class MarkdownPreviewService implements AutoCloseable {
             closed = true;
             for (Task consumer : List.copyOf(consumers)) consumer.close();
             for (Runnable queued : worker.shutdownNow()) if (queued instanceof FutureTask<?> future) future.cancel(false);
-            work.clear(); clearModels(); budget.close();
+            work.clear(); semantics.close(); budget.close();
         }
     }
 }

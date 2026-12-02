@@ -40,12 +40,12 @@ class NotesPanelTest {
         panel.update(List.of(a), true, "");
         assertEquals(NotesPanel.Kind.SCOPE_CHANGED, click(panel, "group:FAVORITE", PointerEvent.Button.LEFT).kind());
         key(panel, KeyStroke.Key.ENTER);
-        assertEquals(new NotesPanel.Scope(NotesPanel.Group.FAVORITE, ""), panel.scope());
+        assertEquals(new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.FAVORITE, ""), panel.scope());
         click(panel, "group:ALL:note:" + a.path(), PointerEvent.Button.LEFT);
         var opened = key(panel, KeyStroke.Key.ENTER);
         assertEquals(NotesPanel.Kind.OPEN, opened.kind());
         assertEquals(a.path(), opened.path());
-        assertEquals(NotesPanel.Group.FAVORITE, opened.scope().group());
+        assertEquals(dev.tuink.notes.NoteGroups.Group.FAVORITE, opened.scope().group());
     }
 
     @Test void contextMenuCapturesItsNoteAcrossCatalogChangesAndEscapeDoesNotOpenIt() {

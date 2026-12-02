@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.editor.document.PresentationId;
@@ -111,7 +111,7 @@ class PairedMarkdownTabsIntegrationTest {
             window.command(TuinkCommand.TAB_CLOSE);
             window.await(() -> window.selected() instanceof PreviewTab && window.context.presentations().size() == 1);
             assertTrue(window.selected().uiState().modalState.isNone(), "A remaining Markdown representation retains the draft without a Save question");
-            assertInstanceOf(PreviewTab.LiveSource.class, ((PreviewTab) window.selected()).source());
+            assertInstanceOf(DocumentPreview.LiveSource.class, ((PreviewTab) window.selected()).source());
             assertSame(session, window.context.source(view).documentSession());
             assertTrue(session.document().ownsView(view));
 
@@ -131,7 +131,7 @@ class PairedMarkdownTabsIntegrationTest {
     @Test void reopeningATruePreviewOnlyAdmissionReadsDiskIntoANewSessionBesideTheSamePreview() throws Exception {
         try (var window = new EditorWindowFixture(directory, "document.md", List.of("original"), previewOnlySettings())) {
             var preview = assertInstanceOf(PreviewTab.class, window.selected());
-            var frozen = assertInstanceOf(PreviewTab.ClosedSnapshot.class, preview.source());
+            var frozen = assertInstanceOf(DocumentPreview.ClosedSnapshot.class, preview.source());
             var frozenDocument = frozen.subject().documentId();
             assertTrue(window.tabs.isEmpty()); assertNull(window.active());
             window.await(() -> window.preview().ready());
@@ -144,7 +144,7 @@ class PairedMarkdownTabsIntegrationTest {
             assertFalse(reopened.state().isDirty());
             assertPair(window, reopened, preview.presentationId());
             assertEquals(2, window.context.presentations().size());
-            var live = assertInstanceOf(PreviewTab.LiveSource.class,
+            var live = assertInstanceOf(DocumentPreview.LiveSource.class,
                 ((PreviewTab) window.context.presentation(preview.presentationId())).source());
             assertEquals(reopened.documentSession().viewId(), live.viewId());
             window.event(ctrl(KeyStroke.Key.Z));
@@ -165,7 +165,7 @@ class PairedMarkdownTabsIntegrationTest {
             window.command(TuinkCommand.TAB_CLOSE);
             window.await(() -> window.selected() instanceof PreviewTab && window.context.presentations().size() == 1);
             assertEquals(preview.presentationId(), window.selected().presentationId());
-            assertInstanceOf(PreviewTab.LiveSource.class, ((PreviewTab) window.selected()).source());
+            assertInstanceOf(DocumentPreview.LiveSource.class, ((PreviewTab) window.selected()).source());
             assertTrue(window.selected().uiState().modalState.isNone());
             assertSame(session, window.context.source(view).documentSession());
             assertTrue(document.ownsView(view)); assertNotNull(document.workspace());

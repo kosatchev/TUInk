@@ -1,7 +1,21 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.jvm.files.ResourcePresenceObserver;
+import dev.tuink.workbench.presentation.DocumentPreview;
+import dev.tuink.workbench.jvm.git.GitDocumentImpact;
+import dev.tuink.workbench.jvm.git.GitDocumentWorkflow;
+import dev.tuink.workbench.jvm.search.ProjectSearchController;
+import dev.tuink.workbench.jvm.notes.NotesCatalogController;
+import dev.tuink.workbench.notes.NotesSearchController;
+import dev.tuink.workbench.jvm.recovery.PreparedRecoveryRestore;
+import dev.tuink.workbench.jvm.files.ExternalChangeController;
+import dev.tuink.workbench.jvm.files.ExternalFileObserver;
+import dev.tuink.workbench.jvm.files.FileOperationWorkflow;
+import dev.tuink.workbench.concurrent.SearchWorker;
+import dev.tuink.workbench.concurrent.DocumentIoController;
+import dev.tuink.workbench.open.ResourceRangeRequest;
+import dev.tuink.workbench.open.DocumentOpenWorkflow;
 import dev.tuink.project.git.jvm.GitPaths;
-
 import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.diff.TextComparison;
 import dev.tuink.project.git.GitPath;
@@ -20,14 +34,11 @@ import dev.tuink.project.git.RepositoryWorktrees;
 import dev.tuink.project.git.RepositoryPatchTransfer;
 import dev.tuink.project.git.RepositoryIgnore;
 import dev.tuink.project.git.RepositoryBisect;
-
 import dev.tuink.workbench.history.FileVersion;
 import dev.tuink.workbench.history.CheckpointHistorySource;
 import dev.tuink.workbench.history.GitFileHistorySource;
 import dev.tuink.workbench.history.HistoryComparisonCoordinator;
-
 import dev.tuiframe.explorer.Explorer;
-
 import dev.tuink.editor.language.LanguageId;
 import dev.tuink.editor.clipboard.ClipboardPort;
 import dev.tuink.editor.language.LanguageRegistry;
@@ -46,7 +57,6 @@ import dev.tuink.core.EditorState;
 import dev.tuink.language.LanguageProfiles;
 import dev.tuink.core.Position;
 import dev.tuink.editor.search.SearchOptions;
-import dev.tuink.editor.session.application.ApplicationCloseWorkflow;
 import dev.tuink.editor.session.document.DocumentIoCoordinator;
 import dev.tuink.core.TabSession;
 import dev.tuink.core.TextModel;
@@ -54,7 +64,7 @@ import dev.tuink.tui.flow.ConfirmChoice;
 import dev.tuink.tui.flow.AppSettings;
 import dev.tuink.tui.flow.ConfirmationAction;
 import dev.tuink.tui.flow.ConfirmationShortcuts;
-import dev.tuink.tui.flow.RecoveryStore;
+import dev.tuink.workbench.jvm.recovery.RecoveryStore;
 import dev.tuink.tui.flow.SaveAsSuggestionStore;
 import dev.tuink.tui.flow.SaveContinuation;
 import dev.tuink.tui.flow.SearchFocus;
@@ -149,8 +159,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private final PagedTextController pagedText;
     private final DetachedSearchNavigation searchNavigation;
     private final DocumentIoController partialClipboard = new DocumentIoController();
-    private final DocumentIoController gitWrites = new DocumentIoController();
+    private final dev.tuink.workbench.git.GitWriteWorkflow gitWrites;
     private final dev.tuink.workbench.git.RepositoryOperationSession gitOperation;
+    private final GitDocumentWorkflow<WindowTab> gitDocuments;
     private final GitWorkflowController gitWorkflow;
     private final GitNetworkWorkflow gitNetwork;
     private final GitMergeWorkflow gitMerge;
@@ -164,27 +175,19 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private dev.tuink.project.git.RepositoryMerge.Conflict pendingMergeOpen;
     private ViewId pendingMergeView;
     private String observedMergeVersion="";
-    private final DocumentIoController gitSavePreparation = new DocumentIoController();
     private final DocumentIoController gitBlameReads = new DocumentIoController();
     private volatile long gitBlameNonce;
     private GitBlameState blameOwner;
     private RepositoryRefs.Target gitCompareA, gitCompareB;
-    private record PendingGitSave(dev.tuink.project.git.RepositoryStage.Request request, DocumentId document, long project) {}
-    private PendingGitSave pendingGitSave;
-    private record PendingRefSave(dev.tuink.project.git.RepositoryWrite.Request request,DocumentId document,long project) {}
-    private PendingRefSave pendingRefSave;
-    private dev.tuink.project.git.RepositoryWrite.Request pendingRefContinuation;
-    private boolean gitChangingFiles;
-    private final java.util.ArrayDeque<ExplorerFileController.Binding> gitReloads=new java.util.ArrayDeque<>();
     private TerminalEditorApp.NotificationState gitProgress;
     private long gitOperationProject;
     private WindowTab gitOperationPresentation;
     private boolean gitOperationFolderOwned;
-    private UiRecipient pendingGitQuit;
     private StorageOperation partialClipboardOperation;
     private final dev.tuink.core.TabSearch.Navigator searchNavigator = new dev.tuink.core.TabSearch.Navigator();
     private final SystemClipboardController systemClipboard;
     private final DocumentFormatWorkflow formatWorkflow;
+    private final DocumentFormatController formatDialog;
     private final MarkdownPreviewService markdownPreview;
     private final SnapshotSaveController snapshotSaves;
     private final ExplorerFileController explorerFiles;
@@ -218,17 +221,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private final ResourcePresenceObserver resourcePresence;
     private final ExternalFileObserver externalFiles;
     private final ExternalChangeController externalChanges;
+    private final dev.tuink.workbench.jvm.files.ExternalDocumentWorkflow externalDocumentWorkflow;
     private String pagedTextCaption = "";
     private boolean preparationReady;
     private final DerivedTextController gutterPreparation;
-    private record SnapshotClose(PresentationId presentation, dev.tuink.editor.session.document.FrozenDocumentSession subject,
-        boolean quit) {}
-    private final java.util.Map<PresentationId, SnapshotClose> snapshotCloses = new java.util.HashMap<>();
-    private final java.util.Map<ViewId, PresentationId> savePresentationOwners = new java.util.HashMap<>();
     private Frame lastPreviewFrame;
     private String lastPreviewPrompt;
-    private ApplicationCloseWorkflow.State<UiRecipient, DocumentIoController.Operation> closeState = ApplicationCloseWorkflow.State.open();
-    private SaveWorkflow.SaveRequest pendingSave;
     private FilePickerOpenWorkflow.OpenRequest pendingOpen;
     private FilePickerOpenWorkflow.OpenRequest initialOpenRequest;
     private ViewId initialOpenView;
@@ -298,6 +296,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         this.saveAsSuggestions = resources.saveAsSuggestions();
         this.screenPresenter = resources.screenPresenter();
         this.sessionContext = resources.sessionContext();
+        this.windowUi = new WindowUiController(host, sessionContext, pointerCapture,
+            () -> cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED), this::activeEditingView);
         this.startupRecoveryEntries = resources.startupRecoveryEntries();
         this.tabs = sessionContext.tabs();
         this.editorView.bindCommands(command -> activeDocument().execute(command));
@@ -313,6 +313,21 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         this.gutterPreparation = new DerivedTextController(failure -> notice().warning(failure.getMessage()), eventLoop::invalidate);
         this.resourcePresence = new ResourcePresenceObserver(documentIo::busy);
         this.externalFiles = new ExternalFileObserver(documentIo::busy);
+        this.externalDocumentWorkflow = new dev.tuink.workbench.jvm.files.ExternalDocumentWorkflow(host.externalNotices,
+            new dev.tuink.workbench.jvm.files.ExternalDocumentWorkflow.Host() {
+                public boolean disposed() { return disposed; }
+                public boolean live(dev.tuink.editor.session.document.DocumentSaveSubject subject) { return liveSubject(subject); }
+                public boolean autoReload() { return uiSessionState.autoReloadUnmodifiedFilesSetting; }
+                public void missing(dev.tuink.editor.session.document.DocumentSaveSubject subject, dev.tuink.editor.storage.ResourceBinding expected, Path path) {
+                    detachMissingExternal(subject, expected, path);
+                }
+                public void updated(dev.tuink.editor.session.document.DocumentSaveSubject subject, boolean automatic) {
+                    refreshExternalPresentations(subject);
+                    if (!automatic) for (var tab : tabs) if (tab.documentSession().document() == subject) tab.viewportController().onEditorTextInteraction();
+                }
+                public void status(dev.tuink.editor.session.document.DocumentSaveSubject subject, String message, boolean error) { externalStatus(subject, message, error); }
+                public void invalidate() { eventLoop.invalidate(); }
+            });
         this.externalChanges = new ExternalChangeController(documentIo, host.externalNotices,
             this::acceptExternalChange, eventLoop::invalidate);
         this.explorerFiles = new ExplorerFileController(documentIo,
@@ -324,7 +339,51 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             repositoryService, eventLoop::invalidate);
         this.fileHistoryRepository = new dev.tuink.workbench.git.RepositoryCoordinator(repositoryService, eventLoop::invalidate);
         this.gitGutter = new GitGutterController(repositoryService, eventLoop::invalidate);
-        this.gitOperation = new dev.tuink.workbench.git.RepositoryOperationSession(eventLoop::invalidate);
+        this.gitOperation = new dev.tuink.workbench.git.RepositoryOperationSession(eventLoop::invalidate, UiSymbols::label);
+        this.gitWrites = new dev.tuink.workbench.git.GitWriteWorkflow(repositoryService, gitOperation,
+            eventLoop::invalidate, () -> !disposed && !closingFileOperations, this::afterGitWrite);
+        this.gitDocuments = new GitDocumentWorkflow<>(repositoryService,
+            documentIo, externalChanges, new GitDocumentWorkflow.Host<WindowTab>() {
+                public dev.tuink.editor.session.document.DocumentSaveSubject subject(WindowTab presentation) { return documentSubject(presentation); }
+                public TerminalEditorApp.EditorTab source(DocumentId id) { return EditorWindowController.this.sourceView(id); }
+                public boolean logSubject(dev.tuink.editor.session.document.DocumentSaveSubject subject) { return EditorWindowController.this.logSubject(subject); }
+                public boolean liveSubject(dev.tuink.editor.session.document.DocumentSaveSubject subject) { return EditorWindowController.this.liveSubject(subject); }
+                public boolean current(RepositorySnapshot.Location location) { return gitWorkflowCurrent(location); }
+                public boolean disposed() { return disposed; }
+                public boolean writesBusy() { return gitWrites.busy(); }
+                public boolean writeAvailable() { return gitWriteAvailable(); }
+                public boolean modalOpen() { return !modalState().isNone(); }
+                public ViewId sourceView(DocumentId id) { var source = EditorWindowController.this.sourceView(id); return source == null ? null : source.documentSession().viewId(); }
+                public boolean dirty(dev.tuink.editor.session.document.DocumentSaveSubject subject) {
+                    var source = EditorWindowController.this.sourceView(subject.documentId());
+                    return subject.unsavedExternalChanges() || subject instanceof dev.tuink.editor.session.document.FrozenDocumentSession frozen && frozen.hasLocalEdits()
+                        || source != null && source.documentSession().document() == subject && source.state().isDirty();
+                }
+                public long projectGeneration() { return uiSessionState.project.generation(); }
+                public List<WindowTab> presentations() { return sessionContext.presentations(); }
+                public WindowTab activePresentation() { return sessionContext.activePresentation(); }
+                public boolean savePending(WindowTab presentation) {
+                    var modal = presentation.uiState().modalState;
+                    return modal.isSaveAs() || modal.isSaveOverwriteConfirm() || modal.isSaveUtf8Confirm();
+                }
+                public boolean pickerOpen() { return ui().openFileMode; }
+                public List<FileOperationWorkflow.Binding> bindings() { return fileOperationBindings(); }
+                public void select(WindowTab presentation) {
+                    activatePresentation(sessionContext.presentations().indexOf(presentation)); focusDocument();
+                }
+                public void save(boolean copy) { executeDocumentSaveCommand(copy ? TuinkCommand.DOCUMENT_SAVE_AS : TuinkCommand.DOCUMENT_SAVE); }
+                public void write(dev.tuink.project.git.RepositoryWrite.Request request) { startGitWrite(request); }
+                public void resume(dev.tuink.project.git.RepositoryWrite.Request request) { resumeGitFileWrite(request); }
+                public void beforeFileChanges() {
+                    externalFiles.suspend(); cancelPreviewReopen(); cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+                }
+                public void suspendExternalFiles() { externalFiles.suspend(); }
+                public void reloadNotice(dev.tuink.editor.session.document.DocumentSaveSubject subject, String message) { externalStatus(subject, message, true); }
+                public void searchChanged() { projectSearch.changed(System.nanoTime()); }
+                public void info(String message) { notice().info(message); }
+                public void warning(String message) { notice().warning(message); }
+                public void invalidate() { eventLoop.invalidate(); }
+            });
         this.gitProgress = host.new NotificationState();
         this.gitWorkflow = new GitWorkflowController(repositoryService, uiSessionState, new GitWorkflowController.Host() {
             public dev.tuink.project.git.RepositorySnapshot repository() { return gitWorkflowSnapshot(); }
@@ -517,8 +576,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             fileHistoryRepository.refresh();
             eventLoop.invalidate();
         });
-        this.historyComparisons = new HistoryComparisonCoordinator(eventLoop::invalidate);
-        this.gitHistoryVersions = new GitFileHistorySource(repositoryService);
+        this.historyComparisons = new HistoryComparisonCoordinator(eventLoop::invalidate, HistoryProviders.comparison());
+        this.gitHistoryVersions = new GitFileHistorySource(repositoryService, HistoryProviders::decode);
         uiSessionState.sidebar.history.gitVersions(entry -> gitHistoryVersions.version(entry,
             fileHistorySubject() == null ? dev.tuink.editor.storage.DocumentOpenMode.DETECT : fileHistorySubject().reopenMode()));
         uiSessionState.sidebar.history.onOpen(this::openHistoryVersion);
@@ -531,7 +590,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 && modalState().isNone() && uiSessionState.sidebar.git.selection() != null
                 && request.equals(uiSessionState.sidebar.git.selection().request()));
         });
-        uiSessionState.sidebar.git.onUnsaved(this::activateGitUnsaved);
+        uiSessionState.sidebar.git.onUnsaved(gitDocuments::activateUnsaved);
         uiSessionState.sidebar.branches.onCompare(this::compareGitBranches);
         uiSessionState.sidebar.branches.onOpen(this::openGitBranchFile);
         uiSessionState.sidebar.branches.onCommit(this::openGitTreeCommit);
@@ -566,8 +625,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 }
             }
             public void notice(String text, boolean error) { if (!disposed) { if (error) EditorWindowController.this.notice().error(text); else EditorWindowController.this.notice().info(text); } }
-            public List<ExplorerFileController.Binding> bindings() { return fileOperationBindings(); }
-            public void fileReceipt(ExplorerFileController.Outcome outcome) { acceptFileOperation(outcome, false); }
+            public List<FileOperationWorkflow.Binding> bindings() { return fileOperationBindings(); }
+            public void fileReceipt(FileOperationWorkflow.Outcome outcome) { acceptFileOperation(outcome, false); }
             public void invalidate() { eventLoop.invalidate(); }
         }, new NotesCatalogController(eventLoop::invalidate),
             new NotesSearchController(uiSessionState.searchPreferences.maximumMatches(), eventLoop::invalidate, searchWorker));
@@ -577,6 +636,72 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         this.snapshotSaves = new SnapshotSaveController(host, sessionContext, documentIo,
             eventLoop::invalidate, this::snapshotSaveCompleted, this::gitAutoStage);
         this.formatWorkflow = new DocumentFormatWorkflow(documentIo);
+        this.formatDialog = new DocumentFormatController(formatWorkflow, windowUi, uiSessionState, new DocumentFormatController.Host() {
+            public boolean ioBusy() { return documentIo.busy(); }
+            public boolean live() { return !disposed; }
+            public ActiveSurface surface() { return activeSurface(); }
+            public TuiDocumentSession document() { return sessionContext.active() == null ? null : sessionContext.active().documentSession(); }
+            public FrozenDocumentSource previewSource(PreviewTab preview) { return EditorWindowController.this.previewSource(preview); }
+            public void prepareDialog() {
+                topMenu.close(); cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED); ui().openFileMode = false;
+            }
+            public void presentDialog() {
+                UiModalState modal = UiModalState.documentFormat();
+                setModal(activeEditingView() == null ? modal : modal.bindTo(activeEditingView()));
+                cancelDocumentPointerInteraction();
+            }
+            public void closedDialog() {
+                cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+                ui().formatDialog = null; formatPlacement = null; setModal(UiModalState.none());
+            }
+            public void openPicker(dev.tuink.editor.storage.DocumentOpenMode mode) {
+                ui().pickerOpenMode = mode; ui().openFileMode = true;
+                ui().pickerNotice = null; ui().lastPickerDirectoryFailure = null;
+                openFileTree().setRoot(FilePickerOpenWorkflow.initialRoot(currentPresentationPath()));
+                ui().openFileFocusState.focus(OpenFileInputRouter.Focus.LIST);
+            }
+            public boolean reopenAllowed(TuiDocumentSession document, dev.tuink.editor.storage.DocumentLoad loaded) {
+                return WorkspaceDocuments.findOpenFile(tabs.stream()
+                    .filter(tab -> tab.documentSession().document() != document.document())
+                    .map(TerminalEditorApp.EditorTab::tabSession).toList(), -1,
+                    ((dev.tuink.storage.jvm.FileBaseline) loaded.baseline()).target()) < 0;
+            }
+            public void reopened(TuiDocumentSession document) { host.externalNotices.clear(document.document().documentId()); }
+            public void invalidate() { eventLoop.invalidate(); }
+        });
+        this.saves = new WindowSaveController(sessionContext, windowUi, documentIo, snapshotSaves,
+            saveAsSuggestions, notesSave, new WindowSaveController.Host() {
+                public boolean disposed() { return disposed; }
+                public boolean menuOpen() { return topMenu.isOpen(); }
+                public boolean confirmOnClose() { return uiSessionState.confirmOnCloseSetting; }
+                public boolean dirtySources() { return host.hasDirtyTabs(tabs); }
+                public boolean unsavedRemoval(DocumentId document) { return host.deletedNotices.hasUnsavedRemoval(document); }
+                public boolean externalNotice(DocumentId document) { return host.externalNotices.visible(document); }
+                public boolean gitBusy() { return gitWrites.busy(); }
+                public void stopGit() { gitOperation.stop(gitOperation.view().id()); }
+                public void activateSource(int index) { activateTab(index); }
+                public void activatePresentation(int index) { EditorWindowController.this.activatePresentation(index); }
+                public void closeSource(ViewId view) { closeSavedSource(view); }
+                public void closePreview(PresentationId presentation) {
+                    int index = sessionContext.presentations().indexOf(sessionContext.presentation(presentation));
+                    if (index >= 0) closeView(index, true);
+                }
+                public void cancelPreparations() {
+                    cancelRecoveryRestore(); externalChanges.close(); cancelPreviewReopen();
+                    cancelRecoveryDiscovery(); formatWorkflow.cancel(); cancelPendingOpen();
+                }
+                public void onOwner(Runnable action) { pagedText.executeInput(action, 128); }
+                public void saved(DocumentIoCoordinator.Saved saved) { refreshExplorerAfterSave(saved); }
+                public void saveFailed(dev.tuink.editor.session.document.DocumentSaveSubject subject) { resourcePresence.schedule(subject); }
+                public void snapshotFailed() { checkCurrentResourcePresence(); }
+                public GitAutoStage autoStage(dev.tuink.editor.session.document.DocumentSaveSubject subject) { return gitAutoStage(subject); }
+                public void autoStaged() { repository.refreshAfterWrite(); }
+                public void saveStopped(DocumentId document) { gitDocuments.saveStopped(document); }
+                public void cancelGitSave(ViewId view) { gitDocuments.cancelSave(view); }
+                public void refreshHighlighter(DocumentId document) { refreshSavedHighlighter(document); }
+                public void clearSaveAsPlacement() { saveAsBarPlacement = null; }
+                public void invalidate() { eventLoop.invalidate(); }
+            });
         TabUiState initial = sessionContext.active().uiState();
         initial.searchQueryInput = resources.searchQueryInput();
         initial.searchReplaceInput = resources.searchReplaceInput();
@@ -586,7 +711,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         initial.openFileTree = resources.openFileTree();
         UiModalState initialModal = settingsSession.hasUnsupportedSettings()
             ? UiModalState.settingsConfirm() : resources.initialModalState();
-        if (globalModal(initialModal)) globalUi.notification = resources.notification();
+        if (globalModal(initialModal)) windowUi.globalUi.notification = resources.notification();
         setModal(initialModal);
         if (uiSessionState.project.root() != null) notes.openProject(uiSessionState.project.root());
         host.bindTabUi(this::focusUi);
@@ -677,66 +802,23 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private boolean confirmMode;
     private long syntaxRetryAtNanos = Long.MIN_VALUE;
 
-    private final TabUiState globalUi = new TabUiState();
-    private UiModalState windowModal = UiModalState.none();
-    private record SaveUiAttempt(SaveWorkflow.SaveRequest request, UiRecipient recipient, long noticeRevision,
-                                 GitAutoStage autoStage) {}
-    private SaveUiAttempt pendingSaveUi;
+    private final WindowUiController windowUi;
+    private final WindowSaveController saves;
     private final java.util.Set<TabUiState> knownUiStates = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
-    private TabUiState ui() { return sessionContext.activePresentation().uiState(); }
+    private TabUiState ui() { return windowUi.ui(); }
 
-    private TabUiState focusUi() {
-        return !windowModal.isNone() ? globalUi : ui();
-    }
+    private TabUiState focusUi() { return windowUi.focusUi(); }
 
-    private UiModalState modalState() {
-        return !windowModal.isNone() ? windowModal : ui().modalState;
-    }
+    private UiModalState modalState() { return windowUi.modalState(); }
 
-    private static boolean globalModal(UiModalState modal) {
-        return modal.isQuitConfirm() || modal.isRecoveryConfirm() || modal.isSettingsConfirm() || modal.isExplorerFiles()
-            || modal.isProjectSearchSettings() || modal.isNotesDialog() || modal.isGitDialog();
-    }
+    private static boolean globalModal(UiModalState modal) { return WindowUiController.globalModal(modal); }
 
-    private void setModal(UiModalState modal) {
-        Objects.requireNonNull(modal, "modal");
-        if (!modal.isNone()) ui().searchModes.dismissPopup();
-        if (!modalState().equals(modal) && pointerCapture.active())
-            cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
-        if (modal.isNone() && !windowModal.isNone()) {
-            var message = globalUi.notification;
-            if (message != null && message.message != null) {
-                var replacement = host.new NotificationState();
-                sessionContext.activePresentation().uiState().notification = message;
-                globalUi.notification = replacement;
-            }
-            clearWindowModal();
-            return;
-        }
-        if (globalModal(modal)) {
-            windowModal = modal;
-        } else {
-            clearWindowModal();
-            ui().modalState = modal;
-        }
-    }
+    private void setModal(UiModalState modal) { windowUi.setModal(modal); }
 
-    private void clearWindowModal() {
-        if (windowModal.isNone()) return;
-        globalUi.confirmFocusManager.activeScopeId().ifPresent(globalUi.confirmFocusManager::deactivate);
-        globalUi.confirmPromptState = null;
-        globalUi.confirmScopeId = null;
-        globalUi.blockingFocusOwner = null;
-        globalUi.blockingContentFocused = false;
-        windowModal = UiModalState.none();
-    }
+    private void clearWindowModal() { windowUi.clearWindowModal(); }
 
-    private TerminalEditorApp.NotificationState notice() {
-        TabUiState owner = focusUi();
-        if (owner.notification == null) owner.notification = host.new NotificationState();
-        return owner.notification;
-    }
+    private TerminalEditorApp.NotificationState notice() { return windowUi.notice(); }
 
     TerminalEditorApp.NotificationState notificationState() { return notice(); }
 
@@ -748,66 +830,20 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         return ui().openFileTree;
     }
 
-    private UiRecipient currentRecipient() {
-        return windowModal.isNone() ? UiRecipient.presentation(sessionContext.activePresentation(),
-            ui().modalState.saveContinuation() == SaveContinuation.QUIT ? UiRecipient.Flow.WINDOW : UiRecipient.Flow.LOCAL)
-            : UiRecipient.window(globalUi, windowModal.targetViewId() == null ? activeEditingView() : windowModal.targetViewId());
-    }
+    private UiRecipient currentRecipient() { return windowUi.currentRecipient(); }
 
-    private UiRecipient saveRecipient(ViewId view, UiRecipient.Flow flow) {
-        if (view == null) return null;
-        if (flow == UiRecipient.Flow.LOCAL) {
-            PresentationId id = savePresentationOwners.get(view);
-            if (id != null && sessionContext.presentation(id) instanceof PreviewTab preview
-                && preview.source() instanceof PreviewTab.LiveSource live && live.viewId().equals(view))
-                return UiRecipient.presentation(preview, flow);
-        }
-        var source = sessionContext.source(view);
-        return source == null ? null : UiRecipient.presentation(source, flow);
-    }
+    private boolean current(UiRecipient recipient) { return windowUi.current(recipient); }
 
-    private boolean current(UiRecipient recipient) {
-        return recipient != null && recipient.current(sessionContext, globalUi);
-    }
+    private boolean background(UiRecipient recipient) { return windowUi.background(recipient); }
 
-    private boolean background(UiRecipient recipient) {
-        return recipient.flow() == UiRecipient.Flow.LOCAL && recipient.scope() == UiRecipient.Scope.PRESENTATION
-            && !recipient.presentationId().equals(sessionContext.activePresentation().presentationId());
-    }
+    private UiModalState modalState(UiRecipient recipient) { return windowUi.modalState(recipient); }
 
-    private UiModalState modalState(UiRecipient recipient) {
-        return recipient.scope() == UiRecipient.Scope.WINDOW ? windowModal : recipient.state().modalState;
-    }
+    private TerminalEditorApp.NotificationState notice(UiRecipient recipient) { return windowUi.notice(recipient); }
 
-    private TerminalEditorApp.NotificationState notice(UiRecipient recipient) {
-        if (recipient.state().notification == null) recipient.state().notification = host.new NotificationState();
-        return recipient.state().notification;
-    }
-
-    private void setModal(UiRecipient recipient, UiModalState modal) {
-        if (!current(recipient)) return;
-        if ((recipient.flow() == UiRecipient.Flow.WINDOW || !background(recipient))
-            && !modalState().equals(modal) && pointerCapture.active())
-            cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
-        if (globalModal(modal)) {
-            if (recipient.flow() == UiRecipient.Flow.WINDOW || !background(recipient)) windowModal = modal;
-        } else {
-            if (recipient.flow() == UiRecipient.Flow.WINDOW) {
-                if (modal.isNone() && !windowModal.isNone()) handOffWindowNotice(recipient);
-                clearWindowModal();
-            }
-            recipient.state().modalState = modal;
-        }
-    }
+    private void setModal(UiRecipient recipient, UiModalState modal) { windowUi.setModal(recipient, modal); }
 
     /** Dismissing a global question may reveal its subject's retained notice. */
-    private void handOffWindowNotice(UiRecipient recipient) {
-        UiRecipient destination = recipient.scope() == UiRecipient.Scope.PRESENTATION ? recipient
-            : saveRecipient(recipient.viewId(), UiRecipient.Flow.WINDOW);
-        if (!current(destination) || globalUi.notification == null || globalUi.notification.message == null) return;
-        destination.state().notification = globalUi.notification;
-        globalUi.notification = host.new NotificationState();
-    }
+    private void handOffWindowNotice(UiRecipient recipient) { windowUi.handOffWindowNotice(recipient); }
 
     private int viewIndex(UiRecipient recipient) {
         return recipient.viewId() == null ? -1 : sessionContext.indexOf(recipient.viewId());
@@ -836,8 +872,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (retired && !disposed) { searchNavigation.cancel(); searchNavigation.dispose(searchNavigator::clear); }
         knownUiStates.addAll(live);
-        savePresentationOwners.entrySet().removeIf(entry -> !(sessionContext.presentation(entry.getValue()) instanceof PreviewTab preview)
-            || !(preview.source() instanceof PreviewTab.LiveSource source) || !source.viewId().equals(entry.getKey()));
+        windowUi.pruneSaveOwners();
     }
 
     private void activateTab(int index) {
@@ -935,7 +970,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             switch (observation.kind()) {
                 case CHANGED -> {
                     if (host.externalNotices.show(observation)) eventLoop.invalidate();
-                    if (!gitChangingFiles && observation.loaded() != null && observation.generation() == ExternalChangeController.generation(observation.subject())
+                    if (!gitDocuments.changingFiles() && observation.loaded() != null && observation.generation() == ExternalChangeController.generation(observation.subject())
                         && autoReloadAllowed(observation.subject())) {
                         externalChanges.start(observation.subject(), host.externalNotices.notice(observation.subject().documentId()), true);
                     }
@@ -965,7 +1000,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             || !subject.relocateResource(expected, dev.tuink.editor.storage.ResourceBinding.unbound())) return;
         host.externalNotices.clear(subject.documentId());
         host.deletedNotices.show(subject.documentId(), path, "File deleted or moved");
-        refreshRelocatedPresentations(List.of(new ExplorerFileController.Binding(subject, expected)));
+        refreshRelocatedPresentations(List.of(new FileOperationWorkflow.Binding(subject, expected)));
         eventLoop.invalidate();
     }
 
@@ -982,8 +1017,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private boolean autoReloadAllowed(dev.tuink.editor.session.document.DocumentSaveSubject subject) {
-        return uiSessionState.autoReloadUnmodifiedFilesSetting && !subject.unsavedExternalChanges()
-            && (!(subject instanceof dev.tuink.editor.session.document.FrozenDocumentSession frozen) || !frozen.hasLocalEdits());
+        return dev.tuink.workbench.jvm.files.ExternalDocumentWorkflow.autoReloadAllowed(subject, uiSessionState.autoReloadUnmodifiedFilesSetting);
     }
 
     private void requestExternalReload() {
@@ -997,66 +1031,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             externalStatus(subject, "Wait for file operations to finish before updating from disk", false);
     }
 
-    private void acceptExternalChange(ExternalChangeController.Outcome outcome) {
-        var attempt = outcome.attempt();
-        var subject = attempt.subject();
-        if (disposed || !liveSubject(subject) || !subject.binding().equals(attempt.expected())) return;
-        if (attempt.automatic() && !autoReloadAllowed(subject)) return;
-        if (ExternalChangeController.generation(subject) != attempt.generation()) {
-            if (!attempt.automatic()) externalStatus(subject, "The document changed while checking the file; choose Update from disk again", false);
-            return;
-        }
-        var shown = attempt.notice();
-        if (shown != null && host.externalNotices.scopeId(subject.documentId()) != shown.scopeId()) return;
-        var result = outcome.result();
-        if (outcome.failure() != null || result == null) {
-            externalStatus(subject, "Cannot read the external file; current text was kept", true);
-            return;
-        }
-        if (result.kind() == ExternalFileObserver.Kind.MISSING) {
-            detachMissingExternal(subject, attempt.expected(), attempt.path());
-            return;
-        }
-        if (result.loaded() == null) {
-            externalStatus(subject, "Cannot read the external version; current text and history were kept"
-                + (result.failure() == null ? "" : ": " + result.failure()), true);
-            return;
-        }
-        if(result.kind()==ExternalFileObserver.Kind.UNCHANGED&&!subject.unsavedExternalChanges()
-                &&(!(subject instanceof dev.tuink.editor.session.document.FrozenDocumentSession frozen)||!frozen.hasLocalEdits())) {
-            host.externalNotices.clear(subject.documentId());return;
-        }
-        if (!attempt.automatic() && shown != null && !Objects.equals(shown.observation().version(), result.version())) {
-            host.externalNotices.show(new ExternalFileObserver.Observation(subject, subject.binding(),
-                ExternalChangeController.generation(subject), attempt.path(), subject.reopenMode(),
-                ExternalFileObserver.Kind.CHANGED, result.loaded(), result.version(), result.failure()));
-            externalStatus(subject, "The file changed again; choose Update from disk for the new version", false);
-            return;
-        }
-        try {
-            boolean accepted = subject instanceof dev.tuink.editor.session.document.FrozenDocumentSession frozen
-                ? outcome.frozenComparison() != null && frozen.acceptExternal(attempt.frozen(), outcome.frozenComparison(), true)
-                : subject instanceof dev.tuink.editor.session.document.EditorDocumentSession live
-                    && outcome.liveComparison() != null && live.acceptExternal(attempt.live(), outcome.liveComparison(), true);
-            if (!accepted) {
-                externalStatus(subject, "The document is no longer available for this external update", false);
-                return;
-            }
-        } catch (dev.tuink.core.DocumentEditLimitException exhausted) {
-            externalStatus(subject, "Not enough memory to accept the external version; current text and history were kept", true);
-            return;
-        }
-        host.externalNotices.clear(subject.documentId());
-        refreshExternalPresentations(subject);
-        if (!attempt.automatic()) for (var tab : tabs)
-            if (tab.documentSession().document() == subject) tab.viewportController().onEditorTextInteraction();
-        externalStatus(subject, attempt.automatic() ? "Automatically updated from disk"
-            : "Updated from disk; Undo restores the previous text", false);
-        eventLoop.invalidate();
-    }
+    private void acceptExternalChange(ExternalChangeController.Outcome outcome) { externalDocumentWorkflow.accept(outcome); }
 
     private void refreshExternalPresentations(dev.tuink.editor.session.document.DocumentSaveSubject subject) {
-        refreshRelocatedPresentations(List.of(new ExplorerFileController.Binding(subject, subject.binding())));
+        refreshRelocatedPresentations(List.of(new FileOperationWorkflow.Binding(subject, subject.binding())));
         for (WindowTab tab : sessionContext.presentations()) {
             if (tab instanceof PreviewTab preview && TerminalEditorApp.documentId(tab).equals(subject.documentId()))
                 preview.uiState().preview.adoptExternalSource(previewSource(preview), preview.generation());
@@ -1064,8 +1042,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private FrozenDocumentSource previewSource(PreviewTab preview) {
-        if (preview.source() instanceof PreviewTab.ClosedSnapshot frozen) return frozen.source();
-        PreviewTab.LiveSource live = (PreviewTab.LiveSource) preview.source();
+        if (preview.source() instanceof DocumentPreview.ClosedSnapshot frozen) return frozen.source();
+        DocumentPreview.LiveSource live = (DocumentPreview.LiveSource) preview.source();
         var source = sessionContext.source(live.viewId());
         if (source == null) throw new IllegalStateException("Live preview has no registered source");
         return source.documentSession().document().freezeSource();
@@ -1075,7 +1053,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         WindowTab current = sessionContext.activePresentation();
         var reveal = presentationCommands(current).revealSource();
         if (reveal != null) {
-            presentationCommandTarget().revealSource(sessionContext, globalUi);
+            presentationCommandTarget().revealSource(sessionContext, windowUi.globalUi);
             return;
         }
         if (!(current instanceof TerminalEditorApp.EditorTab editor)) return;
@@ -1096,7 +1074,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var resultTarget = state.resultTarget();
         var source = state.ready()
             ? MarkdownPreviewActions.sourcePosition(state.result.document(), state.cursorOffset()) : null;
-        if (preview.source() instanceof PreviewTab.LiveSource live) {
+        if (preview.source() instanceof DocumentPreview.LiveSource live) {
             var editor = sessionContext.source(live.viewId());
             if ((preview.replacesSource() || replaceMarkdownTab(editor)) && replacingViewBusy(editor)) {
                 notice().info("Finish the document operation before switching Markdown views"); return;
@@ -1132,7 +1110,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             notice().info("Finish the document operation before switching Markdown views"); return null;
         }
         PreviewTab paired = sessionContext.previewFor(editor.documentSession().viewId());
-        if (paired != null && (!(paired.source() instanceof PreviewTab.LiveSource live)
+        if (paired != null && (!(paired.source() instanceof DocumentPreview.LiveSource live)
             || !live.viewId().equals(editor.documentSession().viewId()))) paired = null;
         if (paired != null && paired.uiState().awaitingAnswer()) {
             notice().info("Finish the Preview dialog before replacing its tab"); return null;
@@ -1204,7 +1182,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private void openPreviewSource(PreviewTab preview, TextPosition reveal, SearchResultTarget resultTarget) {
-        if (preview.source() instanceof PreviewTab.LiveSource live) {
+        if (preview.source() instanceof DocumentPreview.LiveSource live) {
             var editor = sessionContext.source(live.viewId());
             if (editor == null) throw new IllegalStateException("Preview source was retired without a snapshot");
             activateTab(sessionContext.indexOf(editor.documentSession().viewId()));
@@ -1283,7 +1261,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             preview.close(); invalidatePresentationUi(); return owner;
         }
         var owner = sessionContext.linkPreview(preview, editor, activate);
-        ((PreviewTab.ClosedSnapshot) preview.source()).subject().close();
+        ((DocumentPreview.ClosedSnapshot) preview.source()).subject().close();
         return owner;
     }
 
@@ -1349,11 +1327,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 openFolder(completion.value().directory());
             } else {
                 if (notice(recipient).revision() == noticeRevision) notice(recipient).clear();
-                var loaded = request.operation().accept(completion.value().document());
-                if (loaded != null) {
+                var admission = DocumentOpenWorkflow.complete(new DocumentOpenWorkflow.Request(request.operation()),
+                    completion.value().document(), null, DocumentOpenWorkflow.Existing.NONE);
+                if (admission instanceof DocumentOpenWorkflow.Opened opened) {
+                    var loaded = opened.loaded();
                     var destination = sessionContext.source(destinationView);
-                    boolean pristine = destination != null && (createdPreview || destination.tabSession().model().revision() == revision)
-                        && destination.state().getCurrentResource() == null && !destination.state().isDirty();
+                    boolean pristine = destination != null && DocumentOpenWorkflow.canReplace(
+                        destination.documentSession().document(), destinationView, revision, createdPreview);
                     if (pristine) {
                         destination.documentSession().openPrepared(loaded);
                         sessionContext.replaceRenderPlanBuilder(destinationView, destination.documentSession().newRenderPlanBuilder(
@@ -1365,7 +1345,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                             document.newRenderPlanBuilder(host.resolveHighlighter(path, sourceSyntax())));
                         sessionContext.addAll(List.of(destination));
                     }
-                    boolean activate = inputIntentRevision == intent && !background(receiver) && windowModal.isNone();
+                    boolean activate = inputIntentRevision == intent && !background(receiver) && windowUi.windowModal().isNone();
                     if (activate) activateTab(sessionContext.indexOf(destination.documentSession().viewId()));
                     applyMarkdownOpenPolicy(destination, activate);
                     if (destination.uiState().log != null)
@@ -1664,7 +1644,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         boolean pristine = source != null && source.state().getCurrentResource() == null && !source.state().isDirty()
             && source.tabSession().model().lineCount() == 1 && source.tabSession().model().getLine(0).isEmpty();
         if (pristine) return;
-        boolean activate = allowActivation && !background(old) && windowModal.isNone() && modalState(old).isNone()
+        boolean activate = allowActivation && !background(old) && windowUi.windowModal().isNone() && modalState(old).isNone()
             && !topMenu.isOpen() && !old.state().searchMode;
         var view = host.newEditorTab();
         sessionContext.addAll(List.of(view));
@@ -1678,7 +1658,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private static boolean retainFrozenSource(PreviewTab preview) {
-        if (!(preview.source() instanceof PreviewTab.ClosedSnapshot frozen)) return false;
+        if (!(preview.source() instanceof DocumentPreview.ClosedSnapshot frozen)) return false;
         var subject = frozen.subject();
         return subject.unsavedExternalChanges() || subject.canUndoExternal() || subject.canRedoExternal();
     }
@@ -1719,9 +1699,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (target == null) return null;
         var document = editor.documentSession().document();
         if (target.matches(document.documentId(), editor.documentSession().view().model().revision())) return target;
-        if (!(preview.source() instanceof PreviewTab.ClosedSnapshot frozen) || frozen.subject().hasLocalEdits()
+        if (!(preview.source() instanceof DocumentPreview.ClosedSnapshot frozen) || frozen.subject().hasLocalEdits()
             || editor.state().isDirty() || !target.matches(frozen.source().text().documentId(), frozen.source().text().revision())
-            || !ResourceRangeOpenRequest.Version.disk(frozen.source().binding().version()).diskMatches(document.binding().version())
+            || !ResourceRangeRequest.Version.disk(frozen.source().binding().version()).diskMatches(document.binding().version())
             || frozen.source().reopenMode() != document.reopenMode()) return null;
         return new SearchResultTarget(document.documentId(), editor.documentSession().view().model().revision(),
             target.range(), target.query(), target.options());
@@ -1740,31 +1720,23 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private void closeView(int index, boolean discardConfirmed) {
         WindowTab selected = sessionContext.presentations().get(index);
         if (selected instanceof PreviewTab preview && preview.replacesSource())
-            selected = sessionContext.source(((PreviewTab.LiveSource) preview.source()).viewId());
+            selected = sessionContext.source(((DocumentPreview.LiveSource) preview.source()).viewId());
         if (selected instanceof PreviewTab preview) {
-            if (!discardConfirmed && uiSessionState.confirmOnCloseSetting && unsavedSnapshot(preview)
-                && sessionContext.presentations().stream().noneMatch(other -> other != preview
-                    && Objects.equals(TerminalEditorApp.documentId(other), TerminalEditorApp.documentId(preview)))) {
-                activatePresentation(index);
-                snapshotCloses.put(preview.presentationId(), new SnapshotClose(preview.presentationId(), ((PreviewTab.ClosedSnapshot) preview.source()).subject(), false));
-                setModal(UiModalState.closeTabConfirm(0));
-                eventLoop.invalidate();
-                return;
-            }
-            if (preview.source() instanceof PreviewTab.ClosedSnapshot
+            if (!discardConfirmed && saves.requestSnapshotClose(preview)) return;
+            if (preview.source() instanceof DocumentPreview.ClosedSnapshot
                 && snapshotSaves.cancel(preview) == DocumentIoCoordinator.CancelResult.DRAINING_WRITE) {
                 notice().info("Finishing snapshot save; wait before closing"); return;
             }
             if (pendingPreviewReopen != null && pendingPreviewReopen.owner().equals(preview.presentationId())) cancelPreviewReopen();
             if (preview.uiState().pendingOpen != null && preview.uiState().pendingOpen == pendingOpen) cancelPendingOpen();
-            if (preview.source() instanceof PreviewTab.ClosedSnapshot frozen && frozen.subject().io().busy()) {
+            if (preview.source() instanceof DocumentPreview.ClosedSnapshot frozen && frozen.subject().io().busy()) {
                 notice().info("A snapshot operation is still in progress; wait before closing"); return;
             }
             cancelFolderInspection(UiRecipient.presentation(preview, UiRecipient.Flow.LOCAL));
             if (sessionContext.presentations().size() == 1) sessionContext.addAll(List.of(host.newEditorTab()));
             if (sessionContext.activePresentation() == preview)
                 cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
-            snapshotCloses.remove(preview.presentationId());
+            saves.forgetSnapshotClose(preview.presentationId());
             sessionContext.removePresentation(preview.presentationId());
             preview.close();
             eventLoop.invalidate();
@@ -1792,14 +1764,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         PreviewTab retained = sessionContext.previewFor(viewId);
         if (replacingViewBusy(tab) && retained != null
-            && retained.source() instanceof PreviewTab.LiveSource live && live.viewId().equals(viewId)) {
+            && retained.source() instanceof DocumentPreview.LiveSource live && live.viewId().equals(viewId)) {
             notice(UiRecipient.presentation(tab, UiRecipient.Flow.LOCAL)).info("Finish the document operation before closing its view"); return;
         }
         if (!tab.uiState().awaitingAnswer() && sessionContext.retainSourceInPreview(viewId)) {
             cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
             cancelDocumentPointerInteraction(); invalidatePresentationUi(); return;
         }
-        cancelPendingSave(viewId);
+        saves.cancelPendingSave(viewId);
         if (!sessionContext.canClose(viewId)) {
             notice(UiRecipient.presentation(tab, UiRecipient.Flow.LOCAL)).info("Saving this document; wait before closing its tab");
         } else if (tab.uiState().awaitingAnswer()) {
@@ -1821,7 +1793,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     /** Window navigation remains reachable while a view owns an input dialog. */
     private boolean executeTabCommand(TuinkCommand command, CommandInvocation invocation) {
-        if (!windowModal.isNone()) return false;
+        if (!windowUi.windowModal().isNone()) return false;
         if (command == TuinkCommand.TAB_NEXT || command == TuinkCommand.TAB_PREVIOUS) {
             activatePresentation(Math.floorMod(sessionContext.activePresentationIndex()
                 + (command == TuinkCommand.TAB_NEXT ? 1 : -1), sessionContext.presentations().size()));
@@ -1851,8 +1823,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (!(event instanceof PointerEvent pointer) || tabBarPlacement == null
             || !uiSessionState.mouseModeSetting || !terminal.mouseAvailable() || topMenu.isOpen()
             || !modalState().isNone() && blockingBounds().contains(pointer.column(), pointer.row())) return false;
-        var policy = TerminalEditorApp.tabBarInputPolicy(true, true, !windowModal.isNone(), false);
-        boolean canDrag = modalState().isNone() && !ui().openFileMode && windowModal.isNone();
+        var policy = TerminalEditorApp.tabBarInputPolicy(true, true, !windowUi.windowModal().isNone(), false);
+        boolean canDrag = modalState().isNone() && !ui().openFileMode && windowUi.windowModal().isNone();
         var result = TabBarInputRouter.route(tabBarPlacement, policy, pointer);
         tabStrip.adopt(result.state());
         if (result.blocked()) rejectDialogInput();
@@ -1877,7 +1849,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private boolean finishPendingDialogsBeforeQuit() {
         for (int index = 0; index < tabs.size(); index++) {
             if (!tabs.get(index).uiState().awaitingAnswer()) continue;
-            closeState = ApplicationCloseWorkflow.cancel(closeState);
+            saves.cancelQuit();
             setModal(UiModalState.none());
             activateTab(index);
             notice().info("Finish this document dialog before saving all documents and quitting");
@@ -1888,12 +1860,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     @Override
     public boolean running() {
-        return closeState.running();
+        return saves.running();
     }
 
     @Override public boolean acceptsInput() { return pagedText.acceptsInput(); }
 
-    @Override public boolean hasImmediateWork() { return pagedText.hasImmediateWork() || documentIo.ready() || notes.ready() || repository.ready() || fileHistoryRepository.ready() || historyComparisons.ready() || gitSelection.ready() || gitWrites.ready() || gitWorkflow.ready() || gitNetwork.ready() || gitMerge.ready() || gitStash.ready() || gitRewrite.ready() || gitRecovery.ready() || gitLocalTools.ready() || gitAdvanced.ready() || gitGutter.ready() || gitBlameReads.ready() || gitSavePreparation.ready(); }
+    @Override public boolean hasImmediateWork() { return pagedText.hasImmediateWork() || documentIo.ready() || notes.ready() || repository.ready() || fileHistoryRepository.ready() || historyComparisons.ready() || gitSelection.ready() || gitWrites.ready() || gitWorkflow.ready() || gitNetwork.ready() || gitMerge.ready() || gitStash.ready() || gitRewrite.ready() || gitRecovery.ready() || gitLocalTools.ready() || gitAdvanced.ready() || gitGutter.ready() || gitBlameReads.ready() || gitDocuments.ready(); }
 
     @Override
     public void prepareTurn() {
@@ -1912,10 +1884,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     private void prepareResidentTurn() {
         gitWrites.collect();
-        gitSavePreparation.collect();
-        if (pendingGitQuit != null && !gitWrites.busy()) {
-            var recipient = pendingGitQuit; pendingGitQuit = null; requestWindowClose(recipient);
-        }
+        gitDocuments.collect();
+        saves.gitSettled();
         systemClipboard.collect();
         synchronizeUiLifetime();
         for (TabUiState owner : knownUiStates) {
@@ -1936,9 +1906,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         while (documentIo.collect()) {
             eventLoop.invalidate();
         }
-        settleGitSaveContinuation();
-        settleRefSave();
-        reconcileGitDocuments();
+        gitDocuments.settle();
         collectDeferredOpening();
         updateOpeningUi();
         synchronizeActiveLanguage();
@@ -2001,7 +1969,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (discoveryCleanupWarning != null) notice().warning(discoveryCleanupWarning);
         snapshotSaves.updateProgress();
         checkWindowCloseDeadline(System.nanoTime());
-        updateSaveProgress();
+        saves.updateSaveProgress();
         if (initialOpenRequest != null) {
             var progress = initialOpenRequest.operation().progress();
             if (!Objects.equals(initialOpenProgress, progress)) {
@@ -2836,7 +2804,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private FocusScope<String, Void> tabPointerScope() {
         Rect bounds = tabBarPlacement == null ? new Rect(0, 1, 0, 0) : tabBarPlacement.bounds();
         boolean enabled = tabBarPlacement != null && tabBarPlacement.enabled() && uiSessionState.mouseModeSetting
-            && terminal.mouseAvailable() && !topMenu.isOpen() && windowModal.isNone()
+            && terminal.mouseAvailable() && !topMenu.isOpen() && windowUi.windowModal().isNone()
             && modalState().isNone() && !ui().openFileMode;
         return FocusScope.single("tab-drag", FocusResetPolicy.CLEARED,
             new RoutedTarget<>("tabs", new TabPointerTarget(bounds),
@@ -3417,8 +3385,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             var intent = commandRouter.invocationFor(stroke).flatMap(binding -> TuinkCommand.fromId(binding.id())).orElse(null);
             if (intent == TuinkCommand.UI_ESCAPE || intent == TuinkCommand.APP_QUIT) {
                 pagedText.cancel();
-                if (pendingSave == null && closeState.phase() == ApplicationCloseWorkflow.Phase.SAVING)
-                    closeState = ApplicationCloseWorkflow.cancel(closeState);
+                saves.preparationCancelled();
             }
         }
         if (pagedText.preparationBlocked() && inputEvent instanceof KeyStroke stroke
@@ -3510,7 +3477,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private WindowInput routeWindowInput(TuiInputEvent inputEvent) {
-        if(gitChangingFiles&&modalState().isNone()&&!topMenu.isOpen()&&!(inputEvent instanceof ResizeEvent)
+        if(gitDocuments.changingFiles()&&modalState().isNone()&&!topMenu.isOpen()&&!(inputEvent instanceof ResizeEvent)
                 &&!(sessionContext.activePresentation() instanceof GitTextTab)
                 &&!(inputEvent instanceof KeyStroke key&&commandRouter.invocationFor(key).map(inv->inv.id().equals(TuinkCommand.MENU_GIT.id())).orElse(false)))
             return WindowInput.Consumed.INSTANCE;
@@ -3530,8 +3497,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             prepareComposition(false);
             eventLoop.invalidate();
         }
-        if (navigationCommand == TuinkCommand.UI_ESCAPE && modalState().isNone() && !ui().openFileMode && !topMenu.isOpen() && gitSavePreparation.busy()) {
-            gitSavePreparation.cancelRead(); notice().info("Save completed; Stage cancelled");
+        if (navigationCommand == TuinkCommand.UI_ESCAPE && modalState().isNone() && !ui().openFileMode && !topMenu.isOpen() && gitDocuments.preparingStage()) {
+            gitDocuments.cancelStagePreparation();
             synchronizeGitOperation(); eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE;
         }
         if (inputEvent instanceof ResizeEvent) {
@@ -3675,7 +3642,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (routeProjectSearchInput(inputEvent, navigationCommand)) return WindowInput.Consumed.INSTANCE;
         if (routeExplorerInput(inputEvent, navigationCommand)) return WindowInput.Consumed.INSTANCE;
         if (routeClipboardPointer(inputEvent)) return WindowInput.Consumed.INSTANCE;
-        if (windowModal.isNone() && windowTabCommand(navigationCommand))
+        if (windowUi.windowModal().isNone() && windowTabCommand(navigationCommand))
             return TerminalEditorApp.resolveEditorInput(commandRouter, inputEvent, binding, null, currentRecipient());
         if (routeTabChrome(inputEvent)) return WindowInput.Consumed.INSTANCE;
         if (navigationCommand == TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW
@@ -4688,7 +4655,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private void useFileVersion(FileVersion version,Path path,DocumentId id) {
         if(!gitWriteAvailable()||documentIo.busy()){notice().warning("Finish the current file operation first");return;}
         var subject=versionSubject(id,path);var captured=subject==null?null:historySource(subject);var owner=sessionContext.activePresentation();long project=uiSessionState.project.generation();long intent=inputIntentRevision;
-        gitWorkflow.version(version,()->!disposed&&!gitWrites.busy()&&!gitChangingFiles&&inputIntentRevision==intent&&modalState().isNone()&&!ui().openFileMode&&sessionContext.activePresentation()==owner&&uiSessionState.project.generation()==project
+        gitWorkflow.version(version,()->!disposed&&!gitWrites.busy()&&!gitDocuments.changingFiles()&&inputIntentRevision==intent&&modalState().isNone()&&!ui().openFileMode&&sessionContext.activePresentation()==owner&&uiSessionState.project.generation()==project
             &&(subject==null?versionSubject(id,path)==null:liveSubject(subject)&&!subject.io().busy()&&subject.binding().equals(captured.binding())&&historySource(subject).text().revision()==captured.text().revision()),content->{
             if(subject!=null) {applyFileVersion(subject,content);return;}
             if(path!=null&&java.nio.file.Files.exists(path)) {
@@ -4855,49 +4822,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             source.documentSession().execute(new DocumentCommand.MoveTo(new TextPosition(line+(last.isEmpty()?0:1),0),false));focusDocument();notice().warning(UiSymbols.label("Ignore rule inserted · Ctrl+Z Undo · Ctrl+S Save")+(rule.tracked()?UiSymbols.label(" · already tracked files stay tracked"):""));eventLoop.invalidate();
         }catch(RuntimeException unavailable){notice().warning("Rules document is not ready for editing; Review again");}
     }
-    private static boolean gitChangesWorkingFiles(dev.tuink.project.git.RepositoryWrite.Request request) {
-        return request instanceof RepositoryLocal.Request local&&local.changesFiles()||request instanceof dev.tuink.project.git.RepositoryRecovery.Plan recovery&&recovery.changesFiles()||request instanceof dev.tuink.project.git.RepositoryRewrite.Plan||request instanceof RepositoryRefs.Change refs&&refs.changesFiles()||request instanceof dev.tuink.project.git.RepositoryRestore.Request
-            ||request instanceof dev.tuink.project.git.RepositoryPatch.Request patch&&patch.action()==dev.tuink.project.git.RepositoryPatch.Action.RESTORE
-            ||request instanceof dev.tuink.project.git.RepositoryNetwork.Plan plan&&plan.changesFiles()
-            ||request instanceof dev.tuink.project.git.RepositoryMerge.Plan merge&&merge.changesFiles()
-            ||request instanceof dev.tuink.project.git.RepositoryStash.Plan stash&&stash.changesFiles();
-    }
-    private static Path gitWorkingPath(dev.tuink.project.git.RepositoryWrite.Request request) {
-        var file=request instanceof dev.tuink.project.git.RepositoryRestore.Request restore?restore.comparison()
-            :request instanceof dev.tuink.project.git.RepositoryPatch.Request patch?patch.snapshot().request():null;
-        return file==null?null:GitPaths.resolveIfSupported(Path.of(java.net.URI.create(file.location().workTree())),file.entry().path()).orElse(null);
-    }
-    /** Null means the operation can affect every bound document in this repository. */
-    private static java.util.Set<Path> gitWorkingPaths(dev.tuink.project.git.RepositoryWrite.Request request) {
-        if(request instanceof RepositoryLfs.Plan plan)return gitPaths(plan.location(),plan.lease().paths());
-        if(request instanceof RepositoryPatchTransfer.Plan plan)return gitPaths(plan.location(),plan.lease().paths());
-        if(request instanceof dev.tuink.project.git.RepositoryStash.Plan plan){
-            if(plan.action()==dev.tuink.project.git.RepositoryStash.Action.BRANCH)return null;
-            return gitPaths(plan.location(),plan.paths());
-        }
-        if(request instanceof dev.tuink.project.git.RepositoryMerge.Plan plan){
-            if(plan.action()!=dev.tuink.project.git.RepositoryMerge.Action.RESOLVE)return null;
-            return gitPaths(plan.location(),plan.paths());
-        }
-        if(request instanceof dev.tuink.project.git.RepositoryNetwork.Plan plan){
-            return gitPaths(plan.location(),plan.paths());
-        }
-        var target=gitWorkingPath(request);return target==null?null:java.util.Set.of(target);
-    }
-    private static java.util.Set<Path> gitPaths(RepositorySnapshot.Location location,List<GitPath> paths) {
-        var root=Path.of(java.net.URI.create(location.workTree()));
-        var result=new java.util.HashSet<Path>();
-        for(var path:paths) {
-            var nativePath=GitPaths.resolveIfSupported(root,path);
-            if(nativePath.isEmpty())return null;
-            result.add(nativePath.get());
-        }
-        return java.util.Set.copyOf(result);
-    }
     private java.util.Set<String> gitWriteDirtyPaths(dev.tuink.project.git.RepositoryWrite.Request request) {
-        return gitDirtyPaths(request.location()).stream().filter(p->gitWriteAffects(request,Path.of(java.net.URI.create(p)).normalize())).collect(java.util.stream.Collectors.toSet());
+        return gitDocuments.dirtyPaths(request);
     }
-    private static boolean gitWriteAffects(dev.tuink.project.git.RepositoryWrite.Request request,Path path){if(request instanceof RepositorySubmodules.Plan plan)return path.startsWith(GitPaths.resolve(Path.of(java.net.URI.create(plan.location().workTree())),plan.spec().entry().path()));var affected=gitWorkingPaths(request);return affected==null||affected.contains(path.normalize());}
+
     private GitSelectionActions.Selection captureGitSelectionBase() {
         var presentation = sessionContext.activePresentation();
         if (presentation == null || disposed || !modalState().isNone() || ui().openFileMode) return null;
@@ -5075,37 +5003,18 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var snapshot = gitWorkflowSnapshot();
         return snapshot != null && snapshot.location().equals(location);
     }
-    private java.util.Set<String> gitDirtyPaths(dev.tuink.project.git.RepositorySnapshot.Location location) {
-        var paths = new java.util.HashSet<String>(); Path root = Path.of(java.net.URI.create(location.workTree()));
-        for (var view : sessionContext.presentations()) {
-            var subject = documentSubject(view); if (subject == null || logSubject(subject)) continue;
-            boolean dirty = gitDocumentDirty(subject);
-            Path path = JvmDocumentStorage.boundPhysicalPath(subject.binding());
-            if (dirty && path != null && path.startsWith(root)) paths.add(path.toUri().toString());
-        }
-        return java.util.Set.copyOf(paths);
+    private java.util.Set<String> gitDirtyPaths(RepositorySnapshot.Location location) {
+        return gitDocuments.dirtyPaths(location);
     }
-    private boolean gitDocumentDirty(dev.tuink.editor.session.document.DocumentSaveSubject subject) {
-        var source=sourceView(subject.documentId());
-        return subject.unsavedExternalChanges()||subject instanceof dev.tuink.editor.session.document.FrozenDocumentSession frozen&&frozen.hasLocalEdits()
-            ||source!=null&&source.documentSession().document()==subject&&source.state().isDirty();
-    }
+
     private TerminalEditorApp.EditorTab sourceView(DocumentId id) {
         for (var source : tabs) if (source.documentSession().document().documentId().equals(id)) return source;
         return null;
     }
     private static Path gitStagePath(dev.tuink.project.git.RepositoryStage.Request request) {
-        return GitPaths.resolve(Path.of(java.net.URI.create(request.location().workTree())),request.comparison().entry().path());
+        return GitDocumentImpact.stagePath(request);
     }
-    private void activateGitUnsaved(Path path) {
-        for (var view : sessionContext.presentations()) {
-            var subject = documentSubject(view);
-            if (subject != null && path.equals(JvmDocumentStorage.boundPhysicalPath(subject.binding()))) {
-                var source = sourceView(subject.documentId()); if (source != null) view = source;
-                activatePresentation(sessionContext.presentations().indexOf(view)); focusDocument(); return;
-            }
-        }
-    }
+
     private GitMergeView.Placement mergePlacement(){return sessionContext.activePresentation() instanceof TerminalEditorApp.EditorTab source&&source.uiState().merge!=null?source.uiState().merge.placement:null;}
     private dev.tuink.project.git.RepositoryMerge.Conflict selectedMergeConflict(){
         var active=sessionContext.activePresentation();if(active instanceof GitConflictTab file)return file.conflict;
@@ -5224,8 +5133,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private void handleGitDialog(GitDialogs.Action action){if(GitAdvancedWorkflow.form(uiSessionState.gitDialog))gitAdvanced.action(action);else if(GitLocalToolsWorkflow.form(uiSessionState.gitDialog))gitLocalTools.action(action);else if(GitRecoveryWorkflow.form(uiSessionState.gitDialog))gitRecovery.action(action);else if(GitRewriteWorkflow.form(uiSessionState.gitDialog))gitRewrite.action(action);else if(GitStashWorkflow.form(uiSessionState.gitDialog))gitStash.action(action);else if(GitMergeWorkflow.form(uiSessionState.gitDialog))gitMerge.action(action);else if(GitNetworkWorkflow.networkState(uiSessionState.gitDialog))gitNetwork.action(action);else gitWorkflow.action(action);}
     private void cancelGitDialog(){if(GitAdvancedWorkflow.form(uiSessionState.gitDialog))gitAdvanced.cancel();else if(GitLocalToolsWorkflow.form(uiSessionState.gitDialog))gitLocalTools.cancel();else if(GitRecoveryWorkflow.form(uiSessionState.gitDialog))gitRecovery.cancel();else if(GitRewriteWorkflow.form(uiSessionState.gitDialog))gitRewrite.cancel();else if(GitStashWorkflow.form(uiSessionState.gitDialog))gitStash.cancel();else if(GitMergeWorkflow.form(uiSessionState.gitDialog))gitMerge.cancel();else if(GitNetworkWorkflow.networkState(uiSessionState.gitDialog))gitNetwork.cancel();else gitWorkflow.cancel();}
     private boolean gitWriteAvailable() {
-        if(pendingRefSave!=null||gitChangingFiles){notice().warning("Branch switch is preparing or updating documents");return false;}
-        if (pendingGitSave != null || gitSavePreparation.busy()) { notice().warning("Save and stage is still preparing; wait or press Esc to cancel"); return false; }
+        String refusal = gitDocuments.writeRefusal();
+        if (!refusal.isEmpty()) { notice().warning(refusal); return false; }
         if (gitWrites.busy()) { notice().warning("A Git write is already in progress"); return false; }
         if (autoStageSaving()) { notice().warning("Save and auto-stage is still in progress"); return false; }
         if (gitOperationContext() && gitOperation.view().canCheck()) { notice().warning("Check the previous Git result before retrying"); return false; }
@@ -5233,7 +5142,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private boolean autoStageSaving() {
-        return pendingSaveUi != null && pendingSaveUi.autoStage() != null || snapshotSaves.autoStageSaving();
+        return saves.autoStageSaving();
     }
 
     private void toggleGitAutoStage() {
@@ -5248,52 +5157,17 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private GitAutoStage gitAutoStage(dev.tuink.editor.session.document.DocumentSaveSubject subject) {
-        if (uiSessionState.gitPreferences.autoStageRepositories().isEmpty() || pendingGitSave != null
-                || pendingRefSave != null || gitChangingFiles || gitWrites.busy() || gitOperation.view().canCheck()
-                || snapshotCloses.values().stream().anyMatch(close -> close.subject() == subject)
+        if (uiSessionState.gitPreferences.autoStageRepositories().isEmpty() || gitDocuments.saving()
+                || gitDocuments.changingFiles() || gitWrites.busy() || gitOperation.view().canCheck()
+                || saves.retains(subject)
                 || !(subject.binding().version() instanceof dev.tuink.storage.jvm.FileBaseline previous)) return null;
         return new GitAutoStage(repositoryService, uiSessionState.gitPreferences.autoStageRepositories(), previous);
     }
-    private void saveBeforeGitSwitch(dev.tuink.project.git.RepositoryWrite.Request request,boolean copy) {
-        if(!gitWriteAvailable()||documentIo.busy())return;
-        var dirty=gitWriteDirtyPaths(request);
-        for(var view:sessionContext.presentations()) {
-            var subject=documentSubject(view);if(subject==null)continue;
-            Path path=JvmDocumentStorage.boundPhysicalPath(subject.binding());
-            if(path==null||!dirty.contains(path.toUri().toString())||!gitDocumentDirty(subject))continue;
-            var source=sourceView(subject.documentId());if(source!=null&&source.documentSession().document()==subject)view=source;
-            activatePresentation(sessionContext.presentations().indexOf(view));focusDocument();
-            pendingRefSave=new PendingRefSave(request,subject.documentId(),uiSessionState.project.generation());
-            executeDocumentSaveCommand(copy?TuinkCommand.DOCUMENT_SAVE_AS:TuinkCommand.DOCUMENT_SAVE);eventLoop.invalidate();return;
-        }
-        resumeGitFileWrite(request);
+    private void saveBeforeGitSwitch(dev.tuink.project.git.RepositoryWrite.Request request, boolean copy) {
+        gitDocuments.saveBeforeWrite(request, copy);
     }
     private void resumeGitFileWrite(dev.tuink.project.git.RepositoryWrite.Request request) {
         if(GitAdvancedWorkflow.owns(request))gitAdvanced.resume((RepositoryLocal.Request)request);else if(request instanceof RepositoryLocal.Request local)gitLocalTools.resume(local);else if(request instanceof dev.tuink.project.git.RepositoryRecovery.Plan reset)gitRecovery.resume(reset);else if(request instanceof dev.tuink.project.git.RepositoryRewrite.Plan replay)gitRewrite.resume(replay);else if(request instanceof dev.tuink.project.git.RepositoryStash.Plan stash)gitStash.resume(stash);else if(request instanceof RepositoryRefs.Change refs)gitWorkflow.continueSwitch(refs);else if(request instanceof dev.tuink.project.git.RepositoryNetwork.Plan plan)gitNetwork.resume(plan);else if(request instanceof dev.tuink.project.git.RepositoryMerge.Plan plan)gitMerge.resume(plan);else gitWorkflow.resumeWrite(request);
-    }
-    private void settleRefSave() {
-        if(pendingRefContinuation!=null&&modalState().isNone()&&!ui().openFileMode&&!documentIo.busy()) {
-            var request=pendingRefContinuation;pendingRefContinuation=null;resumeGitFileWrite(request);
-        }
-        var pending=pendingRefSave;if(pending==null||documentIo.busy())return;
-        for(var view:sessionContext.presentations()) {
-            var subject=documentSubject(view);if(subject==null||!subject.documentId().equals(pending.document()))continue;
-            if(subject.io().busy()||!modalState().isNone())return;
-        }
-        pendingRefSave=null;pending.request().close();notice().info("Git file operation cancelled; document text and Undo kept");
-    }
-    private void reconcileGitDocuments() {
-        if(!gitChangingFiles||gitWrites.busy()||externalChanges.busy()||documentIo.busy())return;
-        while(!gitReloads.isEmpty()) {
-            var binding=gitReloads.removeFirst();var subject=binding.subject();
-            if(!liveSubject(subject)||!subject.binding().equals(binding.expected()))continue;
-            boolean dirty=subject.unsavedExternalChanges()||subject instanceof dev.tuink.editor.session.document.FrozenDocumentSession frozen&&frozen.hasLocalEdits();
-            var source=sourceView(subject.documentId());dirty|=source!=null&&source.state().isDirty();
-            if(dirty){externalStatus(subject,"Working file changed; unsaved text kept. Use Update from disk explicitly.",true);continue;}
-            if(externalChanges.start(subject,null,false))return;
-            externalStatus(subject,"Working file changed; document kept. Update from disk when file operations finish.",true);
-        }
-        gitChangingFiles=false;projectSearch.changed(System.nanoTime());eventLoop.invalidate();
     }
     private void openGitTagDetails(RepositoryRefs.Preview preview) {
         var target=preview.target();
@@ -5310,72 +5184,17 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private void startGitWrite(dev.tuink.project.git.RepositoryWrite.Request request) {
         if (!gitWriteAvailable()) return;
         if(request instanceof RepositoryLocal.Request local){String refusal=localGitGuard(local);if(!refusal.isEmpty()){notice().warning(refusal);return;}}
-        if(gitChangesWorkingFiles(request)) {
-            if(documentIo.busy()||fileOperationBindings().stream().anyMatch(b->b.subject().io().busy())||!gitWriteDirtyPaths(request).isEmpty()) {
-                notice().warning("Documents changed; finish file operations and reopen the Git action");return;
-            }
-            externalChanges.close();externalFiles.suspend();cancelPreviewReopen();cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
-            gitChangingFiles=true;projectSearch.changed(System.nanoTime());
-        }
+        if (!gitDocuments.prepareWrite(request)) return;
         gitOperationPresentation = sessionContext.activePresentation(); gitOperationProject = uiSessionState.project.generation();
         gitOperationFolderOwned = uiSessionState.project.root() != null && repository.observation().result() instanceof RepositoryService.Ready ready
             && ready.snapshot().location().equals(request.location());
         var run = gitOperation.start(request, uiSessionState.gitPreferences.logKiB() * 1024); if(GitAdvancedWorkflow.form(uiSessionState.gitDialog))gitAdvanced.started(run.id());else if(GitLocalToolsWorkflow.form(uiSessionState.gitDialog))gitLocalTools.started(run.id());else if(GitRecoveryWorkflow.form(uiSessionState.gitDialog))gitRecovery.started(run.id());else if(GitRewriteWorkflow.form(uiSessionState.gitDialog))gitRewrite.started(run.id());else if(GitStashWorkflow.form(uiSessionState.gitDialog))gitStash.started(run.id());else if(GitMergeWorkflow.form(uiSessionState.gitDialog))gitMerge.started(run.id());else if(GitNetworkWorkflow.networkState(uiSessionState.gitDialog))gitNetwork.started(run.id());else gitWorkflow.started(run.id());
         notice().info(request.label() + UiSymbols.label(" · ") + request.target());
-        gitWrites.submitMutation(() -> { try { return repositoryService.write(request, run, run::stopRequested); } finally { eventLoop.invalidate(); } },
-            result -> finishGitWrite(run, result.succeeded() ? result.value() : null));
+        gitWrites.write(run);
         synchronizeGitOperation(); eventLoop.invalidate();
     }
     private void saveGitSelection(dev.tuink.project.git.RepositoryStage.Request request) {
-        if (!gitWriteAvailable() || documentIo.busy()) { notice().warning("Wait for the current file operation"); return; }
-        Path path = gitStagePath(request); activateGitUnsaved(path); var subject = currentDocumentSubject();
-        if (subject == null || !path.equals(JvmDocumentStorage.boundPhysicalPath(subject.binding()))) { notice().warning("The selected document is no longer open"); return; }
-        pendingGitSave = new PendingGitSave(request, subject.documentId(), uiSessionState.project.generation());
-        executeDocumentSaveCommand(TuinkCommand.DOCUMENT_SAVE);
-        if (pendingGitSave != null && !subject.io().busy() && modalState().isNone()) pendingGitSave = null;
-    }
-    private void settleGitSaveContinuation() {
-        var pending = pendingGitSave;
-        if (pending == null) return;
-        for (var view : sessionContext.presentations()) {
-            var subject = documentSubject(view);
-            if (subject == null || !subject.documentId().equals(pending.document())) continue;
-            var modal = view.uiState().modalState;
-            if (subject.io().busy() || modal.isSaveAs() || modal.isSaveOverwriteConfirm() || modal.isSaveUtf8Confirm()) return;
-        }
-        // A cancelled encoding/overwrite choice owns no later Save-and-stage continuation.
-        pendingGitSave = null;
-    }
-    private void stageAfterGitSave(DocumentIoCoordinator.Saved saved) {
-        var pending = pendingGitSave;
-        if (pending == null || !pending.document().equals(saved.documentId())) return;
-        pendingGitSave = null;
-        if (sessionContext.presentations().stream().noneMatch(view -> documentSubject(view) != null && documentSubject(view).documentId().equals(saved.documentId()))
-            || pending.project() != uiSessionState.project.generation() || !gitWorkflowCurrent(pending.request().location())
-            || !(saved.receipt().baseline() instanceof dev.tuink.storage.jvm.FileBaseline baseline)
-            || !baseline.target().equals(gitStagePath(pending.request()))) { notice().warning("Save completed; Git context changed, review before staging"); return; }
-        long project = pending.project();
-        gitSavePreparation.submit(() -> {
-            try {
-                var state = repositoryService.status(pending.request().location().workTree(), () -> disposed);
-                if (!(state instanceof RepositoryService.Ready ready) || !ready.snapshot().head().equals(pending.request().head())
-                    || !ready.snapshot().location().equals(pending.request().location())) return new dev.tuink.project.git.RepositoryStage.Failure(RepositoryService.Problem.CONTEXT_CHANGED, "Repository changed after Save");
-                var entry = ready.snapshot().entries().stream().filter(e -> e.path().equals(pending.request().comparison().entry().path())).findFirst().orElse(null);
-                if (entry == null) return new dev.tuink.project.git.RepositoryStage.Failure(RepositoryService.Problem.INVALID_RESPONSE, "Saved file has no changes to stage");
-                return repositoryService.prepareStage(new dev.tuink.project.git.RepositoryComparison.Request(ready.snapshot().location(), ready.snapshot().head(), entry,
-                    dev.tuink.project.git.RepositoryComparison.Kind.UNSTAGED), dev.tuink.project.git.RepositoryStage.Action.STAGE, () -> disposed);
-            } finally { eventLoop.invalidate(); }
-        }, result -> {
-            if (project != uiSessionState.project.generation() || !gitWorkflowCurrent(pending.request().location())
-                || sessionContext.presentations().stream().noneMatch(view -> {
-                    var subject = documentSubject(view);
-                    return subject != null && subject.documentId().equals(pending.document())
-                        && baseline.target().equals(JvmDocumentStorage.boundPhysicalPath(subject.binding()));
-                })) return;
-            if (result.succeeded() && result.value() instanceof dev.tuink.project.git.RepositoryStage.Prepared prepared
-                && prepared.request().version().diskDigest().equals(baseline.sha256()) && prepared.request().version().diskSize() == baseline.byteSize()) startGitWrite(prepared.request());
-            else notice().warning(result.succeeded() && result.value() instanceof dev.tuink.project.git.RepositoryStage.Failure failure ? failure.message() : "Saved file changed after Save; review before staging");
-        }); eventLoop.invalidate();
+        gitDocuments.saveAndStage(request);
     }
 
     private void stageGitSelection(CommandInvocation invocation) {
@@ -5389,10 +5208,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             && ready.snapshot().location().equals(request.comparison().location());
         var run = gitOperation.start(request, uiSessionState.gitPreferences.logKiB() * 1024);
         notice().info(UiSymbols.label("Staging saved version · ") + request.comparison().entry().path().label());
-        gitWrites.submitMutation(() -> {
-            try { return repositoryService.stageOperation(request, run, run::stopRequested); }
-            finally { eventLoop.invalidate(); }
-        }, completion -> finishGitOperation(run, completion.succeeded() ? completion.value() : null));
+        gitWrites.stage(run);
         uiSessionState.gitWriteBusy = gitWrites.busy();
         eventLoop.invalidate();
     }
@@ -5414,21 +5230,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
     private void synchronizeGitOperation() {
         uiSessionState.gitOperation = gitOperationContext() ? gitOperation.view() : dev.tuink.workbench.git.RepositoryOperationSession.View.EMPTY;
-        uiSessionState.gitWriteBusy = gitWrites.busy() || autoStageSaving() || pendingGitSave != null || gitSavePreparation.busy() || pendingRefSave!=null || pendingRefContinuation!=null || gitChangingFiles || uiSessionState.gitOperation.canCheck();
-    }
-    private void finishGitOperation(dev.tuink.workbench.git.RepositoryOperationSession.Run run, dev.tuink.project.git.RepositoryStage.Execution execution) {
-        if (disposed || closingFileOperations) return;
-        if (execution == null) execution = new dev.tuink.project.git.RepositoryStage.Execution(
-            new dev.tuink.project.git.RepositoryStage.Failure(RepositoryService.Problem.COMMAND_FAILED, "Git operation failed"),
-            dev.tuink.project.git.RepositoryStage.State.unknown("Check the operation result before retrying"), run.stopRequested(), run.desiredIndexEntry());
-        if (!gitOperation.finish(run, execution)) return;
-        afterGitWrite(run, run.receipt());
-    }
-    private void finishGitWrite(dev.tuink.workbench.git.RepositoryOperationSession.Run run, dev.tuink.project.git.RepositoryWrite.Result result) {
-        if (disposed || closingFileOperations) return;
-        if (result == null) result = dev.tuink.project.git.RepositoryWrite.Result.unknown("Git result unknown; check before retrying");
-        if (!gitOperation.finish(run, result)) return;
-        afterGitWrite(run, result);
+        uiSessionState.gitWriteBusy = gitWrites.busy() || autoStageSaving() || gitDocuments.busy() || uiSessionState.gitOperation.canCheck();
     }
     private void afterGitWrite(dev.tuink.workbench.git.RepositoryOperationSession.Run run, dev.tuink.project.git.RepositoryWrite.Result result) {
         if (gitOperationContext()) {
@@ -5460,16 +5262,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     &&text.repositoryDirectory.startsWith(Path.of(java.net.URI.create(run.operation().location().workTree())))) {
                 text.repositoryInvalidated=true;text.contextCurrent=false;
             }
-        if(gitChangesWorkingFiles(run.operation())) {
-            externalFiles.suspend();
-            Path root=Path.of(java.net.URI.create(run.operation().location().workTree()));
-            for(var binding:fileOperationBindings()) {
-                Path path=JvmDocumentStorage.boundPhysicalPath(binding.expected());
-                if(path!=null&&path.startsWith(root)&&gitWriteAffects(run.operation(),path))gitReloads.add(binding);
-            }
-            if(gitOperationContext()&&(gitOperationFolderOwned||uiSessionState.project.root()==null))notes.openProject(notesDirectoryContext);
-            projectSearch.changed(System.nanoTime());reconcileGitDocuments();
-        }
+        gitDocuments.written(run.operation(), () -> {
+            if (gitOperationContext() && (gitOperationFolderOwned || uiSessionState.project.root() == null))
+                notes.openProject(notesDirectoryContext);
+        });
         gitMerge.refresh();gitStash.refresh();
         if((run.operation() instanceof RepositoryPatchTransfer.Plan patch&&patch.spec().action()==RepositoryPatchTransfer.Action.APPLY_SERIES||run.operation() instanceof dev.tuink.project.git.RepositoryMerge.Plan am&&am.before().kind()==dev.tuink.project.git.RepositoryMerge.Kind.AM&&(am.action()==dev.tuink.project.git.RepositoryMerge.Action.CONTINUE||am.action()==dev.tuink.project.git.RepositoryMerge.Action.SKIP))&&!result.succeeded()&&result.outcome()==dev.tuink.project.git.RepositoryStage.Outcome.CHANGED){
             if(uiSessionState.gitDialog!=null&&!uiSessionState.gitDialog.busy)cancelGitDialog();gitMerge.details(true);
@@ -5502,20 +5298,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         } else if (command == TuinkCommand.GIT_OPERATION_STOP) {
             if (!gitOperation.stop(run.id())) notice().info("Git is checking the result; Stop is unavailable");
         } else if (command == TuinkCommand.GIT_OPERATION_CHECK && !gitWrites.busy()) {
-            var checking = gitOperation.recheck(run.id());
-            if (checking == null) return;
-            if (checking.execution() == null) {
-                gitWrites.submitMutation(() -> repositoryService.checkWrite(checking.operation(), checking.token()),
-                    result -> finishGitWrite(checking, result.succeeded() ? result.value() : null));
-                synchronizeGitOperation(); eventLoop.invalidate(); return;
-            }
-            gitWrites.submitMutation(() -> {
-                try {
-                    var state = repositoryService.stageState(checking.request(), checking.desiredIndexEntry());
-                    var previous = checking.execution();
-                    return new dev.tuink.project.git.RepositoryStage.Execution(previous.result(), state, previous.stopRequested(), previous.desiredIndexEntry());
-                } finally { eventLoop.invalidate(); }
-            }, result -> finishGitOperation(checking, result.succeeded() ? result.value() : null));
+            gitWrites.check(run.id());
         }
         synchronizeGitOperation(); eventLoop.invalidate();
     }
@@ -6186,10 +5969,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         Path path = Path.of(java.net.URI.create(source.uri()));
         var baseline = new dev.tuink.storage.jvm.FileBaseline(path, source.digest(), source.byteSize());
-        ResourceRangeOpenRequest.Version version = ResourceRangeOpenRequest.Version.disk(baseline);
+        ResourceRangeRequest.Version version = ResourceRangeRequest.Version.disk(baseline);
         for (var editor : tabs) if (path.equals(JvmDocumentStorage.boundPhysicalPath(editor.documentSession().document().binding()))) {
             var document = editor.documentSession().document();
-            version = new ResourceRangeOpenRequest.Version(document.documentId(), document.snapshot().revision(), document.status().recoveryRevision(),
+            version = new ResourceRangeRequest.Version(document.documentId(), document.snapshot().revision(), document.status().recoveryRevision(),
                 baseline, document.binding().resource().id()); break;
         }
         var recipient = UiRecipient.presentation(tab, UiRecipient.Flow.LOCAL);
@@ -6216,7 +5999,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 && uiSessionState.project.generation() == project && repository.observation().generation() == generation,
             () -> notice().warning("Diff location is stale; refresh Git status or select an unchanged source line"));
         openResourceRange(request, new RangePresentation() {
-            public void source(TerminalEditorApp.EditorTab editor, ResourceRangeOpenRequest.Target target) {
+            public void source(TerminalEditorApp.EditorTab editor, ResourceRangeRequest.Target target) {
                 activateTab(sessionContext.indexOf(editor.documentSession().viewId()));
                 editor.documentSession().execute(new DocumentCommand.Select(DocumentCommand.SelectionAction.RESTORE, target.range().end(), target.range().start()));
                 editor.uiState().searchResultTarget = null; editor.viewportController().onEditorTextInteraction();
@@ -6689,7 +6472,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         Path path = JvmDocumentStorage.pathOf(match.target().resource());
         if (path == null && match.target().documentId() == null
             || !(match.range() instanceof dev.tuink.project.search.ProjectSearch.LineRange range)) return;
-        var expected = new ResourceRangeOpenRequest.Version(match.target().documentId(), match.target().revision(), -1,
+        var expected = new ResourceRangeRequest.Version(match.target().documentId(), match.target().revision(), -1,
             match.target().readVersion().version(), match.target().resource() == null ? null : match.target().resource().id());
         var request = new SearchResultOpenRequest(path, match.target().readVersion().mode(), expected, query, options, false, "",
             (snapshot, operation) -> {
@@ -6727,11 +6510,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     private static boolean notesReadVersion(NotesWorkbench.OpenRequest request, dev.tuink.editor.storage.ResourceVersion loaded) {
         Object expected = request.version() instanceof dev.tuink.notes.jvm.VaultScanner.Entry entry ? entry.version() : request.version();
-        return expected instanceof dev.tuink.storage.jvm.FileBaseline baseline && loaded instanceof dev.tuink.storage.jvm.FileBaseline current
-            && baseline.byteSize() == current.byteSize() && baseline.sha256().equals(current.sha256());
+        return expected instanceof dev.tuink.editor.storage.ResourceVersion version
+            && ResourceRangeRequest.Version.disk(version).diskMatches(loaded);
     }
-
-    private record ResourceRead(dev.tuink.editor.storage.DocumentLoad loaded, FrozenDocumentSource source, ResourceRangeOpenRequest.Target target) {}
 
     private void clearSearchResultIntents() {
         searchNavigation.cancel();
@@ -6742,10 +6523,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private interface RangePresentation {
-        void source(TerminalEditorApp.EditorTab editor, ResourceRangeOpenRequest.Target target);
+        void source(TerminalEditorApp.EditorTab editor, ResourceRangeRequest.Target target);
         default boolean snapshotOnly() { return false; }
-        default void retained(PreviewTab tab, ResourceRangeOpenRequest.Target target) { throw new IllegalStateException("Source admission expected"); }
-        default void snapshot(FrozenDocumentSource source, ResourceRangeOpenRequest.Target target) { throw new IllegalStateException("Source admission expected"); }
+        default void retained(PreviewTab tab, ResourceRangeRequest.Target target) { throw new IllegalStateException("Source admission expected"); }
+        default void snapshot(FrozenDocumentSource source, ResourceRangeRequest.Target target) { throw new IllegalStateException("Source admission expected"); }
     }
 
     /** Search supplies decoration and Source/Preview policy to the common resource admission. */
@@ -6755,19 +6536,19 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         boolean both = MarkdownOpenPolicy.isMarkdown(request.path())
             && (request.notes() ? uiSessionState.notesMarkdownOpenBothTabsSetting : uiSessionState.markdownOpenBothTabsSetting);
         openResourceRange(request.resource(), new RangePresentation() {
-            private SearchResultTarget decorated(ResourceRangeOpenRequest.Target target) {
+            private SearchResultTarget decorated(ResourceRangeRequest.Target target) {
                 return new SearchResultTarget(target.documentId(), target.revision(), target.range(), request.query(), request.options());
             }
             public boolean snapshotOnly() { return preview && !both; }
-            public void source(TerminalEditorApp.EditorTab editor, ResourceRangeOpenRequest.Target target) {
+            public void source(TerminalEditorApp.EditorTab editor, ResourceRangeRequest.Target target) {
                 presentSearchResult(editor, decorated(target), request, preview, both);
             }
-            public void retained(PreviewTab tab, ResourceRangeOpenRequest.Target target) {
+            public void retained(PreviewTab tab, ResourceRangeRequest.Target target) {
                 activatePresentation(sessionContext.presentations().indexOf(tab));
                 tab.uiState().preview.revealResult(decorated(target)); resultNotice(request, tab.uiState().preview);
                 focusDocument(); eventLoop.invalidate();
             }
-            public void snapshot(FrozenDocumentSource source, ResourceRangeOpenRequest.Target target) {
+            public void snapshot(FrozenDocumentSource source, ResourceRangeRequest.Target target) {
                 var tab = PreviewTab.standalone(source);
                 tab.uiState().preview.notesBodyOnly(request.notes());
                 if (!tab.uiState().preview.initialize(source, tab.generation(), markdownPreview)) {
@@ -6782,14 +6563,15 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     private void openResourceRange(ResourceRangeOpenRequest request, RangePresentation presentation) {
         if (disposed || !request.current().getAsBoolean()) return;
-        if (documentIo.busy() || !windowModal.isNone() || !modalState().isNone()) {
+        if (documentIo.busy() || !windowUi.windowModal().isNone() || !modalState().isNone()) {
             notice().info("Finish the current document operation before opening a result"); return;
         }
         long intent = inputIntentRevision;
         var origin = currentRecipient();
         java.util.function.BooleanSupplier currentIntent = () -> !disposed && current(origin) && inputIntentRevision == intent
-            && request.current().getAsBoolean() && windowModal.isNone() && modalState().isNone();
+            && request.current().getAsBoolean() && windowUi.windowModal().isNone() && modalState().isNone();
         var expected = request.version();
+        var workflow = request.workflow();
         TerminalEditorApp.EditorTab live = null;
         for (var tab : tabs) {
             var document = tab.documentSession().document();
@@ -6803,22 +6585,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (editor.uiState().log != null || editor.uiState().partialView != null || replacingViewBusy(editor)) {
                 notice().info("Finish the document operation before opening this result"); return;
             }
-            var snapshot = document.snapshot(); var binding = document.binding();
-            boolean version = expected.documentId() != null
-                ? expected.documentId().equals(snapshot.documentId()) && expected.revision() == snapshot.revision()
-                    && expected.bindingMatches(binding)
-                    && (expected.stateRevision() < 0 || expected.stateRevision() == document.status().recoveryRevision())
-                : !source.view().state().isDirty() && expected.diskMatches(binding.version());
-            if (!version) { request.stale().run(); return; }
-            searchNavigation.perform(operation -> request.resolve(snapshot, operation),
+            var captured = workflow.capture(document, source.viewId());
+            if (captured == null) { request.stale().run(); return; }
+            searchNavigation.perform(captured::resolve,
                 () -> currentIntent.getAsBoolean() && sessionContext.source(source.viewId()) != null
-                    && sessionContext.source(source.viewId()).documentSession() == source
-                    && snapshot.revision() == source.view().model().revision() && binding.equals(document.binding())
-                    && expected.bindingMatches(document.binding())
-                    && (expected.stateRevision() < 0 || expected.stateRevision() == document.status().recoveryRevision()),
+                    && sessionContext.source(source.viewId()).documentSession() == source && captured.current(),
                 target -> pagedText.executeInput(() -> {
-                    if (!currentIntent.getAsBoolean() || sessionContext.source(source.viewId()) == null
-                        || snapshot.revision() != source.view().model().revision() || !binding.equals(document.binding())) return;
+                    if (!currentIntent.getAsBoolean() || sessionContext.source(source.viewId()) == null || !captured.current()) return;
                     presentation.source(editor, target);
                 }, 128), failure -> resourceRangeFailed(request, failure));
             return;
@@ -6826,16 +6599,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (expected.documentId() != null) { request.stale().run(); return; }
         if (presentation.snapshotOnly()) {
             for (var tab : sessionContext.presentations()) {
-                if (!(tab instanceof PreviewTab retained) || !(retained.source() instanceof PreviewTab.ClosedSnapshot frozen)) continue;
+                if (!(tab instanceof PreviewTab retained) || !(retained.source() instanceof DocumentPreview.ClosedSnapshot frozen)) continue;
                 var source = frozen.source();
-                if (!retained.provesRead(source) || frozen.subject().hasLocalEdits() || frozen.subject().io().busy()
-                    || !expected.diskMatches(source.binding().version())
-                    || !request.path().equals(JvmDocumentStorage.boundPhysicalPath(source.binding()))
-                    || request.mode() != dev.tuink.editor.storage.DocumentOpenMode.DETECT && request.mode() != source.reopenMode()) continue;
+                if (!retained.provesRead(source) || !workflow.canReuse(frozen.subject())
+                    || !request.path().equals(JvmDocumentStorage.boundPhysicalPath(source.binding()))) continue;
                 var recipient = UiRecipient.presentation(retained, UiRecipient.Flow.LOCAL);
-                searchNavigation.perform(operation -> request.resolve(source.text(), operation),
+                searchNavigation.perform(operation -> workflow.resolve(source.text(), operation),
                     () -> currentIntent.getAsBoolean() && current(recipient)
-                        && ((PreviewTab.ClosedSnapshot) ((PreviewTab) sessionContext.presentation(retained.presentationId())).source()).source() == source,
+                        && ((DocumentPreview.ClosedSnapshot) ((PreviewTab) sessionContext.presentation(retained.presentationId())).source()).source() == source,
                     target -> {
                         presentation.retained(retained, target);
                     }, failure -> resourceRangeFailed(request, failure));
@@ -6844,17 +6615,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         var prepared = new dev.tuink.editor.session.document.PreparedDocumentOpen(JvmDocumentStorage.resource(request.path()),
             request.mode(), false, uiSessionState.resourceModeSetting);
-        searchNavigation.perform(operation -> {
-            operation.checkCancelled();
-            var loaded = prepared.read(); operation.checkCancelled();
-            if (!expected.diskMatches(loaded.baseline())) throw new IOException("Resource version changed before admission");
-            var snapshot = dev.tuink.editor.document.DocumentSnapshot.fromSource(
-                new dev.tuink.editor.document.DocumentId(java.util.UUID.randomUUID().toString()), 0, loaded.source());
-            var captured = new FrozenDocumentSource(snapshot, loaded.metadata(),
-                new dev.tuink.editor.storage.ResourceBinding(loaded.resource(), loaded.disposition(), loaded.baseline()),
-                dev.tuink.editor.storage.DocumentOpenMode.forMetadata(loaded.metadata()));
-            return new ResourceRead(loaded, captured, request.resolve(snapshot, operation));
-        }, () -> {
+        searchNavigation.perform(operation -> workflow.read(prepared, operation), () -> {
             boolean current = currentIntent.getAsBoolean();
             if (!current) prepared.cancel();
             return current;
@@ -6874,7 +6635,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 host.documentPaths.opened(document.document().documentId(), true);
                 sessionContext.addAll(List.of(editor));
                 // The editing owner gives the same admitted bytes its own stable document identity.
-                var target = new ResourceRangeOpenRequest.Target(document.document().documentId(), document.view().model().revision(), read.target().range());
+                var target = new ResourceRangeRequest.Target(document.document().documentId(), document.view().model().revision(), read.target().range());
                 presentation.source(editor, target);
             }
         }, failure -> { prepared.cancel(); resourceRangeFailed(request, failure); }, prepared::cancel);
@@ -6951,7 +6712,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
                 cancelDocumentPointerInteraction();
                 explorerFiles.open(action, selected.path(), parent, uiSessionState.project.root());
-                globalUi.explorerDialog = explorerFiles.dialog();
+                windowUi.globalUi.explorerDialog = explorerFiles.dialog();
                 setModal(UiModalState.explorerFiles());
             }
             case EXPLORER_UNDO, EXPLORER_REDO -> {
@@ -7052,7 +6813,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (explorerFiles.mutating()) return;
         cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
         explorerFiles.close();
-        globalUi.explorerDialog = null;
+        windowUi.globalUi.explorerDialog = null;
         setModal(UiModalState.none());
         uiSessionState.sidebar.focused = uiSessionState.sidebar.visible;
         eventLoop.invalidate();
@@ -7063,28 +6824,28 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         explorerFiles.confirm();
     }
 
-    private List<ExplorerFileController.Binding> fileOperationBindings() {
-        var captured = new java.util.ArrayList<ExplorerFileController.Binding>();
+    private List<FileOperationWorkflow.Binding> fileOperationBindings() {
+        var captured = new java.util.ArrayList<FileOperationWorkflow.Binding>();
         var seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<dev.tuink.editor.session.document.DocumentSaveSubject, Boolean>());
         for (var tab : tabs) {
             var subject = tab.documentSession().document();
             if (seen.add(subject) && subject.binding().resource() != null)
-                captured.add(new ExplorerFileController.Binding(subject, subject.binding()));
+                captured.add(new FileOperationWorkflow.Binding(subject, subject.binding()));
         }
         for (WindowTab presentation : sessionContext.presentations()) {
-            if (presentation instanceof PreviewTab preview && preview.source() instanceof PreviewTab.ClosedSnapshot frozen
+            if (presentation instanceof PreviewTab preview && preview.source() instanceof DocumentPreview.ClosedSnapshot frozen
                 && seen.add(frozen.subject()) && frozen.subject().binding().resource() != null)
-                captured.add(new ExplorerFileController.Binding(frozen.subject(), frozen.subject().binding()));
+                captured.add(new FileOperationWorkflow.Binding(frozen.subject(), frozen.subject().binding()));
         }
         return List.copyOf(captured);
     }
 
-    private void acceptFileOperation(ExplorerFileController.Outcome outcome) { acceptFileOperation(outcome, true); }
+    private void acceptFileOperation(FileOperationWorkflow.Outcome outcome) { acceptFileOperation(outcome, true); }
 
-    private void acceptFileOperation(ExplorerFileController.Outcome outcome, boolean filesUi) {
-        for (var update : outcome.bindings()) {
+    private void acceptFileOperation(FileOperationWorkflow.Outcome outcome, boolean filesUi) {
+        for (var update : FileOperationWorkflow.accept(outcome)) {
             var subject = update.binding().subject();
-            if (subject.relocateResource(update.binding().expected(), update.replacement()) && update.replacement().resource() == null) {
+            if (update.replacement().resource() == null) {
                 Path removed = JvmDocumentStorage.pathOf(update.binding().expected().resource());
                 host.deletedNotices.show(subject.documentId(), removed,
                     outcome.result().action() == dev.tuiframe.explorer.file.ExplorerFileService.Action.TRASH
@@ -7092,7 +6853,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 host.externalNotices.clear(subject.documentId());
             }
         }
-        refreshRelocatedPresentations(outcome.bindings().stream().map(ExplorerFileController.Relocated::binding).toList());
+        refreshRelocatedPresentations(outcome.bindings().stream().map(FileOperationWorkflow.Relocated::binding).toList());
         uiSessionState.sidebar.mutating = false;
         if (disposed || closingFileOperations) return;
         var result = outcome.result();
@@ -7113,7 +6874,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             eventLoop.invalidate(); return;
         }
         boolean dialogOwnsFailure = modalState().isExplorerFiles() && explorerFiles.dialog() != null
-            && globalUi.explorerDialog == explorerFiles.dialog();
+            && windowUi.globalUi.explorerDialog == explorerFiles.dialog();
         boolean panelOwnsFailure = !dialogOwnsFailure && uiSessionState.sidebar.visible && modalState().isNone();
         tree.acceptOperation(result, outcome.historyAction(), uiSessionState.showFileHistoryNotificationsSetting,
             System.nanoTime(), panelOwnsFailure);
@@ -7121,7 +6882,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             notice().error(fileOperationFailure(result));
         if (result.succeeded()) {
             cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
-            globalUi.explorerDialog = null;
+            windowUi.globalUi.explorerDialog = null;
             setModal(UiModalState.none());
             uiSessionState.sidebar.focused = uiSessionState.sidebar.visible;
             if (result.action() == dev.tuiframe.explorer.file.ExplorerFileService.Action.CREATE_FILE) {
@@ -7143,11 +6904,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             + ": " + (result.failure() == null ? "Unknown failure" : result.failure().getMessage());
     }
 
-    private void refreshRelocatedPresentations(List<ExplorerFileController.Binding> bindings) {
+    private void refreshRelocatedPresentations(List<FileOperationWorkflow.Binding> bindings) {
         for (WindowTab presentation : List.copyOf(sessionContext.presentations())) {
             if (presentation instanceof PreviewTab preview && bindings.stream().anyMatch(binding ->
-                preview.source() instanceof PreviewTab.ClosedSnapshot frozen ? frozen.subject() == binding.subject()
-                    : ((PreviewTab.LiveSource) preview.source()).documentId().equals(binding.subject().documentId()))) {
+                preview.source() instanceof DocumentPreview.ClosedSnapshot frozen ? frozen.subject() == binding.subject()
+                    : ((DocumentPreview.LiveSource) preview.source()).documentId().equals(binding.subject().documentId()))) {
                 PreviewTab next = preview.saved();
                 sessionContext.updatePreview(next);
                 var source = previewSource(next);
@@ -7326,7 +7087,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         TuinkCommand availability = key.route() instanceof CommandRouter.ActivateTab ? TuinkCommand.TAB_ACTIVATE
             : ((CommandRouter.RoutedAction) key.route()).action();
         availability = previewSearchIntent(availability);
-        if(gitChangingFiles&&modalState().isNone()&&availability!=TuinkCommand.MENU_GIT&&availability!=TuinkCommand.GIT_OPERATION_DETAILS
+        if(gitDocuments.changingFiles()&&modalState().isNone()&&availability!=TuinkCommand.MENU_GIT&&availability!=TuinkCommand.GIT_OPERATION_DETAILS
                 &&availability!=TuinkCommand.GIT_OPERATION_STOP&&availability!=TuinkCommand.GIT_OPERATION_CHECK&&availability!=TuinkCommand.UI_ESCAPE
                 &&!(sessionContext.activePresentation() instanceof GitTextTab))return;
         if (availability == TuinkCommand.SEARCH_OPEN || availability == TuinkCommand.SEARCH_NEXT
@@ -7355,12 +7116,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 systemClipboard.paste(clipboardTarget(key, surface), () -> executeResolvedCommand(key, false)); return;
             }
             if (availability == TuinkCommand.EDIT_PASTE && draft.descriptionFocused()) {
-                if ((long) draft.description.text().length() + host.clipboard.text().length() > 64 * 1024 || !draft.description.paste(host.clipboard.text())) draft.error = "Text input exceeds 64 KiB";
+                if ((long) draft.description().text().length() + host.clipboard.text().length() > 64 * 1024 || !draft.description().paste(host.clipboard.text())) draft.error = "Text input exceeds 64 KiB";
             } else {
                 var editing = FieldInputDispatcher.command(availability, draft.focusedField(), host.clipboard, 64 * 1024);
                 if (editing instanceof FieldInputDispatcher.Applied applied) {
                     if (applied.inputRejected()) draft.error = "Text input exceeds 64 KiB";
-                    if(!Objects.equals(previousFieldText,draft.focusedField()==null?null:draft.focusedField().text()))draft.networkPlan=null;draft.mergePlan=null;
+                    if(!Objects.equals(previousFieldText,draft.focusedField()==null?null:draft.focusedField().text()))draft.network().plan=null;draft.merge().plan=null;
                 } else if (editing instanceof FieldInputDispatcher.Forward forward && windowLayers != null && windowLayers.gitDialog() != null)
                     handleGitDialog(windowLayers.gitDialog().handle(forward.event(), pointerCapture, this));
             }
@@ -7397,9 +7158,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             eventLoop.invalidate(); return;
         }
         if (modalState().isNone() && !ui().openFileMode) {
-            if (pendingGitQuit != null && availability == TuinkCommand.UI_ESCAPE) {
-                pendingGitQuit = null; notice().info("Quit cancelled; Git result is still being checked"); return;
-            }
+            if (availability == TuinkCommand.UI_ESCAPE && saves.cancelGitQuit()) return;
             if (availability == TuinkCommand.GIT_OPERATION_DETAILS || availability == TuinkCommand.GIT_OPERATION_STOP
                     || availability == TuinkCommand.GIT_OPERATION_CHECK) {
                 topMenu.close(); gitOperationCommand(availability, key.invocation()); return;
@@ -7604,7 +7363,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (surface.focus() == ActiveSurface.Focus.CONTENT
             && (availability == TuinkCommand.EDIT_UNDO || availability == TuinkCommand.EDIT_REDO)) {
-            if (presentationCommandTarget().dispatch(availability, sessionContext, globalUi)) return;
+            if (presentationCommandTarget().dispatch(availability, sessionContext, windowUi.globalUi)) return;
         }
         if (readSystemClipboard && availability == TuinkCommand.EDIT_PASTE
             && surface.focus() != ActiveSurface.Focus.CONTROL) {
@@ -7691,7 +7450,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (!startupRecoveryEntries.isEmpty() && !postponeRecovery()) return;
             settingsSession.postponeUnsupportedSettings();
             setModal(UiModalState.none());
-            requestWindowClose(currentRecipient());
+            saves.requestWindowClose(currentRecipient());
             return;
         }
         if (modalState().isRecoveryConfirm() && resolvedCommand == TuinkCommand.APP_QUIT) {
@@ -7700,7 +7459,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             cancelRecoveryRestore();
             if (!postponeRecovery()) return;
             setModal(UiModalState.none());
-            requestWindowClose(currentRecipient());
+            saves.requestWindowClose(currentRecipient());
             return;
         }
         if (focusUi().blockingContentFocused
@@ -7709,9 +7468,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             return;
         }
         ConfirmChoice routedConfirmDecision = resolvedCommand == null ? null : confirmationChoice(resolvedCommand);
-        if (snapshotCloses.containsKey(sessionContext.activePresentation().presentationId())
+        if (saves.hasSnapshotClose(sessionContext.activePresentation().presentationId())
             && modalState().isCloseTabConfirm() && routedConfirmDecision != null) {
-            chooseSnapshotClose(routedConfirmDecision);
+            saves.chooseSnapshotClose(routedConfirmDecision);
             return;
         }
         if (sessionContext.activePresentation() instanceof PreviewTab selected && !globalModal(modalState())) {
@@ -7794,10 +7553,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
 
         if (modalState().isSaveAs()) {
-            if (resolvedCommand == TuinkCommand.UI_ESCAPE || resolvedCommand == TuinkCommand.APP_QUIT) {
-                cancelPendingSave(activeEditingView());
-            }
-            applySaveResult(SaveWorkflow.saveAsInput(saveContext(), resolvedCommand, modalState(), ui().saveAsInput.text()));
+            saves.inputSaveAs(resolvedCommand);
             return;
         }
         if (routedConfirmDecision != null) {
@@ -7806,25 +7562,20 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 return;
             }
             if (modalState().isSaveUtf8Confirm()) {
-                applySaveResult(SaveWorkflow.encodingChoice(modalState(), routedConfirmDecision));
+                saves.confirmSave(routedConfirmDecision);
                 return;
             }
             if (modalState().isSaveOverwriteConfirm()) {
-                applySaveResult(SaveWorkflow.overwrite(saveContext(), modalState(), routedConfirmDecision));
+                saves.confirmSave(routedConfirmDecision);
                 return;
             }
             if (modalState().isQuitConfirm()) {
                 if (routedConfirmDecision == ConfirmChoice.SAVE && finishPendingDialogsBeforeQuit()) return;
-                applyCloseDecision(ApplicationCloseWorkflow.choose(closeState, switch (routedConfirmDecision) {
-                    case SAVE -> ApplicationCloseWorkflow.Choice.SAVE;
-                    case DISCARD -> ApplicationCloseWorkflow.Choice.DISCARD;
-                    case CANCEL -> ApplicationCloseWorkflow.Choice.CANCEL;
-                }));
-                if (routedConfirmDecision != ConfirmChoice.SAVE) applySaveResult(SaveWorkflow.quit(saveContext(), routedConfirmDecision));
+                saves.chooseQuit(routedConfirmDecision);
                 return;
             }
             if (modalState().isCloseTabConfirm()) {
-                applySaveResult(SaveWorkflow.closeTab(saveContext(), modalState(), routedConfirmDecision));
+                saves.confirmSave(routedConfirmDecision);
                 return;
             }
         }
@@ -7876,7 +7627,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         TuinkCommand resolvedCommand = key instanceof WindowInput.Command resolved
             && resolved.route() instanceof CommandRouter.RoutedAction action ? action.action() : null;
-        if (resolvedCommand != null && presentationCommandTarget().dispatch(resolvedCommand, sessionContext, globalUi)) return;
+        if (resolvedCommand != null && presentationCommandTarget().dispatch(resolvedCommand, sessionContext, windowUi.globalUi)) return;
         if (ui().preview.active) {
             if (resolvedCommand != null) handlePreviewContentCommand(resolvedCommand);
             return;
@@ -8001,7 +7752,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         Object request = new Object();
         UiRecipient recipient = currentRecipient();
-        UiRecipient window = UiRecipient.window(globalUi, null);
+        UiRecipient window = UiRecipient.window(windowUi.globalUi, null);
         pendingRecoveryDiscovery = request;
         notice(recipient).info(UiSymbols.label("Looking for recovery drafts…"));
         documentIo.submit(recoveryAutosave::discoverAvailable, completion -> {
@@ -8016,7 +7767,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 afterDocumentIo();
                 return;
             }
-            if (!windowModal.isNone() || current(recipient)
+            if (!windowUi.windowModal().isNone() || current(recipient)
                 && (!modalState(recipient).isNone() || recipient.state().openFileMode || recipient.state().searchMode)) {
                 documentIo.dispose(discovered, recoveryAutosave::releaseDiscovered);
                 if (current(recipient)) notice(recipient).info("Finish the current dialog, then choose File > Recover drafts again");
@@ -8034,7 +7785,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 if (current(recipient)) notice(recipient).info("No recovery drafts available");
             }
             if (!discovered.skipped().isEmpty()) {
-                if (current(recipient)) notice(windowModal.isRecoveryConfirm() ? window : recipient).warning("Skipped " + discovered.skipped().size()
+                if (current(recipient)) notice(windowUi.windowModal().isRecoveryConfirm() ? window : recipient).warning("Skipped " + discovered.skipped().size()
                     + " incompatible recovery snapshot(s); their data was kept");
             }
             afterDocumentIo();
@@ -8126,132 +7877,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         return "Recovering drafts: " + mib + total + UiSymbols.label(" MiB — Esc cancels");
     }
 
-    private boolean handleFormatCommand(TuinkCommand command) {
-        DocumentFormatDialogView.Purpose purpose = switch (command) {
-            case DOCUMENT_FORMAT -> DocumentFormatDialogView.Purpose.FORMAT;
-            case DOCUMENT_OPEN_ENCODING -> DocumentFormatDialogView.Purpose.OPEN;
-            case DOCUMENT_REOPEN_ENCODING -> DocumentFormatDialogView.Purpose.REOPEN;
-            default -> null;
-        };
-        if (purpose != null) {
-            var presentation = sessionContext.activePresentation();
-            var source = presentation instanceof TerminalEditorApp.EditorTab editor ? editor : null;
-            if (source == null && purpose != DocumentFormatDialogView.Purpose.OPEN) {
-                notice().info("Use the source tab to change or reopen its format"); return true;
-            }
-            if (documentIo.busy() || source != null && source.documentSession().document().io().busy()) {
-                notice().info("A file operation is already in progress");
-                return true;
-            }
-            if (purpose == DocumentFormatDialogView.Purpose.REOPEN && state.getCurrentResource() == null) {
-                notice().info("Save this document before reopening it with an encoding");
-                return true;
-            }
-            topMenu.close();
-            cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
-            ui().openFileMode = false;
-            dev.tuink.editor.format.DocumentFormatSummary summary;
-            if (presentation instanceof PreviewTab preview) {
-                FrozenDocumentSource captured = previewSource(preview);
-                boolean finalNewline = captured.text().lineCount() > 1
-                    && captured.text().lineText(captured.text().lineCount() - 1).isEmpty();
-                summary = dev.tuink.editor.format.DocumentFormatSummary.from(captured.metadata(), finalNewline);
-            } else if (source != null) summary = source.documentSession().document().formatSummary();
-            else summary = dev.tuink.editor.format.DocumentFormatSummary.from(
-                dev.tuink.editor.storage.DocumentFileMetadata.newDocument(1), false);
-            String indentation = purpose == DocumentFormatDialogView.Purpose.FORMAT
-                ? source.tabSession().model().indentationStyle().label() : "";
-            ui().formatDialog = new DocumentFormatDialogView.State(purpose, summary, DocumentFormatDialogView.Target.ENCODING,
-                indentation, uiSessionState.tabWidthSetting,
-                purpose == DocumentFormatDialogView.Purpose.FORMAT ? source.tabSession().model().spaceIndentStep() : 0,
-                dev.tuink.language.LanguageModules.detect(
-                    source == null || source.state().getCurrentResource() == null ? null : source.state().getCurrentResource().nameHint(),
-                    source == null ? "" : source.tabSession().model().lineText(0)));
-            if (purpose == DocumentFormatDialogView.Purpose.FORMAT) ui().formatDialog.analysis(source.tabSession().model().indentationSummary());
-            UiModalState modal = UiModalState.documentFormat();
-            setModal(activeEditingView() == null ? modal : modal.bindTo(activeEditingView()));
-            cancelDocumentPointerInteraction();
-            eventLoop.invalidate();
-            return true;
-        }
-        if (command != TuinkCommand.DOCUMENT_FORMAT_APPLY && command != TuinkCommand.DOCUMENT_FORMAT_CANCEL) return false;
-        if (!modalState().isDocumentFormat() || ui().formatDialog == null) return true;
-        if (command == TuinkCommand.DOCUMENT_FORMAT_CANCEL) {
-            closeFormatDialog();
-            return true;
-        }
-        var draft = ui().formatDialog;
-        if (draft.busy) return true;
-        String validation = draft.validationError();
-        if (validation != null) {
-            draft.error = validation;
-            eventLoop.invalidate(); return true;
-        }
-        var access = DocumentFormatPolicy.apply(draft.purpose, activeSurface());
-        if (!access.allowed()) {
-            draft.error = access.refusal();
-            notice().warning(access.refusal());
-            eventLoop.invalidate();
-            return true;
-        }
-        if (draft.purpose == DocumentFormatDialogView.Purpose.OPEN) {
-            var mode = draft.openMode();
-            closeFormatDialog();
-            ui().pickerOpenMode = mode;
-            ui().openFileMode = true;
-            ui().pickerNotice = null;
-            ui().lastPickerDirectoryFailure = null;
-            openFileTree().setRoot(FilePickerOpenWorkflow.initialRoot(currentPresentationPath()));
-            ui().openFileFocusState.focus(OpenFileInputRouter.Focus.LIST);
-            eventLoop.invalidate();
-            return true;
-        }
-        if (draft.purpose == DocumentFormatDialogView.Purpose.REOPEN && state.isDirty() && !draft.confirmDiscard) {
-            draft.confirmDiscard = true;
-            draft.requestedFocus = DocumentFormatDialogView.Target.CANCEL;
-            eventLoop.invalidate();
-            return true;
-        }
-        UiRecipient recipient = currentRecipient();
-        TabUiState owner = recipient.state();
-        TuiDocumentSession document = activeDocument();
-        long submittedNoticeRevision = notice(recipient).revision();
-        formatWorkflow.apply(document, draft, uiSessionState.resourceModeSetting,
-            () -> !disposed && current(recipient) && owner.formatDialog == draft,
-            loaded -> WorkspaceDocuments.findOpenFile(tabs.stream()
-                .filter(tab -> tab.documentSession().document() != document.document())
-                .map(TerminalEditorApp.EditorTab::tabSession).toList(), -1,
-                ((dev.tuink.storage.jvm.FileBaseline) loaded.baseline()).target()) < 0,
-            outcome -> {
-                if (!current(recipient) || owner.formatDialog != draft) return;
-                if (outcome.succeeded()) {
-                    if (draft.purpose == DocumentFormatDialogView.Purpose.REOPEN)
-                        host.externalNotices.clear(document.document().documentId());
-                    owner.formatDialog = null;
-                    setModal(recipient, UiModalState.none());
-                    UiEffects.notice(notice(recipient), SaveWorkflow.Notice.success(outcome.message()), submittedNoticeRevision);
-                } else {
-                    MessageRouting.deliver(outcome.message(), !background(recipient) && modalState().isDocumentFormat(),
-                        message -> draft.error = message,
-                        message -> {
-                            Path path = JvmDocumentStorage.pathOf(document.view().state().getCurrentResource());
-                            notice().error("Document format" + (path == null ? "" : " (" + path + ")") + ": " + message);
-                        });
-                }
-                eventLoop.invalidate();
-            });
-        eventLoop.invalidate();
-        return true;
-    }
+    private boolean handleFormatCommand(TuinkCommand command) { return formatDialog.handle(command); }
 
-    private void closeFormatDialog() {
-        if (sessionContext.active() != null && formatWorkflow.affects(sessionContext.active().documentSession())) formatWorkflow.cancel();
-        cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
-        ui().formatDialog = null;
-        formatPlacement = null;
-        setModal(UiModalState.none());
-        eventLoop.invalidate();
-    }
+    private void closeFormatDialog() { formatDialog.close(); }
 
     private void applyOpenFileResult(FilePickerOpenWorkflow.Result result) {
         applyOpenFileResult(currentRecipient(), result);
@@ -8282,7 +7910,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         final FileOpenContext openContext = context;
         TabUiState owner = recipient.state();
-        boolean publishToOpenedView = !background(recipient) && windowModal.isNone()
+        boolean publishToOpenedView = !background(recipient) && windowUi.windowModal().isNone()
             && context.intentRevision() == inputIntentRevision;
         if (result.pendingOpen() != null) {
             if (documentIo.busy()) {
@@ -8506,7 +8134,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private ViewId activeEditingView() {
         WindowTab selected = sessionContext.activePresentation();
         return selected instanceof TerminalEditorApp.EditorTab source ? source.documentSession().viewId()
-            : selected instanceof PreviewTab preview && preview.source() instanceof PreviewTab.LiveSource live ? live.viewId() : null;
+            : selected instanceof PreviewTab preview && preview.source() instanceof DocumentPreview.LiveSource live ? live.viewId() : null;
     }
 
     private int activeEditingIndex() {
@@ -8514,123 +8142,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         return view == null ? -1 : sessionContext.indexOf(view);
     }
 
-    private SaveWorkflow.Context saveContext() { return saveContext(currentRecipient()); }
-
-    private SaveWorkflow.Context saveContext(UiRecipient recipient) {
-        java.util.Map<ViewId, Integer> displayNumbers = new java.util.HashMap<>();
-        for (int index = 0; index < sessionContext.presentations().size(); index++) {
-            WindowTab presentation = sessionContext.presentations().get(index);
-            if (presentation instanceof TerminalEditorApp.EditorTab source)
-                displayNumbers.put(source.documentSession().viewId(), index + 1);
-            else if (presentation instanceof PreviewTab preview && preview.replacesSource())
-                displayNumbers.put(((PreviewTab.LiveSource) preview.source()).viewId(), index + 1);
+    private void closeSavedSource(ViewId closing) {
+        boolean closingActive = closing.equals(activeEditingView());
+        if (closingActive) { cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED); cancelDocumentPointerInteraction(); }
+        host.closeTab(sessionContext, closing, saveAsSuggestions);
+        if (closingActive) {
+            searchBarPlacement = null; saveAsBarPlacement = null; confirmBarPlacement = null;
+            openFileDialogPlacement = null; openFileTreePlacement = null; helpOverlayPlacement = null;
         }
-        return new SaveWorkflow.Context(tabs.stream().map(TerminalEditorApp.EditorTab::documentSession).toList(),
-            viewIndex(recipient), saveAsSuggestions, recipient.state().overwriteApproval, displayNumbers).withPrepareSave(notesSave);
-    }
-
-    private boolean applyFilenameEffect(SaveFlowController.TextInputEffect effect) {
-        return applyFilenameEffect(currentRecipient(), effect);
-    }
-
-    private boolean applyFilenameEffect(UiRecipient recipient, SaveFlowController.TextInputEffect effect) {
-        if (!current(recipient)) return false;
-        if (UiEffects.filename(recipient.state(), effect)) return true;
-        setModal(recipient, UiModalState.none());
-        if (!background(recipient)) saveAsBarPlacement = null;
-        if (recipient.flow() == UiRecipient.Flow.WINDOW) closeState = ApplicationCloseWorkflow.cancel(closeState);
-        recipient.state().saveAsFocusManager.deactivate(TerminalEditorApp.SAVE_AS_SCOPE_ID);
-        notice(recipient).error("Not enough memory to open Save As; the filename was not changed");
-        return false;
-    }
-
-    private void applySaveResult(SaveWorkflow.Result result) { applySaveResult(currentRecipient(), result, null); }
-
-    private void applySaveResult(UiRecipient origin, SaveWorkflow.Result result, DocumentId savedDocumentId) {
-        ViewId view = result.modalState().targetViewId();
-        if (view == null && result.pendingSave() != null) view = result.pendingSave().session().viewId();
-        if (view == null && result.activateTabIndex() >= 0 && result.activateTabIndex() < tabs.size())
-            view = tabs.get(result.activateTabIndex()).documentSession().viewId();
-        boolean global = origin.flow() == UiRecipient.Flow.WINDOW || globalModal(modalState(origin))
-            || result.modalState().saveContinuation() == SaveContinuation.QUIT
-            || result.pendingSave() != null && isGlobalSave(result.pendingSave());
-        UiRecipient recipient;
-        boolean dismissWindow = globalModal(modalState(origin)) && result.modalState().isNone()
-            && result.activateTabIndex() < 0 && result.closeTabIndex() < 0 && result.pendingSave() == null
-            && result.filename().kind() == SaveFlowController.TextInputEffectKind.NONE;
-        if (dismissWindow) recipient = UiRecipient.window(globalUi, origin.viewId());
-        else if (view == null) recipient = origin;
-        else if (global) recipient = saveRecipient(view, UiRecipient.Flow.WINDOW);
-        else if (view.equals(origin.viewId()) && origin.scope() == UiRecipient.Scope.PRESENTATION) recipient = origin;
-        else recipient = saveRecipient(view, UiRecipient.Flow.LOCAL);
-        if (!current(recipient)) {
-            if (result.pendingSave() != null) result.pendingSave().session().document().io().cancel(result.pendingSave().operation());
-            return;
-        }
-        applySaveResultOnOwner(recipient, result, savedDocumentId, -1, false);
-    }
-
-    private void applySaveResultOnOwner(UiRecipient recipient, SaveWorkflow.Result result, DocumentId savedDocumentId,
-        long submittedNoticeRevision, boolean preserveFilename) {
-        if (result.refreshSavedHighlighter() && (savedDocumentId != null || viewIndex(recipient) >= 0))
-            refreshSavedHighlighter(savedDocumentId == null
-                ? tabs.get(viewIndex(recipient)).documentSession().document().documentId() : savedDocumentId);
-        WindowTab owner = recipient.presentationId() == null ? null : sessionContext.presentation(recipient.presentationId());
-        if (result.activateTabIndex() >= 0 && result.activateTabIndex() < tabs.size() && !background(recipient)
-            && (recipient.flow() == UiRecipient.Flow.WINDOW || !(owner instanceof PreviewTab))) {
-            var target = tabs.get(result.activateTabIndex());
-            if (target.uiState().replacingPreview != null)
-                activatePresentation(sessionContext.presentationIndex(target.documentSession().viewId()));
-            else activateTab(result.activateTabIndex());
-        }
-        if (result.closeTabIndex() >= 0) {
-            ViewId closing = tabs.get(result.closeTabIndex()).documentSession().viewId();
-            boolean closingActive = closing.equals(activeEditingView());
-            if (closingActive) { cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED); cancelDocumentPointerInteraction(); }
-            host.closeTab(sessionContext, closing, saveAsSuggestions);
-            if (closingActive) {
-                searchBarPlacement = null; saveAsBarPlacement = null; confirmBarPlacement = null;
-                openFileDialogPlacement = null; openFileTreePlacement = null; helpOverlayPlacement = null;
-            }
-        }
-        if (!current(recipient)) return;
-        if (!preserveFilename && !applyFilenameEffect(recipient, result.filename())) return;
-        UiRecipient noticeOwner = recipient.flow() == UiRecipient.Flow.WINDOW && globalModal(result.modalState())
-            ? UiRecipient.window(globalUi, recipient.viewId()) : recipient;
-        applySaveNotice(noticeOwner, result.notice(), submittedNoticeRevision);
-        if (recipient.flow() == UiRecipient.Flow.WINDOW || result.modalState().isQuitConfirm()
-            || result.pendingSave() != null && isGlobalSave(result.pendingSave())) {
-            boolean continuesQuit = result.modalState().saveContinuation() == SaveContinuation.QUIT
-                || result.pendingSave() != null && isGlobalSave(result.pendingSave());
-            var progress = !result.running() ? ApplicationCloseWorkflow.SaveProgress.FINISHED
-                : result.modalState().isQuitConfirm() ? ApplicationCloseWorkflow.SaveProgress.CONFIRM
-                : continuesQuit ? ApplicationCloseWorkflow.SaveProgress.CONTINUE
-                : ApplicationCloseWorkflow.SaveProgress.CANCELLED;
-            closeState = ApplicationCloseWorkflow.saveProgress(closeState, recipient, progress);
-        }
-        if (submittedNoticeRevision < 0 || !UiEffects.preserveModal(modalState(recipient), result.modalState(), preserveFilename))
-            setModal(recipient, result.modalState().bindTo(recipient.viewId()));
-        recipient.state().overwriteApproval = result.overwriteApproval();
-        if (result.focusFilename()) UiEffects.focusFilename(recipient.state());
-        if (result.pendingSave() != null && !disposed)
-            startSave(recipient, result.pendingSave(), submittedNoticeRevision);
-    }
-
-    private PreviewTab livePreviewOf(DocumentId documentId) {
-        for (WindowTab tab : sessionContext.presentations()) {
-            if (tab instanceof PreviewTab preview && preview.source() instanceof PreviewTab.LiveSource live
-                && live.documentId().equals(documentId)) return preview;
-        }
-        return null;
-    }
-
-    private void refreshLivePreviewBinding(SaveWorkflow.SaveRequest request) {
-        PreviewTab preview = livePreviewOf(request.session().document().documentId());
-        if (preview == null) return;
-        PreviewTab next = preview.saved();
-        sessionContext.updatePreview(next);
-        var saved = request.session().document().freezeSource();
-        next.uiState().preview.updateBinding(saved.binding(), saved.reopenMode(), next.generation());
     }
 
     private void refreshSavedHighlighter(DocumentId savedDocumentId) {
@@ -8676,155 +8195,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
     }
 
-    private void startSave(SaveWorkflow.SaveRequest request) { startSave(currentRecipient(), request); }
-
-    private void startSave(UiRecipient origin, SaveWorkflow.SaveRequest unsubmitted) {
-        startSave(origin, unsubmitted, -1);
-    }
-
-    private void startSave(UiRecipient origin, SaveWorkflow.SaveRequest unsubmitted, long originalNoticeRevision) {
-        if (disposed) { unsubmitted.session().document().io().stop(); return; }
-        var subject = unsubmitted.session().document();
-        var bound = subject.binding().resource();
-        if (!unsubmitted.externalOverwrite() && !unsubmitted.inspecting() && host.externalNotices.visible(subject.documentId())
-            && bound != null && (unsubmitted.purpose() != SaveWorkflow.SavePurpose.SAVE_AS
-                || bound.id().equals(unsubmitted.operation().resource().id()))) {
-            subject.io().cancel(unsubmitted.operation());
-            try { unsubmitted = unsubmitted.inspectExternalOverwrite(); }
-            catch (IOException failure) { notice(origin).error(failure.getMessage()); return; }
-        }
-        boolean global = origin.flow() == UiRecipient.Flow.WINDOW || isGlobalSave(unsubmitted);
-        UiRecipient recipient = !global && origin.scope() == UiRecipient.Scope.PRESENTATION
-            && Objects.equals(origin.viewId(), unsubmitted.session().viewId()) ? origin
-            : saveRecipient(unsubmitted.session().viewId(), global ? UiRecipient.Flow.WINDOW : UiRecipient.Flow.LOCAL);
-        if (!current(recipient)) { unsubmitted.session().document().io().cancel(unsubmitted.operation()); return; }
-        SaveWorkflow.SaveRequest request = unsubmitted.submission() == null
-            ? unsubmitted.submitted(recipient.state().saveAsInput.text(), recipient.state().filenameRevision) : unsubmitted;
-        if (documentIo.busy()) {
-            request.session().document().io().cancel(request.operation());
-            notice(recipient).info("A file operation is already in progress; retry saving after it finishes");
-            setModal(recipient, request.origin()); return;
-        }
-        pendingSave = request;
-        var notice = notice(recipient);
-        String progress = SaveProgressPresentation.message(request.operation().progress(), saveEscapeAvailable(recipient));
-        if (originalNoticeRevision < 0) notice.info(progress);
-        else UiEffects.information(notice, progress, originalNoticeRevision);
-        String metadataWarning = notesSave.warning(request.session().document().documentId());
-        boolean metadataWarningShown = metadataWarning != null && (originalNoticeRevision < 0 || !UiEffects.preserveNotice(notice, originalNoticeRevision));
-        if (metadataWarningShown)
-            notice.warning(progress + UiSymbols.label(" · ") + metadataWarning);
-        var autoStage = request.purpose() == SaveWorkflow.SavePurpose.CURRENT && !request.inspecting()
-            && request.origin().saveContinuation() == SaveContinuation.NONE ? gitAutoStage(subject) : null;
-        SaveUiAttempt attempt = new SaveUiAttempt(request, recipient,
-            originalNoticeRevision < 0 || metadataWarningShown ? notice.revision() : originalNoticeRevision, autoStage);
-        pendingSaveUi = attempt;
-        documentIo.submitSave(() -> GitAutoStage.perform(autoStage, request::perform), completion -> {
-            boolean currentAttempt = pendingSave == request && pendingSaveUi == attempt;
-            if (currentAttempt) { pendingSave = null; pendingSaveUi = null; }
-            // Domain receipts are processed even when their UI address retired.
-            var work = completion.value();
-            var transition = request.accept(work == null ? null : work.completion(), completion.failure());
-            if (transition instanceof DocumentIoCoordinator.Saved saved) {
-                refreshExplorerAfterSave(saved);
-                if (work.stage() instanceof dev.tuink.project.git.RepositoryStage.AutoStaged) repository.refreshAfterWrite();
-            }
-            else {
-                if (!(transition instanceof DocumentIoCoordinator.Approval) && pendingGitSave != null && pendingGitSave.document().equals(request.session().document().documentId())) pendingGitSave = null;
-                if (transition instanceof DocumentIoCoordinator.Failed) resourcePresence.schedule(request.session().document());
-            }
-            closeOperationCompleted(completion.operation(), transition instanceof DocumentIoCoordinator.Saved
-                ? ApplicationCloseWorkflow.Outcome.SAVED : transition instanceof DocumentIoCoordinator.Ignored
-                ? ApplicationCloseWorkflow.Outcome.CANCELLED : ApplicationCloseWorkflow.Outcome.FAILED);
-            if (transition instanceof DocumentIoCoordinator.Ignored) {
-                if (currentAttempt && !disposed && current(recipient)
-                    && work != null && work.completion().cancelled()) notice(recipient).info("Save cancelled");
-                afterDocumentIo(); return;
-            }
-            if (disposed) {
-                if (current(recipient) && transition instanceof DocumentIoCoordinator.Failed failed)
-                    notice(recipient).error(SaveTargetPolicy.saveErrorMessage(failed.failure()));
-                return;
-            }
-            if (currentAttempt && current(recipient)) {
-                boolean performed = completion.succeeded() && work.completion().succeeded();
-                pagedText.executeInput(() -> completeSaveOnOwner(attempt, transition, performed, work), 128);
-            } else {
-                if (transition instanceof DocumentIoCoordinator.Approval approval) request.session().document().io().cancel(approval.confirmation());
-                if (transition instanceof DocumentIoCoordinator.Saved) {
-                    refreshLivePreviewBinding(request); refreshSavedHighlighter(request.session().document().documentId());
-                    if (currentAttempt && isGlobalSave(request) && closeState.phase() == ApplicationCloseWorkflow.Phase.SAVING) {
-                        UiRecipient window = UiRecipient.window(globalUi, null);
-                        pagedText.executeInput(() -> applySaveResult(window, SaveWorkflow.quit(saveContext(window), ConfirmChoice.SAVE),
-                            request.session().document().documentId()), 128);
-                    }
-                } else if (currentAttempt && isGlobalSave(request) && transition instanceof DocumentIoCoordinator.Failed failed) {
-                    UiRecipient window = UiRecipient.window(globalUi, null);
-                    applySaveResult(window, new SaveWorkflow.Result(true, UiModalState.quitConfirm(), -1, -1,
-                        SaveFlowController.TextInputEffect.none(), SaveWorkflow.Notice.error(SaveTargetPolicy.saveErrorMessage(failed.failure())),
-                        false, false), null);
-                }
-            }
-            afterDocumentIo();
-        });
-    }
-
-    private static boolean isGlobalSave(SaveWorkflow.SaveRequest request) {
-        return request.purpose() == SaveWorkflow.SavePurpose.QUIT || request.origin().saveContinuation() == SaveContinuation.QUIT;
-    }
-
-    private void completeSaveOnOwner(SaveUiAttempt attempt, DocumentIoCoordinator.Transition transition, boolean performed,
-                                     GitAutoStage.Save work) {
-        if (!current(attempt.recipient())) return;
-        SaveWorkflow.SaveRequest request = attempt.request();
-        UiRecipient recipient = attempt.recipient();
-        SaveWorkflow.Result result = SaveWorkflow.complete(saveContext(recipient), request, transition);
-        boolean succeeded = performed && result.notice().kind() != SaveWorkflow.NoticeKind.ERROR;
-        if (transition instanceof DocumentIoCoordinator.Saved saved) {
-            PreviewTab previous = livePreviewOf(request.session().document().documentId());
-            refreshLivePreviewBinding(request);
-            if (previous != null && previous.presentationId().equals(recipient.presentationId()))
-                recipient = recipient.afterAcceptedSaveRebind(livePreviewOf(request.session().document().documentId()), request.operation(), saved);
-        }
-        boolean standalone = request.purpose() == SaveWorkflow.SavePurpose.CURRENT
-            || request.purpose() == SaveWorkflow.SavePurpose.SAVE_AS && request.origin().saveContinuation() == SaveContinuation.NONE;
-        long filenameRevision = request.submission().filenameRevision();
-        boolean sameFilename = recipient.state() == attempt.recipient().state()
-            && recipient.state().filenameRevision == filenameRevision
-            && recipient.state().saveAsInput.text().equals(request.submission().filename());
-        if (request.inspecting() && succeeded && result.pendingSave() != null && standalone) {
-            startSave(recipient, result.pendingSave(), attempt.noticeRevision());
-        } else if (!request.inspecting() && succeeded && standalone) {
-            if (result.refreshSavedHighlighter()) refreshSavedHighlighter(request.session().document().documentId());
-            if (sameFilename) applyFilenameEffect(recipient, result.filename());
-            applySaveNotice(recipient, work.notice(result.notice()), attempt.noticeRevision());
-        } else {
-            // Continuations may address another document. Resolve that stable
-            // target explicitly; the completed owner's edited fields remain its own.
-            ViewId nextView = result.modalState().targetViewId();
-            if (nextView == null && result.pendingSave() != null) nextView = result.pendingSave().session().viewId();
-            if (nextView == null && result.activateTabIndex() >= 0 && result.activateTabIndex() < tabs.size())
-                nextView = tabs.get(result.activateTabIndex()).documentSession().viewId();
-            UiRecipient next = nextView == null || Objects.equals(nextView, recipient.viewId()) ? recipient
-                : saveRecipient(nextView, recipient.flow());
-            if (!current(next)) {
-                if (result.pendingSave() != null) result.pendingSave().session().document().io().cancel(result.pendingSave().operation());
-                return;
-            }
-            boolean sameOwner = next.state() == recipient.state();
-            applySaveResultOnOwner(next, result, request.session().document().documentId(), sameOwner ? attempt.noticeRevision() : -1,
-                sameOwner && !sameFilename);
-        }
-        String metadataWarning = notesSave.warning(request.session().document().documentId());
-        if (transition instanceof DocumentIoCoordinator.Saved && metadataWarning != null && current(recipient)
-            && !notice(recipient).isError() && !UiEffects.preserveNotice(notice(recipient), attempt.noticeRevision()))
-            notice(recipient).warning(work.notice(SaveWorkflow.Notice.success("Saved")).message() + UiSymbols.label(" · ") + metadataWarning);
-    }
-
-    private void applySaveNotice(UiRecipient recipient, SaveWorkflow.Notice effect, long submittedRevision) {
-        if (current(recipient)) UiEffects.notice(notice(recipient), effect, submittedRevision);
-    }
-
     private boolean rejectSavingDocumentEdit() {
         if (formatWorkflow.affects(activeDocument())) {
             notice().info("A format operation is in progress; cancel it to resume editing");
@@ -8835,53 +8205,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         notice().info("Saving this document; editing will resume when the write finishes");
         return true;
-    }
-
-    /** Revoke publication rights before dropping a preparation worker's late reply. */
-    private DocumentIoCoordinator.CancelResult cancelPendingSave(ViewId owner) {
-        if (pendingGitSave != null && (owner == null || sourceView(pendingGitSave.document()) == null
-            || sourceView(pendingGitSave.document()).documentSession().viewId().equals(owner))) pendingGitSave = null;
-        SaveWorkflow.SaveRequest request = pendingSave;
-        if (request == null || owner != null && !owner.equals(request.session().viewId())) {
-            return DocumentIoCoordinator.CancelResult.IDLE;
-        }
-        SaveUiAttempt attempt = pendingSaveUi;
-        DocumentIoCoordinator.CancelResult result = request.session().document().io().cancel(request.operation());
-        if (result == DocumentIoCoordinator.CancelResult.CANCELLED) {
-            documentIo.cancelSave();
-            pendingSave = null;
-            if (pendingSaveUi == attempt) pendingSaveUi = null;
-            if (closeState.phase() != ApplicationCloseWorkflow.Phase.CANCELLING)
-                closeState = ApplicationCloseWorkflow.cancel(closeState);
-            reportSaveStatus(attempt, () -> "Save cancelled", false);
-        } else if (result == DocumentIoCoordinator.CancelResult.DRAINING_WRITE) {
-            reportSaveStatus(attempt, () -> UiSymbols.label("Finishing save…"), false);
-        }
-        return result;
-    }
-
-    private void updateSaveProgress() {
-        SaveUiAttempt attempt = pendingSaveUi;
-        if (attempt == null || pendingSave != attempt.request() || disposed) return;
-        SaveWorkflow.SaveRequest request = attempt.request();
-        if (isGlobalSave(request) && request.operation().publishing())
-            applyCloseDecision(ApplicationCloseWorkflow.publishing(closeState, documentIo.pendingOperation(), System.nanoTime()));
-        reportSaveStatus(attempt,
-            () -> SaveProgressPresentation.message(request.operation().progress(), saveEscapeAvailable(attempt.recipient())), true);
-    }
-
-    private boolean saveEscapeAvailable(UiRecipient recipient) {
-        return !recipient.state().searchMode && !recipient.state().openFileMode && modalState(recipient).isNone()
-            && (background(recipient) || !topMenu.isOpen());
-    }
-
-    private void reportSaveStatus(SaveUiAttempt attempt, Supplier<String> text, boolean preserveAlerts) {
-        if (attempt == null || !current(attempt.recipient())) return;
-        var notice = notice(attempt.recipient());
-        if (preserveAlerts && notice.requiresAttention() || UiEffects.preserveNotice(notice, attempt.noticeRevision())) return;
-        String message = text.get();
-        boolean changed = !message.equals(notice.message);
-        if (changed) { notice.info(message); eventLoop.invalidate(); }
     }
 
     private void afterDocumentIo() { eventLoop.invalidate(); }
@@ -8938,7 +8261,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         gitOperation.close();
         gitGutter.close();
         gitBlameReads.close(0);
-        gitAdvanced.close();gitLocalTools.close();gitRecovery.close();gitRewrite.close();gitStash.close();gitMerge.close();gitNetwork.close();gitWorkflow.close(); gitSavePreparation.close(0); pendingGitSave = null;
+        gitAdvanced.close();gitLocalTools.close();gitRecovery.close();gitRewrite.close();gitStash.close();gitMerge.close();gitNetwork.close();gitWorkflow.close(); gitDocuments.close();
         gitWrites.close(java.util.concurrent.TimeUnit.SECONDS.toNanos(15));
         repository.close();
         fileHistoryRepository.close();
@@ -8966,24 +8289,16 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             else if (tab instanceof GitTextTab git) git.close();
             else tab.uiState().close();
         }
-        globalUi.close();
+        windowUi.globalUi.close();
         cancelPendingOpen();
-        SaveWorkflow.SaveRequest stoppingSave = pendingSave;
-        DocumentIoCoordinator.CancelResult stoppedSave = stoppingSave == null
-            ? DocumentIoCoordinator.CancelResult.IDLE : stoppingSave.session().document().io().stop();
-        for (TerminalEditorApp.EditorTab tab : tabs) tab.documentSession().document().io().stop();
-        if (stoppingSave != null && stoppedSave == DocumentIoCoordinator.CancelResult.CANCELLED) {
-            documentIo.cancelSave();
-            pendingSave = null;
-            pendingSaveUi = null;
-        }
+        saves.stop();
         documentIo.close();
     }
 
     private void syncFrozenRecovery() {
         recoveryAutosave.syncFrozen(sessionContext.presentations().stream()
-            .filter(tab -> tab instanceof PreviewTab preview && preview.source() instanceof PreviewTab.ClosedSnapshot)
-            .map(tab -> ((PreviewTab.ClosedSnapshot) ((PreviewTab) tab).source()).subject()).toList());
+            .filter(tab -> tab instanceof PreviewTab preview && preview.source() instanceof DocumentPreview.ClosedSnapshot)
+            .map(tab -> ((DocumentPreview.ClosedSnapshot) ((PreviewTab) tab).source()).subject()).toList());
     }
 
     private void handlePreviewSaveCommand(PreviewTab preview, TuinkCommand command) {
@@ -8992,28 +8307,15 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             completeOpenEncodingChoice(choice);
             return;
         }
-        if (preview.source() instanceof PreviewTab.ClosedSnapshot) {
-            if (snapshotCloses.containsKey(preview.presentationId())
-                && (command == TuinkCommand.UI_ESCAPE || command == TuinkCommand.APP_QUIT
-                    || choice == ConfirmChoice.CANCEL)) cancelSnapshotClose(preview.presentationId());
-            if (choice != null) snapshotSaves.confirm(preview, choice);
-            else if (command != null) snapshotSaves.input(preview, command);
+        if (preview.source() instanceof DocumentPreview.ClosedSnapshot) {
+            saves.snapshotInput(preview, command, choice);
             return;
         }
-        ViewId owner = ((PreviewTab.LiveSource) preview.source()).viewId();
-        savePresentationOwners.put(owner, preview.presentationId());
+        ViewId owner = ((DocumentPreview.LiveSource) preview.source()).viewId();
+        windowUi.saveOwner(owner, preview.presentationId());
         UiRecipient recipient = UiRecipient.presentation(preview, UiRecipient.Flow.LOCAL);
-        UiModalState modal = modalState(recipient);
-        if (modal.isSaveAs()) {
-            if (command == TuinkCommand.UI_ESCAPE || command == TuinkCommand.APP_QUIT) cancelPendingSave(owner);
-            applySaveResult(recipient, SaveWorkflow.saveAsInput(saveContext(recipient), command, modal,
-                recipient.state().saveAsInput.text()), null);
-        } else if (modal.isSaveOverwriteConfirm() && choice != null)
-            applySaveResult(recipient, SaveWorkflow.overwrite(saveContext(recipient), modal, choice), null);
-        else if (modal.isSaveUtf8Confirm() && choice != null)
-            applySaveResult(recipient, SaveWorkflow.encodingChoice(modal, choice), null);
-        else if (modal.isCloseTabConfirm() && choice != null)
-            applySaveResult(recipient, SaveWorkflow.closeTab(saveContext(recipient), modal, choice), null);
+        if (modalState(recipient).isSaveAs()) saves.inputSaveAs(recipient, command);
+        else if (choice != null) saves.confirmSave(recipient, choice);
     }
 
     private void rangeSearchShortcut(KeyStroke key, OpeningPreviewView view, PartialSearchController search, TextField query) {
@@ -9237,7 +8539,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 host.applyEditorActionResult(effect, sessionContext, tabs, -1, notice(), saveAsSuggestions, renderer);
                 settingsSession.themeChanged();
             }
-            case QUIT -> requestWindowClose(currentRecipient());
+            case QUIT -> saves.requestWindowClose(currentRecipient());
             case SAVE, SAVE_AS -> executeSaveCommand(command);
             case COPY, SELECT_ALL, FIND -> executeCommonContentCommand(command);
         }
@@ -9346,20 +8648,18 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             cancelRecoveryDiscovery(); notice().info("Recovery lookup cancelled; drafts were kept"); return;
         }
         if (sessionContext.activePresentation() instanceof PreviewTab preview
-            && preview.source() instanceof PreviewTab.ClosedSnapshot) snapshotSaves.cancel(preview);
-        else cancelPendingSave(activeEditingView());
+            && preview.source() instanceof DocumentPreview.ClosedSnapshot) snapshotSaves.cancel(preview);
+        else saves.cancelPendingSave(activeEditingView());
     }
 
     private void executeSaveCommand(TuinkCommand command) {
-        presentationCommandTarget().dispatch(command, sessionContext, globalUi);
+        presentationCommandTarget().dispatch(command, sessionContext, windowUi.globalUi);
     }
 
     private void executeDocumentSaveCommand(TuinkCommand command) {
         WindowTab presentation = sessionContext.activePresentation();
-        if (presentation instanceof PreviewTab preview && preview.source() instanceof PreviewTab.ClosedSnapshot) {
-            if (documentIo.busy()) { notice().info("A file operation is already in progress"); return; }
-            if (command == TuinkCommand.DOCUMENT_SAVE_AS) snapshotSaves.openSaveAs(preview);
-            else snapshotSaves.saveCurrent(preview);
+        if (presentation instanceof PreviewTab preview && preview.source() instanceof DocumentPreview.ClosedSnapshot) {
+            saves.saveSnapshot(preview, command);
             return;
         }
         ViewId owner = activeEditingView();
@@ -9370,21 +8670,18 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             || documentIo.busy() && (preview || command == TuinkCommand.DOCUMENT_SAVE && currentPresentationPath() != null)) {
             notice().info("A file operation is already in progress"); return;
         }
-        if (preview) savePresentationOwners.put(owner, presentation.presentationId());
-        else savePresentationOwners.remove(owner);
+        if (preview) windowUi.saveOwner(owner, presentation.presentationId());
+        else windowUi.forgetSaveOwner(owner);
         UiRecipient recipient = currentRecipient();
         Path path = currentPresentationPath();
         var action = EditorActionController.decide(command, running(), modalState(recipient),
             uiSessionState.confirmOnCloseSetting, host.hasDirtyTabs(tabs), false, viewIndex(recipient), path,
             path != null && SaveTargetPolicy.isReadOnlyFile(path));
-        setModal(recipient, action.modalState().bindTo(owner));
-        if (action.notificationError() != null) notice(recipient).error(action.notificationError());
-        applyFilenameEffect(recipient, SaveWorkflow.initialFilename(saveContext(recipient), action.saveAsPreset()));
-        if (action.requestSaveCurrent()) applySaveResult(recipient, SaveWorkflow.saveCurrent(saveContext(recipient)), null);
+        saves.applyAction(recipient, action);
     }
 
     private void executeCommonContentCommand(TuinkCommand command) {
-        presentationCommandTarget().dispatch(command, sessionContext, globalUi);
+        presentationCommandTarget().dispatch(command, sessionContext, windowUi.globalUi);
     }
 
     private PresentationCommands.Target presentationCommandTarget() {
@@ -9421,7 +8718,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (presentation instanceof PreviewTab tab) {
             var preview = tab.uiState().preview;
-            var subject = tab.source() instanceof PreviewTab.ClosedSnapshot frozen ? frozen.subject() : null;
+            var subject = tab.source() instanceof DocumentPreview.ClosedSnapshot frozen ? frozen.subject() : null;
             return new PresentationCommands(
                 action -> {
                     if (action == PresentationCommands.CopyAction.SELECT_ALL) preview.selectAll();
@@ -9504,176 +8801,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         return null;
     }
 
-    private void requestWindowClose(UiRecipient recipient) {
-        if (disposed) return;
-        if (gitWrites.busy()) {
-            pendingGitQuit = recipient;
-            gitOperation.stop(gitOperation.view().id());
-            notice().persistentInfo(UiSymbols.label("Finishing Git operation before quitting…")); eventLoop.invalidate(); return;
-        }
-        for (var request : List.copyOf(snapshotCloses.values()))
-            if (request.quit()) cancelSnapshotClose(request.presentation());
-        applyCloseDecision(ApplicationCloseWorkflow.request(closeState, recipient, documentIo.pendingOperation()));
-    }
+    void checkWindowCloseDeadline(long now) { saves.checkWindowCloseDeadline(now); }
 
-    private boolean confirmDirtyDocuments() {
-        return uiSessionState.confirmOnCloseSetting && (host.hasDirtyTabs(tabs)
-            || sessionContext.presentations().stream().anyMatch(this::unsavedSnapshot));
-    }
-
-    private boolean unsavedSnapshot(WindowTab tab) {
-        return tab instanceof PreviewTab preview && preview.source() instanceof PreviewTab.ClosedSnapshot frozen
-            && (host.deletedNotices.hasUnsavedRemoval(frozen.subject().documentId()) || frozen.subject().unsavedExternalChanges());
-    }
-
-    private void cancelSnapshotClose(PresentationId presentation) {
-        var request = snapshotCloses.remove(presentation);
-        if (request != null && request.quit()) closeState = ApplicationCloseWorkflow.cancel(closeState);
-    }
-
-    private void chooseSnapshotClose(ConfirmChoice choice) {
-        var request = snapshotCloses.get(sessionContext.activePresentation().presentationId());
-        WindowTab current = sessionContext.presentation(request.presentation());
-        if (!(current instanceof PreviewTab preview) || !(preview.source() instanceof PreviewTab.ClosedSnapshot frozen)
-            || frozen.subject() != request.subject()) { cancelSnapshotClose(request.presentation()); setModal(UiModalState.none()); return; }
-        setModal(UiModalState.none());
-        switch (choice) {
-            case CANCEL -> cancelSnapshotClose(request.presentation());
-            case DISCARD -> {
-                snapshotCloses.remove(request.presentation());
-                closeView(sessionContext.presentations().indexOf(preview), true);
-            }
-            case SAVE -> saveSnapshotForClose(preview);
-        }
-        eventLoop.invalidate();
-    }
-
-    private void saveAllForWindow() {
-        pagedText.executeInput(this::saveAllForWindowOnOwner, 128);
-    }
-
-    private void saveAllForWindowOnOwner() {
-        for (WindowTab tab : List.copyOf(sessionContext.presentations())) {
-            if (!unsavedSnapshot(tab)) continue;
-            var preview = (PreviewTab) tab;
-            snapshotCloses.put(preview.presentationId(), new SnapshotClose(preview.presentationId(), ((PreviewTab.ClosedSnapshot) preview.source()).subject(), true));
-            clearWindowModal();
-            activatePresentation(sessionContext.presentations().indexOf(preview));
-            saveSnapshotForClose(preview);
-            eventLoop.invalidate();
-            return;
-        }
-        UiRecipient window = UiRecipient.window(globalUi, null);
-        applySaveResult(window, SaveWorkflow.quit(saveContext(window), ConfirmChoice.SAVE), null);
-    }
-
-    private void saveSnapshotForClose(PreviewTab preview) {
-        var subject = ((PreviewTab.ClosedSnapshot) preview.source()).subject();
-        if (subject.binding().resource() == null) snapshotSaves.openSaveAs(preview);
-        else snapshotSaves.saveCurrent(preview);
-    }
-
-    /** Ordered cancellation precedes any dirty decision or publication wait. */
-    private void prepareWindowClose() {
-        cancelRecoveryRestore();
-        externalChanges.close();
-        cancelPreviewReopen();
-        cancelRecoveryDiscovery();
-        formatWorkflow.cancel();
-        cancelPendingOpen();
-        documentIo.cancelRead();
-        snapshotSaves.cancelPendingForClose();
-        for (WindowTab tab : sessionContext.presentations()) {
-            if (tab instanceof PreviewTab preview && preview.source() instanceof PreviewTab.ClosedSnapshot)
-                snapshotSaves.cancel(preview);
-        }
-        cancelPendingSave(null);
-        var operation = documentIo.pendingOperation();
-        var policy = operation != null && operation == snapshotSaves.pendingOperation()
-            ? ApplicationCloseWorkflow.Policy.SNAPSHOT_RETAIN : ApplicationCloseWorkflow.Policy.LIVE_RECOVERY;
-        var continuation = pendingSave != null && isGlobalSave(pendingSave)
-            ? ApplicationCloseWorkflow.Continuation.SAVE_ALL : ApplicationCloseWorkflow.Continuation.RECHECK_DOCUMENTS;
-        applyCloseDecision(ApplicationCloseWorkflow.prepared(closeState, operation, policy, continuation,
-            System.nanoTime(), confirmDirtyDocuments()));
-    }
-
-    private void applyCloseDecision(ApplicationCloseWorkflow.Decision<UiRecipient, DocumentIoController.Operation> decision) {
-        if (disposed || decision.effect() == ApplicationCloseWorkflow.Effect.NONE && decision.state() == closeState) return;
-        if (decision.effect() == ApplicationCloseWorkflow.Effect.EXPIRE_LIVE_SAVE) {
-            // expireSave may collect a just-ready receipt and run a replacement
-            // operation. Keep the old WAITING state until that check resolves.
-            try { documentIo.expireSave(decision.state().waiting().operation()); }
-            catch (IllegalStateException unknown) { closeState = decision.state(); throw unknown; }
-            return;
-        }
-        closeState = decision.state();
-        switch (decision.effect()) {
-            case NONE, EXIT -> { }
-            case CANCEL_PREPARATION -> prepareWindowClose();
-            case CONFIRM -> setModal(UiRecipient.window(globalUi, null), UiModalState.quitConfirm());
-            case SAVE_ALL -> saveAllForWindow();
-            case WAIT -> {
-                if (current(closeState.recipient())) notice(closeState.recipient()).info(
-                    closeState.waiting().policy() == ApplicationCloseWorkflow.Policy.SNAPSHOT_RETAIN
-                        ? UiSymbols.label("Finishing snapshot save before quitting…") : UiSymbols.label("Finishing save…"));
-            }
-            case RETAIN_SNAPSHOT -> {
-                if (current(closeState.recipient())) notice(closeState.recipient()).warning(
-                    "Snapshot save outcome is still pending; the preview stays open. Verify the file before retrying quit.");
-            }
-            case EXPIRE_LIVE_SAVE -> throw new IllegalStateException("Live expiry must check its exact worker first");
-        }
-        eventLoop.invalidate();
-    }
-
-    void checkWindowCloseDeadline(long now) {
-        var decision = ApplicationCloseWorkflow.tick(closeState, documentIo.pendingOperation(), now);
-        if ((decision.effect() == ApplicationCloseWorkflow.Effect.RETAIN_SNAPSHOT
-            || decision.effect() == ApplicationCloseWorkflow.Effect.EXPIRE_LIVE_SAVE)
-            && documentIo.collect(decision.state().waiting().operation())) return;
-        applyCloseDecision(decision);
-    }
-
-    private void closeOperationCompleted(DocumentIoController.Operation operation, ApplicationCloseWorkflow.Outcome outcome) {
-        if (!disposed) applyCloseDecision(ApplicationCloseWorkflow.completed(closeState, operation, outcome, confirmDirtyDocuments()));
-    }
-
-    private void snapshotSaveCompleted(SnapshotSaveController.Completion completion) {
-        if (completion.transition() instanceof DocumentIoCoordinator.Saved saved) refreshExplorerAfterSave(saved);
-        else if (completion.transition() instanceof DocumentIoCoordinator.Failed) checkCurrentResourcePresence();
-        DocumentId completed = switch (completion.transition()) {
-            case DocumentIoCoordinator.Saved saved -> saved.documentId();
-            case DocumentIoCoordinator.Failed failed -> failed.documentId();
-            case DocumentIoCoordinator.Ignored ignored -> ignored.documentId();
-            case null, default -> null;
-        };
-        for (var request : List.copyOf(snapshotCloses.values())) {
-            if (!request.subject().documentId().equals(completed)
-                || !(sessionContext.presentation(request.presentation()) instanceof PreviewTab preview)
-                || !(preview.source() instanceof PreviewTab.ClosedSnapshot frozen) || frozen.subject() != request.subject()) continue;
-            if (completion.transition() instanceof DocumentIoCoordinator.Saved) {
-                snapshotCloses.remove(request.presentation());
-                if (request.quit()) saveAllForWindow();
-                else closeView(sessionContext.presentations().indexOf(preview), true);
-                eventLoop.invalidate();
-                return;
-            }
-            if (completion.transition() instanceof DocumentIoCoordinator.Failed
-                || completion.transition() instanceof DocumentIoCoordinator.Ignored) cancelSnapshotClose(request.presentation());
-        }
-        closeOperationCompleted(completion.operation(), completion.transition() instanceof DocumentIoCoordinator.Saved
-            ? ApplicationCloseWorkflow.Outcome.SAVED : ApplicationCloseWorkflow.Outcome.FAILED);
-        eventLoop.invalidate();
-    }
+    private void snapshotSaveCompleted(SnapshotSaveController.Completion completion) { saves.snapshotSaveCompleted(completion); }
 
     private void refreshExplorerAfterSave(DocumentIoCoordinator.Saved saved) {
-        stageAfterGitSave(saved);
-        var refSave=pendingRefSave;
-        if(refSave!=null&&refSave.document().equals(saved.documentId())) {
-            pendingRefSave=null;
-            if(refSave.project()==uiSessionState.project.generation()&&gitWorkflowCurrent(refSave.request().location()))pendingRefContinuation=refSave.request();
-            else refSave.request().close();
-        }
+        gitDocuments.saved(saved);
         host.deletedNotices.saved(saved.documentId());
         repository.refresh();
         fileHistoryRepository.refreshAfterWrite();

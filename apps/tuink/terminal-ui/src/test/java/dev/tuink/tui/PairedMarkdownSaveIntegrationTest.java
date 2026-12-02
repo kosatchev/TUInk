@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.editor.storage.FrozenDocumentSource;
@@ -150,7 +150,7 @@ class PairedMarkdownSaveIntegrationTest {
             assertEquals(List.of("unshown shown version"), window.active().tabSession().model().snapshotLines());
             window.command(TuinkCommand.TAB_CLOSE);
             window.await(() -> window.selected() instanceof PreviewTab && window.preview().ready());
-            assertInstanceOf(PreviewTab.LiveSource.class, ((PreviewTab) window.selected()).source());
+            assertInstanceOf(DocumentPreview.LiveSource.class, ((PreviewTab) window.selected()).source());
             assertTrue(window.selected().uiState().modalState.isNone());
             assertSame(session, window.context.source(session.viewId()).documentSession());
             assertEquals(List.of("unshown shown version"), window.context.source(session.viewId()).tabSession().model().snapshotLines());
@@ -179,7 +179,7 @@ class PairedMarkdownSaveIntegrationTest {
         window.await(() -> !window.documentIo.busy() && Files.exists(target));
         assertTrue(window.selected().uiState().modalState.isNone());
     }
-    static PreviewTab.ClosedSnapshot closed(PreviewTab preview) { return assertInstanceOf(PreviewTab.ClosedSnapshot.class, preview.source()); }
+    static DocumentPreview.ClosedSnapshot closed(PreviewTab preview) { return assertInstanceOf(DocumentPreview.ClosedSnapshot.class, preview.source()); }
     static KeyStroke ctrl(KeyStroke.Key key) { return KeyStroke.of(key, KeyStroke.Modifier.CTRL); }
     private static byte[] utf16le(String text) {
         byte[] body = text.getBytes(StandardCharsets.UTF_16LE); byte[] bytes = new byte[body.length + 2];

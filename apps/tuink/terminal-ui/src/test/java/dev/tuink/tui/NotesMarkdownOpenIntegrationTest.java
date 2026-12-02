@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
@@ -46,11 +46,11 @@ class NotesMarkdownOpenIntegrationTest {
                 var source = assertInstanceOf(TerminalEditorApp.EditorTab.class, opened.getFirst());
                 var projection = assertInstanceOf(PreviewTab.class, opened.getLast());
                 assertEquals(source.groupId(), projection.groupId());
-                var live = assertInstanceOf(PreviewTab.LiveSource.class, projection.source());
+                var live = assertInstanceOf(DocumentPreview.LiveSource.class, projection.source());
                 assertEquals(source.documentSession().viewId(), live.viewId());
                 assertEquals(raw, source.tabSession().model().snapshotLines());
             } else if (preview) {
-                var frozen = assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) opened.getFirst()).source());
+                var frozen = assertInstanceOf(DocumentPreview.ClosedSnapshot.class, ((PreviewTab) opened.getFirst()).source());
                 assertEquals(raw, frozen.source().text().lines(), "Preview-only admission retains the complete raw frontmatter snapshot");
             } else assertInstanceOf(TerminalEditorApp.EditorTab.class, opened.getFirst());
             assertSame(original, window.context.source(original.documentSession().viewId()));
@@ -84,7 +84,7 @@ class NotesMarkdownOpenIntegrationTest {
             window.await(() -> searched.equals(selectedPath(window)) && window.selected() instanceof PreviewTab
                 && window.preview().ready() && window.preview().resultTarget() != null && window.preview().resultProjection() != null);
             var preview = assertInstanceOf(PreviewTab.class, window.selected());
-            var frozen = assertInstanceOf(PreviewTab.ClosedSnapshot.class, preview.source());
+            var frozen = assertInstanceOf(DocumentPreview.ClosedSnapshot.class, preview.source());
             assertEquals(searchRaw, frozen.source().text().lines());
             assertFalse(frozen.subject().unsavedExternalChanges()); assertFalse(window.ui.sidebar.focused);
             var target = window.preview().resultTarget();
@@ -136,7 +136,7 @@ class NotesMarkdownOpenIntegrationTest {
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             window.await(() -> !window.documentIo.busy() && outside.equals(selectedPath(window)));
             var preview = assertInstanceOf(PreviewTab.class, window.selected());
-            assertInstanceOf(PreviewTab.ClosedSnapshot.class, preview.source());
+            assertInstanceOf(DocumentPreview.ClosedSnapshot.class, preview.source());
             assertEquals(1, window.tabs.size()); assertEquals(2, window.context.presentations().size());
             assertTrue(window.ui.sidebar.notesMode(), "The opened vault remains the workspace context");
             assertFalse(window.ui.notesMarkdownOpenBothTabsSetting); assertFalse(window.ui.notesMarkdownOpenInPreviewSetting);
@@ -160,7 +160,7 @@ class NotesMarkdownOpenIntegrationTest {
             window.event(ctrl(KeyStroke.Key.P));
             window.await(() -> window.selected() instanceof PreviewTab);
             var projection = assertInstanceOf(PreviewTab.class, window.selected());
-            var live = assertInstanceOf(PreviewTab.LiveSource.class, projection.source());
+            var live = assertInstanceOf(DocumentPreview.LiveSource.class, projection.source());
             assertEquals(source.documentSession().viewId(), live.viewId());
             assertSame(source, window.context.source(live.viewId())); assertTrue(source.state().isDirty());
             notesPreferences(window, true, false);
@@ -222,8 +222,8 @@ class NotesMarkdownOpenIntegrationTest {
     private static Path selectedPath(EditorWindowFixture window) {
         if (window.selected() instanceof TerminalEditorApp.EditorTab source) return JvmDocumentStorage.pathOf(source.state().getCurrentResource());
         if (window.selected() instanceof PreviewTab preview) {
-            if (preview.source() instanceof PreviewTab.ClosedSnapshot frozen) return JvmDocumentStorage.pathOf(frozen.source().binding().resource());
-            var source = window.context.source(((PreviewTab.LiveSource) preview.source()).viewId());
+            if (preview.source() instanceof DocumentPreview.ClosedSnapshot frozen) return JvmDocumentStorage.pathOf(frozen.source().binding().resource());
+            var source = window.context.source(((DocumentPreview.LiveSource) preview.source()).viewId());
             return source == null ? null : JvmDocumentStorage.pathOf(source.state().getCurrentResource());
         }
         return null;

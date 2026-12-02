@@ -1,13 +1,12 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import dev.tuiframe.explorer.Explorer;
-
 import dev.tuink.storage.jvm.JvmDocumentStorage;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import dev.tuiframe.capability.TerminalCapabilities;
 import dev.tuiframe.cell.CellBuffer;
 import dev.tuiframe.geometry.Point;
@@ -26,7 +25,7 @@ import dev.tuink.editor.command.CommandInvocation;
 import dev.tuink.render.RenderPlan;
 import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.tui.flow.AppSettings;
-import dev.tuink.tui.flow.RecoveryStore;
+import dev.tuink.workbench.jvm.recovery.RecoveryStore;
 import dev.tuink.tui.flow.SaveAsSuggestionStore;
 import dev.tuink.tui.flow.SearchFocus;
 import dev.tuink.tui.flow.UiModalState;
@@ -321,11 +320,11 @@ final class EditorWindowFixture implements AutoCloseable {
      */
     PreviewTab captureStandalonePreview() throws InterruptedException {
         var selected = selected();
-        if (selected instanceof PreviewTab preview && preview.source() instanceof PreviewTab.ClosedSnapshot) return preview;
+        if (selected instanceof PreviewTab preview && preview.source() instanceof DocumentPreview.ClosedSnapshot) return preview;
         TerminalEditorApp.EditorTab source;
         PreviewTab preview;
         if (selected instanceof PreviewTab current) {
-            source = context.source(((PreviewTab.LiveSource) current.source()).viewId()); preview = current;
+            source = context.source(((DocumentPreview.LiveSource) current.source()).viewId()); preview = current;
         } else {
             source = (TerminalEditorApp.EditorTab) selected;
             preview = context.previewFor(source.documentSession().viewId());
@@ -343,9 +342,9 @@ final class EditorWindowFixture implements AutoCloseable {
         source.uiState().close();
         frame();
         await(() -> selected() instanceof PreviewTab current && current.presentationId().equals(presentation)
-            && current.source() instanceof PreviewTab.ClosedSnapshot && preview().ready());
+            && current.source() instanceof DocumentPreview.ClosedSnapshot && preview().ready());
         var frozen = (PreviewTab) selected();
-        var captured = ((PreviewTab.ClosedSnapshot) frozen.source()).source();
+        var captured = ((DocumentPreview.ClosedSnapshot) frozen.source()).source();
         org.junit.jupiter.api.Assertions.assertSame(shown.text(), captured.text());
         org.junit.jupiter.api.Assertions.assertSame(shown.metadata(), captured.metadata());
         return frozen;

@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.geometry.Point;
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
@@ -115,7 +115,7 @@ class MarkdownPreviewEligibilityIntegrationTest {
     void savingAnExistingPreviewWithAnotherExtensionPreservesItAndAlwaysAllowsReturningToSource(ActiveSurface.Kind kind) throws Exception {
         try (var window = window("preview-rename-" + kind, "initial.md", kind == ActiveSurface.Kind.FROZEN_PREVIEW)) {
             if (kind == ActiveSurface.Kind.FROZEN_PREVIEW) {
-                assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
+                assertInstanceOf(DocumentPreview.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
                 assertTrue(window.tabs.isEmpty());
             } else window.event(ctrlP());
             window.await(() -> window.preview().ready());

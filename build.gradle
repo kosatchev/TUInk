@@ -26,7 +26,7 @@ apply from: rootProject.file('gradle/scripts/clean.gradle')
 // The build JDK is independent of a library's runtime API baseline. Only the
 // modules already checked against Java 17 belong here; this is not an Android
 // compatibility claim for the remaining editor runtime.
-def java17Libraries = [':editor-search-text', ':project-search', ':unicode-text', ':editor-contract', ':core', ':editor-session',
+def java17Libraries = [':workbench', ':editor-search-text', ':project-search', ':unicode-text', ':editor-contract', ':core', ':editor-session',
                        ':highlight-regex', ':language-modules', ':language-structure', ':editor-diff-jgit', ':markdown-preview',
                        ':markdown-commonmark', ':markdown-math', ':markdown-mermaid', ':notes', ':project-git'] as Set
 
@@ -73,6 +73,8 @@ subprojects {
 }
 
 def allowedProjectDependencies = [
+    ':workbench-jvm': [':workbench', ':core', ':editor-storage-jvm', ':file-operations-jvm', ':notes-jvm', ':project-search-jvm', ':project-git-jvm'] as Set,
+    ':workbench': [':editor-session', ':editor-contract', ':project-git', ':notes', ':markdown-preview'] as Set,
     ':markdown-preview': [':editor-contract'] as Set,
     ':markdown-commonmark': [':markdown-preview'] as Set,
     ':markdown-math': [':markdown-preview'] as Set,
@@ -100,13 +102,15 @@ def allowedProjectDependencies = [
     ':language-modules': [':editor-contract', ':language-structure'] as Set,
     ':language-structure': [':editor-contract', ':markdown-commonmark'] as Set,
     ':highlight-regex' : [':language-modules'] as Set,
-    ':tui'             : [':tuiframe-core', ':tuiframe-jline', ':tuiframe-widgets', ':tuiframe-explorer', ':editor-contract', ':core',
+    ':tui'             : [':workbench-jvm', ':workbench', ':tuiframe-core', ':tuiframe-jline', ':tuiframe-widgets', ':tuiframe-explorer', ':editor-contract', ':core',
                          ':editor-session', ':project-search', ':project-search-jvm', ':render', ':highlight-regex', ':language-modules', ':editor-diff-jgit',
                          ':editor-storage-jvm', ':notes', ':notes-jvm', ':file-operations-jvm', ':markdown-preview', ':markdown-commonmark',
                          ':markdown-math', ':markdown-mermaid', ':project-git', ':project-git-jvm'] as Set,
     ':app'            : [':tui'] as Set
 ]
 def allowedTestProjectDependencies = [
+    ':workbench-jvm': [':unicode-text'] as Set,
+    ':workbench': [':core', ':unicode-text', ':editor-diff-jgit'] as Set,
     ':highlight-regex': [':render'] as Set,
     ':core': [':editor-diff-jgit', ':editor-storage-jvm'] as Set,
     ':editor-storage-jvm': [':unicode-text'] as Set,
@@ -131,6 +135,7 @@ def externallyDependencyFreeProductionConfigurations = [
 ] as Set
 def projectsByPath = subprojects.collectEntries { [(it.path): it] }
 def portableRuntimeProjects = [
+    ':workbench': [':workbench', ':project-git', ':notes', ':project-search', ':editor-session', ':core', ':editor-search-text', ':unicode-text', ':editor-contract', ':language-modules'] as Set,
     ':language-modules': [':language-modules', ':editor-contract'] as Set,
     ':project-git': [':project-git', ':editor-contract'] as Set,
     ':notes': [':notes', ':project-search', ':editor-search-text', ':editor-contract'] as Set,
@@ -190,6 +195,7 @@ dependencies {
     portableJava17Consumer project(':markdown-commonmark')
     portableJava17Consumer project(':markdown-math')
     portableJava17Consumer project(':markdown-mermaid')
+    portableJava17Consumer project(':workbench')
     portableJava17Consumer project(':editor-session')
     portableJava17Consumer project(':project-search')
     portableJava17Consumer project(':highlight-regex')
@@ -295,7 +301,7 @@ def verifyProjectDependencies = tasks.register('verifyProjectDependencies') {
                                     + "${dependency.group}:${dependency.name}"
                             )
                         }
-                        if ([':unicode-text', ':tuiframe-core', ':tuiframe-widgets', ':tuiframe-explorer', ':editor-contract',
+                        if ([':workbench', ':unicode-text', ':tuiframe-core', ':tuiframe-widgets', ':tuiframe-explorer', ':editor-contract',
                              ':editor-session', ':editor-search-text', ':project-search', ':project-git', ':language-modules'].contains(sourceProject.path)
                             && externallyDependencyFreeProductionConfigurations.contains(configuration.name)) {
                             violations.add(

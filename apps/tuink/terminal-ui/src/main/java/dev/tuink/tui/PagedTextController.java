@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.document.PreparedTextRead;
 import dev.tuink.editor.document.TextReadPendingException;

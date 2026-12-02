@@ -27,6 +27,8 @@ TUInk объединяет переносимый движок редактир�
 | `notes-jvm` | Проверка vault-конфигурации, ограниченный каталог и файловые операции Notes |
 | `file-operations-jvm` | Нейтральные файловые операции, receipts, история и порт системной корзины |
 | `editor-session` | Документы, views, presentations, I/O и recovery coordination |
+| `workbench` | Общие application workflows, workspace/Source/Preview, Notes, Git, Markdown semantics и frontend ports, Java 17 |
+| `workbench-jvm` | Файловые receipts, external update, recovery persistence/lifecycle, Notes catalog, project search и Git/document JVM coordination |
 | `editor-storage-jvm` | Файловая система, атомарная запись и Linux metadata |
 | `editor-diff-jgit`, `highlight-regex` | Провайдер diff и совместимый экспорт подсветки из `language-modules` |
 | `markdown-preview` | Immutable Markdown, Math и Mermaid models и provider ports |
@@ -34,7 +36,7 @@ TUInk объединяет переносимый движок редактир�
 | `tuiframe-core`, `tuiframe-jline`, `tuiframe-widgets` | Terminal runtime, cells, text surfaces, geometry, input, presenter и widgets |
 | `tuiframe-explorer` | Сканирование и терминальное файловое дерево, колонки и drag |
 | `render` | Терминальная геометрия редактора и Markdown, подготовленные строки и render plans |
-| `tui` | Окна, focus, команды, настройки и платформенные адаптеры приложения |
+| `tui` | Терминальные окна, focus, input/команды, формы, настройки и подключение общих сценариев |
 | `app` | CLI entry point, launchers и упаковка |
 
 Зависимости направлены к контрактам и переносимым моделям. Engine и session
@@ -79,6 +81,28 @@ CLI-backend требует Git 2.31+, использует `--no-optional-locks`
 с NUL-разделителями, раздельно читает ограниченные stdout/stderr и поддерживает
 отмену и общий deadline. Имя файла хранится в исходных байтах; подпись с
 экранированными управляющими символами не становится путём операции.
+`GitReadController` объединяет замещение и отмену UI-запросов Git, проверку
+захваченного repository context и освобождение неопубликованных prepared plans
+на worker. Ошибка адресуется форме, захваченной при запуске; закрытая или скрытая
+форма передаёт её оконному уведомлению. Фоновый опрос Stash сохраняет собственную
+политику без уведомлений, а сетевые адаптеры — скрытие credentials в диагностике.
+`GitDialogs.State` хранит общий focus, размещение и статус; конкретный вариант
+`GitDialogDrafts` владеет данными операции, её именованными полями и сбросом плана
+при редактировании. Renderer адресует виджеты через `Target`, не переиспользуя
+данные другой формы.
+
+`GitDocumentWorkflow` владеет ожиданием Save/Save copy перед Git-действием,
+подготовкой Stage по квитанции Save и очередью обновления открытых документов
+после записи. Квитанции документа собираются до проверки отменённых продолжений.
+Stage повторно проверяет HEAD, repository context, владельца и binding документа,
+а также SHA-256 и размер сохранённых байтов. Закрытие окна отзывает позднюю
+публикацию Stage и освобождает ожидающие prepared requests.
+`GitDocumentImpact` задаёт область затронутых файлов: worktree, набор точных путей
+или поддерево подмодуля; native Git bytes сохраняются при сопоставлении с bindings.
+Обновление с диска требует прежнего binding и сохраняет появившиеся локальные
+правки. `RepositoryOperationSession` продолжает владеть самой Git-записью,
+её результатом, Stop и Check result.
+
 Статус обновляется по `Alt+R`, после Save и каждые 30 секунд при видимой палитре.
 Смена/закрытие папки отзывает старые ответы; paint, ввод текста и смена Notes
 не запускают Git-команды. HEAD/index/disk не изменяют buffer dirty/savepoint.
@@ -105,7 +129,8 @@ HEAD (включая symbolic identity) и выбранный ref до и пос
 не получает фиктивные index/disk versions или Source mapping. Его Source-порт
 отсутствует; несохранённые документы и их Undo не участвуют в сравнении.
 
-`ResourceRangeOpenRequest` отделяет общий B4 admission от query/options поиска.
+`ResourceRangeRequest` в workbench отделяет общий B4 admission от query/options поиска.
+TUI `ResourceRangeOpenRequest` добавляет файловый адрес и authority конкретной функции.
 Files/Notes Search поставляют оформление и Source/Preview policy; Diff —
 immutable comparison version и явный Source presenter. Переходы проверяют
 инициатора, intent, binding, документ и его text/recovery revision. Неоднозначная
@@ -203,6 +228,92 @@ Update снимка имеют разных владельцев. Файлова
 до публикации. Выбранная в момент завершения вкладка не становится новым
 получателем. Подготовка Save, inspection, overwrite approval и publication
 имеют отдельные фазы; неопределённый исход сохраняет документ или снимок.
+
+`WindowUiController` владеет модальным состоянием окна, адресами сохранения и
+доставкой уведомлений presentation-владельцам. `DocumentFormatController`
+координирует открытие, подтверждение и закрытие формы формата/кодировки;
+`workbench.format.DocumentFormatWorkflow` владеет отменяемой подготовкой и
+публикацией изменения документа; одноимённый TUI adapter захватывает поля формы. Окно подключает эти сценарии к chrome, picker и session.
+
+Прикладной слой разделён на два Gradle-модуля. `workbench` использует Java 17
+и переносимые editor/feature contracts. `workbench-jvm` использует Java 25 и
+подключает filesystem providers. Оба модуля не зависят от терминальных controls,
+rendering и launchers; `tui` собирает их с терминальными представлениями.
+
+| Сценарий | Зафиксированный контракт | Ответственность frontend |
+|---|---|---|
+| Save/Close и Open/Reopen | `DocumentSaveWorkflow`, `SaveQuestion`, `SaveCloseWorkflow`, `DocumentOpenWorkflow`, `DocumentReopenWorkflow`, `ResourceRangeRequest` | Показ вопросов, выбор ресурса, focus и допуск текущего намерения |
+| Format/Reopen | `workbench.format.DocumentFormatWorkflow`, `DocumentFormatSpec`, `Question`, `DocumentChangeLimitException` | Захват полей формы, busy state и подтверждение discard; отмена адресует только свою операцию |
+| Workspace и Source/Preview | `WorkspaceWorkflow.Views`, `DocumentPreview`, `EditorWorkspace`, `ResourceLosses<R>` | Opaque attachment, состояние отображения, suspend/close view; реестр остаётся один |
+| Worker/project lifetime | `DocumentIoController.Operation`, `SearchCoordinator`, `SearchWorker`, `ProjectContext<R>.Token` | Пробуждение event loop и сбор готовых результатов на owner thread |
+| Файлы и внешние изменения | `FileOperationWorkflow.Outcome`, `ExternalChangeController.Outcome`, `ExternalDocumentWorkflow.Host` | Проверка живого владельца и эффекты принятого обновления в представлениях |
+| Recovery | `RecoveryParticipant<C>`, `RecoveryParticipants<C>`, `RecoveryAutosaveService`, `PreparedRecoveryRestore` | Capture viewport/caret; writer получает подготовленный immutable checkpoint |
+| Git и history | `RepositoryService`, `GitReadCoordinator`, `GitWriteWorkflow`, `GitPreparation`, `GitAuthenticationBroker`, `GitDocumentWorkflow.Host<P>`, `FileVersionComparison` provider ports | Формы/review, текущий UI intent, представление вопросов и диагностики |
+| Notes/Search | `NoteGroups.Scope`, `NotesSaveWorkflow<S>`, `NotesDocumentWorkflow`, `NotesInventoryCoordinator`, `NotesCatalogController`, `NotesSearchController`, `ProjectSearchController.Port` | Панели и ввод; поиск получает detached inventory, metadata edit — точную ревизию |
+| Markdown | `MarkdownSemanticService`, `MarkdownParser`, `MarkdownSemanticService.Retention` | Общий budget admission, терминальная либо графическая раскладка и подписки на результат |
+
+Сохранение, Git write и файловые мутации сохраняют долговечный receipt при смене
+формы; заменяемые чтения используют generation/identity fences. Подготовка Git
+review захватывает значения формы на owner thread, а повторный review после Save
+проверяет HEAD, target, scope и lease. Ответ аутентификации адресуется конкретному
+challenge; отмена пробуждает ожидающий worker, завершение очищает retained ответы.
+
+`WorkspaceWorkflow` использует единственный `EditorWorkspace`; `Views<P>` не
+передаёт controls в общий код. `DocumentPreview` хранит live/frozen attachment,
+presentation/group ID, generation и weak proof прочитанного снимка. Переходы
+Source/Preview проверяются также отдельным headless attachment без TUI.
+
+`MarkdownSemanticService` выполняет bounded чтение и маскирование Notes frontmatter
+с сохранением координат, кэширует модели двух последних версий и освобождает их
+через retention port. `MarkdownPreviewService` оставляет у frontend подписки,
+ширину/symbols и терминальную раскладку; общего UI toolkit не появляется.
+
+`WorkbenchBoundaryArchitectureTest` запрещает зависимости общих сценариев от TUI,
+а переносимой части — от файловой системы и JVM adapters. Gradle проверяет
+направление зависимостей, Java 17 variants и runtime closure. Эти Java API остаются
+внутренними incubating contracts согласно [политике совместимости](compatibility.md).
+
+Модуль `apps/tuink/workbench` не зависит от TUI, rendering или JVM storage.
+`DocumentSaveWorkflow` принимает `DocumentSaveSubject`, стабильные view/presentation
+ID и ресурсные handles; выдаёт `SaveQuestion` для target, overwrite, encoding и
+закрытия. `SaveCloseWorkflow` владеет состоянием Close/Quit поверх переносимых
+правил `ApplicationCloseWorkflow`. Живые документы и frozen subjects проходят
+через общие решения; headless-проверки используют storage в памяти.
+`NotesSaveWorkflow` готовит metadata до обычного Save. Выбор имени, файловые
+проверки и оформление сообщений поступают через ограниченные порты.
+
+TUI `SaveWorkflow` и `SnapshotSaveWorkflow` преобразуют общие вопросы в
+терминальные диалоги. `WindowSaveController` и `SnapshotSaveController`
+подключают I/O, адреса UI, focus и chrome. Готовый receipt принимается до проверки
+срока ожидания; смена или закрытие presentation не отбрасывает результат записи
+и не перенаправляет его уведомления другой вкладке. Единственный реестр
+документов и представлений остаётся в `EditorWorkspace`.
+
+`DocumentOpenWorkflow` решает, читать ресурс, активировать существующий view,
+принять matching load или запросить явную кодировку. Повторная проверка alias
+учитывает реально прочитанный ресурс. `DocumentReopenWorkflow` применяет
+подготовленное чтение через session с проверкой discard approval, ревизий,
+принадлежности view и конфликта владения ресурсом. Picker, directory navigation,
+partial/log presentation и форматирование ошибок остаются в TUI.
+
+`ResourceRangeRequest` захватывает immutable live snapshot или выполняет detached
+disk read с проверкой версии. Прикладные правила допуска и reuse frozen source
+общие для интерфейсов. Версии сравниваются через `ResourceVersion.contentFingerprint()`
+либо собственное equality провайдера; тип JVM baseline в общий код не передаётся.
+Frontend дополнительно проверяет workspace membership, presentation lifetime и
+актуальность намерения, затем показывает Source или Preview.
+
+`AvailableText` — immutable модель доступных логических строк и их identities.
+`AvailableTextAssembly` сначала выбирает совместимые поколения и кодировки,
+затем устанавливает границы head/tail и объединяет пересечения одной физической
+строки. Сборка не читает provider и не копирует prefix; Find, selection и renderer
+получают одну модель диапазонов.
+
+`IndentationStructure` задаёт копируемый ограниченный контракт структурного
+анализа. Shell, Python/YAML и языки со скобками имеют независимые состояния и
+проверки завершённости; `LanguageIndentation` использует их общий результат для
+отношений строк и выравнивания. Неопределённый синтаксис сохраняет прежние запреты
+преобразования.
 
 ## Ввод и отрисовка
 

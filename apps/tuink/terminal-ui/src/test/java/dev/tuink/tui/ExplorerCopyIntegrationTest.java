@@ -1,8 +1,8 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-
 import dev.tuiframe.explorer.Explorer;
 import dev.tuiframe.explorer.file.ExplorerFileService;
 import dev.tuiframe.explorer.ui.PathPresentation;
@@ -202,7 +202,7 @@ class ExplorerCopyIntegrationTest {
         Path destination = Files.createDirectory(directory.resolve("destination"));
         try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# original"))) {
             var preview = window.captureStandalonePreview();
-            var frozen = assertInstanceOf(PreviewTab.ClosedSnapshot.class, preview.source());
+            var frozen = assertInstanceOf(DocumentPreview.ClosedSnapshot.class, preview.source());
             var text = frozen.source().text();
             var binding = frozen.source().binding();
             openTree(window, directory);
@@ -213,7 +213,7 @@ class ExplorerCopyIntegrationTest {
             chooseApply(window);
             completed(window);
             var retained = assertInstanceOf(PreviewTab.class, window.selected());
-            var retainedFrozen = assertInstanceOf(PreviewTab.ClosedSnapshot.class, retained.source());
+            var retainedFrozen = assertInstanceOf(DocumentPreview.ClosedSnapshot.class, retained.source());
             assertEquals(preview.presentationId(), retained.presentationId());
             assertSame(frozen.subject(), retainedFrozen.subject());
             assertSame(text, retainedFrozen.source().text());

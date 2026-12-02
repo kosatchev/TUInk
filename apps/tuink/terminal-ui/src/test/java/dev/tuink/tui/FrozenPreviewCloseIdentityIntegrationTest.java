@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.editor.session.document.FrozenDocumentSession;
@@ -190,7 +190,7 @@ class FrozenPreviewCloseIdentityIntegrationTest {
     }
 
     private static FrozenDocumentSession closed(PreviewTab preview) {
-        return assertInstanceOf(PreviewTab.ClosedSnapshot.class, preview.source()).subject();
+        return assertInstanceOf(DocumentPreview.ClosedSnapshot.class, preview.source()).subject();
     }
 
     private static void submitFilename(EditorWindowFixture window, Path target) {

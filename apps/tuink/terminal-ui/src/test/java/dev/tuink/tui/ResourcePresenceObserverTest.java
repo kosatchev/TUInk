@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.jvm.files.ResourcePresenceObserver;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuink.core.CoreDocumentBackend;
 import dev.tuink.core.EditorClipboard;
 import dev.tuink.core.LogicalEditorTextLayout;

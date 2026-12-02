@@ -1,8 +1,9 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.jvm.files.FileOperationWorkflow;
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-
 import dev.tuiframe.input.TextInput;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
 import dev.tuink.tui.command.TuinkCommand;
@@ -38,10 +39,10 @@ class ExplorerNestedLinkRelocationTest {
             var text = subject.snapshot();
             var pending = new ArrayDeque<Runnable>();
             try (var io = new DocumentIoController(pending::add)) {
-                var accepted = new ArrayList<ExplorerFileController.Outcome>();
+                var accepted = new ArrayList<FileOperationWorkflow.Outcome>();
                 var controller = new ExplorerFileController(io,
                     () -> new dev.tuiframe.explorer.file.ExplorerOperations(dev.tuiframe.explorer.file.ExplorerOperations.Access.MANAGE_FILES, new ExplorerFileService()),
-                    () -> List.of(new ExplorerFileController.Binding(subject, expected)), accepted::add, () -> {});
+                    () -> List.of(new FileOperationWorkflow.Binding(subject, expected)), accepted::add, () -> {});
                 controller.open(ExplorerFileService.Action.MOVE, source, directory);
                 pending.remove().run();
                 assertTrue(io.collect());

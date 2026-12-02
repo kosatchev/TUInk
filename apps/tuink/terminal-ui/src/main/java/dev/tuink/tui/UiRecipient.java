@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import dev.tuink.editor.document.PresentationId;
 import dev.tuink.editor.document.ViewId;
 import dev.tuink.editor.session.document.DocumentIoCoordinator;
@@ -37,8 +38,8 @@ record UiRecipient(Scope scope, PresentationId presentationId, ViewId viewId,
     UiRecipient afterAcceptedSaveRebind(PreviewTab next, DocumentIoCoordinator.Work operation,
         DocumentIoCoordinator.Saved accepted) {
         Objects.requireNonNull(accepted); Objects.requireNonNull(operation);
-        var subjectId = next.source() instanceof PreviewTab.LiveSource live ? live.documentId()
-            : ((PreviewTab.ClosedSnapshot) next.source()).subject().documentId();
+        var subjectId = next.source() instanceof DocumentPreview.LiveSource live ? live.documentId()
+            : ((DocumentPreview.ClosedSnapshot) next.source()).subject().documentId();
         if (!operation.documentId().equals(subjectId) || !operation.documentId().equals(accepted.documentId())
             || operation.operationId() != accepted.operationId())
             throw new IllegalArgumentException("Receipt does not belong to this operation");

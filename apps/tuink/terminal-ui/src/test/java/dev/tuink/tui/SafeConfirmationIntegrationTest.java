@@ -4,15 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
 import dev.tuiframe.input.TuiInputEvent;
 import dev.tuink.core.RecoverySnapshot;
 import dev.tuink.tui.command.TuinkCommand;
-import dev.tuink.tui.flow.RecoveryStore;
-import dev.tuink.tui.flow.RecoveryStoreFixtures;
+import dev.tuink.workbench.jvm.recovery.RecoveryStore;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,7 +30,7 @@ class SafeConfirmationIntegrationTest {
     @ValueSource(booleans = {false, true})
     void yesSavesANamedDocumentBeforeQuittingOrClosingItsTab(boolean closeTab) throws Exception {
         Path recoveryDirectory = directory.resolve("recovery");
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory);
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory);
              EditorWindowFixture window = window(store)) {
             window.event(new TextInput("draft "));
             var edited = window.active();
@@ -55,7 +53,7 @@ class SafeConfirmationIntegrationTest {
         boolean closeTab, int columns, TuiInputEvent input
     ) throws Exception {
         Path recoveryDirectory = directory.resolve("recovery");
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory);
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory);
              EditorWindowFixture window = window(store)) {
             window.event(new TextInput("draft "));
             window.resize(24, columns);
@@ -71,7 +69,7 @@ class SafeConfirmationIntegrationTest {
             assertFalse(row.contains("Unsaved") || row.contains("Close ") || row.contains("Enlarge"), row);
             assertNull(window.recoveryManager.finishSession(window.host.toDocumentSessions(window.tabs), false));
         }
-        try (RecoveryStore next = RecoveryStoreFixtures.open(recoveryDirectory)) {
+        try (RecoveryStore next = new RecoveryStore(recoveryDirectory)) {
             List<RecoveryStore.Entry> entries = next.loadAll().entries();
             assertEquals(1, entries.size());
             assertEquals(List.of("draft original"), entries.getFirst().snapshot().lines());
@@ -83,7 +81,7 @@ class SafeConfirmationIntegrationTest {
     void explicitDiscardButtonQuitsOrClosesWithoutSaving(boolean closeTab, boolean pointer)
         throws Exception {
         Path recoveryDirectory = directory.resolve("recovery");
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory);
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory);
              EditorWindowFixture window = window(store)) {
             window.event(new TextInput("draft "));
             assertEquals(1, store.loadAll().entries().size());
@@ -103,7 +101,7 @@ class SafeConfirmationIntegrationTest {
             assertNull(window.recoveryManager.finishSession(window.host.toDocumentSessions(window.tabs), !closeTab));
             assertTrue(store.loadAll().entries().isEmpty());
         }
-        try (RecoveryStore next = RecoveryStoreFixtures.open(recoveryDirectory)) {
+        try (RecoveryStore next = new RecoveryStore(recoveryDirectory)) {
             assertTrue(next.loadAll().entries().isEmpty());
         }
     }
@@ -112,7 +110,7 @@ class SafeConfirmationIntegrationTest {
     @ValueSource(booleans = {false, true})
     void noDiscardsUnsavedChangesAndTheirRecoverySnapshotWithoutWriting(boolean closeTab) throws Exception {
         Path recoveryDirectory = directory.resolve("recovery");
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory);
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory);
              EditorWindowFixture window = window(store)) {
             window.event(new TextInput("draft "));
             assertEquals(1, store.loadAll().entries().size());
@@ -125,7 +123,7 @@ class SafeConfirmationIntegrationTest {
             assertNull(window.recoveryManager.finishSession(window.host.toDocumentSessions(window.tabs), !closeTab));
             assertTrue(store.loadAll().entries().isEmpty());
         }
-        try (RecoveryStore next = RecoveryStoreFixtures.open(recoveryDirectory)) {
+        try (RecoveryStore next = new RecoveryStore(recoveryDirectory)) {
             assertTrue(next.loadAll().entries().isEmpty());
         }
     }

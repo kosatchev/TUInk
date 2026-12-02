@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.project.git.*;
 import dev.tuink.tui.command.TuinkCommand;
@@ -31,15 +32,15 @@ class GitRewriteIntegrationTest {
         assertEquals(at,s.files.selectedIndex());
     }
     void action(EditorWindowFixture w,RepositoryRewrite.Action action) {
-        press(w,GitDialogs.Target.KIND);w.event(KeyStroke.of(KeyStroke.Key.HOME));for(int i=0;i<action.ordinal();i++)w.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));w.event(KeyStroke.of(KeyStroke.Key.ENTER));assertEquals(action,w.ui.gitDialog.rewriteSteps.get(w.ui.gitDialog.files.selectedIndex()).action());
+        press(w,GitDialogs.Target.KIND);w.event(KeyStroke.of(KeyStroke.Key.HOME));for(int i=0;i<action.ordinal();i++)w.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));w.event(KeyStroke.of(KeyStroke.Key.ENTER));assertEquals(action,w.ui.gitDialog.rewrite().steps.get(w.ui.gitDialog.files.selectedIndex()).action());
     }
     void message(EditorWindowFixture w,String text) {
-        var s=w.ui.gitDialog;s.focus.focus(GitDialogs.place(s,new Rect(0,0,w.width,w.height)).scope(),GitDialogs.Target.DESCRIPTION);w.frame();w.command(TuinkCommand.EDIT_SELECT_ALL);w.event(new PasteEvent(text));assertEquals(text,s.description.text());
+        var s=w.ui.gitDialog;s.focus.focus(GitDialogs.place(s,new Rect(0,0,w.width,w.height)).scope(),GitDialogs.Target.DESCRIPTION);w.frame();w.command(TuinkCommand.EDIT_SELECT_ALL);w.event(new PasteEvent(text));assertEquals(text,s.description().text());
     }
     void open(EditorWindowFixture w,TuinkCommand command,String source) throws Exception {
-        global(w,command);ready(w);var s=w.ui.gitDialog;s.name.set(source);apply(w);w.await(()->s.rewriteDraft!=null&&!s.loading&&(s.rewriteMode.rebase()?s.rewriteDraft.spec().upstream():s.rewriteDraft.spec().source()).equals(source));
+        global(w,command);ready(w);var s=w.ui.gitDialog;s.field(GitDialogs.Target.NAME).set(source);apply(w);w.await(()->s.rewrite().draft!=null&&!s.loading&&(s.rewrite().mode.rebase()?s.rewrite().draft.spec().upstream():s.rewrite().draft.spec().source()).equals(source));
     }
-    void review(EditorWindowFixture w) throws Exception {ready(w);if(w.ui.gitDialog.rewritePlan==null)apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading&&w.ui.gitDialog.rewritePlan!=null);}
+    void review(EditorWindowFixture w) throws Exception {ready(w);if(w.ui.gitDialog.rewrite().plan==null)apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading&&w.ui.gitDialog.rewrite().plan!=null);}
     @Test void cherryPickAndRevertRefreshTheSameSourceWithoutAutomaticReloadOrNewLocalVersionIds() throws Exception {
         try(var w=fixture()) {
             var source=w.active();w.command(TuinkCommand.SETTINGS_TOGGLE_LOCAL_HISTORY);var history=source.documentSession().document().localHistory();var ids=history.entries().stream().map(e->e.id()).toList();
@@ -51,10 +52,10 @@ class GitRewriteIntegrationTest {
     @Test void interactiveControlsPreserveOrderActionsAndMessagesAcrossCompactResizeAndRunTheExactPlan() throws Exception {
         try(var w=fixture()) {
             git("switch","-c","topic");String one=commit("one.txt","one\n","ONE"),two=commit("two.txt","two\n","TWO"),fix=commit("fix.txt","fixed\n","FIX"),drop=commit("drop.txt","drop\n","DROP");
-            open(w,TuinkCommand.GIT_INTERACTIVE_REBASE,"main");assertEquals(4,w.ui.gitDialog.rewriteSteps.size());select(w,1);press(w,GitDialogs.Target.REWRITE_UP);assertEquals(two,w.ui.gitDialog.rewriteSteps.getFirst().commit().objectId());
+            open(w,TuinkCommand.GIT_INTERACTIVE_REBASE,"main");assertEquals(4,w.ui.gitDialog.rewrite().steps.size());select(w,1);press(w,GitDialogs.Target.REWRITE_UP);assertEquals(two,w.ui.gitDialog.rewrite().steps.getFirst().commit().objectId());
             select(w,1);action(w,RepositoryRewrite.Action.REWORD);message(w,"RENAMED\n\nUI body\n");select(w,2);action(w,RepositoryRewrite.Action.FIXUP);select(w,3);action(w,RepositoryRewrite.Action.DROP);
-            var retained=w.ui.gitDialog.rewriteSteps;w.resize(10,34);assertEquals(retained,w.ui.gitDialog.rewriteSteps);w.resize(42,120);assertEquals(retained,w.ui.gitDialog.rewriteSteps);
-            review(w);assertEquals(retained,w.ui.gitDialog.rewritePlan.steps());apply(w);finished(w);assertEquals("RENAMED\nTWO",git("log","-2","--format=%s").strip());assertEquals("fixed\n",Files.readString(root.resolve("fix.txt")));assertFalse(Files.exists(root.resolve("drop.txt")));assertEquals("2",git("rev-list","--count","main..HEAD").strip());
+            var retained=w.ui.gitDialog.rewrite().steps;w.resize(10,34);assertEquals(retained,w.ui.gitDialog.rewrite().steps);w.resize(42,120);assertEquals(retained,w.ui.gitDialog.rewrite().steps);
+            review(w);assertEquals(retained,w.ui.gitDialog.rewrite().plan.steps());apply(w);finished(w);assertEquals("RENAMED\nTWO",git("log","-2","--format=%s").strip());assertEquals("fixed\n",Files.readString(root.resolve("fix.txt")));assertFalse(Files.exists(root.resolve("drop.txt")));assertEquals("2",git("rev-list","--count","main..HEAD").strip());
         }
     }
     @Test void invalidFirstFixupDisablesReviewAndCancelPreservesSourceUndoIndexAndRefs() throws Exception {
@@ -72,13 +73,13 @@ class GitRewriteIntegrationTest {
     }
     @Test void changingInputsAfterReviewRequiresAnotherPlanAndMovedRefsCannotStart() throws Exception {
         try(var w=fixture()) {
-            git("switch","-c","topic");commit("one.txt","one\n","ONE");open(w,TuinkCommand.GIT_INTERACTIVE_REBASE,"main");review(w);String head=git("rev-parse","HEAD");w.ui.gitDialog.email.set("HEAD");apply(w);ready(w);assertNull(w.ui.gitDialog.rewritePlan);assertEquals(head,git("rev-parse","HEAD"));
-            w.ui.gitDialog.email.set("");apply(w);ready(w);review(w);git("update-ref","refs/heads/main",git("rev-parse","topic").strip());apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.busy&&!w.ui.gitDialog.error.isEmpty());assertEquals(head,git("rev-parse","HEAD"));assertFalse(Files.exists(root.resolve(".git/rebase-merge")));
+            git("switch","-c","topic");commit("one.txt","one\n","ONE");open(w,TuinkCommand.GIT_INTERACTIVE_REBASE,"main");review(w);String head=git("rev-parse","HEAD");w.ui.gitDialog.field(GitDialogs.Target.EMAIL).set("HEAD");apply(w);ready(w);assertNull(w.ui.gitDialog.rewrite().plan);assertEquals(head,git("rev-parse","HEAD"));
+            w.ui.gitDialog.field(GitDialogs.Target.EMAIL).set("");apply(w);ready(w);review(w);git("update-ref","refs/heads/main",git("rev-parse","topic").strip());apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.busy&&!w.ui.gitDialog.error.isEmpty());assertEquals(head,git("rev-parse","HEAD"));assertFalse(Files.exists(root.resolve(".git/rebase-merge")));
         }
     }
     @Test void autosquashButtonUsesTheSourceTargetAndKeepsTheUnrelatedCommit() throws Exception {
         try(var w=fixture()) {
-            git("switch","-c","topic");commit("one.txt","one\n","ONE");commit("two.txt","two\n","TWO");commit("fix.txt","fixed\n","fixup! ONE");open(w,TuinkCommand.GIT_INTERACTIVE_REBASE,"main");press(w,GitDialogs.Target.REWRITE_AUTOSQUASH);assertEquals(List.of(RepositoryRewrite.Action.PICK,RepositoryRewrite.Action.FIXUP,RepositoryRewrite.Action.PICK),w.ui.gitDialog.rewriteSteps.stream().map(RepositoryRewrite.Step::action).toList());review(w);apply(w);finished(w);assertEquals("2",git("rev-list","--count","main..HEAD").strip());assertEquals("fixed\n",git("show","HEAD^:fix.txt"));
+            git("switch","-c","topic");commit("one.txt","one\n","ONE");commit("two.txt","two\n","TWO");commit("fix.txt","fixed\n","fixup! ONE");open(w,TuinkCommand.GIT_INTERACTIVE_REBASE,"main");press(w,GitDialogs.Target.REWRITE_AUTOSQUASH);assertEquals(List.of(RepositoryRewrite.Action.PICK,RepositoryRewrite.Action.FIXUP,RepositoryRewrite.Action.PICK),w.ui.gitDialog.rewrite().steps.stream().map(RepositoryRewrite.Step::action).toList());review(w);apply(w);finished(w);assertEquals("2",git("rev-list","--count","main..HEAD").strip());assertEquals("fixed\n",git("show","HEAD^:fix.txt"));
         }
     }
     @Test void rebaseConflictUsesTheExistingResultAndContinueEditsItsCommitMessage() throws Exception {
@@ -92,18 +93,18 @@ class GitRewriteIntegrationTest {
     @Test void pullRebaseReviewsLocalCommitsAndKeepsTheServerBranchAtItsFetchedCommit() throws Exception {
         try(var w=fixture()) {
             commit("local.txt","local\n","LOCAL");Path other=root.resolve("other");support.git(root,"clone",root.resolve("server.git").toString(),other.toString());Files.writeString(other.resolve("server.txt"),"server\n");support.git(other,"add","server.txt");support.git(other,"commit","-m","SERVER");support.git(other,"push","origin","main");String server=support.git(other,"rev-parse","HEAD").strip();
-            global(w,TuinkCommand.GIT_PULL_REBASE);ready(w);apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading&&w.ui.gitDialog.networkPlan!=null);assertNotNull(w.ui.gitDialog.networkPlan.rewrite());assertTrue(w.ui.gitDialog.networkPlan.commits().getFirst().contains("LOCAL"));apply(w);finished(w);assertEquals(server,git("rev-parse","HEAD^").strip());assertEquals("LOCAL",git("show","-s","--format=%s").strip());assertEquals("local\n",Files.readString(root.resolve("local.txt")));assertEquals("server\n",Files.readString(root.resolve("server.txt")));assertEquals(server,support.git(root.resolve("server.git"),"rev-parse","main").strip());
+            global(w,TuinkCommand.GIT_PULL_REBASE);ready(w);apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading&&w.ui.gitDialog.network().plan!=null);assertNotNull(w.ui.gitDialog.network().plan.rewrite());assertTrue(w.ui.gitDialog.network().plan.commits().getFirst().contains("LOCAL"));apply(w);finished(w);assertEquals(server,git("rev-parse","HEAD^").strip());assertEquals("LOCAL",git("show","-s","--format=%s").strip());assertEquals("local\n",Files.readString(root.resolve("local.txt")));assertEquals("server\n",Files.readString(root.resolve("server.txt")));assertEquals(server,support.git(root.resolve("server.git"),"rev-parse","main").strip());
         }
     }
     @Test void anEditorFailureRetainsTheInteractiveDraftAndCanBeReviewedAgain() throws Exception {
         try(var w=fixture()) {
-            git("switch","-c","topic");commit("one.txt","one\n","ONE");open(w,TuinkCommand.GIT_INTERACTIVE_REBASE,"main");action(w,RepositoryRewrite.Action.REWORD);message(w,"RETAINED DRAFT\n");review(w);var retained=w.ui.gitDialog.rewriteSteps;String head=git("rev-parse","HEAD");
-            Path hook=root.resolve(".git/hooks/pre-rebase");git("config","core.hooksPath",root.resolve(".git/hooks").toString());Files.writeString(hook,"#!/bin/sh\nfor file in .git/tuink-rewrite-*/sequence.sh; do\n  if [ -f \"$file\" ]; then printf 'exit 1\\n' > \"$file\"; fi\ndone\n");assertTrue(hook.toFile().setExecutable(true));apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading&&!w.ui.gitDialog.busy&&!w.ui.gitDialog.error.isEmpty());assertEquals(retained,w.ui.gitDialog.rewriteSteps);assertEquals(head,git("rev-parse","HEAD"));Files.delete(hook);press(w,GitDialogs.Target.REFRESH);ready(w);assertEquals(retained,w.ui.gitDialog.rewriteSteps);review(w);apply(w);finished(w);assertEquals("RETAINED DRAFT",git("show","-s","--format=%s").strip());
+            git("switch","-c","topic");commit("one.txt","one\n","ONE");open(w,TuinkCommand.GIT_INTERACTIVE_REBASE,"main");action(w,RepositoryRewrite.Action.REWORD);message(w,"RETAINED DRAFT\n");review(w);var retained=w.ui.gitDialog.rewrite().steps;String head=git("rev-parse","HEAD");
+            Path hook=root.resolve(".git/hooks/pre-rebase");git("config","core.hooksPath",root.resolve(".git/hooks").toString());Files.writeString(hook,"#!/bin/sh\nfor file in .git/tuink-rewrite-*/sequence.sh; do\n  if [ -f \"$file\" ]; then printf 'exit 1\\n' > \"$file\"; fi\ndone\n");assertTrue(hook.toFile().setExecutable(true));apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading&&!w.ui.gitDialog.busy&&!w.ui.gitDialog.error.isEmpty());assertEquals(retained,w.ui.gitDialog.rewrite().steps);assertEquals(head,git("rev-parse","HEAD"));Files.delete(hook);press(w,GitDialogs.Target.REFRESH);ready(w);assertEquals(retained,w.ui.gitDialog.rewrite().steps);review(w);apply(w);finished(w);assertEquals("RETAINED DRAFT",git("show","-s","--format=%s").strip());
         }
     }
     @Test void mergeParentPickerIsExplicitAndUsesNativeDisabledStylingBeforeSelection() throws Exception {
         try(var w=fixture()) {
-            git("switch","-c","topic");commit("topic.txt","topic\n","TOPIC");git("switch","main");commit("main.txt","main\n","MAIN");git("merge","--no-ff","topic","-m","MERGED");global(w,TuinkCommand.GIT_REVERT);ready(w);var s=w.ui.gitDialog;assertEquals(2,s.rewriteDraft.commits().getFirst().parents().size());assertFalse(GitDialogs.place(s,new Rect(0,0,w.width,w.height)).scope().target(GitDialogs.Target.APPLY).orElseThrow().focusEligible());press(w,GitDialogs.Target.SOURCE_PICKER);w.event(KeyStroke.of(KeyStroke.Key.HOME));w.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));w.event(KeyStroke.of(KeyStroke.Key.ENTER));assertEquals("1",s.sourcePicker.value());apply(w);ready(w);review(w);apply(w);finished(w);assertFalse(Files.exists(root.resolve("topic.txt")));assertEquals("main\n",Files.readString(root.resolve("main.txt")));
+            git("switch","-c","topic");commit("topic.txt","topic\n","TOPIC");git("switch","main");commit("main.txt","main\n","MAIN");git("merge","--no-ff","topic","-m","MERGED");global(w,TuinkCommand.GIT_REVERT);ready(w);var s=w.ui.gitDialog;assertEquals(2,s.rewrite().draft.commits().getFirst().parents().size());assertFalse(GitDialogs.place(s,new Rect(0,0,w.width,w.height)).scope().target(GitDialogs.Target.APPLY).orElseThrow().focusEligible());press(w,GitDialogs.Target.SOURCE_PICKER);w.event(KeyStroke.of(KeyStroke.Key.HOME));w.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));w.event(KeyStroke.of(KeyStroke.Key.ENTER));assertEquals("1",s.sourcePicker.value());apply(w);ready(w);review(w);apply(w);finished(w);assertFalse(Files.exists(root.resolve("topic.txt")));assertEquals("main\n",Files.readString(root.resolve("main.txt")));
         }
     }
     @Test void saveCopyPreservesTheDraftAndUndoWhileTheOriginalFileIsReplayed() throws Exception {
@@ -114,13 +115,13 @@ class GitRewriteIntegrationTest {
     @Test void replayReconcilesStandalonePreviewAndNotesWithoutAutomaticReload() throws Exception {
         try(var w=fixture()) {
             Files.writeString(root.resolve("note.md"),"# Before\n");var vault=dev.tuink.notes.jvm.VaultConfiguration.defaults(root);dev.tuink.notes.jvm.VaultConfiguration.create(vault,dev.tuink.editor.storage.StorageOperation.untracked());git("add","note.md",".tuink/vault.json");git("commit","-m","DOCUMENTS");w.controller.openFolder(root);w.await(()->w.ui.notesAvailable);w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
-            w.command(TuinkCommand.TAB_NEW);w.controller.openInitialPath(root.resolve("note.md"),dev.tuink.editor.storage.DocumentOpenMode.DETECT);w.await(()->w.selected() instanceof TerminalEditorApp.EditorTab t&&t.tabSession().model().getLine(0).equals("# Before"));w.ui.markdownOpenBothTabsSetting=true;w.ui.markdownReplaceTabOnToggleSetting=false;var preview=w.captureStandalonePreview();var frozen=((PreviewTab.ClosedSnapshot)preview.source()).subject();
+            w.command(TuinkCommand.TAB_NEW);w.controller.openInitialPath(root.resolve("note.md"),dev.tuink.editor.storage.DocumentOpenMode.DETECT);w.await(()->w.selected() instanceof TerminalEditorApp.EditorTab t&&t.tabSession().model().getLine(0).equals("# Before"));w.ui.markdownOpenBothTabsSetting=true;w.ui.markdownReplaceTabOnToggleSetting=false;var preview=w.captureStandalonePreview();var frozen=((DocumentPreview.ClosedSnapshot)preview.source()).subject();
             git("switch","-c","topic");Files.writeString(root.resolve("note.md"),"# After\n");Files.writeString(vault.notesRoot().resolve("incoming.md"),"# Incoming\n");git("add","note.md",root.relativize(vault.notesRoot().resolve("incoming.md")).toString());git("commit","-m","PREVIEW NOTES");String target=git("rev-parse","HEAD").strip();git("switch","main");open(w,TuinkCommand.GIT_CHERRY_PICK,target);review(w);apply(w);finished(w);w.await(()->frozen.source().text().lineText(0).toString().equals("# After"));w.await(()->w.ui.notesAvailable&&w.ui.sidebar.notes.rows().stream().anyMatch(row->row.label().contains("All notes (1)")));assertEquals("# Incoming\n",Files.readString(vault.notesRoot().resolve("incoming.md")));
         }
     }
     @Test void aCleanRebaseIndexShowsTheExistingHeadMessageAsDisabledReadOnlyInput() throws Exception {
         try(var w=fixture()) {
-            git("switch","-c","topic");commit("file.txt","topic\n","TOPIC");git("switch","main");commit("file.txt","main\n","MAIN");git("switch","topic");open(w,TuinkCommand.GIT_REBASE,"main");review(w);apply(w);w.await(()->!w.ui.gitWriteBusy&&w.ui.gitDialog==null);Files.writeString(root.resolve("file.txt"),"main\n");git("add","file.txt");global(w,TuinkCommand.GIT_REFRESH);w.await(()->w.ui.gitMergeState!=null&&w.ui.gitMergeState.canContinue());global(w,TuinkCommand.GIT_CONTINUE);ready(w);var s=w.ui.gitDialog;assertFalse(s.rewriteMessageEditable);assertEquals("MAIN",s.description.text().strip());assertFalse(GitDialogs.place(s,new Rect(0,0,w.width,w.height)).scope().target(GitDialogs.Target.DESCRIPTION).orElseThrow().focusEligible());w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));assertTrue(Files.isDirectory(root.resolve(".git/rebase-merge")));
+            git("switch","-c","topic");commit("file.txt","topic\n","TOPIC");git("switch","main");commit("file.txt","main\n","MAIN");git("switch","topic");open(w,TuinkCommand.GIT_REBASE,"main");review(w);apply(w);w.await(()->!w.ui.gitWriteBusy&&w.ui.gitDialog==null);Files.writeString(root.resolve("file.txt"),"main\n");git("add","file.txt");global(w,TuinkCommand.GIT_REFRESH);w.await(()->w.ui.gitMergeState!=null&&w.ui.gitMergeState.canContinue());global(w,TuinkCommand.GIT_CONTINUE);ready(w);var s=w.ui.gitDialog;assertFalse(s.rewrite().messageEditable);assertEquals("MAIN",s.description().text().strip());assertFalse(GitDialogs.place(s,new Rect(0,0,w.width,w.height)).scope().target(GitDialogs.Target.DESCRIPTION).orElseThrow().focusEligible());w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));assertTrue(Files.isDirectory(root.resolve(".git/rebase-merge")));
         }
     }
 }

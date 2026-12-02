@@ -358,7 +358,7 @@ CPU/диска менять на это обычный путь открытия
 [открытие и история](../libs/editor/engine/src/main/java/dev/tuink/core/EditorEngine.java),
 [дисковое чтение и публикация префиксов](../libs/editor/storage-jvm/src/main/java/dev/tuink/storage/jvm/PagedFileText.java),
 [контракт полного recovery](../libs/editor/engine/src/main/java/dev/tuink/core/RecoverySnapshot.java)
-и [сегментированное сохранение](../apps/tuink/terminal-ui/src/main/java/dev/tuink/tui/flow/RecoverySegments.java).
+и [сегментированное сохранение](../apps/tuink/workbench-jvm/src/main/java/dev/tuink/workbench/jvm/recovery/RecoverySegments.java).
 
 ## Проверки и критерии выбора решений
 

@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import dev.tuink.core.SearchMatcher;
 import dev.tuink.core.SearchOperationContext;
 import dev.tuink.editor.search.SearchOptions;

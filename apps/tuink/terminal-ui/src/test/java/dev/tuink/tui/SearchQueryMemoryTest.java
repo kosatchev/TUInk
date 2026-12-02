@@ -42,7 +42,7 @@ class SearchQueryMemoryTest {
         for (String name : List.of(
             getClass().getName(), "dev.tuink.tui.SearchPresentation", "dev.tuink.core.EditorEngine", "dev.tuink.core.SearchMatcher", "dev.tuink.language.LanguageModules",
             "dev.tuink.editor.language.LanguageRegistry", "dev.tuink.unicode.GraphemeText", "dev.tuiframe.widget.TextField",
-            "dev.tuiframe.cell.CellBuffer"
+            "dev.tuiframe.cell.CellBuffer", "dev.tuink.workbench.concurrent.DocumentIoController"
         )) locations.add(Path.of(Class.forName(name, false, getClass().getClassLoader())
             .getProtectionDomain().getCodeSource().getLocation().toURI()).toString());
         Path outputFile = diagnostics.resolve(heap + "-" + mode + ".log");

@@ -1,7 +1,11 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.jvm.search.ProjectSearchController;
+import dev.tuink.workbench.notes.NotesSearchController;
+import dev.tuink.workbench.concurrent.DocumentIoController;
+import dev.tuink.workbench.concurrent.SearchCoordinator;
+import dev.tuink.workbench.concurrent.SearchWorker;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.notes.NoteDocument;
 import dev.tuink.notes.NotesSearch;

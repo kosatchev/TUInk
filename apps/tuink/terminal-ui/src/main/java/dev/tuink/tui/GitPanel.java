@@ -1,7 +1,6 @@
 package dev.tuink.tui;
 
 import dev.tuink.project.git.jvm.GitPaths;
-
 import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.GitPath;
 import dev.tuink.project.git.RepositoryService;

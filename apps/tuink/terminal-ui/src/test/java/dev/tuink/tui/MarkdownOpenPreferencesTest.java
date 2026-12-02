@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
@@ -24,7 +24,7 @@ class MarkdownOpenPreferencesTest {
         try (var window = new EditorWindowFixture(directory, "initial.MD", List.of("# Initial", "body"), settings(both, preview))) {
             assertPresentation(window, both, preview, window.document);
             if (preview && !both) {
-                var snapshot = assertInstanceOf(PreviewTab.ClosedSnapshot.class,
+                var snapshot = assertInstanceOf(DocumentPreview.ClosedSnapshot.class,
                     ((PreviewTab) window.selected()).source());
                 assertEquals(List.of("# Initial", "body"), snapshot.source().text().lines());
                 window.event(KeyStroke.of(KeyStroke.Key.P, KeyStroke.Modifier.CTRL));
@@ -59,9 +59,9 @@ class MarkdownOpenPreferencesTest {
                 var source = assertInstanceOf(TerminalEditorApp.EditorTab.class, opened.get(0));
                 var projection = assertInstanceOf(PreviewTab.class, opened.get(1));
                 assertEquals(source.groupId(), projection.groupId());
-                assertInstanceOf(PreviewTab.LiveSource.class, projection.source());
+                assertInstanceOf(DocumentPreview.LiveSource.class, projection.source());
             } else if (preview) {
-                assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) opened.get(0)).source());
+                assertInstanceOf(DocumentPreview.ClosedSnapshot.class, ((PreviewTab) opened.get(0)).source());
                 assertEquals(1, window.tabs.size(), "Only the dirty original retains an editing engine");
             }
         }
@@ -76,7 +76,7 @@ class MarkdownOpenPreferencesTest {
             assertEquals(1, window.context.presentations().size());
             assertTrue(source.state().isDirty());
             window.event(KeyStroke.of(KeyStroke.Key.P, KeyStroke.Modifier.CTRL));
-            assertInstanceOf(PreviewTab.LiveSource.class, ((PreviewTab) window.selected()).source());
+            assertInstanceOf(DocumentPreview.LiveSource.class, ((PreviewTab) window.selected()).source());
             assertEquals(2, window.context.presentations().size());
             assertTrue(source.state().isDirty());
             window.event(KeyStroke.of(KeyStroke.Key.P, KeyStroke.Modifier.CTRL));

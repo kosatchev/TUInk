@@ -506,6 +506,32 @@ HEAD, staged и unstaged одного файла, dirty buffer отдельно 
 
 ## 7 Внедрение Desktop
 
+Подготовка Save/Close выполнена отдельным вертикальным срезом: модуль
+`apps/tuink/workbench` содержит `DocumentSaveWorkflow`, `SaveQuestion` и
+`SaveCloseWorkflow` без зависимости от TUI и JVM storage. Source и frozen Save
+в TUI подключены к этим решениям; headless-сценарии проверяют запросы target,
+overwrite и encoding, Save All, отмену и поздние результаты.
+
+Следующий срез выполнен в `workbench.open`: `DocumentOpenWorkflow`,
+`DocumentReopenWorkflow` и `ResourceRangeRequest` содержат общие решения открытия,
+допуска повторного чтения и перехода к версии/диапазону. TUI использует их для
+picker/startup, frozen-source reopen и навигации Search/Notes/Git; alias lookup,
+диалоги и partial/log presentation остаются в адаптере. Headless-сценарии
+проверяют отмену, поздние ответы, сохранность новых правок и версии без файлового
+провайдера.
+
+**Выполнено 01.12.2026:** выделены общая координация worker/project lifetime,
+workspace и Source/Preview; файловые receipts и external update; autosave/restore
+lifecycle и recovery persistence; Git reads/writes/review/authentication и
+согласование документов; Format/Reopen; Notes save/edit/navigation, синхронизация
+live inventory, catalog/search и Markdown
+semantic preparation/cache. JVM-сценарии находятся в `apps/tuink/workbench-jvm`,
+переносимые решения — в `apps/tuink/workbench`. TUI подключён к этим же операциям;
+терминальные формы, focus, viewport и раскладка остаются frontend adapters.
+Контракты и проверяющие их gates перечислены в [карте архитектуры](00-architecture.md).
+Проверки headless attachment подтверждают отдельный потребитель общих сценариев;
+реальный GUI, IME и графическая геометрия ещё требуют этапов ниже.
+
 **Зависимости:** прототипы используют существующую session; основной перенос
 опирается на A1–A2 и выполняет нужные B-работы по мере подключения функций.
 

@@ -1,5 +1,13 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.jvm.notes.NotesFileWorkflow;
+import dev.tuink.workbench.notes.NotesDocumentWorkflow;
+import static dev.tuink.workbench.notes.NotesDocumentWorkflow.position;
+import dev.tuink.workbench.jvm.notes.NotesCatalogController;
+import dev.tuink.workbench.notes.NotesSearchController;
+import dev.tuink.workbench.jvm.files.FileOperationWorkflow;
+import dev.tuink.workbench.concurrent.DocumentIoController;
+import dev.tuink.workbench.open.ResourceRangeRequest;
 import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.explorer.file.ExplorerOperations;
 import dev.tuink.editor.command.DocumentCommandTarget;
@@ -52,8 +60,8 @@ final class NotesWorkbench implements AutoCloseable {
         void modal(boolean visible);
         void focus(TuiDocumentSession source);
         void notice(String text, boolean error);
-        List<ExplorerFileController.Binding> bindings();
-        void fileReceipt(ExplorerFileController.Outcome outcome);
+        List<FileOperationWorkflow.Binding> bindings();
+        void fileReceipt(FileOperationWorkflow.Outcome outcome);
         void invalidate();
     }
     record OpenRequest(Object vault, long authorization, Path path, Object version, Consumer<TuiDocumentSession> accept,
@@ -62,20 +70,15 @@ final class NotesWorkbench implements AutoCloseable {
             this(vault, authorization, path, version, accept, false);
         }
     }
-    private record ParsedEdit(NoteDocument parsed, WorkspaceEdit edit) {}
-    private record ImportedAttachment(VaultFiles.AttachmentReceipt receipt, ExplorerFileController.Outcome outcome) {}
+    private record ImportedAttachment(VaultFiles.AttachmentReceipt receipt, FileOperationWorkflow.Outcome outcome) {}
     private final UiSessionState ui;
     private final DocumentIoController io;
     private final PagedTextController text;
     private final Host host;
     final NotesCatalogController catalog;
     final NotesSearchController search;
-    private final Map<DocumentId, NotesCatalogController.Source> captured = new LinkedHashMap<>();
-    private Map<String, Object> searchVersions = Map.of();
-    private Set<NotesPanel.Scope> searchScopes;
-    private long shownRevision = -1, membershipRevision, authorization, modeGeneration;
-    private long inventoryRevision = -1;
-    private Object inventoryVault;
+    private final dev.tuink.workbench.jvm.notes.NotesInventoryCoordinator inventory;
+    private long shownRevision = -1, authorization, modeGeneration;
     private Object shownIdentity;
     private TuiDocumentSession dialogSource;
     private DocumentCommandTarget dialogTarget;
@@ -86,46 +89,27 @@ final class NotesWorkbench implements AutoCloseable {
     private boolean closed, focusOverviewAfterConfiguration;
 
     NotesWorkbench(UiSessionState ui, DocumentIoController io, PagedTextController text, Host host) {
-        this(ui, io, text, host, new NotesCatalogController(host::invalidate), new NotesSearchController(host::invalidate));
+        this(ui, io, text, host, new NotesCatalogController(host::invalidate, UiSymbols::label), new NotesSearchController(host::invalidate));
     }
     NotesWorkbench(UiSessionState ui, DocumentIoController io, PagedTextController text, Host host,
                    NotesCatalogController catalog, NotesSearchController search) {
         this.ui = ui; this.io = io; this.text = text; this.host = host;
         this.catalog = Objects.requireNonNull(catalog); this.search = Objects.requireNonNull(search);
+        this.inventory = new dev.tuink.workbench.jvm.notes.NotesInventoryCoordinator(catalog, search, host::revokeSearchNavigation);
         search.active(ui.sidebar.notesMode(), System.nanoTime());
     }
     void openProject(Path root) {
         host.revokeSearchNavigation();
-        authorization++; cancel(); captured.clear(); searchVersions = Map.of(); searchScopes = null;
+        authorization++; cancel();
         ui.sidebar.notesSearch.scope(ui.sidebar.notes.scope());
-        inventoryRevision = -1; inventoryVault = null;
-        mode(false); ui.notesAvailable = false; ui.notesAutomatic = false; catalog.open(root);
-        search.inventory(catalog.identity(), ++membershipRevision, List.of(), System.nanoTime());
-        search.stop();
+        mode(false); ui.notesAvailable = false; ui.notesAutomatic = false; inventory.open(root, System.nanoTime());
         shownRevision = -1; shownIdentity = null;
     }
     boolean tick(long now) {
         if (closed) return false;
         search.preferences(ui.searchPreferences.automatic(), ui.searchPreferences.maximumMatches());
         search.active(ui.sidebar.notesMode(), now);
-        boolean changed = catalog.collect(now);
-        var next = new LinkedHashMap<DocumentId, NotesCatalogController.Source>();
-        for (var session : host.sources()) {
-            var document = session.document(); var id = document.documentId();
-            Path path = sourcePath(session);
-            if (!catalog.contains(path) || next.containsKey(id)) continue;
-            long revision = session.view().model().revision(); boolean dirty = session.view().state().isDirty();
-            long stateRevision = document.status().recoveryRevision();
-            long metadataBase = catalog.parsedRevision(path, id);
-            int firstChanged = metadataBase < 0 ? 0 : session.view().model().firstChangedLineSince(metadataBase);
-            var previous = captured.get(id);
-            var source = previous != null && previous.path().equals(path.toAbsolutePath().normalize())
-                && previous.snapshot().revision() == revision && previous.dirty() == dirty && previous.stateRevision() == stateRevision ? previous
-                : new NotesCatalogController.Source(path, document.snapshot(), dirty, stateRevision, metadataBase, firstChanged);
-            next.put(id, source);
-        }
-        captured.clear(); captured.putAll(next);
-        catalog.sources(List.copyOf(captured.values()), now);
+        boolean changed = inventory.collect(host.sources().stream().map(source -> new LiveNote(source, sourcePath(source))).toList(), now);
         ui.notesAvailable = catalog.configuration() != null;
         ui.notesAutomatic = ui.notesAvailable && catalog.configuration().configuration().automatic();
         if (shownIdentity != catalog.identity()) {
@@ -143,39 +127,22 @@ final class NotesWorkbench implements AutoCloseable {
             ui.sidebar.notesSearch.titles(catalog.notes().stream().collect(java.util.stream.Collectors.toUnmodifiableMap(
                 note -> note.path().toString(), NotesCatalogController.Note::title)));
         }
-        boolean uncertain = ui.sidebar.notesMode() && catalog.membershipPending();
-        if (uncertain) search.freezeCoverage();
-        updateInventory(now);
-        if (uncertain) search.freezeCoverage(); else if (ui.sidebar.notesMode()) search.resumeCoverage(now);
-        if (search.collect(now)) changed = true;
-        var observed = search.state();
-        if (!catalog.complete() && observed.finished() != null && observed.finished().outcome() == NotesSearch.Outcome.COMPLETE) {
-            var finished = observed.finished();
-            observed = new NotesSearchController.State(observed.query(), observed.caseSensitive(), observed.generation(), observed.resultGeneration(),
-                observed.membershipRevision(), observed.pending(), observed.running(), observed.stale(), observed.hits(), observed.issues(), observed.progress(),
-                new NotesSearch.Finished(NotesSearch.Outcome.PARTIAL, finished.notes(), finished.matchingNotes(), finished.matches(), finished.skipped(),
-                    "Notes inventory is incomplete"), observed.error(), observed.options());
-        }
-        ui.sidebar.notesSearch.update(observed);
+        if (inventory.collectSearch(ui.sidebar.notesMode(), shownRevision >= 0, ui.sidebar.notesSearch.selectedScopes(),
+            ui.sidebar.notesSearch.query().text(), ui.sidebar.notesSearch.options(), now)) changed = true;
+        ui.sidebar.notesSearch.update(inventory.observation());
         return changed;
     }
+    private record LiveNote(TuiDocumentSession source, Path path) implements dev.tuink.workbench.jvm.notes.NotesInventoryCoordinator.LiveDocument {
+        public DocumentId id() { return source.document().documentId(); }
+        public long revision() { return source.view().model().revision(); }
+        public boolean dirty() { return source.view().state().isDirty(); }
+        public long stateRevision() { return source.document().status().recoveryRevision(); }
+        public DocumentSnapshot snapshot() { return source.document().snapshot(); }
+        public int firstChangedLineSince(long revision) { return source.view().model().firstChangedLineSince(revision); }
+    }
     private void updateInventory(long now) {
-        Set<NotesPanel.Scope> scopes = Set.copyOf(ui.sidebar.notesSearch.selectedScopes());
-        if (!ui.sidebar.notesMode() || shownRevision < 0 || inventoryRevision == catalog.revision()
-            && inventoryVault == catalog.identity() && Objects.equals(searchScopes, scopes)) return;
-        var inputs = catalog.searchSources(scopes);
-        var versions = new LinkedHashMap<String, Object>();
-        for (var input : inputs) {
-            var note = catalog.note(Path.of(input.id()));
-            versions.put(input.id(), note.version());
-        }
-        boolean membership = !Objects.equals(searchScopes, scopes) || !searchVersions.keySet().equals(versions.keySet());
-        boolean contents = !versions.equals(searchVersions);
-        if (membership) host.revokeSearchNavigation();
-        search.inventory(catalog.identity(), membership ? ++membershipRevision : membershipRevision, inputs, now);
-        if (!membership && contents) search.changed(ui.sidebar.notesSearch.query().text(), ui.sidebar.notesSearch.options(), now);
-        searchVersions = Map.copyOf(versions); searchScopes = scopes;
-        inventoryRevision = catalog.revision(); inventoryVault = catalog.identity();
+        inventory.update(ui.sidebar.notesMode(), shownRevision >= 0, ui.sidebar.notesSearch.selectedScopes(),
+            ui.sidebar.notesSearch.query().text(), ui.sidebar.notesSearch.options(), now);
     }
     void mode(boolean active) {
         if (active && !ui.notesAvailable) { host.notice(catalog.busy() ? "Wait for the notes folder to finish opening" : "Choose a notes folder first", false); return; }
@@ -183,7 +150,7 @@ final class NotesWorkbench implements AutoCloseable {
         host.revokeSearchNavigation();
         authorization++; cancel(); modeGeneration++; ui.sidebar.notesMode(active);
         search.active(active, System.nanoTime());
-        if (active) { inventoryRevision = -1; searchScopes = null; updateInventory(System.nanoTime()); }
+        if (active) { inventory.resetSelection(); updateInventory(System.nanoTime()); }
         host.invalidate();
     }
     long modeGeneration() { return modeGeneration; }
@@ -222,9 +189,9 @@ final class NotesWorkbench implements AutoCloseable {
         });
     }
     void create() {
-        if (!available() || ui.sidebar.notes.scope().group() == NotesPanel.Group.TRASH) return;
+        if (!available() || ui.sidebar.notes.scope().group() == dev.tuink.notes.NoteGroups.Group.TRASH) return;
         var scope = ui.sidebar.notes.scope();
-        show(NotesDialogs.State.newNote(scope.group() == NotesPanel.Group.TAGS ? scope.tag() : "", scope.group() == NotesPanel.Group.FAVORITE), null);
+        show(NotesDialogs.State.newNote(scope.group() == dev.tuink.notes.NoteGroups.Group.TAGS ? scope.tag() : "", scope.group() == dev.tuink.notes.NoteGroups.Group.FAVORITE), null);
     }
     private boolean available() {
         if (ui.notesAvailable && ui.sidebar.notesMode()) return true;
@@ -348,21 +315,21 @@ final class NotesWorkbench implements AutoCloseable {
     }
     private void navigate(NotesSearch.Hit hit, long generation) {
         if (hit == null || generation != search.generation() || search.state().resultGeneration() != generation || search.state().stale()
-            || !Objects.equals(searchScopes, ui.sidebar.notesSearch.selectedScopes())) {
+            || !Objects.equals(inventory.scopes(), ui.sidebar.notesSearch.selectedScopes())) {
             host.notice("Search results changed; select a current result", false); return;
         }
         var note = catalog.note(Path.of(hit.id()));
         if (note == null || !Objects.equals(hit.version(), note.version())) { search.changed(search.state().query(), search.state().options(), System.nanoTime()); return; }
         String query = search.state().query(); var options = search.state().options();
-        Set<NotesPanel.Scope> scopes = Set.copyOf(ui.sidebar.notesSearch.selectedScopes());
-        Object vault = catalog.identity(); long intent = ++authorization; long membership = membershipRevision;
+        Set<dev.tuink.notes.NoteGroups.Scope> scopes = Set.copyOf(ui.sidebar.notesSearch.selectedScopes());
+        Object vault = catalog.identity(); long intent = ++authorization; long membership = inventory.membershipRevision();
         java.util.function.BooleanSupplier authority = () -> !closed && ui.sidebar.notesMode() && catalog.identity() == vault
-            && authorization == intent && membershipRevision == membership
+            && authorization == intent && inventory.membershipRevision() == membership
             && query.equals(search.state().query()) && options.equals(search.state().options())
             && scopes.equals(ui.sidebar.notesSearch.selectedScopes());
         var version = note.version() instanceof NotesCatalogController.Version live
-            ? new ResourceRangeOpenRequest.Version(live.documentId(), live.revision(), live.stateRevision(), null)
-            : ResourceRangeOpenRequest.Version.disk(note.disk().version());
+            ? new ResourceRangeRequest.Version(live.documentId(), live.revision(), live.stateRevision(), null)
+            : ResourceRangeRequest.Version.disk(note.disk().version());
         var mode = note.disk() == null ? dev.tuink.editor.storage.DocumentOpenMode.DETECT : note.disk().openMode();
         var request = new SearchResultOpenRequest(note.path(), mode, version, query, options, true,
             hit.kind() == NotesSearch.Kind.TITLE ? "Title result: showing the note body; open Properties to edit the title" : "",
@@ -399,23 +366,8 @@ final class NotesWorkbench implements AutoCloseable {
     }
     static TextRange matchRange(NoteDocument parsed, NotesSearch.Hit hit, String query,
                                 dev.tuink.editor.search.SearchOptions options, dev.tuink.core.SearchOperationContext context) throws IOException {
-        String projection = hit.kind() == NotesSearch.Kind.TITLE ? parsed.effectiveTitle() : parsed.raw();
-        int first = hit.lineStart();
-        if (first < 0) {
-            first = Math.min(hit.start(), projection.length());
-            while (first > 0 && projection.charAt(first - 1) != '\n' && projection.charAt(first - 1) != '\r') first--;
-        }
-        int last = first;
-        while (last < projection.length() && projection.charAt(last) != '\n' && projection.charAt(last) != '\r') last++;
         var matcher = dev.tuink.core.SearchMatcher.compile(query, options, context);
-        if (hit.kind() == NotesSearch.Kind.BODY && hit.start() < parsed.bodyStart()
-            || first > projection.length() || first > hit.start() || hit.end() > last
-            || first > 0 && projection.charAt(first - 1) != '\n' && projection.charAt(first - 1) != '\r'
-            || !matcher.matchesRange(projection.subSequence(first, last), hit.start() - first, hit.end() - first, context))
-            throw new IOException("The note no longer contains this match");
-        int start = hit.kind() == NotesSearch.Kind.TITLE ? parsed.bodyStart() : hit.start();
-        int end = hit.kind() == NotesSearch.Kind.TITLE ? start : hit.end();
-        return new TextRange(position(parsed.raw(), start), position(parsed.raw(), end));
+        return NotesDocumentWorkflow.matchRange(parsed, hit, (line, start, end) -> matcher.matchesRange(line, start, end, context));
     }
     void refresh() { catalog.refresh(); host.invalidate(); }
     void saved(Path path) { if (!closed) { catalog.refresh(path); host.invalidate(); } }
@@ -514,34 +466,20 @@ final class NotesWorkbench implements AutoCloseable {
         ResourceBinding binding = source.document().binding(); long intent = authorization;
         NotesDialogs.State form = ui.notesDialog;
         perform(source, snapshot, binding, vault, intent, operation -> {
-            var parsed = NotesCatalogController.read(snapshot, path, operation);
-            if (!parsed.editableMetadata()) throw new IOException("Correct the YAML frontmatter in Source before changing properties");
-            NotePatch patch = parsed.patch(change.apply(parsed.metadata()));
-            return new ParsedEdit(NoteDocument.parse(patch.applyTo(parsed.raw()), path.getFileName().toString()), workspace(snapshot, parsed.raw(), patch));
+            return NotesDocumentWorkflow.prepareEdit(snapshot, path.getFileName().toString(), change, operation);
         }, result -> {
             if (!current(source, snapshot, binding, vault, intent) || form != null && ui.notesDialog != form) return;
             var applied = source.document().applyWorkspaceEdit(result.edit());
             if (applied instanceof WorkspaceEditResult.Rejected) { if (form != null) form.error = "The note changed; reopen its properties"; else host.notice("The note changed; select it again", false); return; }
             var acceptedSource = new NotesCatalogController.Source(path, ((WorkspaceEditResult.Applied) applied).snapshot(),
                 source.view().state().isDirty(), source.document().status().recoveryRevision());
-            captured.put(source.document().documentId(), acceptedSource);
-            catalog.prepared(acceptedSource, result.parsed(), System.nanoTime());
+            inventory.prepared(acceptedSource, result.parsed(), System.nanoTime());
             if (form != null && dialogSource == source) {
                 dialogTarget = source.document().commandTarget(source.viewId()); dialogBinding = source.document().binding();
             }
             updateInventory(System.nanoTime());
             accepted.run(); host.invalidate();
         });
-    }
-    static WorkspaceEdit workspace(DocumentSnapshot snapshot, String raw, NotePatch patch) {
-        var edits = patch.edits().stream().map(edit -> new TextEdit(new TextRange(position(raw, edit.start()), position(raw, edit.end())), edit.text())).toList();
-        return new WorkspaceEdit(snapshot.documentId(), snapshot.revision(), edits);
-    }
-    static TextPosition position(String raw, int offset) {
-        if (offset < 0 || offset > raw.length()) throw new IllegalArgumentException("Invalid raw note offset");
-        int line = 0, start = 0;
-        for (int index = 0; index < offset; index++) if (raw.charAt(index) == '\n') { line++; start = index + 1; }
-        return new TextPosition(line, offset - start);
     }
     private void attachments(NotesDialogs.Draft draft) {
         var state = NotesDialogs.State.attachments(draft.attachments().stream().map(name -> new NotesDialogs.Attachment(name, false, UiSymbols.label("Checking…"))).toList());
@@ -554,7 +492,7 @@ final class NotesWorkbench implements AutoCloseable {
             var rows = new ArrayList<NotesDialogs.Attachment>();
             for (String name : names) {
                 Path path;
-                try { path = attachment(config, name); }
+                try { path = NotesFileWorkflow.attachment(config, name); }
                 catch (IOException invalid) { rows.add(new NotesDialogs.Attachment(name, false, invalid.getMessage())); continue; }
                 boolean present = Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(path);
                 rows.add(new NotesDialogs.Attachment(name, present, present ? "" : "File is missing"));
@@ -576,10 +514,10 @@ final class NotesWorkbench implements AutoCloseable {
         catch (IllegalArgumentException invalid) { state.error = "Invalid attachment path"; return; }
         Path input = source; var config = catalog.configuration().configuration(); Object vault = catalog.identity();
         var operations = ui.fileOperations; var files = new VaultFiles(operations);
-        var operation = beginMutation(state); List<ExplorerFileController.Binding> bindings = host.bindings();
+        var operation = beginMutation(state); List<FileOperationWorkflow.Binding> bindings = host.bindings();
         io.submitMutation(() -> {
             var receipt = files.importAttachment(config, input, operation);
-            return new ImportedAttachment(receipt, ExplorerFileController.reconcile(operations, input, () -> receipt.result(), bindings, null));
+            return new ImportedAttachment(receipt, FileOperationWorkflow.reconcile(operations, input, () -> receipt.result(), bindings, null));
         }, completion -> {
             finishMutation(state);
             if (!completion.succeeded()) { failure(state, completion.failure()); return; }
@@ -600,27 +538,10 @@ final class NotesWorkbench implements AutoCloseable {
             inspectAttachments(state, names);
         });
     }
-    private static Path attachment(VaultConfiguration config, String name) throws IOException {
-        Path path = attachmentPath(config, name);
-        for (Path at = config.root(); !at.equals(path);) {
-            Path suffix = at.relativize(path); if (suffix.getNameCount() == 0) break; at = at.resolve(suffix.getName(0));
-            if (Files.isSymbolicLink(at)) throw new IOException("Attachment symlinks are not supported");
-        }
-        return path;
-    }
-    private static Path attachmentPath(VaultConfiguration config, String name) throws IOException {
-        Path relative;
-        try { relative = Path.of(name); } catch (IllegalArgumentException invalid) { throw new IOException("Invalid attachment name"); }
-        if (name.isBlank() || relative.isAbsolute() || relative.normalize().startsWith("..") || name.indexOf('\\') >= 0
-            || name.indexOf(':') >= 0) throw new IOException("Attachment is outside this folder");
-        Path path = config.attachmentsRoot().resolve(relative).normalize();
-        if (!path.startsWith(config.attachmentsRoot()) || path.equals(config.attachmentsRoot())) throw new IOException("Attachment is outside this folder");
-        return path;
-    }
     private void openAttachment(NotesDialogs.State state, String name) {
         if (io.busy()) return; var config = catalog.configuration().configuration();
         io.submit(() -> {
-            Path path = attachment(config, name);
+            Path path = NotesFileWorkflow.attachment(config, name);
             if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Attachment file is missing");
             new ProcessBuilder("xdg-open", path.toString()).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
             return path;
@@ -634,12 +555,8 @@ final class NotesWorkbench implements AutoCloseable {
         if (note == null) return;
         // Lexical link creation performs no disk access and never changes the physical attachment.
         Path target;
-        try { target = attachmentPath(config, name); } catch (IOException invalid) { state.error = invalid.getMessage(); return; }
-        String relative = note.getParent().relativize(target).toString().replace('\\', '/');
-        String destination = java.net.URLEncoder.encode(relative, java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20").replace("%2F", "/");
-        String label = dev.tuiframe.text.TerminalPlainText.singleLine(name).replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]");
-        String extension = name.toLowerCase(java.util.Locale.ROOT);
-        String link = (extension.matches(".*\\.(png|jpg|jpeg|gif|webp|svg|bmp)$") ? "!" : "") + "[" + label + "](" + destination + ")";
+        try { target = NotesFileWorkflow.attachmentPath(config, name); } catch (IOException invalid) { state.error = invalid.getMessage(); return; }
+        String link = NotesFileWorkflow.link(note, target, name, dev.tuiframe.text.TerminalPlainText::singleLine);
         var outcome = source.document().execute(dialogTarget, new DocumentCommand.Paste(link));
         if (outcome instanceof DocumentCommandResult.Applied) { dismiss(); host.focus(source); }
         else state.error = "The note or insertion position changed; reopen its attachments";
@@ -651,7 +568,7 @@ final class NotesWorkbench implements AutoCloseable {
         var target = deleteTarget; var config = catalog.configuration().configuration(); var operations = ui.fileOperations;
         var files = new VaultFiles(operations); var bindings = host.bindings(); Object vault = catalog.identity();
         var operation = beginMutation(state);
-        io.submitMutation(() -> ExplorerFileController.reconcile(operations, target.path(), () -> files.delete(config, target, operation), bindings, null), completion -> {
+        io.submitMutation(() -> FileOperationWorkflow.reconcile(operations, target.path(), () -> files.delete(config, target, operation), bindings, null), completion -> {
             finishMutation(state);
             if (!completion.succeeded()) { failure(state, completion.failure()); return; }
             host.fileReceipt(completion.value());
@@ -678,6 +595,6 @@ final class NotesWorkbench implements AutoCloseable {
     boolean ready() { return catalog.ready(); }
     @Override public void close() {
         closed = true; authorization++; if (mutation != null) mutation.requestCancellation();
-        search.close(); catalog.close(); captured.clear(); ui.notesDialog = null;
+        inventory.close(); ui.notesDialog = null;
     }
 }

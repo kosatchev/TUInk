@@ -11,6 +11,8 @@ import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.tui.flow.ConfirmChoice;
 import dev.tuink.tui.flow.DocumentSaveFormat;
 import dev.tuink.tui.flow.UiModalState;
+import dev.tuink.workbench.save.DocumentSaveWorkflow;
+import dev.tuink.workbench.save.SaveQuestion;
 import dev.tuink.tui.ui.NotificationPresentation;
 import dev.tuiframe.explorer.file.PathLabels;
 import dev.tuiframe.text.TerminalPlainText;
@@ -100,50 +102,33 @@ final class SnapshotSaveWorkflow {
         String conflict = conflict(context, filePath(context.owner().subject().binding().resource()));
         if (conflict != null) return result(UiModalState.none(), SaveWorkflow.Notice.error(conflict));
         if (context.owner().subject().io().busy()) return busy(UiModalState.none());
-        try {
-            return pending(new Request(context.owner(), context.owner().subject().io().beginSave(),
-                UiModalState.none(), SavePurpose.CURRENT));
-        } catch (IOException failure) {
-            return result(UiModalState.none(), SaveWorkflow.Notice.error(SaveTargetPolicy.saveErrorMessage(failure)));
-        }
+        return adapt(context, DocumentSaveWorkflow.saveCurrent(shared(context)), null);
     }
 
     static Result saveAsInput(Context context, TuinkCommand command, UiModalState modal, String draft) {
-        var decision = SaveFlowController.handleSaveAsInput(command, modal, draft);
-        if (decision.saveNowPath() != null) return saveAs(context, modal, decision.saveNowPath());
-        var notice = decision.errorMessage() != null ? SaveWorkflow.Notice.error(decision.errorMessage())
-            : decision.clearNotification() ? SaveWorkflow.Notice.clear() : SaveWorkflow.Notice.unchanged();
-        return result(decision.modalState(), decision.textInputEffect(), notice, decision.errorMessage() != null);
-    }
-
-    private static Result saveAs(Context context, UiModalState origin, Path target) {
-        String conflict = conflict(context, target);
-        if (conflict != null) return result(origin, SaveWorkflow.Notice.error(conflict), true);
-        if (context.owner().subject().io().busy()) return busy(origin);
-        try {
-            var work = context.owner().subject().io().beginSaveAs(JvmDocumentStorage.resource(target),
-                SaveDisposition.REPLACE_EXISTING, origin.saveFormat() == DocumentSaveFormat.UTF8);
-            return pending(new Request(context.owner(), work, origin, SavePurpose.SAVE_AS));
-        } catch (IOException failure) {
-            return result(origin, SaveWorkflow.Notice.error(SaveTargetPolicy.saveErrorMessage(failure)), true);
+        var input = SaveFlowController.handleSaveAsInput(command, modal, draft);
+        if (input.saveNowPath() != null) {
+            if (context.owner().subject().io().busy()) return busy(modal);
+            return adapt(context, DocumentSaveWorkflow.saveAs(shared(context), question(modal),
+                JvmDocumentStorage.resource(input.saveNowPath()), SaveDisposition.REPLACE_EXISTING), null);
         }
+        var notice = input.errorMessage() != null ? SaveWorkflow.Notice.error(input.errorMessage())
+            : input.clearNotification() ? SaveWorkflow.Notice.clear() : SaveWorkflow.Notice.unchanged();
+        return result(input.modalState(), input.textInputEffect(), notice, input.errorMessage() != null);
     }
 
     static Result overwrite(Context context, UiModalState modal, ConfirmChoice choice) {
-        OverwriteApproval approval = context.overwriteApproval();
+        var approval = context.overwriteApproval();
         if (approval == null || !matches(context, approval.request())
-            || !Objects.equals(modal.pendingOverwritePath(), filePath(approval.inspection().requestedResource()))) {
+            || !Objects.equals(modal.pendingOverwritePath(), filePath(approval.inspection().requestedResource())))
             return result(UiModalState.saveAs(), SaveWorkflow.Notice.error("Save target was not inspected. Choose the target again."), true);
-        }
-        if (choice == ConfirmChoice.SAVE) return approve(context, approval.request(), approval.inspection());
-        approval.request().owner().subject().io().cancel(approval.inspection());
-        return result(choice == ConfirmChoice.DISCARD && !approval.request().externalOverwrite() ? modal.backToSaveAs() : UiModalState.none(), SaveWorkflow.Notice.clear());
+        return adapt(context, DocumentSaveWorkflow.overwrite(shared(context), question(modal),
+            DocumentSaveWorkflow.Choice.valueOf(choice.name())), null);
     }
 
     static Result encodingChoice(UiModalState modal, ConfirmChoice choice) {
-        return choice == ConfirmChoice.SAVE
-            ? result(modal.utf8SaveAs(), SaveFlowController.TextInputEffect.none(), SaveWorkflow.Notice.clear(), true)
-            : result(UiModalState.none(), SaveWorkflow.Notice.clear());
+        var decision = DocumentSaveWorkflow.encodingChoice(question(modal), DocumentSaveWorkflow.Choice.valueOf(choice.name()));
+        return result(modal(decision.question()), SaveFlowController.TextInputEffect.none(), SaveWorkflow.Notice.clear(), decision.requestTarget());
     }
 
     static Result complete(Context context, Request request, DocumentIoCoordinator.Completion completion, IOException failure) {
@@ -155,68 +140,79 @@ final class SnapshotSaveWorkflow {
             if (transition instanceof DocumentIoCoordinator.Approval approval) request.owner().subject().io().cancel(approval.confirmation());
             return result(UiModalState.none(), SaveWorkflow.Notice.unchanged());
         }
-        if (transition instanceof DocumentIoCoordinator.Ignored) return result(UiModalState.none(), SaveWorkflow.Notice.unchanged());
-        if (transition instanceof DocumentIoCoordinator.Approval approval) {
-            String conflict = conflict(context, filePath(approval.confirmation().physicalResource()));
-            if (conflict != null) {
-                request.owner().subject().io().cancel(approval.confirmation());
-                return result(saveAsOrigin(request.origin()), SaveWorkflow.Notice.error(conflict), true);
-            }
-            if (approval.confirmation().requiresOverwriteConfirmation() || request.externalOverwrite()) {
-                Path target = filePath(approval.confirmation().requestedResource());
-                if (target == null) {
-                    request.owner().subject().io().cancel(approval.confirmation());
-                    return result(saveAsOrigin(request.origin()), SaveWorkflow.Notice.error(
-                        "This provider requires its own overwrite approval. Choose a local file with Save As."), true);
-                }
-                var origin = saveAsOrigin(request.origin());
-                var modal = (origin.isSaveAs() ? origin : UiModalState.saveAs()).confirmOverwrite(target);
-                return new Result(modal, SaveFlowController.TextInputEffect.none(), SaveWorkflow.Notice.clear(), false,
-                    null, new OverwriteApproval(request, approval.confirmation()), false, null);
-            }
-            return approve(context, request, approval.confirmation());
+        if (transition instanceof DocumentIoCoordinator.Approval approval
+            && (approval.confirmation().requiresOverwriteConfirmation() || request.externalOverwrite())
+            && filePath(approval.confirmation().requestedResource()) == null) {
+            request.owner().subject().io().cancel(approval.confirmation());
+            return result(saveAsOrigin(request.origin()), SaveWorkflow.Notice.error(
+                "This provider requires its own overwrite approval. Choose a local file with Save As."), true);
         }
-        if (transition instanceof DocumentIoCoordinator.Failed failed) {
-            if (!request.externalOverwrite() && failed.failure() instanceof dev.tuink.editor.storage.ExternalFileChangedException) {
-                try { return pending(request.inspectExternalOverwrite()); }
-                catch (IOException unavailable) { return result(UiModalState.none(), SaveWorkflow.Notice.error(unavailable.getMessage())); }
-            }
-            if (failed.failure() instanceof DocumentEncodingException && request.origin().saveFormat() != DocumentSaveFormat.UTF8) {
-                var modal = (request.purpose() == SavePurpose.CURRENT ? UiModalState.saveAs() : saveAsOrigin(request.origin())).offerUtf8();
-                var filename = request.purpose() == SavePurpose.CURRENT
-                    ? SaveFlowController.TextInputEffect.setText(initialFilename(request.owner())) : SaveFlowController.TextInputEffect.none();
-                return new Result(modal, filename, SaveWorkflow.Notice.error(SaveTargetPolicy.saveErrorMessage(failed.failure())),
-                    false, null, null, false, failed.kind());
-            }
-            var modal = request.purpose() == SavePurpose.CURRENT ? UiModalState.none() : saveAsOrigin(request.origin());
-            return new Result(modal, SaveFlowController.TextInputEffect.none(),
-                SaveWorkflow.Notice.error(SaveTargetPolicy.saveErrorMessage(failed.failure())), modal.isSaveAs(),
-                null, null, false, failed.kind());
-        }
-        if (!(transition instanceof DocumentIoCoordinator.Saved)) throw new IllegalStateException("Unexpected save transition: " + transition);
-        var subject = request.owner().subject();
-        Path target = filePath(subject.binding().resource());
-        String name = target == null ? TerminalPlainText.singleLine(subject.binding().resource().displayName()) : NotificationPresentation.path(target);
-        return new Result(UiModalState.none(), request.purpose() == SavePurpose.SAVE_AS
-            ? SaveFlowController.TextInputEffect.clear() : SaveFlowController.TextInputEffect.none(),
-            SaveWorkflow.Notice.success("Saved " + name + " [" + subject.metadata().charset().name() + "]"),
-            false, null, null, true, null);
-    }
-
-    private static Result approve(Context context, Request request, DocumentIoCoordinator.Confirmation inspection) {
-        String conflict = conflict(context, filePath(inspection.physicalResource()));
-        if (conflict != null) {
-            request.owner().subject().io().cancel(inspection);
-            return result(saveAsOrigin(request.origin()), SaveWorkflow.Notice.error(conflict), true);
-        }
-        var transition = request.owner().subject().io().approve(inspection, request.externalOverwrite());
-        if (transition instanceof DocumentIoCoordinator.Ready ready) {
-            return pending(new Request(request.owner(), ready.work(), request.origin(), request.purpose(), request.submission(), request.externalOverwrite()));
-        }
-        return complete(context, request, transition);
+        return adapt(context, DocumentSaveWorkflow.complete(shared(context), shared(request), transition), transition);
     }
 
     static boolean matches(Context context, Request request) { return context.owner().equals(request.owner()); }
+
+    private static DocumentSaveWorkflow.Document shared(Owner owner) {
+        return new DocumentSaveWorkflow.Document(new DocumentSaveWorkflow.Presentation(owner.presentationId()),
+            owner.subject());
+    }
+    private static DocumentSaveWorkflow.Context shared(Context context) {
+        var owner = context.owner();
+        var services = new DocumentSaveWorkflow.Services() {
+            public void prepare(DocumentSaveWorkflow.Document document) { }
+            public boolean requiresTarget(DocumentResource resource) { return resource == null; }
+            public boolean readOnly(DocumentResource resource) {
+                Path path = filePath(resource); return path != null && SaveTargetPolicy.isReadOnlyFile(path);
+            }
+            public String conflict(dev.tuink.editor.session.document.DocumentSaveSubject saving, DocumentResource resource) {
+                return SnapshotSaveWorkflow.conflict(context, filePath(resource));
+            }
+            public String suggest(DocumentSaveWorkflow.Document document, boolean writableCopy) { return initialFilename(owner); }
+            public String suggestCopy(DocumentSaveWorkflow.Document document, DocumentResource source) { return initialFilename(owner); }
+            public void remember(DocumentSaveWorkflow.Document document, String name, DocumentSaveWorkflow.Remember kind) { }
+            public String name(DocumentResource resource) { return resource.displayName(); }
+            public String error(IOException failure) { return SaveTargetPolicy.saveErrorMessage(failure); }
+            public String saved(dev.tuink.editor.session.document.DocumentSaveSubject document) {
+                Path target = filePath(document.binding().resource());
+                String name = target == null ? TerminalPlainText.singleLine(document.binding().resource().displayName()) : NotificationPresentation.path(target);
+                return "Saved " + name + " [" + document.metadata().charset().name() + "]";
+            }
+        };
+        var approval = context.overwriteApproval();
+        return new DocumentSaveWorkflow.Context(List.of(shared(owner)), 0, services, approval == null ? null
+            : new DocumentSaveWorkflow.OverwriteApproval(shared(approval.request()), approval.inspection()));
+    }
+    private static DocumentSaveWorkflow.SaveRequest shared(Request request) {
+        return new DocumentSaveWorkflow.SaveRequest(shared(request.owner()), request.operation(), question(request.origin()),
+            DocumentSaveWorkflow.SavePurpose.valueOf(request.purpose().name()), request.submission() == null ? null
+                : new DocumentSaveWorkflow.SaveSubmission(request.submission().filename(), request.submission().filenameRevision()), request.externalOverwrite());
+    }
+    private static SaveQuestion question(UiModalState modal) {
+        var question = modal.isSaveAs() ? SaveQuestion.targetName() : modal.isSaveUtf8Confirm() ? SaveQuestion.targetName().offerUtf8()
+            : modal.isSaveOverwriteConfirm() ? SaveQuestion.targetName().confirmOverwrite(JvmDocumentStorage.resource(modal.pendingOverwritePath())) : SaveQuestion.none();
+        return modal.saveFormat() == DocumentSaveFormat.UTF8 && !question.isNone()
+            ? new SaveQuestion(question.kind(), question.overwrite(), null, SaveQuestion.Continuation.NONE, SaveQuestion.Format.UTF8, null) : question;
+    }
+    private static UiModalState modal(SaveQuestion question) {
+        var modal = question.isTarget() ? UiModalState.saveAs() : question.isEncoding() ? UiModalState.saveAs().offerUtf8()
+            : question.isOverwrite() ? UiModalState.saveAs().confirmOverwrite(filePath(question.overwrite())) : UiModalState.none();
+        if (question.format() == SaveQuestion.Format.UTF8 && !modal.isNone())
+            return new UiModalState(modal.mode(), modal.pendingOverwritePath(), -1, modal.saveContinuation(), DocumentSaveFormat.UTF8, null);
+        return modal;
+    }
+    private static Request adapt(Context context, DocumentSaveWorkflow.SaveRequest request) {
+        return request == null ? null : new Request(context.owner(), request.operation(), modal(request.origin()), SavePurpose.valueOf(request.purpose().name()),
+            request.submission() == null ? null : new SaveWorkflow.SaveSubmission(request.submission().filename(), request.submission().filenameRevision()), request.externalOverwrite());
+    }
+    private static Result adapt(Context context, DocumentSaveWorkflow.Result decision, DocumentIoCoordinator.Transition transition) {
+        var approval = decision.overwriteApproval();
+        return new Result(modal(decision.question()),
+            new SaveFlowController.TextInputEffect(SaveFlowController.TextInputEffectKind.valueOf(decision.filename().kind().name()), decision.filename().text()),
+            new SaveWorkflow.Notice(SaveWorkflow.NoticeKind.valueOf(decision.notice().kind().name()), decision.notice().message()), decision.requestTarget(),
+            adapt(context, decision.pendingSave()), approval == null ? null : new OverwriteApproval(adapt(context, approval.request()), approval.inspection()),
+            transition instanceof DocumentIoCoordinator.Saved,
+            transition instanceof DocumentIoCoordinator.Failed failed ? failed.kind() : null);
+    }
 
     private static String conflict(Context context, Path target) {
         return WorkspaceSaveConflictPolicy.conflict(context.openDocuments(), context.owner().subject(), target);

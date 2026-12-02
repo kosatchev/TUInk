@@ -1,19 +1,17 @@
 package dev.tuink.tui;
 
 import dev.tuink.storage.jvm.JvmDocumentStorage;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import dev.tuiframe.input.TextInput;
 import dev.tuink.core.EditorClipboard;
 import dev.tuink.core.RecoverySnapshot;
 import dev.tuink.core.TabSession;
 import dev.tuink.tui.command.TuinkCommand;
-import dev.tuink.tui.flow.RecoveryStore;
+import dev.tuink.workbench.jvm.recovery.RecoveryStore;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;

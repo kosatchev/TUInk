@@ -78,7 +78,7 @@ class NotesMenuTest {
     @Test void aGroupSelectionDisablesRowActionsWhileDocumentOriginCommandsRemainAvailableForOwnerValidation() {
         var ui = UiSessionState.from(AppSettings.defaults()); ui.notesAvailable = true;
         ui.sidebar.notesMode(true); ui.sidebar.focused = true;
-        ui.sidebar.notes.selectScope(NotesPanel.Scope.all());
+        ui.sidebar.notes.selectScope(dev.tuink.notes.NoteGroups.Scope.all());
         assertNull(ui.sidebar.notes.selectedNote());
         var group = menu(ui, TestSurfaces.source(ui));
         assertFalse(item(group, NOTES_PROPERTIES).enabled()); assertFalse(item(group, NOTES_ATTACHMENTS).enabled());
@@ -123,10 +123,10 @@ class NotesMenuTest {
     }
     private static void select(NotesPanel panel, NotesPanel.Note note) {
         var previous = panel.preferences(); var expanded = new HashSet<>(previous.expanded());
-        var group = note.deleted() ? NotesPanel.Group.TRASH : NotesPanel.Group.ALL;
+        var group = note.deleted() ? dev.tuink.notes.NoteGroups.Group.TRASH : dev.tuink.notes.NoteGroups.Group.ALL;
         expanded.add("group:" + group);
         panel.restore(new NotesPanel.Preferences(previous.sort(), previous.descending(), previous.dates(), expanded,
-            new NotesPanel.Scope(group, ""), "group:" + group + ":note:" + note.path(), previous.tree()));
+            new dev.tuink.notes.NoteGroups.Scope(group, ""), "group:" + group + ":note:" + note.path(), previous.tree()));
         assertEquals(note.path(), panel.selectedNote().path());
     }
     private static TopMenuView menu(UiSessionState ui, ActiveSurface surface) {

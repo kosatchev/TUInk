@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.tui.flow.AppSettings;
@@ -183,7 +183,7 @@ class PreviewFindWorkflowIntegrationTest {
             : options;
         if (kind != ActiveSurface.Kind.FROZEN_PREVIEW) window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
         else {
-            assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
+            assertInstanceOf(DocumentPreview.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
             assertTrue(window.tabs.isEmpty());
         }
         window.await(() -> window.preview().ready());

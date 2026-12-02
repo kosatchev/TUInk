@@ -1,8 +1,8 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-
 import dev.tuiframe.explorer.Explorer;
 import dev.tuiframe.explorer.file.ExplorerFileService;
 import dev.tuiframe.explorer.file.LinuxTrashProvider;
@@ -110,7 +110,7 @@ class ExplorerHistoryIntegrationTest {
             String draft;
             if (frozen) {
                 window.captureStandalonePreview();
-                subject = ((PreviewTab.ClosedSnapshot) ((PreviewTab) window.selected()).source()).subject();
+                subject = ((DocumentPreview.ClosedSnapshot) ((PreviewTab) window.selected()).source()).subject();
                 diskBefore = "# External";
                 draft = "# Original";
                 Files.writeString(window.document, diskBefore);

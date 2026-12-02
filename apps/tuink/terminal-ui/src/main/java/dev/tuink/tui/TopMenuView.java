@@ -605,7 +605,7 @@ final class TopMenuView {
         boolean target = available && idle && (selected != null || !sidebar.focused);
         var preferences = sidebar.notes.preferences();
         return List.of(
-            item(TuinkCommand.NOTES_CREATE, "New note...", available && idle && sidebar.notes.scope().group() != NotesPanel.Group.TRASH),
+            item(TuinkCommand.NOTES_CREATE, "New note...", available && idle && sidebar.notes.scope().group() != dev.tuink.notes.NoteGroups.Group.TRASH),
             item(TuinkCommand.NOTES_PROPERTIES, "Note properties...", target),
             selected == null ? item(TuinkCommand.NOTES_TOGGLE_FAVORITE, "Favorite", target)
                 : toggle(TuinkCommand.NOTES_TOGGLE_FAVORITE, "Favorite", selected.favorite(), target),
@@ -616,9 +616,9 @@ final class TopMenuView {
             item(TuinkCommand.NOTES_REFRESH, "Refresh notes", available),
             separator(),
             submenu("sort", "Sort", List.of(
-                choice(TuinkCommand.NOTES_SORT_TITLE, "Title", preferences.sort() == NotesPanel.Sort.TITLE, available),
-                choice(TuinkCommand.NOTES_SORT_CREATED, "Created", preferences.sort() == NotesPanel.Sort.CREATED, available),
-                choice(TuinkCommand.NOTES_SORT_MODIFIED, "Modified", preferences.sort() == NotesPanel.Sort.MODIFIED, available),
+                choice(TuinkCommand.NOTES_SORT_TITLE, "Title", preferences.sort() == dev.tuink.notes.NoteGroups.Sort.TITLE, available),
+                choice(TuinkCommand.NOTES_SORT_CREATED, "Created", preferences.sort() == dev.tuink.notes.NoteGroups.Sort.CREATED, available),
+                choice(TuinkCommand.NOTES_SORT_MODIFIED, "Modified", preferences.sort() == dev.tuink.notes.NoteGroups.Sort.MODIFIED, available),
                 separator(),
                 toggle(TuinkCommand.NOTES_SORT_REVERSE, "Descending order", preferences.descending(), available))),
             submenu("options", "Options", List.of(

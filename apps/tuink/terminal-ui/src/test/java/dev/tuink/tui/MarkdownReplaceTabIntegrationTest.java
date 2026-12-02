@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.core.Position;
@@ -214,7 +214,7 @@ class MarkdownReplaceTabIntegrationTest {
         var settings = new AppSettingsSession(ui.settingsSnapshot(UiStyles.Theme.CYAN), TuiCliOptions.parse(new String[0]));
         try (var window = new EditorWindowFixture(directory, "note.md", List.of("body"), settings)) {
             var id = window.selected().presentationId();
-            assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source()); assertTrue(window.tabs.isEmpty());
+            assertInstanceOf(DocumentPreview.ClosedSnapshot.class, ((PreviewTab) window.selected()).source()); assertTrue(window.tabs.isEmpty());
             toggle(window); window.await(() -> window.selected() instanceof TerminalEditorApp.EditorTab && !window.documentIo.busy());
             assertEquals(id, window.selected().presentationId()); assertEquals(1, window.context.presentations().size()); assertEquals(1, window.tabs.size());
             assertEquals(List.of("body"), window.active().tabSession().model().snapshotLines());

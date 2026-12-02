@@ -1,4 +1,6 @@
 package dev.tuink.tui;
+
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.project.git.*;
 import java.util.*;
@@ -39,12 +41,24 @@ class GitWorkflowControllerTest {
         public void warning(String text){}
         public void invalidate(){}
     }
+    @Test void enterInAWriteConfirmationListDoesNotOpenAStagedFileOrStartAWrite() {
+        var ui = new UiSessionState(); var host = new Host();
+        var confirmation = new GitDialogs.State(GitDialogs.Mode.WRITE, A);
+        confirmation.files = new dev.tuiframe.widget.ListView.State(0, 0);
+        ui.gitDialog = confirmation;
+        try (var flow = new GitWorkflowController(new Service(), ui, host,
+            new DocumentIoController(Runnable::run), () -> 0L)) {
+            flow.action(GitDialogs.Action.OPEN_FILE);
+            assertSame(confirmation, ui.gitDialog);
+            assertTrue(host.writes.isEmpty());
+        }
+    }
     @Test void draftsAreRetainedPerWorktreeAndOnlyAnExplicitValidApplyStartsCommit(){
         var ui=new UiSessionState();var host=new Host();var service=new Service();var time=new AtomicLong();
         try(var flow=new GitWorkflowController(service,ui,host,new DocumentIoController(Runnable::run),time::get)){
-            flow.commit();flow.tick();ui.gitDialog.summary.set("Draft A");ui.gitDialog.description.set("Body\nsecond");flow.cancel();assertTrue(host.writes.isEmpty());
-            host.location=B;flow.commit();flow.tick();assertEquals("",ui.gitDialog.summary.text());ui.gitDialog.summary.set("Draft B");flow.cancel();
-            host.location=A;flow.commit();flow.tick();assertEquals("Draft A",ui.gitDialog.summary.text());assertEquals("Body\nsecond",ui.gitDialog.description.text());
+            flow.commit();flow.tick();ui.gitDialog.field(GitDialogs.Target.SUMMARY).set("Draft A");ui.gitDialog.description().set("Body\nsecond");flow.cancel();assertTrue(host.writes.isEmpty());
+            host.location=B;flow.commit();flow.tick();assertEquals("",ui.gitDialog.field(GitDialogs.Target.SUMMARY).text());ui.gitDialog.field(GitDialogs.Target.SUMMARY).set("Draft B");flow.cancel();
+            host.location=A;flow.commit();flow.tick();assertEquals("Draft A",ui.gitDialog.field(GitDialogs.Target.SUMMARY).text());assertEquals("Body\nsecond",ui.gitDialog.description().text());
             flow.action(GitDialogs.Action.APPLY);assertEquals(1,host.writes.size());
             var request=assertInstanceOf(RepositoryCommit.Request.class,host.writes.get(0));assertEquals(A,request.location());assertTrue(request.message().startsWith("Draft A\n\nBody"));
         }
@@ -52,12 +66,12 @@ class GitWorkflowControllerTest {
     @Test void aChangedPreviewDisablesApplyUntilExplicitRefreshAndHookFailureRetainsMessage(){
         var ui=new UiSessionState();var host=new Host();var service=new Service();var time=new AtomicLong();
         try(var flow=new GitWorkflowController(service,ui,host,new DocumentIoController(Runnable::run),time::get)){
-            flow.commit();flow.tick();ui.gitDialog.summary.set("Keep draft");service.version="two";time.set(1_000_000_000L);flow.tick();flow.tick();
+            flow.commit();flow.tick();ui.gitDialog.field(GitDialogs.Target.SUMMARY).set("Keep draft");service.version="two";time.set(1_000_000_000L);flow.tick();flow.tick();
             assertTrue(ui.gitDialog.stale);flow.action(GitDialogs.Action.APPLY);assertTrue(host.writes.isEmpty());
-            flow.action(GitDialogs.Action.REFRESH);flow.tick();assertFalse(ui.gitDialog.stale);assertEquals("Keep draft",ui.gitDialog.summary.text());
+            flow.action(GitDialogs.Action.REFRESH);flow.tick();assertFalse(ui.gitDialog.stale);assertEquals("Keep draft",ui.gitDialog.field(GitDialogs.Target.SUMMARY).text());
             flow.action(GitDialogs.Action.APPLY);flow.started("op");
             flow.finished(host.writes.get(0),new RepositoryWrite.Result(RepositoryStage.Outcome.UNCHANGED,snapshot(A),"","hook failed","",false,false,List.of()));
-            assertEquals("Keep draft",ui.gitDialog.summary.text());assertTrue(ui.gitDialog.stale);assertEquals("hook failed",ui.gitDialog.error);
+            assertEquals("Keep draft",ui.gitDialog.field(GitDialogs.Target.SUMMARY).text());assertTrue(ui.gitDialog.stale);assertEquals("hook failed",ui.gitDialog.error);
         }
     }
     @Test void identityFailureKeepsTheEditedValuesAndErrorUntilExplicitRefresh() {
@@ -65,13 +79,13 @@ class GitWorkflowControllerTest {
         try (var flow = new GitWorkflowController(new Service(), ui, host,
             new DocumentIoController(Runnable::run), time::get)) {
             flow.identity(); flow.tick();
-            ui.gitDialog.name.set("Edited author"); ui.gitDialog.email.set("edited@example.invalid");
+            ui.gitDialog.field(GitDialogs.Target.NAME).set("Edited author"); ui.gitDialog.field(GitDialogs.Target.EMAIL).set("edited@example.invalid");
             flow.action(GitDialogs.Action.APPLY); flow.started("identity-write");
             flow.finished(host.writes.get(0), new RepositoryWrite.Result(RepositoryStage.Outcome.UNCHANGED,
                 snapshot(A), "", "Configuration write failed", "", false, false, List.of()));
             flow.tick();
-            assertEquals("Edited author", ui.gitDialog.name.text());
-            assertEquals("edited@example.invalid", ui.gitDialog.email.text());
+            assertEquals("Edited author", ui.gitDialog.field(GitDialogs.Target.NAME).text());
+            assertEquals("edited@example.invalid", ui.gitDialog.field(GitDialogs.Target.EMAIL).text());
             assertEquals("Configuration write failed", ui.gitDialog.error);
         }
     }
@@ -83,7 +97,7 @@ class GitWorkflowControllerTest {
             flow.stage(request,false);assertEquals(GitDialogs.Mode.DIRTY,ui.gitDialog.mode);flow.action(GitDialogs.Action.CANCEL);assertTrue(host.writes.isEmpty());
             flow.stage(request,false);flow.action(GitDialogs.Action.STAGE_SAVED);assertEquals(List.of(request),host.writes);assertEquals(0,host.saves);
             flow.stage(request,false);flow.action(GitDialogs.Action.SAVE_AND_STAGE);assertEquals(1,host.saves);assertEquals(1,host.writes.size());
-            flow.identity();flow.tick();ui.gitDialog.name.set("Cancelled author");flow.cancel();assertEquals(1,host.writes.size());
+            flow.identity();flow.tick();ui.gitDialog.field(GitDialogs.Target.NAME).set("Cancelled author");flow.cancel();assertEquals(1,host.writes.size());
         }
     }    @Test void oldInspectionCannotPublishAfterAWorktreeOrDialogChange() {
         var ui=new UiSessionState();var shown=new ArrayList<RepositoryInspect.Details>();var intent=new AtomicLong();

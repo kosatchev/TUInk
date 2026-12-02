@@ -1,15 +1,12 @@
 package dev.tuink.tui;
 
 import dev.tuiframe.input.KeyStroke;
-
 import dev.tuink.storage.jvm.JvmDocumentStorage;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-
 import dev.tuiframe.input.TextInput;
 import dev.tuink.core.EditorClipboard;
 import dev.tuink.core.RecoverySnapshot;
@@ -17,8 +14,7 @@ import dev.tuink.editor.storage.SaveDisposition;
 import dev.tuink.core.TabSession;
 import dev.tuink.render.TerminalEditorTextLayout;
 import dev.tuink.tui.command.TuinkCommand;
-import dev.tuink.tui.flow.RecoveryStore;
-import dev.tuink.tui.flow.RecoveryStoreFixtures;
+import dev.tuink.workbench.jvm.recovery.RecoveryStore;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,11 +40,11 @@ class ExpectedAbsentOverwriteIntegrationTest {
             TabSession source = TabSession.createEmpty(TerminalEditorTextLayout::new, new EditorClipboard());
             source.engine().open(JvmDocumentStorage.resource(target));
             source.engine().insertInput("draft");
-            try (RecoveryStore writer = RecoveryStoreFixtures.open(recoveryDirectory)) {
+            try (RecoveryStore writer = new RecoveryStore(recoveryDirectory)) {
                 writer.save("restored", source.engine().captureRecoverySnapshot());
             }
         }
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory);
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory);
              EditorWindowFixture window = new EditorWindowFixture(directory.resolve("window"), false,
                  List.of("other document"), store.loadAll().entries(), persistence(store))) {
             if (recovered) {

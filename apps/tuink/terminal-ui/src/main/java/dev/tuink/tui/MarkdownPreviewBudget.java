@@ -22,7 +22,7 @@ final class MarkdownPreviewBudget implements AutoCloseable {
                 throw new IllegalArgumentException("Preview memory budgets must be positive");
         }
     }
-    static final class Refused extends IllegalArgumentException {
+    static final class Refused extends dev.tuink.workbench.markdown.MarkdownSemanticService.Refused {
         private static final long serialVersionUID = 1L;
         Refused(String message) { super(message); }
     }
@@ -32,7 +32,7 @@ final class MarkdownPreviewBudget implements AutoCloseable {
         final long bytes; int references = 1;
         Entry(long bytes) { this.bytes = bytes; }
     }
-    final class Lease implements AutoCloseable {
+    final class Lease implements dev.tuink.workbench.markdown.MarkdownSemanticService.Retention {
         private List<Item> items;
         private Lease(List<Item> items) { this.items = items; }
         @Override public void close() {

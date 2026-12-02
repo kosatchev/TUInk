@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import dev.tuink.core.EditorClipboard;
 import dev.tuink.core.RecoverySnapshot;
 import dev.tuink.editor.command.DocumentCommand;
@@ -17,8 +16,7 @@ import dev.tuink.editor.format.LineEndingPolicy;
 import dev.tuink.editor.session.document.DocumentIoCoordinator;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
-import dev.tuink.tui.flow.RecoveryStore;
-import dev.tuink.tui.flow.RecoveryStoreFixtures;
+import dev.tuink.workbench.jvm.recovery.RecoveryStore;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
@@ -61,11 +59,11 @@ class DocumentFormatRecoveryIntegrationTest {
                 RecoverySnapshot snapshot = live.view().engine().captureRecoverySnapshot();
 
                 Path recovery = directory.resolve(format.preset() + "-" + finalNewline + "-recovery");
-                try (RecoveryStore store = RecoveryStoreFixtures.open(recovery)) {
+                try (RecoveryStore store = new RecoveryStore(recovery)) {
                     store.save("format", snapshot);
                 }
                 RecoverySnapshot recovered;
-                try (RecoveryStore store = RecoveryStoreFixtures.open(recovery)) {
+                try (RecoveryStore store = new RecoveryStore(recovery)) {
                     recovered = store.loadAll().entries().get(0).snapshot();
                 }
                 assertEquals(snapshot.fileMetadata(), recovered.fileMetadata());
@@ -96,7 +94,7 @@ class DocumentFormatRecoveryIntegrationTest {
         Files.writeString(source, "Привет\r\nмир\n", StandardCharsets.UTF_8);
         TuiDocumentSession live = open(source, DocumentOpenMode.DETECT);
         long textRevision = live.document().snapshot().revision();
-        try (RecoveryStore store = RecoveryStoreFixtures.open(directory.resolve("autosave-recovery"))) {
+        try (RecoveryStore store = new RecoveryStore(directory.resolve("autosave-recovery"))) {
             var manager = new TerminalEditorApp.RecoveryAutosaveManager(new TerminalEditorApp.RecoveryPersistence() {
                 public void save(String id, RecoverySnapshot snapshot) throws IOException { store.save(id, snapshot); }
                 public void delete(String id) throws IOException { store.delete(id); }

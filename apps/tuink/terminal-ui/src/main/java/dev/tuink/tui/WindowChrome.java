@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.widget.DialogFocusTraversal;
@@ -337,7 +338,7 @@ final class WindowChrome {
         }
         if (modal.isQuitConfirm()) {
             long snapshots = input.context().presentations().stream().filter(tab -> tab instanceof PreviewTab preview
-                && preview.source() instanceof PreviewTab.ClosedSnapshot frozen
+                && preview.source() instanceof DocumentPreview.ClosedSnapshot frozen
                 && (host.deletedNotices.hasUnsavedRemoval(TerminalEditorApp.documentId(tab))
                     || frozen.subject().unsavedExternalChanges())).count();
             if (snapshots > 0) return ConfirmBarView.responsive("Save unsaved documents, including " + snapshots + " preview draft(s)?",
@@ -350,7 +351,7 @@ final class WindowChrome {
         if (modal.isRecoveryConfirm()) return ConfirmBarView.responsive(host.buildRecoveryPrompt(input.recoveryEntryCount()), cols, rows,
             "Restore", "Delete", true, "Later", host.confirmPolicy(modal).shortcuts());
         if (modal.isCloseTabConfirm()) {
-            if (input.context().activePresentation() instanceof PreviewTab preview && preview.source() instanceof PreviewTab.ClosedSnapshot frozen) {
+            if (input.context().activePresentation() instanceof PreviewTab preview && preview.source() instanceof DocumentPreview.ClosedSnapshot frozen) {
                 var file = dev.tuink.storage.jvm.JvmDocumentStorage.pathOf(frozen.subject().binding().resource());
                 var caption = host.deletedDraftCaption(preview);
                 if (caption == null) caption = file;

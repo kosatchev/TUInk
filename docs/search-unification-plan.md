@@ -31,8 +31,8 @@
 
 - [ProjectSearch](../libs/project/search/src/main/java/dev/tuink/project/search/ProjectSearch.java)
   и [NotesSearch](../libs/notes/model/src/main/java/dev/tuink/notes/NotesSearch.java).
-- [ProjectSearchController](../apps/tuink/terminal-ui/src/main/java/dev/tuink/tui/ProjectSearchController.java)
-  и [NotesSearchController](../apps/tuink/terminal-ui/src/main/java/dev/tuink/tui/NotesSearchController.java).
+- [ProjectSearchController](../apps/tuink/workbench-jvm/src/main/java/dev/tuink/workbench/jvm/search/ProjectSearchController.java)
+  и [NotesSearchController](../apps/tuink/workbench/src/main/java/dev/tuink/workbench/notes/NotesSearchController.java).
 - [ProjectSearchPanel](../apps/tuink/terminal-ui/src/main/java/dev/tuink/tui/ProjectSearchPanel.java),
   [View](../apps/tuink/terminal-ui/src/main/java/dev/tuink/tui/ProjectSearchView.java),
   [Presentation](../apps/tuink/terminal-ui/src/main/java/dev/tuink/tui/ProjectSearchPresentation.java),

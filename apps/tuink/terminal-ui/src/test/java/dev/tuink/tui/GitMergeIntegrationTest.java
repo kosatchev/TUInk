@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.project.git.*;
 import dev.tuink.tui.command.TuinkCommand;
@@ -22,7 +23,7 @@ class GitMergeIntegrationTest {
     void global(EditorWindowFixture w,TuinkCommand command){support.global(w,command);}
     void apply(EditorWindowFixture w){support.apply(w);}
     void finished(EditorWindowFixture w)throws Exception{support.finished(w);}
-    void start(EditorWindowFixture w)throws Exception{global(w,TuinkCommand.GIT_MERGE);support.loaded(w);w.ui.gitDialog.name.set("topic");apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading&&w.ui.gitDialog.mergePlan!=null);apply(w);finished(w);}
+    void start(EditorWindowFixture w)throws Exception{global(w,TuinkCommand.GIT_MERGE);support.loaded(w);w.ui.gitDialog.field(GitDialogs.Target.NAME).set("topic");apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading&&w.ui.gitDialog.merge().plan!=null);apply(w);finished(w);}
     void open(EditorWindowFixture w)throws Exception{global(w,TuinkCommand.GIT_CONFLICTS);w.await(()->w.selected() instanceof GitConflictsTab);w.event(KeyStroke.of(KeyStroke.Key.ENTER));w.await(()->w.selected() instanceof TerminalEditorApp.EditorTab&&w.active().uiState().merge!=null&&!w.documentIo.busy());w.frame();}
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"7, merge","7, diff3","9, merge","9, diff3"})
@@ -52,7 +53,7 @@ class GitMergeIntegrationTest {
             w.active().tabSession().engine().navigateTo(new dev.tuink.core.Position(0,0),false);w.frame();int row=w.active().uiState().merge.placement.bounds().bottomExclusive(),column=w.screenRow(row).indexOf("current")+2;assertTrue(column>=2);for(int click=0;click<2;click++){w.pointer(PointerEvent.Kind.PRESS,row,column);w.pointer(PointerEvent.Kind.RELEASE,row,column);}w.command(TuinkCommand.EDIT_COPY);assertEquals("current",w.host.clipboard.text());
             w.command(TuinkCommand.GIT_RESOLVE_SAVED);assertFalse(git("ls-files","--unmerged").isEmpty());w.command(TuinkCommand.DOCUMENT_SAVE);w.await(()->!w.active().state().isDirty()&&!w.documentIo.busy());
             global(w,TuinkCommand.GIT_RESOLVE_SAVED);support.loaded(w);apply(w);finished(w);assertEquals("",git("ls-files","--unmerged"));assertEquals("current\n",git("show",":file.txt"));w.await(()->w.ui.gitMergeState!=null&&w.ui.gitMergeState.canContinue());
-            global(w,TuinkCommand.GIT_CONTINUE);support.loaded(w);assertEquals(GitDialogs.Mode.COMMIT,w.ui.gitDialog.mode);assertFalse(w.ui.gitDialog.summary.text().isBlank());apply(w);finished(w);assertEquals(before+" "+incoming,git("show","-s","--format=%P").strip());
+            global(w,TuinkCommand.GIT_CONTINUE);support.loaded(w);assertEquals(GitDialogs.Mode.COMMIT,w.ui.gitDialog.mode);assertFalse(w.ui.gitDialog.field(GitDialogs.Target.SUMMARY).text().isBlank());apply(w);finished(w);assertEquals(before+" "+incoming,git("show","-s","--format=%P").strip());
         }
     }
     @Test void externallyStartedMergePreservesDirtyResultWhenOpeningAnotherConflict()throws Exception{
@@ -85,7 +86,7 @@ class GitMergeIntegrationTest {
             w.command(TuinkCommand.TAB_NEW);w.controller.openInitialPath(root.resolve("note.md"),dev.tuink.editor.storage.DocumentOpenMode.DETECT);w.await(()->w.active().tabSession().model().getLine(0).equals("# Before"));w.ui.markdownOpenBothTabsSetting=true;w.ui.markdownReplaceTabOnToggleSetting=false;var preview=w.captureStandalonePreview();
             w.command(TuinkCommand.TAB_NEW);w.controller.openInitialPath(root.resolve("second.txt"),dev.tuink.editor.storage.DocumentOpenMode.DETECT);w.await(()->w.active().tabSession().model().getLine(0).equals("second before"));var second=w.active();
             git("switch","topic");Files.writeString(root.resolve("file.txt"),"first after\n");Files.writeString(root.resolve("second.txt"),"second after\n");Files.writeString(root.resolve("note.md"),"# After\n");var vault=dev.tuink.notes.jvm.VaultConfiguration.defaults(root);dev.tuink.notes.jvm.VaultConfiguration.create(vault,dev.tuink.editor.storage.StorageOperation.untracked());Files.writeString(vault.notesRoot().resolve("incoming.md"),"# Incoming note\n");git("add","file.txt","second.txt","note.md",".tuink/vault.json","notes");git("commit","-m","INCOMING");String incoming=git("rev-parse","HEAD").strip();git("switch","main");
-            w.ui.autoReloadUnmodifiedFilesSetting=false;start(w);w.await(()->first.tabSession().model().getLine(0).equals("first after")&&second.tabSession().model().getLine(0).equals("second after"));assertEquals("# After",((PreviewTab.ClosedSnapshot)preview.source()).subject().source().text().lineText(0).toString());w.await(()->w.ui.notesAvailable&&w.ui.sidebar.notes.rows().stream().anyMatch(row->row.label().contains("All notes (1)")));assertEquals(second.presentationId(),w.selected().presentationId());w.await(()->w.ui.gitMergeState!=null&&w.ui.gitMergeState.canContinue());global(w,TuinkCommand.GIT_CONTINUE);support.loaded(w);apply(w);finished(w);assertEquals(before+" "+incoming,git("show","-s","--format=%P").strip());
+            w.ui.autoReloadUnmodifiedFilesSetting=false;start(w);w.await(()->first.tabSession().model().getLine(0).equals("first after")&&second.tabSession().model().getLine(0).equals("second after"));assertEquals("# After",((DocumentPreview.ClosedSnapshot)preview.source()).subject().source().text().lineText(0).toString());w.await(()->w.ui.notesAvailable&&w.ui.sidebar.notes.rows().stream().anyMatch(row->row.label().contains("All notes (1)")));assertEquals(second.presentationId(),w.selected().presentationId());w.await(()->w.ui.gitMergeState!=null&&w.ui.gitMergeState.canContinue());global(w,TuinkCommand.GIT_CONTINUE);support.loaded(w);apply(w);finished(w);assertEquals(before+" "+incoming,git("show","-s","--format=%P").strip());
         }
     }
     @Test void saveCopyKeepsTheDraftAndResolvesTheOriginalConflictAfterSourceRebinding()throws Exception{
@@ -96,7 +97,7 @@ class GitMergeIntegrationTest {
     }
     @Test void externallyStartedRebaseHasItsOwnAbortAndCompletionClearsAvailableActions()throws Exception{
         try(var w=fixture()){
-            diverge();git("switch","topic");String original=git("rev-parse","HEAD").strip();assertEquals(1,nativeGit("rebase","main"));global(w,TuinkCommand.GIT_STATE_DETAILS);w.await(()->w.ui.gitMergeState!=null&&w.ui.gitMergeState.kind()==RepositoryMerge.Kind.REBASE);assertTrue(w.ui.gitMergeState.canSkip());global(w,TuinkCommand.GIT_ABORT);support.loaded(w);assertEquals(RepositoryMerge.Action.ABORT,((RepositoryRewrite.Plan)w.ui.gitDialog.pendingWrite).control());apply(w);finished(w);assertEquals(original,git("rev-parse","HEAD").strip());assertEquals("topic",git("branch","--show-current").strip());
+            diverge();git("switch","topic");String original=git("rev-parse","HEAD").strip();assertEquals(1,nativeGit("rebase","main"));global(w,TuinkCommand.GIT_STATE_DETAILS);w.await(()->w.ui.gitMergeState!=null&&w.ui.gitMergeState.kind()==RepositoryMerge.Kind.REBASE);assertTrue(w.ui.gitMergeState.canSkip());global(w,TuinkCommand.GIT_ABORT);support.loaded(w);assertEquals(RepositoryMerge.Action.ABORT,((RepositoryRewrite.Plan)w.ui.gitDialog.write().request).control());apply(w);finished(w);assertEquals(original,git("rev-parse","HEAD").strip());assertEquals("topic",git("branch","--show-current").strip());
             assertEquals(1,nativeGit("rebase","main"));global(w,TuinkCommand.GIT_STATE_DETAILS);w.await(()->w.ui.gitMergeState.kind()==RepositoryMerge.Kind.REBASE);assertEquals(0,nativeGit("rebase","--abort"));global(w,TuinkCommand.GIT_STATE_DETAILS);w.await(()->!w.ui.gitMergeState.active());assertFalse(w.ui.gitMergeState.canContinue());assertFalse(w.ui.gitMergeState.canAbort());assertFalse(w.ui.gitMergeState.canSkip());
         }
     }

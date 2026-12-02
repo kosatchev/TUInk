@@ -9,6 +9,8 @@ rootProject.name = 'tuink'
 def projectDirectories = [
     ':app': 'apps/tuink/launcher',
     ':tui': 'apps/tuink/terminal-ui',
+    ':workbench': 'apps/tuink/workbench',
+    ':workbench-jvm': 'apps/tuink/workbench-jvm',
     ':render': 'apps/tuink/terminal-rendering',
     ':editor-contract': 'libs/editor/api',
     ':core': 'libs/editor/engine',

@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.jvm.search.ProjectSearchController;
 import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.editor.storage.DocumentOpenMode;

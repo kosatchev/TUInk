@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.jvm.search.ProjectSearchController;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuink.project.search.ProjectSearch;
 import java.nio.file.Files;
 import java.nio.file.Path;

@@ -34,9 +34,9 @@ class NotesScopeIntegrationTest {
             toggle(window, 0); // All notes off.
             toggle(window, 1); // Favorite on.
             toggle(window, 4); // Work on.
-            assertEquals(Set.of(new NotesPanel.Scope(NotesPanel.Group.FAVORITE, ""),
-                new NotesPanel.Scope(NotesPanel.Group.TAGS, "Work")), panel.selectedScopes());
-            assertEquals(NotesPanel.Scope.all(), window.ui.sidebar.notes.scope(), "Search scopes do not replace the overview selection");
+            assertEquals(Set.of(new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.FAVORITE, ""),
+                new dev.tuink.notes.NoteGroups.Scope(dev.tuink.notes.NoteGroups.Group.TAGS, "Work")), panel.selectedScopes());
+            assertEquals(dev.tuink.notes.NoteGroups.Scope.all(), window.ui.sidebar.notes.scope(), "Search scopes do not replace the overview selection");
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_LEFT));
             assertFalse(placement(window).popupOpen());
             window.command(TuinkCommand.NOTES_SEARCH);

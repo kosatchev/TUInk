@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.project.git.*;
 import dev.tuink.tui.command.TuinkCommand;
@@ -49,7 +50,7 @@ class GitRefsIntegrationTest {
             w.event(new TextInput("from-other"));apply(w);finished(w);
             assertEquals(git("rev-parse","other"),git("rev-parse","from-other"));assertEquals("main",git("branch","--show-current").strip());
             assertEquals("draft base",source.tabSession().model().getLine(0));
-            choose(w,"from-other");action(w,RepositoryRefs.Action.RENAME);w.ui.gitDialog.name.set("renamed");apply(w);finished(w);
+            choose(w,"from-other");action(w,RepositoryRefs.Action.RENAME);w.ui.gitDialog.field(GitDialogs.Target.NAME).set("renamed");apply(w);finished(w);
             assertEquals(git("rev-parse","other"),git("rev-parse","renamed"));assertEquals("base\n",Files.readString(root.resolve("code.txt")));
             w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));w.command(TuinkCommand.EDIT_UNDO);assertEquals("base",source.tabSession().model().getLine(0));
         }
@@ -93,7 +94,7 @@ class GitRefsIntegrationTest {
             choose(w,"other");action(w,RepositoryRefs.Action.DELETE_BRANCH);
             assertEquals(GitDialogs.Target.CANCEL,w.ui.gitDialog.focus.focused().orElseThrow());
             w.event(KeyStroke.of(KeyStroke.Key.TAB,KeyStroke.Modifier.SHIFT));w.event(new TextInput(" "));
-            assertTrue(w.ui.gitDialog.force);assertEquals(GitDialogs.Target.FORCE,w.ui.gitDialog.focus.focused().orElseThrow());
+            assertTrue(w.ui.gitDialog.refs().force);assertEquals(GitDialogs.Target.FORCE,w.ui.gitDialog.focus.focused().orElseThrow());
             w.event(KeyStroke.of(KeyStroke.Key.TAB));w.event(KeyStroke.of(KeyStroke.Key.ENTER));finished(w);
             assertFalse(git("branch","--list").contains("other"));assertEquals("main",git("branch","--show-current").strip());assertEquals("base\n",Files.readString(root.resolve("code.txt")));
         }
@@ -118,7 +119,7 @@ class GitRefsIntegrationTest {
             w.await(()->w.selected() instanceof TerminalEditorApp.EditorTab tab&&tab.tabSession().model().getLine(0).equals("base"));var source=w.active();
             w.ui.autoReloadUnmodifiedFilesSetting=false;choose(w,"other");action(w,RepositoryRefs.Action.SWITCH);apply(w);finished(w);
             assertEquals("other",source.tabSession().model().getLine(0));
-            var frozen=((PreviewTab.ClosedSnapshot)preview.source()).subject();assertEquals("# Other",frozen.source().text().lineText(0).toString());
+            var frozen=((DocumentPreview.ClosedSnapshot)preview.source()).subject();assertEquals("# Other",frozen.source().text().lineText(0).toString());
             assertEquals("appeared\n",Files.readString(root.resolve("appeared.txt")));
             choose(w,"main");action(w,RepositoryRefs.Action.SWITCH);apply(w);finished(w);
             assertEquals("base",source.tabSession().model().getLine(0));assertEquals("# Base",frozen.source().text().lineText(0).toString());assertFalse(Files.exists(root.resolve("appeared.txt")));

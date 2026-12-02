@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PasteEvent;
 import dev.tuiframe.input.TextInput;
@@ -89,7 +89,7 @@ class ProjectContextLifecycleIntegrationTest {
             window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
             window.await(() -> window.preview().ready());
             var preview = assertInstanceOf(PreviewTab.class, window.selected());
-            var live = assertInstanceOf(PreviewTab.LiveSource.class, preview.source());
+            var live = assertInstanceOf(DocumentPreview.LiveSource.class, preview.source());
             assertEquals(view, live.viewId());
 
             window.controller.openFolder(first);

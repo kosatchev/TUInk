@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.core.Position;
@@ -84,7 +84,7 @@ class ExternalAutoReloadTest {
             try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# Original"))) {
                 if (dirty) window.event(new TextInput("draft "));
                 window.captureStandalonePreview();
-                var subject = ((PreviewTab.ClosedSnapshot) ((PreviewTab) window.selected()).source()).subject();
+                var subject = ((DocumentPreview.ClosedSnapshot) ((PreviewTab) window.selected()).source()).subject();
                 assertEquals(dirty, subject.hasLocalEdits()); Files.writeString(window.document, "# External");
                 if (dirty) {
                     window.await(() -> window.host.externalNotices.visible(subject.documentId()));

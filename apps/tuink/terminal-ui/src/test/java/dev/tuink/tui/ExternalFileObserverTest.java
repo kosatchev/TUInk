@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.jvm.files.ExternalFileObserver;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentSnapshot;
 import dev.tuink.editor.command.DocumentCommand;

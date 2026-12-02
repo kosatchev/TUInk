@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuink.editor.document.PreparedTextRead;
 import java.util.ArrayDeque;
 import java.util.concurrent.atomic.AtomicBoolean;

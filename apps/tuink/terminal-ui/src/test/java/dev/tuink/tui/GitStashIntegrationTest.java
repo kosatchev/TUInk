@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.project.git.*;
 import dev.tuink.tui.command.TuinkCommand;
@@ -29,10 +30,10 @@ class GitStashIntegrationTest {
     void apply(EditorWindowFixture w) {support.apply(w);}
     void finished(EditorWindowFixture w) throws Exception {support.finished(w);}
     void review(EditorWindowFixture w) throws Exception {
-        loaded(w);apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading&&w.ui.gitDialog.stashPlan!=null);
+        loaded(w);apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading&&w.ui.gitDialog.stash().plan!=null);
     }
     void create(EditorWindowFixture w,boolean untracked) throws Exception {
-        global(w,TuinkCommand.GIT_STASH_CREATE);loaded(w);w.ui.gitDialog.summary.set("UI stash");
+        global(w,TuinkCommand.GIT_STASH_CREATE);loaded(w);w.ui.gitDialog.field(GitDialogs.Target.SUMMARY).set("UI stash");
         if(untracked)check(w,GitDialogs.Target.STASH_UNTRACKED);
         review(w);apply(w);finished(w);
     }
@@ -70,9 +71,9 @@ class GitStashIntegrationTest {
         try(var w=fixture()) {
             var source=w.active();w.event(new TextInput("draft "));byte[] index=Files.readAllBytes(root.resolve(".git/index"));
             global(w,TuinkCommand.GIT_STASH_CREATE);review(w);
-            var plan=w.ui.gitDialog.stashPlan;var disposed=new java.util.concurrent.atomic.AtomicBoolean();
+            var plan=w.ui.gitDialog.stash().plan;var disposed=new java.util.concurrent.atomic.AtomicBoolean();
             var preparation=new RepositoryWrite.Preparation(){public String id(){return plan.preparation().id();}public void close(){disposed.set(true);plan.close();}};
-            w.ui.gitDialog.stashPlan=new RepositoryStash.Plan(plan.selection(),plan.baseObject(),plan.paths(),plan.verificationPaths(),plan.indexManifest(),plan.indexFlagsManifest(),plan.workingVersion(),plan.operationVersion(),plan.outsideWorkingVersion(),preparation);
+            w.ui.gitDialog.stash().plan=new RepositoryStash.Plan(plan.selection(),plan.baseObject(),plan.paths(),plan.verificationPaths(),plan.indexManifest(),plan.indexFlagsManifest(),plan.workingVersion(),plan.operationVersion(),plan.outsideWorkingVersion(),preparation);
             apply(w);assertEquals(GitDialogs.Mode.WRITE_DIRTY,w.ui.gitDialog.mode);assertFalse(disposed.get());w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));assertTrue(disposed.get());
             assertEquals("draft base",source.tabSession().model().getLine(0));assertTrue(source.state().isDirty());assertEquals("base\n",Files.readString(root.resolve("file.txt")));assertEquals("",git("stash","list"));assertArrayEquals(index,Files.readAllBytes(root.resolve(".git/index")));w.command(TuinkCommand.EDIT_UNDO);assertEquals("base",source.tabSession().model().getLine(0));
         }
@@ -94,13 +95,13 @@ class GitStashIntegrationTest {
     }
     @Test void restoreIndexOptionAndApplyAndDropRestoreTheExactTwoSavedLayers() throws Exception {
         try(var w=fixture()) {
-            Files.writeString(root.resolve("file.txt"),"index\n");git("add","file.txt");Files.writeString(root.resolve("file.txt"),"working\n");git("stash","push","-m","layers");var source=w.active();open(w);global(w,TuinkCommand.GIT_STASH_APPLY_DROP);loaded(w);check(w,GitDialogs.Target.STASH_RESTORE_INDEX);assertTrue(w.ui.gitDialog.stashRestoreIndex);review(w);apply(w);finished(w);
+            Files.writeString(root.resolve("file.txt"),"index\n");git("add","file.txt");Files.writeString(root.resolve("file.txt"),"working\n");git("stash","push","-m","layers");var source=w.active();open(w);global(w,TuinkCommand.GIT_STASH_APPLY_DROP);loaded(w);check(w,GitDialogs.Target.STASH_RESTORE_INDEX);assertTrue(w.ui.gitDialog.stash().restoreIndex);review(w);apply(w);finished(w);
             assertEquals("index\n",git("show",":file.txt"));assertEquals("working\n",Files.readString(root.resolve("file.txt")));assertEquals("",git("stash","list"));w.await(()->source.tabSession().model().getLine(0).equals("working"));
         }
     }
     @Test void keepIndexCheckboxRetainsPreparedTextWhenCreatingTheStash() throws Exception {
         try(var w=fixture()) {
-            Files.writeString(root.resolve("file.txt"),"prepared\n");git("add","file.txt");Files.writeString(root.resolve("file.txt"),"working\n");global(w,TuinkCommand.GIT_STASH_CREATE);loaded(w);check(w,GitDialogs.Target.STASH_KEEP_INDEX);assertTrue(w.ui.gitDialog.stashKeepIndex);review(w);apply(w);finished(w);assertEquals("prepared\n",git("show",":file.txt"));assertEquals("prepared\n",Files.readString(root.resolve("file.txt")));assertEquals("working\n",git("show","stash@{0}:file.txt"));
+            Files.writeString(root.resolve("file.txt"),"prepared\n");git("add","file.txt");Files.writeString(root.resolve("file.txt"),"working\n");global(w,TuinkCommand.GIT_STASH_CREATE);loaded(w);check(w,GitDialogs.Target.STASH_KEEP_INDEX);assertTrue(w.ui.gitDialog.stash().keepIndex);review(w);apply(w);finished(w);assertEquals("prepared\n",git("show",":file.txt"));assertEquals("prepared\n",Files.readString(root.resolve("file.txt")));assertEquals("working\n",git("show","stash@{0}:file.txt"));
         }
     }
     @Test void aConflictingApplyOpensTheExistingMergeResultAndKeepsItsStash() throws Exception {
@@ -111,12 +112,12 @@ class GitStashIntegrationTest {
     }
     @Test void externallyShiftedStashesRefuseThePreparedDropAndKeepBothEntries() throws Exception {
         try(var w=fixture()) {
-            Files.writeString(root.resolve("first.txt"),"first\n");git("stash","push","-u","-m","first");open(w);global(w,TuinkCommand.GIT_STASH_DROP);review(w);String selected=w.ui.gitDialog.stashEntry.objectId();Files.writeString(root.resolve("second.txt"),"second\n");git("stash","push","-u","-m","second");String before=git("stash","list","--format=%H");byte[] index=Files.readAllBytes(root.resolve(".git/index"));apply(w);w.await(()->!w.ui.gitWriteBusy&&w.ui.gitDialog!=null&&!w.ui.gitDialog.busy);assertEquals(before,git("stash","list","--format=%H"));assertTrue(before.contains(selected));assertArrayEquals(index,Files.readAllBytes(root.resolve(".git/index")));
+            Files.writeString(root.resolve("first.txt"),"first\n");git("stash","push","-u","-m","first");open(w);global(w,TuinkCommand.GIT_STASH_DROP);review(w);String selected=w.ui.gitDialog.stash().entry.objectId();Files.writeString(root.resolve("second.txt"),"second\n");git("stash","push","-u","-m","second");String before=git("stash","list","--format=%H");byte[] index=Files.readAllBytes(root.resolve(".git/index"));apply(w);w.await(()->!w.ui.gitWriteBusy&&w.ui.gitDialog!=null&&!w.ui.gitDialog.busy);assertEquals(before,git("stash","list","--format=%H"));assertTrue(before.contains(selected));assertArrayEquals(index,Files.readAllBytes(root.resolve(".git/index")));
         }
     }
     @Test void branchFromStashRestoresItsBaseAndLeavesTheOriginalBranchAtItsNewerCommit() throws Exception {
         try(var w=fixture()) {
-            String base=git("rev-parse","HEAD").strip();Files.writeString(root.resolve("file.txt"),"restored\n");git("stash","push","-m","branch");Files.writeString(root.resolve("later.txt"),"later\n");git("add","later.txt");git("commit","-m","LATER");String main=git("rev-parse","HEAD").strip();var source=w.active();open(w);global(w,TuinkCommand.GIT_STASH_BRANCH);loaded(w);w.ui.gitDialog.name.set("restored-branch");review(w);assertEquals(base,w.ui.gitDialog.stashPlan.baseObject());apply(w);finished(w);assertEquals("restored-branch",git("branch","--show-current").strip());assertEquals(base,git("rev-parse","HEAD").strip());assertEquals(main,git("rev-parse","main").strip());assertEquals("",git("stash","list"));w.await(()->source.tabSession().model().getLine(0).equals("restored"));
+            String base=git("rev-parse","HEAD").strip();Files.writeString(root.resolve("file.txt"),"restored\n");git("stash","push","-m","branch");Files.writeString(root.resolve("later.txt"),"later\n");git("add","later.txt");git("commit","-m","LATER");String main=git("rev-parse","HEAD").strip();var source=w.active();open(w);global(w,TuinkCommand.GIT_STASH_BRANCH);loaded(w);w.ui.gitDialog.field(GitDialogs.Target.NAME).set("restored-branch");review(w);assertEquals(base,w.ui.gitDialog.stash().plan.baseObject());apply(w);finished(w);assertEquals("restored-branch",git("branch","--show-current").strip());assertEquals(base,git("rev-parse","HEAD").strip());assertEquals(main,git("rev-parse","main").strip());assertEquals("",git("stash","list"));w.await(()->source.tabSession().model().getLine(0).equals("restored"));
         }
     }
     @Test void gitChangesCanCollapseStashesAndOpenThePinnedEntryWithEnter() throws Exception {
@@ -133,7 +134,7 @@ class GitStashIntegrationTest {
     @Test void stashRoundTripRefreshesStandaloneMarkdownPreviewAndNotesWithAutoReloadOff() throws Exception {
         try(var w=fixture()) {
             Files.writeString(root.resolve("note.md"),"# Before\n");var vault=dev.tuink.notes.jvm.VaultConfiguration.defaults(root);dev.tuink.notes.jvm.VaultConfiguration.create(vault,dev.tuink.editor.storage.StorageOperation.untracked());git("add","note.md",".tuink/vault.json");git("commit","-m","DOCUMENTS");w.controller.openFolder(root);w.await(()->w.ui.notesAvailable);w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
-            w.command(TuinkCommand.TAB_NEW);w.controller.openInitialPath(root.resolve("note.md"),dev.tuink.editor.storage.DocumentOpenMode.DETECT);w.await(()->w.selected() instanceof TerminalEditorApp.EditorTab tab&&tab.tabSession().model().getLine(0).equals("# Before"));w.ui.markdownOpenBothTabsSetting=true;w.ui.markdownReplaceTabOnToggleSetting=false;var preview=w.captureStandalonePreview();var frozen=((PreviewTab.ClosedSnapshot)preview.source()).subject();
+            w.command(TuinkCommand.TAB_NEW);w.controller.openInitialPath(root.resolve("note.md"),dev.tuink.editor.storage.DocumentOpenMode.DETECT);w.await(()->w.selected() instanceof TerminalEditorApp.EditorTab tab&&tab.tabSession().model().getLine(0).equals("# Before"));w.ui.markdownOpenBothTabsSetting=true;w.ui.markdownReplaceTabOnToggleSetting=false;var preview=w.captureStandalonePreview();var frozen=((DocumentPreview.ClosedSnapshot)preview.source()).subject();
             Files.writeString(root.resolve("note.md"),"# Saved\n");Files.writeString(vault.notesRoot().resolve("incoming.md"),"# Incoming note\n");create(w,true);assertEquals("# Before\n",Files.readString(root.resolve("note.md")));assertFalse(Files.exists(vault.notesRoot().resolve("incoming.md")));assertEquals("# Before",frozen.source().text().lineText(0).toString());
             open(w);global(w,TuinkCommand.GIT_STASH_APPLY);review(w);apply(w);finished(w);w.await(()->frozen.source().text().lineText(0).toString().equals("# Saved"));w.await(()->w.ui.notesAvailable&&w.ui.sidebar.notes.rows().stream().anyMatch(row->row.label().contains("All notes (1)")));assertEquals("# Incoming note\n",Files.readString(vault.notesRoot().resolve("incoming.md")));
         }
@@ -142,12 +143,23 @@ class GitStashIntegrationTest {
         try(var w=fixture()) {
             Path other=root.resolve("external-repo");Files.createDirectories(other);Files.writeString(root.resolve(".git/info/exclude"),"server.git/\nexternal-repo/\n");
             support.git(other,"init","-b","other");Path external=other.resolve("other.txt");Files.writeString(external,"other base\n");support.git(other,"add","other.txt");support.git(other,"commit","-m","OTHER");Files.writeString(external,"other saved\n");support.git(other,"stash","push","-m","document stash");
-            Files.writeString(root.resolve("file.txt"),"workspace saved\n");git("stash","push","-m","workspace stash");global(w,TuinkCommand.GIT_REFRESH);w.await(()->w.ui.gitStashes!=null&&!w.ui.gitStashes.entries().isEmpty());
+            Files.writeString(root.resolve("file.txt"),"workspace saved\n");git("stash","push","-m","workspace stash");String workspaceStash=git("rev-parse","stash@{0}").strip();global(w,TuinkCommand.GIT_REFRESH);w.await(()->w.ui.gitStashes!=null&&!w.ui.gitStashes.entries().isEmpty());
             w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));w.command(TuinkCommand.TAB_NEW);w.controller.openInitialPath(external,dev.tuink.editor.storage.DocumentOpenMode.DETECT);w.await(()->w.selected() instanceof TerminalEditorApp.EditorTab tab&&external.equals(dev.tuink.storage.jvm.JvmDocumentStorage.boundPhysicalPath(tab.documentSession().document().binding()))&&tab.tabSession().model().getLine(0).equals("other base"));var source=w.active();
             Files.writeString(root.resolve("second.txt"),"workspace second\n");git("stash","push","-u","-m","workspace second");global(w,TuinkCommand.GIT_REFRESH);w.await(()->w.ui.sidebar.git.rows().stream().anyMatch(row->row.contains("Stashes (2)")));
             open(w);assertEquals(other.toUri().toString(),((GitStashTab)w.selected()).view.catalog().snapshot().location().workTree());assertTrue(w.ui.sidebar.git.rows().stream().anyMatch(row->row.contains("workspace stash")));
             global(w,TuinkCommand.GIT_STASH_APPLY);review(w);apply(w);finished(w);w.await(()->source.tabSession().model().getLine(0).equals("other saved"));assertEquals("base\n",Files.readString(root.resolve("file.txt")));assertEquals(2,git("stash","list","--format=%H").lines().count());
-            global(w,TuinkCommand.GIT_OPEN);w.await(()->w.ui.sidebar.focused&&w.ui.sidebar.content==SidebarState.Content.GIT);var rows=w.ui.sidebar.git.rows();int at=java.util.stream.IntStream.range(0,rows.size()).filter(i->rows.get(i).contains("◆")&&rows.get(i).contains("workspace stash")).findFirst().orElseThrow();w.event(KeyStroke.of(KeyStroke.Key.HOME));for(int i=0;i<at;i++)w.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));w.event(KeyStroke.of(KeyStroke.Key.ENTER));w.await(()->w.selected() instanceof GitStashTab tab&&tab.view.catalog().snapshot().location().workTree().equals(root.toUri().toString()));
+            global(w,TuinkCommand.GIT_OPEN);w.await(()->w.ui.sidebar.focused&&w.ui.sidebar.content==SidebarState.Content.GIT);
+            // A status refresh can add/remove informational rows while navigating.
+            // Activate the captured stash identity, rather than a previously counted row.
+            var panel=w.ui.sidebar.git;w.event(KeyStroke.of(KeyStroke.Key.HOME));
+            for(int step=0;step<panel.rows().size()*2;step++) {
+                var selected=panel.stashSelection();
+                if(selected!=null&&selected.entry().objectId().equals(workspaceStash))break;
+                w.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+            }
+            assertNotNull(panel.stashSelection());assertEquals(workspaceStash,panel.stashSelection().entry().objectId());
+            w.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            w.await(()->w.selected() instanceof GitStashTab tab&&tab.view.catalog().snapshot().location().workTree().equals(root.toUri().toString())&&tab.view.entry().objectId().equals(workspaceStash));
             global(w,TuinkCommand.GIT_STASH_APPLY);review(w);apply(w);finished(w);assertEquals("workspace saved\n",Files.readString(root.resolve("file.txt")));assertEquals("other saved\n",Files.readString(external));assertEquals(2,git("stash","list","--format=%H").lines().count());assertEquals(1,support.git(other,"stash","list","--format=%H").lines().count());
         }
     }

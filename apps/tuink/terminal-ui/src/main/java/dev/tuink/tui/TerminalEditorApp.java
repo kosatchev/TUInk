@@ -1,8 +1,13 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
+import dev.tuink.workbench.recovery.RecoveryParticipants;
+import dev.tuink.workbench.jvm.recovery.RecoveryAutosaveService;
+import dev.tuink.workbench.jvm.recovery.FrozenRecoveryParticipant;
+import dev.tuink.workbench.jvm.files.ExternalDocumentNotices;
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.explorer.Explorer;
-
 import dev.tuink.storage.jvm.JvmDocumentStorage;
 import dev.tuink.editor.session.recovery.RecoveryCoordinator;
 import dev.tuink.editor.session.recovery.RecoveryParticipant;
@@ -30,7 +35,7 @@ import dev.tuiframe.capability.TerminalCapabilities;
 import dev.tuink.tui.flow.AppSettings;
 import dev.tuink.tui.flow.AppSettingsStore;
 import dev.tuink.tui.flow.ConfirmChoice;
-import dev.tuink.tui.flow.RecoveryStore;
+import dev.tuink.workbench.jvm.recovery.RecoveryStore;
 import dev.tuink.tui.flow.SaveAsSuggestionStore;
 import dev.tuink.tui.flow.SearchFocus;
 import dev.tuink.tui.flow.UiModalState;
@@ -1967,9 +1972,9 @@ public class TerminalEditorApp {
         // turning a published draft into an abandoned startup entry.
         recoveryAutosave.publishRestoration(ownership);
         if (replacePlaceholder) {
-            sessionContext.workspace.remove(tabs.getFirst().documentSession().viewId());
+            sessionContext.remove(tabs.getFirst().documentSession().viewId());
         }
-        if (activate) sessionContext.workspace.select(restored.getFirst().documentSession().viewId());
+        if (activate) sessionContext.activate(restored.getFirst().documentSession().viewId());
         return result;
     }
 
@@ -2015,7 +2020,7 @@ public class TerminalEditorApp {
 
     void closeTab(SessionContext context, ViewId viewId,
                   SaveAsSuggestionStore saveAsSuggestions, boolean keepLivePreview) {
-        var entry = context.workspace.find(viewId);
+        var entry = context.source(viewId);
         if (entry == null) return;
         if (keepLivePreview && context.retainSourceInPreview(viewId)) return;
         if (!context.canClose(viewId)) throw new IllegalStateException("Document is busy saving");
@@ -2023,8 +2028,8 @@ public class TerminalEditorApp {
         EditorTab replacement = context.presentations().size() == 1 ? newEditorTab() : null;
         if (replacement != null) context.addAll(List.of(replacement));
         context.remove(viewId);
-        entry.attachment().uiState().close();
-        saveAsSuggestions.remove(((EditorTab) entry.attachment()).tabSession());
+        entry.uiState().close();
+        saveAsSuggestions.remove(entry.tabSession());
         if (replacement != null) context.activate(replacement.documentSession().viewId());
     }
 
@@ -2184,319 +2189,52 @@ public class TerminalEditorApp {
         }
     }
 
-    static final class SessionContext {
-        private final EditorWorkspace<WindowTab> workspace = new EditorWorkspace<>();
-        SessionContext(List<EditorTab> tabs, int activeTabIndex) {
-            addAll(tabs);
-            activate(activeTabIndex);
-        }
-
-        void activate(int nextActiveTabIndex) {
-            int index = Math.max(0, Math.min(nextActiveTabIndex, tabs().size() - 1));
-            showSource(tabs().get(index).documentSession().viewId());
-            workspace.selectIndex(index);
-        }
-
-        void addNewTabAndActivate(EditorTab tab) {
-            var next = new ArrayList<>(workspace.presentations());
-            next.add(sourcePresentation(tab));
-            workspace.replacePresentations(next, tab.presentationId());
-        }
-
-        void addAll(List<EditorTab> tabs) {
-            var next = new ArrayList<>(workspace.presentations());
-            for (var tab : tabs) next.add(sourcePresentation(tab));
-            var active = workspace.activePresentation();
-            workspace.replacePresentations(next, active == null ? null : active.id());
-        }
-
-        private static EditorWorkspace.Presentation<WindowTab> sourcePresentation(EditorTab tab) {
-            return new EditorWorkspace.Presentation<>(tab.presentationId(), tab.groupId(),
-                new EditorWorkspace.Editing(tab.documentSession().document(), tab.documentSession().viewId()), tab);
-        }
-
+    static final class SessionContext extends dev.tuink.workbench.presentation.WorkspaceWorkflow<WindowTab> {
+        private static final Views<WindowTab> VIEWS = new Views<>() {
+            public PresentationId id(WindowTab view) { return view.presentationId(); }
+            public PresentationGroupId group(WindowTab view) { return view.groupId(); }
+            public EditorWorkspace.Editing editing(WindowTab view) { return view instanceof EditorTab source
+                ? new EditorWorkspace.Editing(source.documentSession().document(), source.documentSession().viewId()) : null; }
+            public ViewId editingViewId(WindowTab view) { return view.editingViewId(); }
+            public DocumentPreview preview(WindowTab view) { return view instanceof PreviewTab preview ? preview.model() : null; }
+            public WindowTab replacement(WindowTab source) { return source.uiState().replacingPreview; }
+            public void replacement(WindowTab source, WindowTab preview) { source.uiState().replacingPreview = (PreviewTab) preview; }
+            public long generation(WindowTab view) { return view.generation(); }
+            public void generation(WindowTab source, long generation) { source.uiState().presentationGeneration = generation; }
+            public boolean sameViewState(WindowTab left, WindowTab right) { return left.uiState() == right.uiState(); }
+            public void suspendPreview(WindowTab source) { source.uiState().preview.suspend(); }
+            public void closeState(WindowTab source) { source.uiState().close(); }
+            public void closePreview(WindowTab preview) { ((PreviewTab) preview).close(); }
+            public dev.tuink.editor.storage.FrozenDocumentSource renderedSource(WindowTab preview) { return preview.uiState().preview.sourceForFreeze(); }
+            public boolean dirty(WindowTab source) { return ((EditorTab) source).state().isDirty(); }
+            public WindowTab rehome(WindowTab source, PresentationId id, PresentationGroupId group, WindowTab stateOwner) {
+                return ((EditorTab) source).withPresentationUi(id, group, stateOwner.uiState());
+            }
+            public WindowTab grouped(WindowTab source, PresentationGroupId group) { return ((EditorTab) source).withGroup(group); }
+            public WindowTab attachPreview(DocumentPreview model, WindowTab stateOwner) { return PreviewTab.attach(model, stateOwner.uiState()); }
+        };
+        SessionContext(List<EditorTab> tabs, int activeTabIndex) { super(VIEWS); addAll(tabs); activate(activeTabIndex); }
         List<EditorTab> tabs() {
             return java.util.Collections.unmodifiableList(new java.util.AbstractList<>() {
-                @Override public EditorTab get(int index) { return (EditorTab) workspace.entries().get(index).attachment(); }
-                @Override public int size() { return workspace.entries().size(); }
+                public EditorTab get(int index) { return (EditorTab) sources().get(index); }
+                public int size() { return sources().size(); }
             });
         }
-        private WindowTab visible(WindowTab attachment) {
-            return attachment instanceof EditorTab source && source.uiState().replacingPreview != null
-                ? source.uiState().replacingPreview : attachment;
+        @Override public EditorTab source(ViewId view) { return (EditorTab) super.source(view); }
+        @Override public EditorTab active() { return (EditorTab) super.active(); }
+        @Override public PreviewTab previewFor(ViewId view) { return (PreviewTab) super.previewFor(view); }
+        EditorTab linkPreview(PreviewTab preview, EditorTab source) { return (EditorTab) super.linkPreview(preview, source); }
+        EditorTab linkPreview(PreviewTab preview, EditorTab source, boolean activate) { return (EditorTab) super.linkPreview(preview, source, activate); }
+        EditorTab replacePreviewWithSource(PreviewTab preview, EditorTab source, boolean activate) { return (EditorTab) super.replacePreviewWithSource(preview, source, activate); }
+        void replaceActiveRenderPlanBuilder(RenderPlanBuilder next) { update(active().withRenderPlanBuilder(next)); }
+        void replaceRenderPlanBuilder(ViewId view, RenderPlanBuilder next) {
+            var source = source(view); if (source == null) throw new IllegalArgumentException("Editing view has retired");
+            update(source.withRenderPlanBuilder(next));
         }
-        List<WindowTab> presentations() {
-            return java.util.Collections.unmodifiableList(new java.util.AbstractList<>() {
-                @Override public WindowTab get(int index) { return visible(workspace.presentationAttachments().get(index)); }
-                @Override public int size() { return workspace.presentationAttachments().size(); }
-            });
-        }
-        WindowTab activePresentation() { return visible(workspace.activePresentation().attachment()); }
-        int activePresentationIndex() { return workspace.activePresentationIndex(); }
-        void activatePresentation(int index) { workspace.selectPresentationIndex(index); }
-        boolean activatePresentation(PresentationId id) {
-            if (workspace.find(id) == null) return false;
-            workspace.select(id); return true;
-        }
-
-        /** Reorders presentations without changing document/view identity or active selection. */
-        boolean movePresentation(PresentationId source, int insertionIndex) {
-            int from = workspace.indexOf(source);
-            int size = workspace.presentations().size();
-            if (from < 0 || insertionIndex < 0 || insertionIndex > size) return false;
-            int destination = insertionIndex > from ? insertionIndex - 1 : insertionIndex;
-            if (from == destination) return false;
-            var next = new ArrayList<>(workspace.presentations());
-            var moved = next.remove(from);
-            next.add(destination, moved);
-            workspace.replacePresentations(next, workspace.activePresentation().id());
-            return true;
-        }
-        EditorTab source(ViewId viewId) {
-            var entry = workspace.find(viewId);
-            return entry == null ? null : (EditorTab) entry.attachment();
-        }
-        EditorTab active() {
-            var tab = activePresentation();
-            return tab.editingViewId() == null ? null : source(tab.editingViewId());
-        }
-        ViewId activeViewId() { return active() == null ? null : active().documentSession().viewId(); }
-        PreviewTab previewFor(ViewId viewId) {
-            EditorTab source = source(viewId);
-            if (source == null) return null;
-            for (var tab : presentations()) {
-                if (tab instanceof PreviewTab preview && preview.source() instanceof PreviewTab.LiveSource live
-                    && live.documentId().equals(source.documentSession().document().documentId())) return preview;
-            }
-            return null;
-        }
-        private PreviewTab linkedPreview(ViewId viewId) {
-            PreviewTab preview = previewFor(viewId);
-            return preview != null && ((PreviewTab.LiveSource) preview.source()).viewId().equals(viewId) ? preview : null;
-        }
-        void addPreview(PreviewTab preview, ViewId sourceView) {
-            EditorTab editor = Objects.requireNonNull(source(sourceView));
-            if (previewFor(sourceView) != null) throw new IllegalStateException("Preview already exists");
-            workspace.insert(workspace.indexOf(editor.presentationId()) + 1,
-                new EditorWorkspace.Presentation<>(preview.presentationId(), preview.groupId(),
-                    EditorWorkspace.Projection.INSTANCE, preview), false);
-        }
-        void addStandalonePreview(PreviewTab preview) {
-            if (!(preview.source() instanceof PreviewTab.ClosedSnapshot)) throw new IllegalArgumentException("Standalone Preview requires an admitted snapshot");
-            addProjection(preview);
-        }
-        void addProjection(WindowTab tab) {
-            if (tab instanceof EditorTab) throw new IllegalArgumentException("An editing view requires document membership");
-            workspace.insert(workspace.presentations().size(),
-                new EditorWorkspace.Presentation<>(tab.presentationId(), tab.groupId(), EditorWorkspace.Projection.INSTANCE, tab), false);
-        }
-        void updatePreview(PreviewTab preview) {
-            if (preview.replacesSource()) {
-                EditorTab owner = Objects.requireNonNull(source(((PreviewTab.LiveSource) preview.source()).viewId()));
-                if (owner.uiState().replacingPreview == null || !owner.presentationId().equals(preview.presentationId()))
-                    throw new IllegalStateException("Replacement Preview is no longer visible");
-                owner.uiState().replacingPreview = preview;
-                owner.uiState().presentationGeneration = preview.generation();
-            } else workspace.updatePresentationAttachment(preview.presentationId(), preview);
-        }
-        void showPreview(PreviewTab preview, ViewId viewId) {
-            EditorTab owner = Objects.requireNonNull(source(viewId));
-            if (!preview.replacesSource() || !preview.presentationId().equals(owner.presentationId())
-                || preview.uiState() != owner.uiState() || !(preview.source() instanceof PreviewTab.LiveSource live)
-                || !live.viewId().equals(viewId)) throw new IllegalArgumentException("Preview must belong to this editing slot");
-            owner.uiState().presentationGeneration = preview.generation();
-            owner.uiState().replacingPreview = preview;
-        }
-        boolean showSource(ViewId viewId) {
-            EditorTab owner = source(viewId);
-            if (owner == null || owner.uiState().replacingPreview == null) return false;
-            var preview = owner.uiState().replacingPreview;
-            owner.uiState().preview.suspend();
-            owner.uiState().presentationGeneration = Math.incrementExact(Math.max(owner.uiState().presentationGeneration, preview.generation()));
-            owner.uiState().replacingPreview = null;
-            return true;
-        }
-        int presentationIndex(ViewId viewId) {
-            EditorTab owner = source(viewId);
-            return owner == null ? -1 : workspace.indexOf(owner.presentationId());
-        }
-        void removePresentation(PresentationId id) {
-            WindowTab visible = presentation(id);
-            if (visible instanceof PreviewTab preview && preview.replacesSource()) remove(((PreviewTab.LiveSource) preview.source()).viewId());
-            else workspace.removePresentation(id);
-        }
-        WindowTab presentation(PresentationId id) {
-            var entry = workspace.find(id); return entry == null ? null : visible(entry.attachment());
-        }
-
-        int indexOf(ViewId viewId) { return workspace.indexOf(viewId); }
-
-        /** Closing Source leaves its live document owned by the remaining Preview's one visible slot. */
-        boolean retainSourceInPreview(ViewId viewId) {
-            EditorTab editor = source(viewId);
-            if (editor == null || editor.uiState().replacingPreview != null) return false;
-            PreviewTab preview = linkedPreview(viewId);
-            if (preview == null) return false;
-            EditorTab owner = editor.withPresentationUi(preview.presentationId(), preview.groupId(), preview.uiState());
-            var replacement = PreviewTab.replacing(owner, preview.generation());
-            owner.uiState().presentationGeneration = preview.generation();
-            owner.uiState().replacingPreview = replacement;
-            var next = new ArrayList<EditorWorkspace.Presentation<WindowTab>>();
-            for (var item : workspace.presentations()) {
-                if (item.id().equals(editor.presentationId())) continue;
-                next.add(item.id().equals(preview.presentationId()) ? sourcePresentation(owner) : item);
-            }
-            PresentationId active = workspace.activePresentation().id();
-            workspace.replacePresentations(next, active.equals(editor.presentationId()) ? owner.presentationId() : active);
-            editor.uiState().close();
-            return true;
-        }
-
-        void remove(ViewId viewId) {
-            EditorTab editor = source(viewId);
-            if (editor == null) return;
-            if (editor.uiState().replacingPreview != null) {
-                editor.uiState().replacingPreview = null;
-                workspace.remove(viewId); return;
-            }
-            PreviewTab preview = linkedPreview(viewId);
-            if (preview == null) { workspace.remove(viewId); return; }
-            var captured = preview.uiState().preview.sourceForFreeze();
-            var current = editor.documentSession().document().freezeSource();
-            var frozen = preview.freeze(captured.withBinding(current.binding(), current.reopenMode()),
-                editor.state().isDirty() || captured.text().revision() != current.text().revision());
-            var checkpoints = editor.documentSession().document().localHistory();
-            if (checkpoints != null) ((PreviewTab.ClosedSnapshot) frozen.source()).subject().localHistory().inherit(checkpoints);
-            var next = new ArrayList<EditorWorkspace.Presentation<WindowTab>>();
-            for (var item : workspace.presentations()) {
-                if (item.id().equals(editor.presentationId())) continue;
-                next.add(item.id().equals(preview.presentationId())
-                    ? new EditorWorkspace.Presentation<>(frozen.presentationId(), frozen.groupId(),
-                        EditorWorkspace.Projection.INSTANCE, frozen) : item);
-            }
-            var active = workspace.activePresentation().id();
-            workspace.replacePresentations(next, active.equals(editor.presentationId()) ? frozen.presentationId() : active);
-        }
-
-        EditorTab linkPreview(PreviewTab preview, EditorTab editor) { return linkPreview(preview, editor, true); }
-
-        EditorTab replacePreviewWithSource(PreviewTab preview, EditorTab editor, boolean activate) {
-            if (!(preview.source() instanceof PreviewTab.ClosedSnapshot)) throw new IllegalArgumentException("Expected a closed snapshot");
-            inheritPreviewHistory(preview, editor);
-            showSource(editor.documentSession().viewId());
-            PresentationId selected = workspace.activePresentation().id();
-            EditorTab owner = editor.withPresentationUi(preview.presentationId(), preview.groupId(), editor.uiState());
-            owner.uiState().presentationGeneration = Math.incrementExact(Math.max(owner.uiState().presentationGeneration, preview.generation()));
-            var next = new ArrayList<EditorWorkspace.Presentation<WindowTab>>();
-            for (var item : workspace.presentations()) {
-                if (item.id().equals(editor.presentationId())) continue;
-                next.add(item.id().equals(preview.presentationId()) ? sourcePresentation(owner) : item);
-            }
-            workspace.replacePresentations(next, activate || selected.equals(editor.presentationId()) ? owner.presentationId() : selected);
-            return owner;
-        }
-
-        EditorTab linkPreview(PreviewTab preview, EditorTab editor, boolean activate) {
-            PresentationId selected = workspace.activePresentation().id();
-            PreviewTab existing = previewFor(editor.documentSession().viewId());
-            if (existing != null && !existing.presentationId().equals(preview.presentationId())) {
-                EditorTab paired = Objects.requireNonNull(source(((PreviewTab.LiveSource) existing.source()).viewId()));
-                workspace.removePresentation(preview.presentationId());
-                if (activate) activate(paired.documentSession().viewId());
-                preview.close();
-                return paired;
-            }
-            inheritPreviewHistory(preview, editor);
-            EditorTab grouped = editor.withGroup(preview.groupId());
-            PreviewTab linked = preview.relink(grouped);
-            var next = new ArrayList<EditorWorkspace.Presentation<WindowTab>>();
-            for (var item : workspace.presentations()) {
-                if (item.id().equals(editor.presentationId())) continue;
-                if (item.id().equals(preview.presentationId())) {
-                    next.add(sourcePresentation(grouped));
-                    next.add(new EditorWorkspace.Presentation<>(linked.presentationId(), linked.groupId(),
-                        EditorWorkspace.Projection.INSTANCE, linked));
-                } else next.add(item);
-            }
-            workspace.replacePresentations(next, activate ? grouped.presentationId() : selected);
-            return grouped;
-        }
-
-        private static void inheritPreviewHistory(PreviewTab preview, EditorTab editor) {
-            if (preview.source() instanceof PreviewTab.ClosedSnapshot frozen) {
-                var history = editor.documentSession().document().localHistory();
-                if (history != null) history.inherit(frozen.subject().localHistory());
-            }
-        }
-
-        boolean hasOtherViews(ViewId viewId) {
-            var entry = workspace.find(viewId);
-            return entry != null && workspace.entries().stream()
-                .anyMatch(other -> other.document() == entry.document() && !other.viewId().equals(viewId));
-        }
-
-        boolean canClose(ViewId viewId) {
-            var entry = workspace.find(viewId);
-            return entry != null && (!entry.document().io().busy() || hasOtherViews(viewId));
-        }
-
-        boolean activate(ViewId viewId) {
-            if (workspace.find(viewId) == null) return false;
-            showSource(viewId);
-            workspace.select(viewId);
-            return true;
-        }
-
-        void update(EditorTab tab) { workspace.updateAttachment(tab.documentSession().viewId(), tab); }
-
-        void replace(int index, EditorTab replacement) {
-            EditorTab old = tabs().get(index);
-            if (old.uiState().replacingPreview != null) showSource(old.documentSession().viewId());
-            PreviewTab preview = linkedPreview(old.documentSession().viewId());
-            EditorTab grouped = preview == null ? replacement : replacement.withGroup(old.groupId());
-            var next = new ArrayList<EditorWorkspace.Presentation<WindowTab>>();
-            for (var item : workspace.presentations()) {
-                if (item.id().equals(old.presentationId())) next.add(sourcePresentation(grouped));
-                else if (preview != null && item.id().equals(preview.presentationId())) {
-                    PreviewTab linked = preview.relink(grouped);
-                    next.add(new EditorWorkspace.Presentation<>(linked.presentationId(), linked.groupId(),
-                        EditorWorkspace.Projection.INSTANCE, linked));
-                } else next.add(item);
-            }
-            var selected = workspace.activePresentation().id();
-            workspace.replacePresentations(next, selected.equals(old.presentationId()) ? grouped.presentationId() : selected);
-        }
-
-        void replaceActiveRenderPlanBuilder(RenderPlanBuilder nextRenderPlanBuilder) {
-            update(active().withRenderPlanBuilder(nextRenderPlanBuilder));
-        }
-
-        void replaceRenderPlanBuilder(ViewId viewId, RenderPlanBuilder nextRenderPlanBuilder) {
-            EditorTab source = source(viewId);
-            if (source == null) throw new IllegalArgumentException("Editing view has retired");
-            update(source.withRenderPlanBuilder(nextRenderPlanBuilder));
-        }
-
-        int activeTabIndex() {
-            ViewId view = activeViewId();
-            return view == null ? -1 : workspace.indexOf(view);
-        }
-
-        TextModel model() {
-            return active().model();
-        }
-
-        EditorState state() {
-            return active().state();
-        }
-
-        EditorEngine engine() {
-            return active().engine();
-        }
-
-        RenderPlanBuilder renderPlanBuilder() {
-            return active().renderPlanBuilder();
-        }
+        TextModel model() { return active().model(); }
+        EditorState state() { return active().state(); }
+        EditorEngine engine() { return active().engine(); }
+        RenderPlanBuilder renderPlanBuilder() { return active().renderPlanBuilder(); }
     }
 
     final class NotificationState {
@@ -2670,150 +2408,23 @@ public class TerminalEditorApp {
         }
     }
 
-    interface RecoveryPersistence extends dev.tuink.editor.session.recovery.RecoveryPersistence<RecoverySnapshot> {
-        default RecoveryStore.DiscoveryResult discoverAvailable() throws IOException {
-            return new RecoveryStore.DiscoveryResult(List.of(), List.of());
-        }
-    }
+    interface RecoveryPersistence extends dev.tuink.workbench.jvm.recovery.RecoveryPersistence {}
 
-    /** Terminal checkpoint envelope and lifecycle/executor adapter. Coordination lives in editor-session. */
-    static final class RecoveryAutosaveManager {
-        private final RecoveryCoordinator<RecoverySnapshot> coordinator;
-        private final RecoveryPersistence persistence;
-        private final java.util.concurrent.atomic.AtomicReference<String> discoveryCleanupWarning =
-            new java.util.concurrent.atomic.AtomicReference<>();
-        private final Map<DocumentId, SwitchableRecoveryParticipant> participants = new java.util.HashMap<>();
+    /** Adapts terminal view checkpoints to the shared autosave lifecycle. */
+    static final class RecoveryAutosaveManager extends RecoveryAutosaveService {
+        private final RecoveryParticipants<RecoverySnapshot> participants = new RecoveryParticipants<>();
         private List<dev.tuink.editor.session.document.FrozenDocumentSession> frozenDocuments = List.of();
-        private final ExecutorService ownedWorker;
-
-        private RecoveryAutosaveManager(RecoveryStore store) {
-            this(new RecoveryPersistence() {
-                @Override public void save(String id, RecoverySnapshot snapshot) throws IOException { store.save(id, snapshot); }
-                @Override public void save(String id, RecoverySnapshot snapshot,
-                    dev.tuink.editor.storage.StorageOperation operation) throws IOException { store.save(id, snapshot, operation); }
-                @Override public void delete(String id) throws IOException { store.delete(id); }
-                @Override public void release(String id) throws IOException { store.release(id); }
-                @Override public RecoveryStore.DiscoveryResult discoverAvailable() throws IOException {
-                    return store.discoverAvailable();
-                }
-            });
-        }
-
-        RecoveryAutosaveManager(RecoveryPersistence store) { this(store, System::nanoTime); }
-        RecoveryAutosaveManager(RecoveryPersistence store, LongSupplier clock) {
-            this(store, clock, newRecoveryWorker(), true);
-        }
-        RecoveryAutosaveManager(RecoveryPersistence store, Executor executor) { this(store, System::nanoTime, executor); }
-        RecoveryAutosaveManager(RecoveryPersistence store, LongSupplier clock, Executor executor) {
-            this(store, clock, executor, false);
-        }
-        private RecoveryAutosaveManager(RecoveryPersistence store, LongSupplier clock, Executor executor, boolean ownsWorker) {
-            persistence = Objects.requireNonNull(store, "store");
-            coordinator = new RecoveryCoordinator<>(store, executor, clock);
-            ownedWorker = ownsWorker ? (ExecutorService) executor : null;
-        }
-
-        RecoveryStore.DiscoveryResult discoverAvailable() throws IOException {
-            return persistence.discoverAvailable();
-        }
-
-        /** Worker-only disposal of newly claimed drafts whose prompt was never published. */
-        void releaseDiscovered(RecoveryStore.DiscoveryResult discovered) {
-            if (discovered == null) return;
-            for (var entry : discovered.entries()) {
-                try {
-                    persistence.release(entry.id());
-                } catch (IOException | RuntimeException failure) {
-                    discoveryCleanupWarning.compareAndSet(null,
-                        "Could not release recovery draft " + entry.id() + "; its data was kept: " + failure.getMessage());
-                }
-            }
-        }
-
-        String takeDiscoveryCleanupWarning() { return discoveryCleanupWarning.getAndSet(null); }
-
-        private static ExecutorService newRecoveryWorker() {
-            return Executors.newSingleThreadExecutor(task -> {
-                Thread thread = new Thread(task, "tuink-recovery-writer");
-                thread.setDaemon(true);
-                return thread;
-            });
-        }
-
+        private RecoveryAutosaveManager(RecoveryStore store) { super(store); }
+        RecoveryAutosaveManager(RecoveryPersistence store) { super(store); }
+        RecoveryAutosaveManager(RecoveryPersistence store, LongSupplier clock) { super(store, clock); }
+        RecoveryAutosaveManager(RecoveryPersistence store, Executor executor) { super(store, System::nanoTime, executor); }
+        RecoveryAutosaveManager(RecoveryPersistence store, LongSupplier clock, Executor executor) { super(store, clock, executor); }
         private RecoveryParticipant<RecoverySnapshot> participant(TuiDocumentSession document) {
-            SwitchableRecoveryParticipant participant = participants.computeIfAbsent(document.document().documentId(),
-                SwitchableRecoveryParticipant::new);
-            if (participant.delegate instanceof TuiRecoveryParticipant live && live.source.document() == document.document())
-                live.source = document;
-            else participant.use(document.document(), new TuiRecoveryParticipant(document));
-            return participant;
+            return participants.bind(document.document(), new TuiRecoveryParticipant(document));
         }
-
         private RecoveryParticipant<RecoverySnapshot> participant(dev.tuink.editor.session.document.FrozenDocumentSession document) {
-            SwitchableRecoveryParticipant participant = participants.computeIfAbsent(document.documentId(),
-                SwitchableRecoveryParticipant::new);
-            if (participant.ownerIdentity != document) participant.use(document, new FrozenRecoveryParticipant(document));
-            return participant;
+            return participants.bind(document, new FrozenRecoveryParticipant(document));
         }
-
-        /** The coordinator keeps one participant and entry identity across Source -> Frozen handoff. */
-        private static final class SwitchableRecoveryParticipant implements RecoveryParticipant<RecoverySnapshot> {
-            private final DocumentId documentId;
-            private Object ownerIdentity;
-            private RecoveryParticipant<RecoverySnapshot> delegate;
-            private long revision;
-            private long observedRevision;
-            private boolean observedDirty;
-            private boolean observed;
-
-            private SwitchableRecoveryParticipant(DocumentId documentId) { this.documentId = documentId; }
-
-            private void use(Object ownerIdentity, RecoveryParticipant<RecoverySnapshot> delegate) {
-                this.ownerIdentity = ownerIdentity;
-                this.delegate = delegate;
-                observed = false;
-                revision++;
-            }
-
-            @Override public DocumentId documentId() { return documentId; }
-            @Override public Status status() {
-                Status next = delegate.status();
-                if (!observed || next.revision() != observedRevision || next.dirty() != observedDirty) {
-                    if (observed) revision++;
-                    observed = true;
-                    observedRevision = next.revision();
-                    observedDirty = next.dirty();
-                }
-                return new Status(next.dirty(), revision);
-            }
-            @Override public PreparedCheckpoint<RecoverySnapshot> prepareCheckpoint() { return delegate.prepareCheckpoint(); }
-            @Override public Object checkpointIdentity() { return delegate.checkpointIdentity(); }
-        }
-
-        /** Frozen text needs no editing engine. Only its immutable source envelope crosses to the writer. */
-        private static final class FrozenRecoveryParticipant implements RecoveryParticipant<RecoverySnapshot> {
-            private final dev.tuink.editor.session.document.FrozenDocumentSession source;
-            private FrozenRecoveryParticipant(dev.tuink.editor.session.document.FrozenDocumentSession source) { this.source = source; }
-            @Override public DocumentId documentId() { return source.documentId(); }
-            @Override public Status status() { return new Status(source.unsavedExternalChanges(), source.generation()); }
-            @Override public Object checkpointIdentity() { return Boolean.TRUE; }
-            @Override public PreparedCheckpoint<RecoverySnapshot> prepareCheckpoint() {
-                var captured = source.source();
-                boolean dirty = source.unsavedExternalChanges();
-                var createdAt = java.time.Instant.now();
-                return new PreparedCheckpoint<RecoverySnapshot>() {
-                    @Override public RecoverySnapshot materialize() throws IOException {
-                        return materialize(dev.tuink.editor.storage.StorageOperation.untracked());
-                    }
-                    @Override public RecoverySnapshot materialize(dev.tuink.editor.storage.StorageOperation operation) throws IOException {
-                        return RecoverySnapshot.fromSourceForRead(captured.text().source(), new Position(0, 0),
-                            new ViewportState(0, 0, 0, 0), null, dirty, captured.binding().resource(),
-                            captured.binding().disposition(), captured.metadata(), captured.binding().version(), createdAt, operation);
-                    }
-                };
-            }
-        }
-
         /** Retained document identity survives detaching or replacing its terminal projection. */
         private static final class TuiRecoveryParticipant implements RecoveryParticipant<RecoverySnapshot> {
             private TuiDocumentSession source;
@@ -2868,7 +2479,7 @@ public class TerminalEditorApp {
             var ids = new java.util.HashSet<DocumentId>();
             documents.forEach(document -> ids.add(document.document().documentId()));
             frozenDocuments.forEach(document -> ids.add(document.documentId()));
-            participants.keySet().retainAll(ids);
+            participants.retain(ids);
         }
 
         /** Membership is captured before live-view synchronization and again before terminal shutdown. */
@@ -2877,8 +2488,7 @@ public class TerminalEditorApp {
         }
 
         void syncTabs(List<TuiDocumentSession> documents) {
-            coordinator.synchronize(participantList(documents),
-                RecoveryCoordinator.RemovalDisposition.DISCARD);
+            synchronize(participantList(documents));
             retainParticipants(documents);
         }
 
@@ -2897,63 +2507,26 @@ public class TerminalEditorApp {
         }
 
         PreparedRestoration prepareRestoration(List<RestoredSnapshot> snapshots, long nowNanos) {
-            return new PreparedRestoration(coordinator.prepareRestoration(snapshots.stream()
+            return new PreparedRestoration(prepareRestore(snapshots.stream()
                 .map(item -> new RecoveryCoordinator.RestoredParticipant<>(
                     participant(item.session()), item.entryId())).toList(), nowNanos));
         }
 
-        void publishRestoration(PreparedRestoration prepared) { coordinator.publishRestoration(prepared.prepared); }
+        void publishRestoration(PreparedRestoration prepared) { publishRestore(prepared.prepared); }
 
         String autosaveDirtyTabs(List<TuiDocumentSession> documents, long nowNanos) {
             // Publish the current document membership before scheduling a checkpoint.
             syncTabs(documents);
-            return coordinator.tick(nowNanos);
+            return tick(nowNanos);
         }
 
         String finishSession(List<TuiDocumentSession> documents, boolean exitConfirmed) {
-            try { return coordinator.finish(participantList(documents), exitConfirmed); }
+            try { return finish(participantList(documents), exitConfirmed); }
             finally {
                 retainParticipants(documents);
-                if (ownedWorker != null) ownedWorker.shutdown();
             }
         }
 
-        DeletionResult deleteEntries(List<? extends RecoveryStore.PendingSnapshot> entries) {
-            var result = coordinator.deleteEntries(entries.stream().map(RecoveryStore.PendingSnapshot::id).toList());
-            var failedIds = result.failures().stream().map(RecoveryCoordinator.EntryFailure::entryId).toList();
-            return new DeletionResult(result.completedCount(), entries.stream().filter(entry -> failedIds.contains(entry.id()))
-                .map(RecoveryStore.PendingSnapshot.class::cast).toList(), details(result));
-        }
-
-        ReleaseResult releaseEntries(List<? extends RecoveryStore.PendingSnapshot> entries) {
-            var result = coordinator.releaseEntries(entries.stream().map(RecoveryStore.PendingSnapshot::id).toList());
-            var failedIds = result.failures().stream().map(RecoveryCoordinator.EntryFailure::entryId).toList();
-            return new ReleaseResult(entries.stream().filter(entry -> failedIds.contains(entry.id()))
-                .map(RecoveryStore.PendingSnapshot.class::cast).toList(), details(result));
-        }
-
-        private static List<String> details(RecoveryCoordinator.BatchResult result) {
-            return result.failures().stream().map(item -> item.entryId() + ": "
-                + (item.error().getMessage() == null ? item.error().getClass().getSimpleName() : item.error().getMessage())).toList();
-        }
-
-        record ReleaseResult(List<RecoveryStore.PendingSnapshot> failedEntries, List<String> failureDetails) {
-            ReleaseResult { failedEntries = List.copyOf(failedEntries); failureDetails = List.copyOf(failureDetails); }
-            boolean successful() { return failedEntries.isEmpty(); }
-            String failureMessage() {
-                return successful() ? "" : "Failed to postpone " + failedEntries.size()
-                    + " recovery snapshot(s); their data was kept for retry or restore: " + String.join("; ", failureDetails);
-            }
-        }
-
-        record DeletionResult(int deletedCount, List<RecoveryStore.PendingSnapshot> failedEntries, List<String> failureDetails) {
-            DeletionResult { failedEntries = List.copyOf(failedEntries); failureDetails = List.copyOf(failureDetails); }
-            boolean successful() { return failedEntries.isEmpty(); }
-            String failureMessage() {
-                return successful() ? "" : "Failed to discard " + failedEntries.size()
-                    + " recovery snapshot(s); they were kept for retry or restore: " + String.join("; ", failureDetails);
-            }
-        }
     }
 
     void applyTheme(UiStyles.Theme theme) {

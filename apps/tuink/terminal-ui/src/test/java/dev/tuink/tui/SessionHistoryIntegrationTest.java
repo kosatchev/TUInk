@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.editor.storage.DocumentCheckpoints;
 import dev.tuink.tui.command.TuinkCommand;
@@ -162,7 +163,7 @@ class SessionHistoryIntegrationTest {
             window.event(new TextInput("saved ")); save(window);
             var entries = history(window).entries(); assertEquals(2, entries.size());
             var preview = window.captureStandalonePreview();
-            var frozen = ((PreviewTab.ClosedSnapshot) preview.source()).subject();
+            var frozen = ((DocumentPreview.ClosedSnapshot) preview.source()).subject();
             assertSame(entries, frozen.localHistory().entries());
             var shown = frozen.source().text().line(0);
             window.command(TuinkCommand.DOCUMENT_SAVE);

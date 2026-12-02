@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
@@ -16,8 +15,7 @@ import dev.tuink.render.TerminalEditorTextLayout;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
 import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.tui.flow.ConfirmChoice;
-import dev.tuink.tui.flow.RecoveryStore;
-import dev.tuink.tui.flow.RecoveryStoreFixtures;
+import dev.tuink.workbench.jvm.recovery.RecoveryStore;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,7 +40,7 @@ class RecoveryPromptIntegrationTest {
     void postponedDraftCanBeRestoredWithoutRestartingAndLiveDraftsAreExcluded() throws Exception {
         Path recoveryDirectory = directory.resolve("recovery-reopen");
         createSnapshot(recoveryDirectory);
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory);
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory);
              EditorWindowFixture window = new EditorWindowFixture(directory.resolve("reopen-window"), false,
                  List.of("current document"), store.discover().entries(), persistence(store))) {
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
@@ -115,7 +113,7 @@ class RecoveryPromptIntegrationTest {
         Path recoveryDirectory = directory.resolve("recovery");
         createSnapshot(recoveryDirectory);
 
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory);
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory);
              EditorWindowFixture window = new EditorWindowFixture(directory.resolve("first-window"), false,
                  List.of("other document"), store.loadAll().entries(), persistence(store))) {
             if (columns == 80) {
@@ -150,7 +148,7 @@ class RecoveryPromptIntegrationTest {
             assertAvailableToAnotherOpenStore(recoveryDirectory, List.of(ENTRY_ID));
         }
 
-        try (RecoveryStore nextStore = RecoveryStoreFixtures.open(recoveryDirectory)) {
+        try (RecoveryStore nextStore = new RecoveryStore(recoveryDirectory)) {
             List<RecoveryStore.Entry> entries = nextStore.loadAll().entries();
             assertEquals(1, entries.size());
             assertEquals(ENTRY_ID, entries.getFirst().id());
@@ -170,7 +168,7 @@ class RecoveryPromptIntegrationTest {
     void recoveryQuitExitsWithoutRestoringOrDeletingTheDraftAndOffersItOnTheNextLaunch(int columns) throws Exception {
         Path recoveryDirectory = directory.resolve("recovery-quit");
         createSnapshot(recoveryDirectory);
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory);
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory);
              EditorWindowFixture window = new EditorWindowFixture(directory.resolve("quit-window"), false,
                  List.of("other document"), store.discover().entries(), persistence(store))) {
             window.resize(24, columns);
@@ -182,7 +180,7 @@ class RecoveryPromptIntegrationTest {
             assertNull(window.recoveryManager.finishSession(window.host.toDocumentSessions(window.tabs), true));
             assertAvailableToAnotherOpenStore(recoveryDirectory, List.of(ENTRY_ID));
         }
-        try (RecoveryStore nextStore = RecoveryStoreFixtures.open(recoveryDirectory)) {
+        try (RecoveryStore nextStore = new RecoveryStore(recoveryDirectory)) {
             var entries = nextStore.discover().entries();
             assertEquals(List.of(ENTRY_ID), entries.stream().map(RecoveryStore.PendingSnapshot::id).toList());
             try (EditorWindowFixture next = new EditorWindowFixture(directory.resolve("after-quit-window"), false,
@@ -199,7 +197,7 @@ class RecoveryPromptIntegrationTest {
     void recoveryQuitUsesTheNormalUnsavedConfirmationAndEscapePreservesLiveEditsAndOfferedCopies() throws Exception {
         Path recoveryDirectory = directory.resolve("recovery-cancel-quit");
         createSnapshot(recoveryDirectory);
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory);
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory);
              EditorWindowFixture window = new EditorWindowFixture(directory.resolve("cancel-quit-window"), false,
                  List.of("current document"), store.discover().entries(), persistence(store))) {
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
@@ -231,7 +229,7 @@ class RecoveryPromptIntegrationTest {
     void savingOrDiscardingLiveEditsAfterRecoveryQuitKeepsOfferedCopies(boolean save) throws Exception {
         Path recoveryDirectory = directory.resolve("recovery-finish-quit");
         createSnapshot(recoveryDirectory);
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory);
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory);
              EditorWindowFixture window = new EditorWindowFixture(directory.resolve("finish-quit-window"), false,
                  List.of("current document"), store.discover().entries(), persistence(store))) {
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
@@ -258,7 +256,7 @@ class RecoveryPromptIntegrationTest {
         Path recoveryDirectory = directory.resolve("recovery");
         createSnapshot(recoveryDirectory);
 
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory);
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory);
              EditorWindowFixture window = new EditorWindowFixture(directory.resolve("window"), false,
                  List.of("other document"), store.loadAll().entries(), persistence(store))) {
             assertEquals(ConfirmChoice.CANCEL, window.host.confirmFocusManager().focused().orElseThrow());
@@ -276,7 +274,7 @@ class RecoveryPromptIntegrationTest {
             assertTrue(window.controller.running());
             assertFalse(prompt(window).contains("Unsaved drafts:"));
         }
-        try (RecoveryStore nextStore = RecoveryStoreFixtures.open(recoveryDirectory)) {
+        try (RecoveryStore nextStore = new RecoveryStore(recoveryDirectory)) {
             assertTrue(nextStore.loadAll().entries().isEmpty());
         }
     }
@@ -290,10 +288,10 @@ class RecoveryPromptIntegrationTest {
         recovered.engine().open(JvmDocumentStorage.resource(original));
         recovered.engine().insertInput("RECOVERED EDITS ");
         Path recoveryDirectory = directory.resolve("shortcut-recovery");
-        try (RecoveryStore writer = RecoveryStoreFixtures.open(recoveryDirectory)) {
+        try (RecoveryStore writer = new RecoveryStore(recoveryDirectory)) {
             writer.save(ENTRY_ID, recovered.engine().captureRecoverySnapshot());
         }
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory);
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory);
              EditorWindowFixture window = new EditorWindowFixture(directory.resolve("shortcut-window"), false,
                  List.of("current document"), store.discover().entries(), persistence(store))) {
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
@@ -330,10 +328,10 @@ class RecoveryPromptIntegrationTest {
     void partialReleaseFailureKeepsItsPromptAndDraftForRetryWithoutDeletingAnyEntry(boolean quit) throws Exception {
         Path recoveryDirectory = directory.resolve("recovery");
         createSnapshot(recoveryDirectory);
-        try (RecoveryStore writer = RecoveryStoreFixtures.open(recoveryDirectory)) {
+        try (RecoveryStore writer = new RecoveryStore(recoveryDirectory)) {
             writer.save("another-draft", snapshot());
         }
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory)) {
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory)) {
             TerminalEditorApp.RecoveryPersistence persistence = new TerminalEditorApp.RecoveryPersistence() {
                 private boolean failRelease = true;
                 @Override public void save(String entryId, RecoverySnapshot snapshot) throws IOException {
@@ -386,7 +384,7 @@ class RecoveryPromptIntegrationTest {
     }
 
     private static void createSnapshot(Path recoveryDirectory) throws IOException {
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory)) {
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory)) {
             store.save(ENTRY_ID, snapshot());
         }
     }
@@ -403,7 +401,7 @@ class RecoveryPromptIntegrationTest {
 
     private static void assertAvailableToAnotherOpenStore(Path recoveryDirectory, List<String> expectedIds)
         throws IOException {
-        try (RecoveryStore concurrent = RecoveryStoreFixtures.open(recoveryDirectory)) {
+        try (RecoveryStore concurrent = new RecoveryStore(recoveryDirectory)) {
             List<RecoveryStore.Entry> entries = concurrent.loadAll().entries();
             assertEquals(expectedIds, entries.stream().map(RecoveryStore.Entry::id).toList());
             for (RecoveryStore.Entry entry : entries) {

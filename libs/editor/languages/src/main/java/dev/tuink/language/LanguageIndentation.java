@@ -30,13 +30,13 @@ public final class LanguageIndentation implements LanguageModule.IndentationScan
     LanguageIndentation(String fileName, LanguageId language) {
         this.fileName = fileName;
         this.language = language;
-        this.structure = new IndentationStructure(language);
+        this.structure = IndentationStructure.create(language);
         cssValues=language==LanguageId.CSS||language==LanguageId.SCSS?new CssValues(language==LanguageId.SCSS):null;
     }
 
     private LanguageIndentation(LanguageIndentation source) {
         fileName = source.fileName; language = source.language;
-        structure = new IndentationStructure(source.structure);
+        structure = source.structure.copy();
         delimiters.addAll(source.delimiters);
         state = source.state; backslash = source.backslash;
         backslashRow = source.backslashRow; backslashUtf16 = source.backslashUtf16;

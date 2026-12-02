@@ -1,7 +1,6 @@
 package dev.tuink.tui;
 
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
@@ -15,7 +14,7 @@ import dev.tuink.tui.flow.AppSettings;
 import dev.tuink.tui.flow.AppSettingsStore;
 import dev.tuink.tui.flow.AppSettingsStoreFixtures;
 import dev.tuink.tui.flow.ConfirmChoice;
-import dev.tuink.tui.flow.RecoveryStore;
+import dev.tuink.workbench.jvm.recovery.RecoveryStore;
 import dev.tuink.tui.style.UiStyles;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

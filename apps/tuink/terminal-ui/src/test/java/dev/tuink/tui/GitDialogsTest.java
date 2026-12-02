@@ -13,22 +13,22 @@ class GitDialogsTest {
     static GitDialogs.State commit(){
         var s=new GitDialogs.State(GitDialogs.Mode.COMMIT,LOCATION);s.branch="main";
         var e=new RepositorySnapshot.Entry(new GitPath("code.txt".getBytes(java.nio.charset.StandardCharsets.UTF_8)),null,RepositorySnapshot.Change.MODIFIED,RepositorySnapshot.Change.NONE,false,RepositorySnapshot.Submodule.NONE);
-        s.preview=new RepositoryCommit.Preview(new RepositorySnapshot(LOCATION,HEAD,List.of(e),false),"manifest","version","Author","");return s;
+        s.commit().preview=new RepositoryCommit.Preview(new RepositorySnapshot(LOCATION,HEAD,List.of(e),false),"manifest","version","Author","");return s;
     }
     private final Rect viewport=new Rect(0,0,90,30);
     private void focus(GitDialogs.State s,GitDialogs.Target t){var p=GitDialogs.place(s,viewport);s.focus.focus(p.scope(),t);}
     private GitDialogs.Action enter(GitDialogs.State s){return GitDialogs.place(s,viewport).handle(KeyStroke.of(KeyStroke.Key.ENTER),null,this);}
     @Test void summaryAndMultilineDescriptionHaveIndependentFocusAndEnterDoesNotCommit(){
         var s=commit();GitDialogs.place(s,viewport).handle(new TextInput("Subject"),null,this);
-        assertEquals("Subject",s.summary.text());
+        assertEquals("Subject",s.field(GitDialogs.Target.SUMMARY).text());
         GitDialogs.place(s,viewport).handle(KeyStroke.of(KeyStroke.Key.TAB),null,this);
         assertTrue(s.descriptionFocused());enter(s);GitDialogs.place(s,viewport).handle(new TextInput("Body"),null,this);
-        assertEquals("\nBody",s.description.text());
-        assertEquals(GitDialogs.Action.NONE,enter(s));assertEquals("\nBody\n",s.description.text());
+        assertEquals("\nBody",s.description().text());
+        assertEquals(GitDialogs.Action.NONE,enter(s));assertEquals("\nBody\n",s.description().text());
         focus(s,GitDialogs.Target.APPLY);assertEquals(GitDialogs.Action.APPLY,enter(s));
     }
     @Test void staleOrEmptyIndexDisablesCommitAndPreservesDraftAcrossResize(){
-        var s=commit();s.summary.set("Keep this draft");s.description.set("Body\nsecond");s.stale=true;
+        var s=commit();s.field(GitDialogs.Target.SUMMARY).set("Keep this draft");s.description().set("Body\nsecond");s.stale=true;
         var p=GitDialogs.place(s,new Rect(0,0,38,12));assertNull(p.compact());
         assertFalse(p.scope().target(GitDialogs.Target.APPLY).orElseThrow().enabled());
         var cells=new CellBuffer(12,38);p.paint(new Canvas(cells),role->CellStyle.DEFAULT);
@@ -36,11 +36,11 @@ class GitDialogsTest {
             var small=GitDialogs.place(s,new Rect(0,0,width,height));assertNotNull(small.compact());small.paint(new Canvas(new CellBuffer(height,width)),role->CellStyle.DEFAULT);
             assertEquals(GitDialogs.Action.CANCEL,small.handle(KeyStroke.of(KeyStroke.Key.ESCAPE),null,this));
         }
-        assertEquals("Keep this draft",s.summary.text());assertEquals("Body\nsecond",s.description.text());
+        assertEquals("Keep this draft",s.field(GitDialogs.Target.SUMMARY).text());assertEquals("Body\nsecond",s.description().text());
     }
     @Test void fixupFooterMeasuresTheLongLabelAndWrapsOnlyWhenNeeded() {
         var state = commit();
-        state.commitMode = RepositoryCommit.Mode.FIXUP;
+        state.commit().mode = RepositoryCommit.Mode.FIXUP;
         for (int width : new int[]{34, 37, 90}) {
             var placed = GitDialogs.place(state, new Rect(0, 0, width, 24));
             var apply = buttonBounds(placed, GitDialogs.Target.APPLY);
@@ -62,7 +62,7 @@ class GitDialogsTest {
 
     @Test void narrowBusyFooterKeepsDetailsAndStopWithinTheDialog() {
         var state = commit();
-        state.commitMode = RepositoryCommit.Mode.FIXUP;
+        state.commit().mode = RepositoryCommit.Mode.FIXUP;
         state.busy = true;
         state.details = true;
         state.canStop = true;
@@ -92,14 +92,14 @@ class GitDialogsTest {
     @Test void stagedFileEnterReturnsAnOpenIntentAndIdentityRequiresBothValidValues(){
         var s=commit();focus(s,GitDialogs.Target.FILES);assertEquals(GitDialogs.Action.OPEN_FILE,enter(s));assertEquals("code.txt",s.selectedFile().path().label());
         var identity=new GitDialogs.State(GitDialogs.Mode.IDENTITY,LOCATION);
-        identity.identity=new RepositoryIdentity.Snapshot(LOCATION,HEAD,RepositoryIdentity.Scope.REPOSITORY,"","","","","version");
-        identity.name.set("Author");identity.email.set("invalid");
+        identity.identity().snapshot=new RepositoryIdentity.Snapshot(LOCATION,HEAD,RepositoryIdentity.Scope.REPOSITORY,"","","","","version");
+        identity.field(GitDialogs.Target.NAME).set("Author");identity.field(GitDialogs.Target.EMAIL).set("invalid");
         assertFalse(GitDialogs.place(identity,viewport).scope().target(GitDialogs.Target.APPLY).orElseThrow().enabled());
-        identity.email.set("author@example.invalid");assertTrue(GitDialogs.place(identity,viewport).scope().target(GitDialogs.Target.APPLY).orElseThrow().enabled());
+        identity.field(GitDialogs.Target.EMAIL).set("author@example.invalid");assertTrue(GitDialogs.place(identity,viewport).scope().target(GitDialogs.Target.APPLY).orElseThrow().enabled());
         focus(identity,GitDialogs.Target.APPLY);assertEquals(GitDialogs.Action.APPLY,enter(identity));
     }
     @Test void tagAnnotationAndDirtyDecisionUseTheSharedCompactFallbackBeforeControlsOverlap() {
-        var tag=new GitDialogs.State(GitDialogs.Mode.REFS,LOCATION);tag.refAction=RepositoryRefs.Action.CREATE_TAG;
+        var tag=new GitDialogs.State(GitDialogs.Mode.REFS,LOCATION);tag.refs().action=RepositoryRefs.Action.CREATE_TAG;
         var small=GitDialogs.place(tag,new Rect(0,0,38,12));assertNotNull(small.compact());
         small.paint(new Canvas(new CellBuffer(12,38)),role->CellStyle.DEFAULT);
         assertEquals(GitDialogs.Action.CANCEL,small.handle(KeyStroke.of(KeyStroke.Key.ESCAPE),null,this));
@@ -107,19 +107,19 @@ class GitDialogsTest {
         assertNotNull(GitDialogs.place(dirty,new Rect(0,0,38,12)).compact());
     }
     @Test void enablingForceDeleteDoesNotReplayADisabledInitialFocusRequest() {
-        var s=new GitDialogs.State(GitDialogs.Mode.REFS,LOCATION);s.refAction=RepositoryRefs.Action.DELETE_BRANCH;
-        s.ref=new RepositoryRefs.Preview(new RepositoryRefs.Target(LOCATION,HEAD,"refs/heads/topic","b".repeat(40),"b".repeat(40)),"","",false,"config","","","index");
+        var s=new GitDialogs.State(GitDialogs.Mode.REFS,LOCATION);s.refs().action=RepositoryRefs.Action.DELETE_BRANCH;
+        s.refs().preview=new RepositoryRefs.Preview(new RepositoryRefs.Target(LOCATION,HEAD,"refs/heads/topic","b".repeat(40),"b".repeat(40)),"","",false,"config","","","index");
         var p=GitDialogs.place(s,viewport);assertEquals(GitDialogs.Target.CANCEL,s.focus.focused().orElseThrow());
         p.handle(KeyStroke.of(KeyStroke.Key.TAB,KeyStroke.Modifier.SHIFT),null,this);
-        GitDialogs.place(s,viewport).handle(new TextInput(" "),null,this);assertTrue(s.force);
+        GitDialogs.place(s,viewport).handle(new TextInput(" "),null,this);assertTrue(s.refs().force);
         assertEquals(GitDialogs.Target.FORCE,s.focus.focused().orElseThrow());
         GitDialogs.place(s,viewport).handle(KeyStroke.of(KeyStroke.Key.TAB),null,this);
         assertEquals(GitDialogs.Target.APPLY,s.focus.focused().orElseThrow());assertEquals(GitDialogs.Action.APPLY,enter(s));
     }
     @Test void longOperationReviewScrollsInsideTheDialogAndNeverDisplacesItsActions() {
         for(var mode:List.of(GitDialogs.Mode.WRITE,GitDialogs.Mode.WRITE_DIRTY)) {
-            var s=new GitDialogs.State(mode,LOCATION);s.pendingWrite=new RepositoryCommit.Request(commit().preview,"Reviewed message\n");
-            s.confirmation=java.util.stream.IntStream.range(0,100).mapToObj(i->"Operation detail "+i).toList();
+            var s=new GitDialogs.State(mode,LOCATION);s.write().request=new RepositoryCommit.Request(commit().commit().preview,"Reviewed message\n");
+            s.write().confirmation=java.util.stream.IntStream.range(0,100).mapToObj(i->"Operation detail "+i).toList();
             var p=GitDialogs.place(s,viewport);
             for(var target:p.scope().targets()) {
                 var bounds=target.placement().bounds();assertTrue(bounds.y()>p.bounds().y());assertTrue(bounds.bottomExclusive()<=p.bounds().bottomExclusive(),target.id().toString());
@@ -132,10 +132,10 @@ class GitDialogsTest {
     }
     @Test void stashActionsKeepTheirControlsInsideTheSmallestUsableDialog() {
         for(var action:RepositoryStash.Action.values()) {
-            var s=new GitDialogs.State(GitDialogs.Mode.STASH,LOCATION);s.stashAction=action;
-            s.stashCatalog=new RepositoryStash.Catalog(new RepositorySnapshot(LOCATION,HEAD,List.of(),false),List.of(),"list",false);
-            if(action!=RepositoryStash.Action.CREATE)s.stashEntry=new RepositoryStash.Entry("stash@{0}","b".repeat(40),1,"On main: saved work","main");
-            s.refPicker=new dev.tuiframe.widget.DropDown<>(List.of(new dev.tuiframe.widget.DropDown.Option<>("All saved changes","All saved changes")),"All saved changes");s.name.set("restored");
+            var s=new GitDialogs.State(GitDialogs.Mode.STASH,LOCATION);s.stash().action=action;
+            s.stash().catalog=new RepositoryStash.Catalog(new RepositorySnapshot(LOCATION,HEAD,List.of(),false),List.of(),"list",false);
+            if(action!=RepositoryStash.Action.CREATE)s.stash().entry=new RepositoryStash.Entry("stash@{0}","b".repeat(40),1,"On main: saved work","main");
+            s.refPicker=new dev.tuiframe.widget.DropDown<>(List.of(new dev.tuiframe.widget.DropDown.Option<>("All saved changes","All saved changes")),"All saved changes");s.field(GitDialogs.Target.NAME).set("restored");
             var p=GitDialogs.place(s,new Rect(0,0,38,17));assertNull(p.compact());
             for(var target:p.scope().targets()){var b=target.placement().bounds();assertTrue(b.y()>p.bounds().y());assertTrue(b.bottomExclusive()<=p.bounds().bottomExclusive(),action+" "+target.id());assertTrue(b.rightExclusive()<p.bounds().rightExclusive(),action+" "+target.id());}
             p.paint(new Canvas(new CellBuffer(17,38)),role->CellStyle.DEFAULT);
@@ -146,12 +146,12 @@ class GitDialogsTest {
         var snapshot=new RepositorySnapshot(LOCATION,HEAD,List.of(),false);
         var before=new RepositoryMerge.State(snapshot,RepositoryMerge.Kind.NONE,"state","metadata","index",List.of(),"",HEAD.objectId(),"refs/heads/main","",List.of(),List.of());
         for(var mode:RepositoryRewrite.Mode.values()) {
-            var s=new GitDialogs.State(GitDialogs.Mode.REWRITE,LOCATION);s.rewriteMode=mode;s.rewriteContext=new RepositoryBranches.Request(LOCATION,HEAD);s.name.set(mode.rebase()?"main":"b".repeat(40));
+            var s=new GitDialogs.State(GitDialogs.Mode.REWRITE,LOCATION);s.rewrite().mode=mode;s.rewrite().context=new RepositoryBranches.Request(LOCATION,HEAD);s.field(GitDialogs.Target.NAME).set(mode.rebase()?"main":"b".repeat(40));
             var commits=List.of(new RepositoryRewrite.Commit("b".repeat(40),List.of(HEAD.objectId()),"ONE\n"),new RepositoryRewrite.Commit("c".repeat(40),List.of("b".repeat(40)),"TWO\n"));
-            var spec=new RepositoryRewrite.Spec(s.rewriteContext,mode,mode.rebase()?"":"b".repeat(40),mode.rebase()?"main":"","",0,false);
+            var spec=new RepositoryRewrite.Spec(s.rewrite().context,mode,mode.rebase()?"":"b".repeat(40),mode.rebase()?"main":"","",0,false);
             var draft=new RepositoryRewrite.Draft(spec,before,mode.rebase()?"":"b".repeat(40),mode.rebase()?HEAD.objectId():"",mode.rebase()?HEAD.objectId():"",mode==RepositoryRewrite.Mode.INTERACTIVE?commits:commits.subList(0,1),List.of(),"history");GitRewriteDialog.seed(s,draft,false);
             var p=GitDialogs.place(s,new Rect(0,0,38,20));assertNull(p.compact());for(var target:p.scope().targets()){var b=target.placement().bounds();assertTrue(b.y()>p.bounds().y(),target.id().toString());assertTrue(b.bottomExclusive()<=p.bounds().bottomExclusive(),target.id().toString());assertTrue(b.rightExclusive()<p.bounds().rightExclusive(),target.id().toString());}p.paint(new Canvas(new CellBuffer(20,38)),role->CellStyle.DEFAULT);
-            var retained=s.rewriteSteps;var small=GitDialogs.place(s,new Rect(0,0,24,8));assertNotNull(small.compact());small.paint(new Canvas(new CellBuffer(8,24)),role->CellStyle.DEFAULT);assertEquals(retained,s.rewriteSteps);assertEquals(GitDialogs.Action.CANCEL,small.handle(KeyStroke.of(KeyStroke.Key.ESCAPE),null,this));
+            var retained=s.rewrite().steps;var small=GitDialogs.place(s,new Rect(0,0,24,8));assertNotNull(small.compact());small.paint(new Canvas(new CellBuffer(8,24)),role->CellStyle.DEFAULT);assertEquals(retained,s.rewrite().steps);assertEquals(GitDialogs.Action.CANCEL,small.handle(KeyStroke.of(KeyStroke.Key.ESCAPE),null,this));
         }
     }
 }

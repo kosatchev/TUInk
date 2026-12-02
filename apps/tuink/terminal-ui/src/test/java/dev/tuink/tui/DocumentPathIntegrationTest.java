@@ -1,8 +1,8 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-
 import dev.tuiframe.cell.CellText;
 import dev.tuiframe.explorer.ui.PathPresentation;
 import dev.tuiframe.input.KeyStroke;
@@ -62,7 +62,7 @@ class DocumentPathIntegrationTest {
             window.await(() -> window.preview().ready());
             assertEquals("note.md", text(window));
             window.captureStandalonePreview();
-            assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
+            assertInstanceOf(DocumentPreview.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
             assertEquals("note.md", text(window));
             window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
             window.await(() -> window.selected() instanceof TerminalEditorApp.EditorTab && !window.documentIo.busy());

@@ -1,7 +1,8 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.jvm.files.FileOperationWorkflow;
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuink.storage.jvm.JvmDocumentStorage;
 import dev.tuiframe.explorer.file.ExplorerFileService;
 import dev.tuink.tui.command.TuinkCommand;
@@ -77,7 +78,7 @@ class ExplorerMutationLifetimeTest {
         var pending = new ArrayDeque<Runnable>();
         try (var io = new DocumentIoController(pending::add)) {
             Path source = Files.writeString(directory.resolve("source.txt"), "keep");
-            var accepted = new ArrayList<ExplorerFileController.Outcome>();
+            var accepted = new ArrayList<FileOperationWorkflow.Outcome>();
             var controller = new ExplorerFileController(io,
                     () -> new dev.tuiframe.explorer.file.ExplorerOperations(dev.tuiframe.explorer.file.ExplorerOperations.Access.MANAGE_FILES, new ExplorerFileService()), List::of, accepted::add, () -> {});
             controller.open(ExplorerFileService.Action.MOVE, source, directory);
@@ -102,10 +103,10 @@ class ExplorerMutationLifetimeTest {
             var original = subject.binding();
             var pending = new ArrayDeque<Runnable>();
             try (var io = new DocumentIoController(pending::add)) {
-                var accepted = new ArrayList<ExplorerFileController.Outcome>();
+                var accepted = new ArrayList<FileOperationWorkflow.Outcome>();
                 var controller = new ExplorerFileController(io,
                     () -> new dev.tuiframe.explorer.file.ExplorerOperations(dev.tuiframe.explorer.file.ExplorerOperations.Access.MANAGE_FILES, new ExplorerFileService()),
-                    () -> List.of(new ExplorerFileController.Binding(subject, original)), accepted::add, () -> {});
+                    () -> List.of(new FileOperationWorkflow.Binding(subject, original)), accepted::add, () -> {});
                 controller.open(ExplorerFileService.Action.MOVE, folder, directory);
                 pending.remove().run(); io.collect();
                 controller.dialog().navigate(destination.toString());
@@ -138,10 +139,10 @@ class ExplorerMutationLifetimeTest {
             var expected = subject.binding();
             var pending = new ArrayDeque<Runnable>();
             try (var io = new DocumentIoController(pending::add)) {
-                var accepted = new ArrayList<ExplorerFileController.Outcome>();
+                var accepted = new ArrayList<FileOperationWorkflow.Outcome>();
                 var controller = new ExplorerFileController(io,
                     () -> new dev.tuiframe.explorer.file.ExplorerOperations(dev.tuiframe.explorer.file.ExplorerOperations.Access.MANAGE_FILES, new ExplorerFileService()),
-                    () -> List.of(new ExplorerFileController.Binding(subject, expected)), accepted::add, () -> {});
+                    () -> List.of(new FileOperationWorkflow.Binding(subject, expected)), accepted::add, () -> {});
                 controller.open(ExplorerFileService.Action.MOVE, alias, directory);
                 pending.remove().run(); io.collect();
                 controller.dialog().navigate(destination.toString());

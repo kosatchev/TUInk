@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.project.git.*;
 import dev.tuink.project.git.RepositoryNetwork.*;
@@ -29,7 +30,7 @@ class GitNetworkIntegrationTest {
     void global(EditorWindowFixture w,TuinkCommand command){w.event(KeyStroke.of(command==TuinkCommand.GIT_CLONE||command==TuinkCommand.GIT_INIT?KeyStroke.Key.F1:KeyStroke.Key.F8));w.selectMenuCommand(command);w.event(KeyStroke.of(KeyStroke.Key.ENTER));}
     void loaded(EditorWindowFixture w)throws Exception {w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading);}
     void apply(EditorWindowFixture w){w.frame();var s=w.ui.gitDialog;assertNotNull(s);assertEquals("",s.validation());var scope=GitDialogs.place(s,new Rect(0,0,w.width,w.height)).scope();assertTrue(scope.target(GitDialogs.Target.APPLY).orElseThrow().focusEligible());s.focus.focus(scope,GitDialogs.Target.APPLY);w.frame();w.event(KeyStroke.of(KeyStroke.Key.ENTER));}
-    void review(EditorWindowFixture w)throws Exception {loaded(w);apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading&&w.ui.gitDialog.networkPlan!=null);}
+    void review(EditorWindowFixture w)throws Exception {loaded(w);apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading&&w.ui.gitDialog.network().plan!=null);}
     void finished(EditorWindowFixture w)throws Exception {
         // Native writes include several result probes (and HTTPS authentication).
         // Keep the UI deadline separate from the five-second read/layout fixture wait.
@@ -38,39 +39,39 @@ class GitNetworkIntegrationTest {
     @Test void remotesListAndScopedAddEditRemoveUseTheStandardGitDialog()throws Exception {
         try(var w=fixture()){
             global(w,TuinkCommand.GIT_REMOTES);w.await(()->w.selected() instanceof GitRemotesTab);assertTrue(((GitRemotesTab)w.selected()).copyAll().contains("origin"));
-            String before=Files.readString(root.resolve(".git/config"));global(w,TuinkCommand.GIT_REMOTE_ADD);loaded(w);w.ui.gitDialog.name.set("cancelled");w.ui.gitDialog.summary.set(bare().toString());w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));assertEquals(before,Files.readString(root.resolve(".git/config")));
-            global(w,TuinkCommand.GIT_REMOTE_ADD);loaded(w);w.ui.gitDialog.name.set("backup");w.ui.gitDialog.summary.set(bare().toString());apply(w);finished(w);assertEquals(bare().toString(),git(root,"remote","get-url","backup").strip());
+            String before=Files.readString(root.resolve(".git/config"));global(w,TuinkCommand.GIT_REMOTE_ADD);loaded(w);w.ui.gitDialog.field(GitDialogs.Target.NAME).set("cancelled");w.ui.gitDialog.field(GitDialogs.Target.SUMMARY).set(bare().toString());w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));assertEquals(before,Files.readString(root.resolve(".git/config")));
+            global(w,TuinkCommand.GIT_REMOTE_ADD);loaded(w);w.ui.gitDialog.field(GitDialogs.Target.NAME).set("backup");w.ui.gitDialog.field(GitDialogs.Target.SUMMARY).set(bare().toString());apply(w);finished(w);assertEquals(bare().toString(),git(root,"remote","get-url","backup").strip());
             global(w,TuinkCommand.GIT_REMOTES);w.await(()->w.selected() instanceof GitRemotesTab tab&&tab.catalog.remote("backup")!=null);var tab=(GitRemotesTab)w.selected();tab.select(2);w.frame();assertEquals("backup",tab.selectedRemote().name());
-            global(w,TuinkCommand.GIT_REMOTE_EDIT);loaded(w);w.ui.gitDialog.email.set(root.resolve("push-only.git").toString());apply(w);finished(w);assertTrue(git(root,"remote","get-url","--push","backup").contains("push-only.git"));
-            global(w,TuinkCommand.GIT_REMOTE_REMOVE);loaded(w);assertEquals("backup",w.ui.gitDialog.name.text());apply(w);finished(w);assertEquals("origin",git(root,"remote").strip());
+            global(w,TuinkCommand.GIT_REMOTE_EDIT);loaded(w);w.ui.gitDialog.field(GitDialogs.Target.EMAIL).set(root.resolve("push-only.git").toString());apply(w);finished(w);assertTrue(git(root,"remote","get-url","--push","backup").contains("push-only.git"));
+            global(w,TuinkCommand.GIT_REMOTE_REMOVE);loaded(w);assertEquals("backup",w.ui.gitDialog.field(GitDialogs.Target.NAME).text());apply(w);finished(w);assertEquals("origin",git(root,"remote").strip());
         }
     }
     @Test void pushShowsTheExactDirectionAndNeverSendsIndexOnlyText()throws Exception {
         try(var w=fixture()){
             Files.writeString(root.resolve("committed.txt"),"committed\n");git(root,"add","committed.txt");git(root,"commit","-m","OUTGOING");String expected=git(root,"rev-parse","HEAD").strip();Files.writeString(root.resolve("staged.txt"),"staged\n");git(root,"add","staged.txt");
-            global(w,TuinkCommand.GIT_PUSH);loaded(w);w.ui.gitDialog.email.set("published");w.ui.gitDialog.networkUpstream=true;review(w);
-            var plan=w.ui.gitDialog.networkPlan;assertEquals("refs/heads/published",plan.updates().getFirst().destination());assertEquals(expected,plan.updates().getFirst().after());assertTrue(plan.commits().stream().anyMatch(s->s.contains("OUTGOING")));apply(w);finished(w);
+            global(w,TuinkCommand.GIT_PUSH);loaded(w);w.ui.gitDialog.field(GitDialogs.Target.EMAIL).set("published");w.ui.gitDialog.network().upstream=true;review(w);
+            var plan=w.ui.gitDialog.network().plan;assertEquals("refs/heads/published",plan.updates().getFirst().destination());assertEquals(expected,plan.updates().getFirst().after());assertTrue(plan.commits().stream().anyMatch(s->s.contains("OUTGOING")));apply(w);finished(w);
             assertEquals(expected,git(bare(),"rev-parse","published").strip());assertEquals("",git(bare(),"ls-tree","published","staged.txt"));assertEquals("refs/heads/published",git(root,"config","branch.main.merge").strip());
         }
     }
     @Test void editsAfterReviewRequireANewPlanInsteadOfSendingTheOldTarget()throws Exception {
         try(var w=fixture()){
-            global(w,TuinkCommand.GIT_PUSH);review(w);w.ui.gitDialog.email.set("another");apply(w);w.await(()->w.ui.gitDialog.networkPlan!=null&&!w.ui.gitDialog.loading&&w.ui.gitDialog.networkPlan.selection().destinationRef().equals("another"));
+            global(w,TuinkCommand.GIT_PUSH);review(w);w.ui.gitDialog.field(GitDialogs.Target.EMAIL).set("another");apply(w);w.await(()->w.ui.gitDialog.network().plan!=null&&!w.ui.gitDialog.loading&&w.ui.gitDialog.network().plan.selection().destinationRef().equals("another"));
             assertEquals("",git(bare(),"for-each-ref","--format=%(refname)","refs/heads/another"));w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));assertEquals("",git(bare(),"for-each-ref","--format=%(refname)","refs/heads/another"));
         }
     }
     @Test void fileMenuCloneAndInitWorkBeforeGitDetectionAndKeepTheDocumentFocus()throws Exception {
         try(var w=new EditorWindowFixture(root,"outside.txt",false,List.of("keep source",""))){
-            w.resize(42,120);var source=w.active();global(w,TuinkCommand.GIT_INIT);loaded(w);Path target=root.resolve("initialized");w.ui.gitDialog.path.set(target.toString());w.ui.gitDialog.name.set("fresh");apply(w);finished(w);
+            w.resize(42,120);var source=w.active();global(w,TuinkCommand.GIT_INIT);loaded(w);Path target=root.resolve("initialized");w.ui.gitDialog.field(GitDialogs.Target.PATH).set(target.toString());w.ui.gitDialog.field(GitDialogs.Target.NAME).set("fresh");apply(w);finished(w);
             assertEquals("fresh",git(target,"symbolic-ref","--short","HEAD").strip());assertSame(source,w.selected());assertFalse(w.ui.sidebar.focused);w.await(()->w.ui.gitAvailable);
-            git(root,"init","--bare","--initial-branch=main",bare().toString());global(w,TuinkCommand.GIT_CLONE);loaded(w);Path clone=root.resolve("cloned");w.ui.gitDialog.path.set(clone.toString());w.ui.gitDialog.summary.set(bare().toString());apply(w);finished(w);assertTrue(Files.isDirectory(clone.resolve(".git")));assertSame(source,w.selected());assertEquals("keep source",source.tabSession().model().getLine(0));
+            git(root,"init","--bare","--initial-branch=main",bare().toString());global(w,TuinkCommand.GIT_CLONE);loaded(w);Path clone=root.resolve("cloned");w.ui.gitDialog.field(GitDialogs.Target.PATH).set(clone.toString());w.ui.gitDialog.field(GitDialogs.Target.SUMMARY).set(bare().toString());apply(w);finished(w);assertTrue(Files.isDirectory(clone.resolve(".git")));assertSame(source,w.selected());assertEquals("keep source",source.tabSession().model().getLine(0));
         }
     }
     @Test void fetchPreservesDirtySourceAndPullUsesTheExistingDirtyDocumentDecision()throws Exception {
         try(var w=fixture()){
             Path other=root.resolve("second");git(root,"clone",bare().toString(),other.toString());Files.writeString(other.resolve("file.txt"),"server\n");git(other,"add",".");git(other,"commit","-m","SERVER");git(other,"push","origin","main");
             var source=w.active();w.event(new TextInput("draft "));global(w,TuinkCommand.GIT_FETCH);review(w);apply(w);finished(w);assertEquals("draft base",source.tabSession().model().getLine(0));assertEquals("base\n",Files.readString(root.resolve("file.txt")));
-            global(w,TuinkCommand.GIT_PULL_FF);review(w);assertTrue(w.ui.gitDialog.networkPlan.changesFiles());apply(w);w.await(()->w.ui.gitDialog!=null&&w.ui.gitDialog.mode==GitDialogs.Mode.WRITE_DIRTY);
+            global(w,TuinkCommand.GIT_PULL_FF);review(w);assertTrue(w.ui.gitDialog.network().plan.changesFiles());apply(w);w.await(()->w.ui.gitDialog!=null&&w.ui.gitDialog.mode==GitDialogs.Mode.WRITE_DIRTY);
             w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));assertEquals("draft base",source.tabSession().model().getLine(0));assertEquals("base\n",Files.readString(root.resolve("file.txt")));w.event(KeyStroke.of(KeyStroke.Key.ESCAPE));w.command(TuinkCommand.EDIT_UNDO);assertEquals("base",source.tabSession().model().getLine(0));
             global(w,TuinkCommand.GIT_PULL_FF);review(w);apply(w);finished(w);w.await(()->source.tabSession().model().getLine(0).equals("server"));assertEquals(git(other,"rev-parse","HEAD"),git(root,"rev-parse","HEAD"));
         }
@@ -91,7 +92,7 @@ class GitNetworkIntegrationTest {
             Files.writeString(vault.notesRoot().resolve("incoming.md"),"# Incoming note\n");git(other,"add",".");git(other,"commit","-m","INCOMING DOCUMENTS AND NOTES");git(other,"push","origin","main");
             w.ui.autoReloadUnmodifiedFilesSetting=false;global(w,TuinkCommand.GIT_PULL_FF);review(w);apply(w);finished(w);
             w.await(()->first.tabSession().model().getLine(0).equals("first after")&&second.tabSession().model().getLine(0).equals("second after"));
-            var frozen=((PreviewTab.ClosedSnapshot)preview.source()).subject();assertEquals("# After",frozen.source().text().lineText(0).toString());
+            var frozen=((DocumentPreview.ClosedSnapshot)preview.source()).subject();assertEquals("# After",frozen.source().text().lineText(0).toString());
             w.await(()->w.ui.notesAvailable&&w.ui.sidebar.notes.rows().stream().anyMatch(row->row.label().contains("All notes (1)")));
             assertEquals(git(other,"rev-parse","HEAD"),git(root,"rev-parse","HEAD"));assertEquals(second.presentationId(),w.selected().presentationId());
         }
@@ -99,7 +100,7 @@ class GitNetworkIntegrationTest {
     @Test void aChangedRemoteConfigurationKeepsTheFormAndTheUserValues()throws Exception {
         try(var w=fixture()){
             global(w,TuinkCommand.GIT_PUSH);review(w);git(root,"config","remote.origin.url",root.resolve("moved.git").toString());apply(w);w.await(()->!w.ui.gitWriteBusy&&w.ui.gitDialog!=null&&!w.ui.gitDialog.busy);
-            assertTrue(w.ui.gitDialog.error.contains("changed"),w.ui.gitDialog.error);assertEquals("main",w.ui.gitDialog.name.text());assertFalse(w.ui.gitOperation.canCheck());
+            assertTrue(w.ui.gitDialog.error.contains("changed"),w.ui.gitDialog.error);assertEquals("main",w.ui.gitDialog.field(GitDialogs.Target.NAME).text());assertFalse(w.ui.gitOperation.canCheck());
         }
     }
     String git(Path directory,String...args)throws Exception {

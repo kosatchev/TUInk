@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import dev.tuink.editor.storage.FrozenDocumentSource;
 import java.util.Objects;
 import dev.tuink.tui.ui.SearchBarView;
@@ -49,7 +50,7 @@ final class PreviewPresentationView {
 
     private static String status(Input input, MarkdownPreviewState.Placement preview, int columns) {
         var metadata = input.source().metadata();
-        return MarkdownPreviewStatus.text(preview, input.tab().source() instanceof PreviewTab.ClosedSnapshot,
+        return MarkdownPreviewStatus.text(preview, input.tab().source() instanceof DocumentPreview.ClosedSnapshot,
             metadata.charset().name(), metadata.bomKind(), input.window().context().activePresentationIndex(),
             input.window().context().presentations().size(), columns);
     }

@@ -1,7 +1,8 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuink.editor.command.DocumentCommand;
 import dev.tuink.editor.storage.FrozenDocumentSource;
 import dev.tuink.editor.session.document.DocumentIoCoordinator;
@@ -153,7 +154,7 @@ class SnapshotSaveControllerTest {
     void aLateReceiptStillCompletesItsSubjectButCannotMutateARetiredUi() throws Exception {
         try (var fixture = fixture()) {
             var preview = fixture.preview;
-            var subject = ((PreviewTab.ClosedSnapshot) preview.source()).subject();
+            var subject = ((DocumentPreview.ClosedSnapshot) preview.source()).subject();
             fixture.saves.saveCurrent(preview);
             fixture.runWorker();
             String status = preview.uiState().notification.message;
@@ -279,7 +280,7 @@ class SnapshotSaveControllerTest {
             fixture.saves.close();
             fixture.io.close();
             assertEquals("accepted original", Files.readString(directory.resolve("source.md")));
-            assertEquals(1, ((PreviewTab.ClosedSnapshot) fixture.preview.source()).subject().generation());
+            assertEquals(1, ((DocumentPreview.ClosedSnapshot) fixture.preview.source()).subject().generation());
             assertTrue(fixture.completed.isEmpty());
         }
     }
@@ -398,7 +399,7 @@ class SnapshotSaveControllerTest {
             return (PreviewTab) context.presentation(initial.presentationId());
         }
 
-        FrozenDocumentSource source(PreviewTab preview) { return ((PreviewTab.ClosedSnapshot) preview.source()).source(); }
+        FrozenDocumentSource source(PreviewTab preview) { return ((DocumentPreview.ClosedSnapshot) preview.source()).source(); }
         PreviewTab current() { return (PreviewTab) context.presentation(preview.presentationId()); }
         void submitAs(PreviewTab preview, Path target) {
             saves.openSaveAs(preview);

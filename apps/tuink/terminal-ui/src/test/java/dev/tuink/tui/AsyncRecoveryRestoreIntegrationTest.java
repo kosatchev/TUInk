@@ -1,11 +1,10 @@
 package dev.tuink.tui;
 
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.core.RecoverySnapshot;
-import dev.tuink.tui.flow.RecoveryStore;
+import dev.tuink.workbench.jvm.recovery.RecoveryStore;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.List;

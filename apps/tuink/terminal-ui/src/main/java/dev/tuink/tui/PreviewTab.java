@@ -1,110 +1,52 @@
 package dev.tuink.tui;
 
 import dev.tuink.editor.document.DocumentId;
-import dev.tuink.editor.storage.FrozenDocumentSource;
 import dev.tuink.editor.document.PresentationGroupId;
 import dev.tuink.editor.document.PresentationId;
 import dev.tuink.editor.document.ViewId;
-import dev.tuink.editor.session.document.FrozenDocumentSession;
-import java.util.Objects;
+import dev.tuink.editor.session.document.DocumentSaveSubject;
+import dev.tuink.editor.storage.FrozenDocumentSource;
+import dev.tuink.workbench.presentation.DocumentPreview;
 
-/** Immutable membership attachment. Only the tab's UI state is retained across binding changes. */
+/** Terminal view state attached to the shared document projection membership. */
 final class PreviewTab implements DocumentPresentation {
-    sealed interface Source permits LiveSource, ClosedSnapshot {}
-    record LiveSource(DocumentId documentId, ViewId viewId) implements Source {
-        LiveSource { Objects.requireNonNull(documentId); Objects.requireNonNull(viewId); }
-    }
-    record ClosedSnapshot(FrozenDocumentSession subject) implements Source {
-        ClosedSnapshot { Objects.requireNonNull(subject); }
-        FrozenDocumentSource source() { return subject.source(); }
-    }
-
-    private final PresentationId presentationId;
-    private final PresentationGroupId groupId;
-    private final Source source;
-    private final long generation;
+    private final DocumentPreview model;
     private final TabUiState uiState;
-    private final boolean replacesSource;
-    private final java.lang.ref.WeakReference<FrozenDocumentSource> admittedRead;
-
     PreviewTab(TerminalEditorApp.EditorTab editor) {
-        this(PresentationId.create(), editor.groupId(),
-            new LiveSource(editor.documentSession().document().documentId(), editor.documentSession().viewId()),
-            0, new TabUiState(), false);
+        this(DocumentPreview.linked(editor.documentSession().document().documentId(), editor.documentSession().viewId(), editor.groupId()), new TabUiState());
         var options = editor.uiState().searchUi;
         uiState.searchUi = new SearchController.SearchUiOptions(options.caseSensitive(), options.matchMode(), false, options.wholeWord());
     }
-
+    private PreviewTab(DocumentPreview model, TabUiState uiState) { this.model = model; this.uiState = uiState; }
     static PreviewTab replacing(TerminalEditorApp.EditorTab editor, long generation) {
-        return new PreviewTab(editor.presentationId(), editor.groupId(),
-            new LiveSource(editor.documentSession().document().documentId(), editor.documentSession().viewId()),
-            generation, editor.uiState(), true);
+        return new PreviewTab(DocumentPreview.replacing(editor.presentationId(), editor.groupId(),
+            editor.documentSession().document().documentId(), editor.documentSession().viewId(), generation), editor.uiState());
     }
-
-    /** A clean, already validated read can enter Preview without allocating an editing engine. */
-    static PreviewTab standalone(FrozenDocumentSource source) {
-        return new PreviewTab(PresentationId.create(), PresentationGroupId.create(),
-            new ClosedSnapshot(FrozenDocumentSession.create(source, false)), 0, new TabUiState(), false,
-            new java.lang.ref.WeakReference<>(source));
-    }
-
-    private PreviewTab(PresentationId presentationId, PresentationGroupId groupId, Source source,
-        long generation, TabUiState uiState, boolean replacesSource) {
-        this(presentationId, groupId, source, generation, uiState, replacesSource, null);
-    }
-
-    private PreviewTab(PresentationId presentationId, PresentationGroupId groupId, Source source,
-        long generation, TabUiState uiState, boolean replacesSource, java.lang.ref.WeakReference<FrozenDocumentSource> admittedRead) {
-        this.presentationId = Objects.requireNonNull(presentationId);
-        this.groupId = Objects.requireNonNull(groupId);
-        this.source = Objects.requireNonNull(source);
-        this.generation = generation;
-        this.uiState = Objects.requireNonNull(uiState);
-        this.replacesSource = replacesSource;
-        this.admittedRead = admittedRead;
-    }
-
-    @Override public PresentationId presentationId() { return presentationId; }
-    @Override public PresentationGroupId groupId() { return groupId; }
+    static PreviewTab standalone(FrozenDocumentSource source) { return new PreviewTab(DocumentPreview.standalone(source), new TabUiState()); }
+    static PreviewTab attach(DocumentPreview model, TabUiState state) { return new PreviewTab(model, state); }
+    DocumentPreview model() { return model; }
+    PreviewTab withModel(DocumentPreview next) { return new PreviewTab(next, uiState); }
+    @Override public PresentationId presentationId() { return model.id(); }
+    @Override public PresentationGroupId groupId() { return model.group(); }
     @Override public TabUiState uiState() { return uiState; }
-    Source source() { return source; }
-    @Override public long generation() { return generation; }
-    @Override public ViewId editingViewId() { return source instanceof LiveSource live ? live.viewId() : null; }
+    DocumentPreview.Source source() { return model.source(); }
+    @Override public long generation() { return model.generation(); }
+    @Override public ViewId editingViewId() { return model.editingViewId(); }
     @Override public ActiveSurface.Kind kind() {
-        return source instanceof ClosedSnapshot ? ActiveSurface.Kind.FROZEN_PREVIEW : ActiveSurface.Kind.LIVE_PREVIEW;
+        return model.source() instanceof DocumentPreview.ClosedSnapshot ? ActiveSurface.Kind.FROZEN_PREVIEW : ActiveSurface.Kind.LIVE_PREVIEW;
     }
-    @Override public DocumentId documentId() {
-        return source instanceof LiveSource live ? live.documentId() : ((ClosedSnapshot) source).subject().documentId();
+    @Override public DocumentId documentId() { return model.documentId(); }
+    @Override public DocumentSaveSubject documentSubject(TerminalEditorApp.SessionContext workspace) {
+        if (model.source() instanceof DocumentPreview.ClosedSnapshot frozen) return frozen.subject();
+        var owner = workspace.source(editingViewId()); return owner == null ? null : owner.documentSession().document();
     }
-    @Override public dev.tuink.editor.session.document.DocumentSaveSubject documentSubject(TerminalEditorApp.SessionContext workspace) {
-        if (source instanceof ClosedSnapshot frozen) return frozen.subject();
-        var owner = workspace.source(editingViewId());
-        return owner == null ? null : owner.documentSession().document();
-    }
-    boolean replacesSource() { return replacesSource; }
-    /** Proof is invalidated by any replacement envelope; it never retains an old snapshot's memory. */
-    boolean provesRead(FrozenDocumentSource captured) { return admittedRead != null && admittedRead.get() == captured; }
-
-    PreviewTab freeze(FrozenDocumentSource captured) { return freeze(captured, false); }
-
-    PreviewTab freeze(FrozenDocumentSource captured, boolean retainedLocalEdits) {
-        if (replacesSource) throw new IllegalStateException("A replacement Preview retires with its editing owner");
-        return new PreviewTab(presentationId, groupId, new ClosedSnapshot(FrozenDocumentSession.create(captured, retainedLocalEdits)),
-            Math.incrementExact(generation), uiState, false);
-    }
-
-    PreviewTab saved() {
-        return new PreviewTab(presentationId, groupId, source, Math.incrementExact(generation), uiState, replacesSource, admittedRead);
-    }
-
-    void close() {
-        if (source instanceof ClosedSnapshot frozen) frozen.subject().close();
-        uiState.close();
-    }
-
+    boolean replacesSource() { return model.replacesSource(); }
+    boolean provesRead(FrozenDocumentSource source) { return model.provesRead(source); }
+    PreviewTab freeze(FrozenDocumentSource source) { return freeze(source, false); }
+    PreviewTab freeze(FrozenDocumentSource source, boolean retainedLocalEdits) { return withModel(model.freeze(source, retainedLocalEdits)); }
+    PreviewTab saved() { return withModel(model.saved()); }
+    void close() { model.close(); uiState.close(); }
     PreviewTab relink(TerminalEditorApp.EditorTab editor) {
-        return new PreviewTab(presentationId, groupId,
-            new LiveSource(editor.documentSession().document().documentId(), editor.documentSession().viewId()),
-            Math.incrementExact(generation), uiState, replacesSource);
+        return withModel(model.relink(editor.documentSession().document().documentId(), editor.documentSession().viewId(), editor.groupId()));
     }
 }

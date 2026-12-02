@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.project.git.*;
 import dev.tuink.tui.command.TuinkCommand;
@@ -50,7 +51,7 @@ class GitFragmentsIntegrationTest {
         try(var w=fixture()) {
             var source=w.context.presentations().stream().filter(p->p instanceof TerminalEditorApp.EditorTab).map(p->(TerminalEditorApp.EditorTab)p).findFirst().orElseThrow();
             var revision=source.tabSession().model().revision();byte[] disk=Files.readAllBytes(w.document);firstChange(w);content(w,"stage-hunk");
-            assertEquals(GitDialogs.Mode.WRITE,w.ui.gitDialog.mode);assertTrue(w.ui.gitDialog.confirmation.stream().anyMatch(s->s.contains("Index only")));
+            assertEquals(GitDialogs.Mode.WRITE,w.ui.gitDialog.mode);assertTrue(w.ui.gitDialog.write().confirmation.stream().anyMatch(s->s.contains("Index only")));
             apply(w);w.await(()->!w.ui.gitWriteBusy&&w.ui.gitDialog==null);
             String index=git("show",":file.txt");assertTrue(index.startsWith("FIRST\n"));assertTrue(index.endsWith("line 23\n"));
             assertArrayEquals(disk,Files.readAllBytes(w.document));assertEquals(revision,source.tabSession().model().revision());
@@ -81,7 +82,7 @@ class GitFragmentsIntegrationTest {
     @Test void restoreHunkChangesOnlyWorkingFileAndUsesSharedDocumentReconciliation() throws Exception {
         try(var w=fixture()) {
             byte[] index=Files.readAllBytes(root.resolve(".git/index"));firstChange(w);content(w,"restore-hunk");
-            assertTrue(w.ui.gitDialog.confirmation.stream().anyMatch(s->s.contains("Working file on disk")));
+            assertTrue(w.ui.gitDialog.write().confirmation.stream().anyMatch(s->s.contains("Working file on disk")));
             apply(w);w.await(()->!w.ui.gitWriteBusy&&w.ui.gitDialog==null);
             assertTrue(Files.readString(w.document).startsWith("line 0\n"));assertTrue(Files.readString(w.document).endsWith("LAST\n"));
             assertArrayEquals(index,Files.readAllBytes(root.resolve(".git/index")));
@@ -102,7 +103,7 @@ class GitFragmentsIntegrationTest {
             git("init","-b","main");git("add","note.md");git("commit","-m","BASE");
             w.ui.markdownOpenBothTabsSetting=true;w.ui.markdownReplaceTabOnToggleSetting=false;
             w.event(new TextInput("draft "));var preview=w.captureStandalonePreview();
-            var frozen=((PreviewTab.ClosedSnapshot)preview.source()).subject();assertTrue(frozen.hasLocalEdits());
+            var frozen=((DocumentPreview.ClosedSnapshot)preview.source()).subject();assertTrue(frozen.hasLocalEdits());
             var dirty=frozen.source();Files.writeString(root.resolve("note.md"),"# Working\n");
             byte[] index=Files.readAllBytes(root.resolve(".git/index"));
             w.resize(42,120);w.controller.openFolder(root);w.command(TuinkCommand.GIT_OPEN);

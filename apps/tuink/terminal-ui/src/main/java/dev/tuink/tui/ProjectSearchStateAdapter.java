@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.jvm.search.ProjectSearchController;
 import dev.tuiframe.explorer.file.PathLabels;
 import dev.tuink.editor.search.SearchOptions;
 import java.nio.file.Path;

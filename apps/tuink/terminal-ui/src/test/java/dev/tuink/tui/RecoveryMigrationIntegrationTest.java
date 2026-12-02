@@ -1,7 +1,6 @@
 package dev.tuink.tui;
 
 import dev.tuink.storage.jvm.JvmDocumentStorage;
-
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -9,15 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import dev.tuink.editor.storage.BomKind;
 import dev.tuink.editor.storage.DocumentFileMetadata;
 import dev.tuink.core.Position;
 import dev.tuink.core.RecoverySnapshot;
 import dev.tuink.editor.storage.SaveDisposition;
 import dev.tuink.core.ViewportState;
-import dev.tuink.tui.flow.RecoveryStore;
-import dev.tuink.tui.flow.RecoveryStoreFixtures;
+import dev.tuink.workbench.jvm.recovery.RecoveryStore;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -63,7 +60,7 @@ class RecoveryMigrationIntegrationTest {
         byte[] originalMetadata = Files.readAllBytes(recoveryDirectory.resolve(ENTRY_ID + ".meta.properties"));
         byte[] originalRecoveryText = Files.readAllBytes(recoveryDirectory.resolve(ENTRY_ID + "." + GENERATION + ".txt"));
 
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory);
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory);
              EditorWindowFixture fixture = new EditorWindowFixture(directory.resolve("window"), false)) {
             RecoveryStore.LoadResult loaded = store.loadAll();
             assertTrue(loaded.skipped().isEmpty());
@@ -116,7 +113,7 @@ class RecoveryMigrationIntegrationTest {
         List<String> edited = List.of("черновик", "вторая строка", "");
         Path recoveryDirectory = writeFormat6(target, edited, metadata, new ViewportState(0, 0, 0, 0),
             SaveDisposition.CREATE_NEW, null);
-        try (RecoveryStore store = RecoveryStoreFixtures.open(recoveryDirectory);
+        try (RecoveryStore store = new RecoveryStore(recoveryDirectory);
              EditorWindowFixture fixture = new EditorWindowFixture(directory.resolve("window"), false)) {
             var loaded = store.loadAll();
             assertTrue(loaded.skipped().isEmpty());

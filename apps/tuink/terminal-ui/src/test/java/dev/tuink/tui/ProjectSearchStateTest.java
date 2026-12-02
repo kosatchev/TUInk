@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.jvm.search.ProjectSearchController;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.project.search.ProjectSearch;

@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuink.core.Position;
 import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.tui.flow.AppSettings;
@@ -40,7 +40,7 @@ class MarkdownPreviewSourcePositionTest {
         var settings = new AppSettingsSession(ui.settingsSnapshot(defaults.theme()), TuiCliOptions.parse(new String[0]));
         try (var window = new EditorWindowFixture(directory, "document.md", List.of(text), settings)) {
             if (frozen) {
-                assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
+                assertInstanceOf(DocumentPreview.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
                 assertTrue(window.tabs.isEmpty());
                 window.await(() -> window.preview().ready());
             } else openPreview(window);

@@ -1,11 +1,11 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PasteEvent;
 import dev.tuink.tui.command.TuinkCommand;
@@ -32,7 +32,7 @@ class FolderInspectionLifecycleTest {
                 var presentationId = owner.presentationId();
                 owner = window.captureStandalonePreview();
                 assertEquals(presentationId, owner.presentationId());
-                assertInstanceOf(PreviewTab.ClosedSnapshot.class, owner.source());
+                assertInstanceOf(DocumentPreview.ClosedSnapshot.class, owner.source());
                 window.await(() -> window.preview().ready());
             }
             startInspection(window, directory);

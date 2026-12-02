@@ -1,5 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import dev.tuiframe.text.UiSymbols;
 import dev.tuink.editor.session.document.DocumentIoCoordinator;
 import dev.tuink.editor.session.document.DocumentSaveSubject;
@@ -274,7 +276,7 @@ final class SnapshotSaveController implements AutoCloseable {
     }
 
     private static SnapshotSaveWorkflow.Owner owner(PreviewTab preview) {
-        if (!(preview.source() instanceof PreviewTab.ClosedSnapshot frozen)) {
+        if (!(preview.source() instanceof DocumentPreview.ClosedSnapshot frozen)) {
             throw new IllegalArgumentException("Snapshot save requires a closed source");
         }
         return new SnapshotSaveWorkflow.Owner(preview.presentationId(), preview.generation(), frozen.subject());
@@ -283,7 +285,7 @@ final class SnapshotSaveController implements AutoCloseable {
     private PreviewTab current(SnapshotSaveWorkflow.Owner owner) {
         var tab = context.presentation(owner.presentationId());
         return tab instanceof PreviewTab preview && !preview.uiState().closed && preview.generation() == owner.generation()
-            && preview.source() instanceof PreviewTab.ClosedSnapshot frozen && frozen.subject() == owner.subject() ? preview : null;
+            && preview.source() instanceof DocumentPreview.ClosedSnapshot frozen && frozen.subject() == owner.subject() ? preview : null;
     }
 
     @Override public void close() {

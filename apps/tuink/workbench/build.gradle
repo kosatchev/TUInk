@@ -1,0 +1,16 @@
+plugins {
+    id 'java-library'
+}
+
+sourceSets.test.java.srcDir(rootProject.file('verification/fixtures/java'))
+
+dependencies {
+    api project(':editor-session')
+    api project(':editor-contract')
+    api project(':project-git')
+    api project(':notes')
+    api project(':markdown-preview')
+    testImplementation project(':core')
+    testImplementation project(':editor-diff-jgit')
+    testImplementation project(':unicode-text')
+}

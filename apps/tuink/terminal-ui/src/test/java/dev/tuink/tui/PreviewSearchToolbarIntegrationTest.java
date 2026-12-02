@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
@@ -106,7 +106,7 @@ class PreviewSearchToolbarIntegrationTest {
         var window = new EditorWindowFixture(directory, "document.md", lines,
             new AppSettingsSession(ui.settingsSnapshot(defaults.theme()), TuiCliOptions.parse(new String[0])));
         if (frozen) {
-            assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
+            assertInstanceOf(DocumentPreview.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
             assertTrue(window.tabs.isEmpty());
         } else window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
         window.await(() -> window.preview().ready());

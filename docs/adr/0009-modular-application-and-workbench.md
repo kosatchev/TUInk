@@ -169,3 +169,17 @@ or duplicate shared document values for a future consumer.
 - This decision introduces no new plugin host, dynamic loading, Gradle modules,
   persisted formats or feature implementation. Later extractions follow the
   first concrete consumer described in the modular architecture plan.
+
+## Implementation, 2026-12-01
+
+`apps/tuink/workbench` now holds the portable application workflows and frontend
+ports on Java 17. `apps/tuink/workbench-jvm` owns the workflows that need paths and
+JVM storage providers. Both are independent of terminal controls and rendering.
+The terminal frontend consumes the same public operations exercised by the
+headless save/open/workspace/Git/Notes/Markdown checks. Source/Preview transitions
+operate over the existing `EditorWorkspace`; no parallel document registry was
+introduced. Recovery formats and document ownership remain unchanged.
+
+The current boundary and contract inventory is maintained in
+[the architecture map](../00-architecture.md). A native graphical frontend still
+needs its own input, focus, IME, geometry, rendering, forms and launcher acceptance.

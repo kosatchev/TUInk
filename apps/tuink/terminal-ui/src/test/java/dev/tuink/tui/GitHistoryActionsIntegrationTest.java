@@ -60,7 +60,7 @@ class GitHistoryActionsIntegrationTest {
             w.command(TuinkCommand.GIT_REFRESH);w.await(()->w.ui.sidebar.history.target()!=null&&w.ui.sidebar.history.target().context().head().objectId().equals(after));
             for(boolean reverse:List.of(false,true)) {
                 w.command(TuinkCommand.GIT_COMPARE_COMMITS);w.await(()->w.ui.gitDialog!=null);
-                w.ui.gitDialog.name.set(reverse?after:before);w.ui.gitDialog.email.set(reverse?before:after);apply(w);w.await(()->w.selected() instanceof GitTreesTab&&w.ui.gitDialog==null);
+                w.ui.gitDialog.field(GitDialogs.Target.NAME).set(reverse?after:before);w.ui.gitDialog.field(GitDialogs.Target.EMAIL).set(reverse?before:after);apply(w);w.await(()->w.selected() instanceof GitTreesTab&&w.ui.gitDialog==null);
                 var tab=(GitTreesTab)w.selected();assertEquals(1,tab.comparison.changes().size());assertEquals(reverse?RepositoryBranches.ChangeKind.DELETED:RepositoryBranches.ChangeKind.ADDED,tab.comparison.changes().getFirst().kind());
                 w.event(KeyStroke.of(KeyStroke.Key.ENTER));w.await(()->tab.copyAll().contains("added payload"));find(w,"added payload");w.command(TuinkCommand.EDIT_COPY);assertEquals("added payload",w.host.clipboard.text());w.command(TuinkCommand.TAB_CLOSE);
             }
@@ -72,8 +72,8 @@ class GitHistoryActionsIntegrationTest {
             var source=w.active();w.event(new TextInput("draft "));
             Files.writeString(root.resolve("other.txt"),"staged payload\n");git("add","other.txt");String head=git("rev-parse","HEAD").strip(),tree=git("rev-parse","HEAD^{tree}"),index=git("ls-files","--stage");
             global(w,TuinkCommand.GIT_AMEND);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading);
-            assertEquals(head,w.ui.gitDialog.commitTarget.commitId());assertEquals("Message only",w.ui.gitDialog.refPicker.value());assertEquals("BASE",w.ui.gitDialog.summary.text());
-            w.ui.gitDialog.summary.set("AMENDED");apply(w);finished(w);
+            assertEquals(head,w.ui.gitDialog.commit().target.commitId());assertEquals("Message only",w.ui.gitDialog.refPicker.value());assertEquals("BASE",w.ui.gitDialog.field(GitDialogs.Target.SUMMARY).text());
+            w.ui.gitDialog.field(GitDialogs.Target.SUMMARY).set("AMENDED");apply(w);finished(w);
             assertNotEquals(head,git("rev-parse","HEAD").strip());assertEquals(tree,git("rev-parse","HEAD^{tree}"));assertEquals(index,git("ls-files","--stage"));
             assertEquals("draft line 0",source.tabSession().model().getLine(0));w.command(TuinkCommand.EDIT_UNDO);assertEquals("line 0",source.tabSession().model().getLine(0));
         }
@@ -82,7 +82,7 @@ class GitHistoryActionsIntegrationTest {
         try(var w=fixture()) {
             String target=git("rev-parse","HEAD").strip();Files.writeString(root.resolve("other.txt"),"fixup payload\n");git("add","other.txt");
             content(w,"fixup");w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading);
-            assertEquals(target,w.ui.gitDialog.commitTarget.commitId());assertEquals("fixup! BASE",w.ui.gitDialog.summary.text());assertEquals(1,w.ui.gitDialog.preview.files().size());
+            assertEquals(target,w.ui.gitDialog.commit().target.commitId());assertEquals("fixup! BASE",w.ui.gitDialog.field(GitDialogs.Target.SUMMARY).text());assertEquals(1,w.ui.gitDialog.commit().preview.files().size());
             apply(w);finished(w);assertEquals("fixup! BASE",git("show","-s","--format=%s").strip());assertEquals(target,git("rev-parse","HEAD^").strip());assertEquals("fixup payload\n",git("show","HEAD:other.txt"));
         }
     }
@@ -110,7 +110,7 @@ class GitHistoryActionsIntegrationTest {
         try(var w=fixture()) {
             w.command(TuinkCommand.SETTINGS_TOGGLE_LOCAL_HISTORY);w.command(TuinkCommand.FILE_HISTORY);w.await(()->w.ui.sidebar.history.target()!=null&&w.ui.sidebar.history.rows().stream().anyMatch(row->row.version()!=null&&row.version().key().origin()==dev.tuink.workbench.history.FileVersion.Origin.GIT));
             var local=w.ui.sidebar.history.rows().stream().filter(row->row.local()!=null).map(row->row.version().key()).toList();assertFalse(local.isEmpty());
-            w.command(TuinkCommand.GIT_HISTORY_FILTERS);w.await(()->w.ui.gitDialog!=null);w.ui.gitDialog.name.set("no such author");apply(w);
+            w.command(TuinkCommand.GIT_HISTORY_FILTERS);w.await(()->w.ui.gitDialog!=null);w.ui.gitDialog.field(GitDialogs.Target.NAME).set("no such author");apply(w);
             var panel=w.ui.sidebar.history;w.await(()->!panel.requested()&&panel.rows().stream().noneMatch(row->row.version()!=null&&row.version().key().origin()==dev.tuink.workbench.history.FileVersion.Origin.GIT));
             assertEquals(local,panel.rows().stream().filter(row->row.local()!=null).map(row->row.version().key()).toList());
             assertTrue(panel.filters().active());assertTrue(panel.rows().stream().anyMatch(row->row.text().contains("no such author")));
@@ -124,9 +124,9 @@ class GitHistoryActionsIntegrationTest {
             String saved=String.join("\n",original()).replace("line 0\n","FIRST\n").replace("line 23\n","LAST\n");Files.writeString(root.resolve("file.txt"),saved);
             w.command(TuinkCommand.GIT_OPEN);w.await(()->w.ui.sidebar.git.selection()!=null);w.event(KeyStroke.of(KeyStroke.Key.ENTER));w.await(()->w.selected() instanceof DiffTab);find(w,"FIRST");
             content(w,"stage-hunk");w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading);apply(w);finished(w);String staged=String.join("\n",original()).replace("line 0\n","FIRST\n");assertEquals(staged,git("show",":file.txt"));
-            global(w,TuinkCommand.GIT_COMMIT);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading);w.ui.gitDialog.summary.set("PARTIAL");apply(w);finished(w);assertEquals(staged,git("show","HEAD:file.txt"));
+            global(w,TuinkCommand.GIT_COMMIT);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading);w.ui.gitDialog.field(GitDialogs.Target.SUMMARY).set("PARTIAL");apply(w);finished(w);assertEquals(staged,git("show","HEAD:file.txt"));
             String old=git("rev-parse","HEAD"),parents=git("show","-s","--format=%P"),tree=git("rev-parse","HEAD^{tree}");
-            global(w,TuinkCommand.GIT_AMEND);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading);w.ui.gitDialog.summary.set("PARTIAL AMENDED");apply(w);finished(w);
+            global(w,TuinkCommand.GIT_AMEND);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading);w.ui.gitDialog.field(GitDialogs.Target.SUMMARY).set("PARTIAL AMENDED");apply(w);finished(w);
             assertNotEquals(old,git("rev-parse","HEAD"));assertEquals(parents,git("show","-s","--format=%P"));assertEquals(tree,git("rev-parse","HEAD^{tree}"));assertEquals(saved,Files.readString(root.resolve("file.txt")));assertEquals("",git("diff","--cached","--name-only"));assertTrue(git("diff").contains("LAST"));
         }
     }

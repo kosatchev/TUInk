@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import dev.tuiframe.widget.TextField;
 import dev.tuink.editor.storage.*;
 import dev.tuink.editor.storage.log.*;

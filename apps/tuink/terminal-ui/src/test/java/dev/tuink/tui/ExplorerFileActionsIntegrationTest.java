@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PasteEvent;
 import dev.tuiframe.input.TextInput;
@@ -297,7 +297,7 @@ class ExplorerFileActionsIntegrationTest {
         Path destination = Files.createDirectory(directory.resolve("destination"));
         try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# original"))) {
             var preview = window.captureStandalonePreview();
-            var frozen = assertInstanceOf(PreviewTab.ClosedSnapshot.class, preview.source());
+            var frozen = assertInstanceOf(DocumentPreview.ClosedSnapshot.class, preview.source());
             var snapshot = frozen.source().text();
             var presentation = preview.presentationId();
             openTree(window);
@@ -309,7 +309,7 @@ class ExplorerFileActionsIntegrationTest {
             window.await(() -> window.controller.explorerFileDialog() == null && !window.documentIo.busy());
 
             var retained = assertInstanceOf(PreviewTab.class, window.selected());
-            var retainedFrozen = assertInstanceOf(PreviewTab.ClosedSnapshot.class, retained.source());
+            var retainedFrozen = assertInstanceOf(DocumentPreview.ClosedSnapshot.class, retained.source());
             assertEquals(presentation, retained.presentationId());
             assertSame(frozen.subject(), retainedFrozen.subject());
             assertSame(snapshot, retainedFrozen.source().text());

@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.TextInput;
@@ -67,10 +68,10 @@ class GitRawPathsIntegrationTest {
             }
             String target = updateRemote(support);
             support.global(window, TuinkCommand.GIT_PULL_FF); support.review(window);
-            assertTrue(window.ui.gitDialog.networkPlan.paths().stream().anyMatch(path -> path.utf8().isEmpty()));
+            assertTrue(window.ui.gitDialog.network().plan.paths().stream().anyMatch(path -> path.utf8().isEmpty()));
             support.apply(window); support.finished(window);
             if (standalone) {
-                var frozen = ((PreviewTab.ClosedSnapshot) preview.source()).subject();
+                var frozen = ((DocumentPreview.ClosedSnapshot) preview.source()).subject();
                 window.await(() -> frozen.source().text().lineText(0).toString().equals("# After"));
             } else window.await(() -> source.tabSession().model().getLine(0).equals("# After"));
             assertEquals("# After\n", Files.readString(file));
@@ -110,7 +111,7 @@ class GitRawPathsIntegrationTest {
             var source = open(window, file);
             if (dirty) window.event(new TextInput("draft "));
             support.open(window); support.global(window, TuinkCommand.GIT_STASH_APPLY); support.review(window);
-            assertTrue(window.ui.gitDialog.stashPlan.paths().stream().anyMatch(path -> path.utf8().isEmpty()));
+            assertTrue(window.ui.gitDialog.stash().plan.paths().stream().anyMatch(path -> path.utf8().isEmpty()));
             support.apply(window);
             if (dirty) {
                 assertEquals(GitDialogs.Mode.WRITE_DIRTY, window.ui.gitDialog.mode);

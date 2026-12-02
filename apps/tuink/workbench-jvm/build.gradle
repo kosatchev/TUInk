@@ -1,0 +1,19 @@
+plugins { id 'java-library' }
+
+sourceSets.test.java.srcDir(rootProject.file('verification/fixtures/java'))
+sourceSets.test.resources.srcDir(rootProject.file('verification/fixtures/resources'))
+
+dependencies {
+    api project(':workbench')
+    api project(':core')
+    api project(':editor-storage-jvm')
+    api project(':file-operations-jvm')
+    api project(':notes-jvm')
+    api project(':project-search-jvm')
+    implementation project(':project-git-jvm')
+    testImplementation project(':unicode-text')
+}
+
+tasks.named('test') {
+    environment 'XDG_CACHE_HOME', layout.buildDirectory.dir('tmp/test-cache').get().asFile.absolutePath
+}

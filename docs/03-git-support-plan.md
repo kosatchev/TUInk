@@ -182,7 +182,7 @@ G2.1 (Stage/Unstage и Commit) выполнен; текущий следующи
 - Независимый контракт [LineDiff](../libs/editor/api/src/main/java/dev/tuink/editor/diff/LineDiff.java)
   возвращает диапазоны изменений. Реализация на JGit скрыта за адаптером.
 - TUIframe предоставляет списки, деревья, меню, диалоги, разделители и палитры.
-- [ProjectSearchController](../apps/tuink/terminal-ui/src/main/java/dev/tuink/tui/ProjectSearchController.java)
+- [ProjectSearchController](../apps/tuink/workbench-jvm/src/main/java/dev/tuink/workbench/jvm/search/ProjectSearchController.java)
   показывает подход к фоновой работе с ограниченными очередями, отменой
   и поколениями запросов.
 - [EditorWorkspace](../libs/editor/session/src/main/java/dev/tuink/editor/session/document/EditorWorkspace.java)
@@ -544,7 +544,7 @@ Remote-tracking ветки и счётчики отражают локально
 5. Пометить устаревшими результаты поиска и diff.
 6. Обновить дерево, статус репозитория и базовые версии файлов.
 
-[ExternalFileObserver](../apps/tuink/terminal-ui/src/main/java/dev/tuink/tui/ExternalFileObserver.java)
+[ExternalFileObserver](../apps/tuink/workbench-jvm/src/main/java/dev/tuink/workbench/jvm/files/ExternalFileObserver.java)
 наблюдает прежде всего за выбранным документом. Собственная Git-операция
 требует координации всех затронутых открытых документов.
 

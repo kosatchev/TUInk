@@ -1,7 +1,7 @@
 package dev.tuink.tui;
 
+import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
-
 import dev.tuiframe.geometry.Point;
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
@@ -138,7 +138,7 @@ class PreviewMenuPointerIntegrationTest {
             new AppSettingsSession(ui.settingsSnapshot(defaults.theme()), TuiCliOptions.parse(new String[0])));
         if (kind == ActiveSurface.Kind.SOURCE) return window;
         if (kind == ActiveSurface.Kind.FROZEN_PREVIEW) {
-            assertInstanceOf(PreviewTab.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
+            assertInstanceOf(DocumentPreview.ClosedSnapshot.class, ((PreviewTab) window.selected()).source());
             assertTrue(window.tabs.isEmpty());
         } else window.event(KeyStroke.of(KeyStroke.Key.P, KeyStroke.Modifier.CTRL));
         window.await(() -> window.preview().ready());

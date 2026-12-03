@@ -676,6 +676,16 @@ Document format отделяет поля от текущего формата �
 узкое окно сначала переносит secondary. Ошибки остаются у своего диалога/панели,
 без видимого владельца — уведомление; закрытие не повторяет уже показанную ошибку.
 
+### Общий Workbench
+
+Общие сценарии приложения и порты frontend выделены в apps/tuink/workbench
+(:workbench, Java 17), JVM-провайдеры файлов, восстановления, Notes/Search,
+Git и desktop — в workbench-jvm (:workbench-jvm).
+Языковые политики/навигация находятся в libs/editor/languages (:language-modules),
+ограниченный структурный анализ/проверка правок — в structure (:language-structure),
+highlight-regex остаётся совместимым экспортом.
+Атрибуты/правила доступа/провайдер Linux ACL — libs/files/attributes-jvm (:file-attributes-jvm).
+
 ## Безопасность файлов
 
 Порог резидентного декодирования 64 MiB снижается с доступной heap.
@@ -1227,6 +1237,8 @@ TUInk хранит bindings/commands/policy.
 apps/tuink/
   launcher/             # :app — CLI и дистрибутивы
   terminal-ui/          # :tui — окна/команды/диалоги
+  workbench/            # :workbench — общие сценарии/порты Java 17
+  workbench-jvm/        # :workbench-jvm — JVM-провайдеры
   terminal-rendering/   # :render — раскладка текста
   packaging/
   samples/
@@ -1248,6 +1260,7 @@ libs/project/
 libs/notes/
   model/               # :notes — Java 17 metadata/grouping/search
   jvm/                 # :notes-jvm — config/inventory/publication
+libs/files/attributes-jvm/   # :file-attributes-jvm
 libs/files/operations-jvm/
 libs/markdown/
   preview/             # :markdown-preview
@@ -1282,6 +1295,7 @@ Gradle paths независимы от физических каталогов �
 - [Перенос, сборка, запуск](docs/setup-ru.md)
 - [Сборка/тесты/native](docs/building.md), [упаковка](docs/packaging.md)
 - [Запись README GIF](docs/gif-recording.md)
+- [0.28.0](docs/releases/0.28.0.md)
 - [0.27.0](docs/releases/0.27.0.md)
 - [0.26.0](docs/releases/0.26.0.md)
 - [0.25.0](docs/releases/0.25.0.md), [0.24.0](docs/releases/0.24.0.md), [0.23.0](docs/releases/0.23.0.md)

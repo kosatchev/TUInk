@@ -59,6 +59,11 @@ Use the [repository layout](README.md#repository-layout) to place new code:
 - `apps/<name>/` owns an application's frontend, launchers, product-specific
   packaging, and sample documents. TUInk's `terminal-rendering` handles text
   geometry and render plans; `terminal-ui` binds them to windows and commands.
+  `workbench` owns portable application decisions and frontend/provider ports;
+  `workbench-jvm` owns filesystem coordination and desktop process providers.
+  Capture form input before worker submission. Route Git preparation through
+  shared actions and external applications through ports; retain ownership of
+  abandoned prepared results and late process starts.
 - `libs/editor/` owns the shared editor API, engine, session, and concrete
   adapters. Keep terminal and filesystem dependencies out of the portable
   API, engine, and session modules.

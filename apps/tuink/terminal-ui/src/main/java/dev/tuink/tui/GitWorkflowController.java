@@ -177,16 +177,14 @@ final class GitWorkflowController implements AutoCloseable {
     }
     void stage(RepositoryStage.Request request,boolean explicitlySaved){
         if(!host.writeAvailable())return;
-        if(!explicitlySaved&&request.action()==RepositoryStage.Action.STAGE&&host.dirty(request)){
+        if(dev.tuink.workbench.git.GitWriteIntent.stageNeedsDecision(request,explicitlySaved,host::dirty)){
             var state=new GitDialogs.State(GitDialogs.Mode.DIRTY,request.location());state.stage().request=request;state.branch=request.head().label();open(state);
         }else host.write(request);
     }
     void confirm(RepositoryWrite.Request request) {
         if (!host.writeAvailable() || !host.current(request.location())) {request.close();return;}
-        RepositoryStage.Request file = request instanceof RepositoryPatch.Request patch ? patch.indexRequest()
-            : request instanceof RepositoryRestore.Request restore ? new RepositoryStage.Request(restore.comparison(),restore.version()) : null;
-        boolean restore = request instanceof RepositoryLocal.Request local&&local.changesFiles()||request instanceof RepositoryRecovery.Plan reset&&reset.changesFiles()||request instanceof RepositoryRewrite.Plan||request instanceof RepositoryStash.Plan stash&&stash.changesFiles()||request instanceof RepositoryMerge.Plan||request instanceof RepositoryNetwork.Plan plan&&plan.changesFiles()||request instanceof RepositoryRestore.Request || request instanceof RepositoryPatch.Request patch && patch.action()==RepositoryPatch.Action.RESTORE;
-        boolean dirty = restore && (file!=null?host.dirty(file):host.dirty(request));
+        var intent=dev.tuink.workbench.git.GitWriteIntent.of(request);
+        boolean restore=intent.reconcileBuffers();boolean dirty=intent.dirty(host::dirty,host::dirty);
         var state=new GitDialogs.State(dirty?GitDialogs.Mode.WRITE_DIRTY:GitDialogs.Mode.WRITE,request.location());
         state.write().request=request;state.branch=request.head().label();
         var lines=new ArrayList<String>();

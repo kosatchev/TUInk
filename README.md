@@ -1818,7 +1818,7 @@ apps/
     launcher/               # :app — CLI entrypoint and distribution assembly
     terminal-ui/            # :tui — editor windows, commands, and dialogs
     workbench/              # :workbench — shared application workflows and frontend ports, Java 17
-    workbench-jvm/          # :workbench-jvm — file, recovery, Notes/Search and Git JVM coordination
+    workbench-jvm/          # :workbench-jvm — file, recovery, Notes/Search, Git and desktop providers
     terminal-rendering/     # :render — editor text layout and rendering plans
     packaging/              # TUInk installers, package templates, and checks
     samples/                # documents for demonstrating the editor

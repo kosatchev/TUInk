@@ -38,15 +38,7 @@ public record GitDocumentImpact(boolean changesFiles, Path root, Scope scope) {
     }
 
     public static boolean changesFiles(RepositoryWrite.Request request) {
-        return request instanceof RepositoryLocal.Request local && local.changesFiles()
-            || request instanceof RepositoryRecovery.Plan recovery && recovery.changesFiles()
-            || request instanceof RepositoryRewrite.Plan
-            || request instanceof RepositoryRefs.Change refs && refs.changesFiles()
-            || request instanceof RepositoryRestore.Request
-            || request instanceof RepositoryPatch.Request patch && patch.action() == RepositoryPatch.Action.RESTORE
-            || request instanceof RepositoryNetwork.Plan plan && plan.changesFiles()
-            || request instanceof RepositoryMerge.Plan merge && merge.changesFiles()
-            || request instanceof RepositoryStash.Plan stash && stash.changesFiles();
+        return dev.tuink.workbench.git.GitWriteIntent.changesFiles(request);
     }
 
     private static Scope scope(RepositoryWrite.Request request, Path root) {

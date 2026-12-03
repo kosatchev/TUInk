@@ -75,6 +75,7 @@ final class NotesWorkbench implements AutoCloseable {
     private final DocumentIoController io;
     private final PagedTextController text;
     private final Host host;
+    private final dev.tuink.workbench.platform.ResourceOpener externalResources;
     final NotesCatalogController catalog;
     final NotesSearchController search;
     private final dev.tuink.workbench.jvm.notes.NotesInventoryCoordinator inventory;
@@ -93,6 +94,11 @@ final class NotesWorkbench implements AutoCloseable {
     }
     NotesWorkbench(UiSessionState ui, DocumentIoController io, PagedTextController text, Host host,
                    NotesCatalogController catalog, NotesSearchController search) {
+        this(ui, io, text, host, catalog, search, new dev.tuink.workbench.jvm.platform.XdgResourceOpener());
+    }
+    NotesWorkbench(UiSessionState ui, DocumentIoController io, PagedTextController text, Host host,
+                   NotesCatalogController catalog, NotesSearchController search, dev.tuink.workbench.platform.ResourceOpener externalResources) {
+        this.externalResources = Objects.requireNonNull(externalResources);
         this.ui = ui; this.io = io; this.text = text; this.host = host;
         this.catalog = Objects.requireNonNull(catalog); this.search = Objects.requireNonNull(search);
         this.inventory = new dev.tuink.workbench.jvm.notes.NotesInventoryCoordinator(catalog, search, host::revokeSearchNavigation);
@@ -540,12 +546,7 @@ final class NotesWorkbench implements AutoCloseable {
     }
     private void openAttachment(NotesDialogs.State state, String name) {
         if (io.busy()) return; var config = catalog.configuration().configuration();
-        io.submit(() -> {
-            Path path = NotesFileWorkflow.attachment(config, name);
-            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Attachment file is missing");
-            new ProcessBuilder("xdg-open", path.toString()).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
-            return path;
-        }, completion -> { if (!completion.succeeded() && ui.notesDialog == state) state.error = "Cannot open attachment: " + completion.failure().getMessage(); host.invalidate(); });
+        io.submit(() -> NotesFileWorkflow.openAttachment(config, name, externalResources), completion -> { if (!completion.succeeded() && ui.notesDialog == state) state.error = "Cannot open attachment: " + completion.failure().getMessage(); host.invalidate(); });
     }
     private void insertLink(NotesDialogs.State state, String name) {
         if (ui.readingModeSetting) { state.error = "Reading mode: return to editing to insert a link"; return; }

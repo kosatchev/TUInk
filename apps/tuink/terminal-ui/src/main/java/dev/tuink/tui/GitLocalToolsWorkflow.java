@@ -2,6 +2,8 @@ package dev.tuink.tui;
 
 import dev.tuiframe.text.UiSymbols;
 import dev.tuink.project.git.*;
+import dev.tuink.workbench.git.GitToolQueries;
+import dev.tuink.workbench.git.GitToolActions;
 import dev.tuiframe.widget.DropDown;
 import java.io.IOException;
 import java.net.URI;
@@ -31,31 +33,24 @@ final class GitLocalToolsWorkflow implements AutoCloseable {
         String guard(RepositoryLocal.Request plan);void openFolder(Path path);void editIgnore(RepositoryIgnore.Rule rule);
         void conflicts();void stop(String id);void details(String id);void warning(String text);void invalidate();Consumer<String> copy();
     }
-    private final RepositoryService service;private final dev.tuink.workbench.git.GitPreparation preparation;private final UiSessionState ui;private final Host host;
+    private final GitToolQueries queries;private final dev.tuink.workbench.git.GitPreparation preparation;private final UiSessionState ui;private final Host host;
     private final GitReadController reads;private GitDialogs.State form;
-    GitLocalToolsWorkflow(RepositoryService service,UiSessionState ui,Host host){this.service=service;this.preparation=new dev.tuink.workbench.git.GitPreparation(service);this.ui=ui;this.host=host;this.reads = new GitReadController(ui, host);}
+    GitLocalToolsWorkflow(RepositoryService service,UiSessionState ui,Host host){this.queries=new GitToolQueries(service);this.preparation=new dev.tuink.workbench.git.GitPreparation(service);this.ui=ui;this.host=host;this.reads = new GitReadController(ui, host);}
     static boolean form(GitDialogs.State state){return state!=null&&state.mode==GitDialogs.Mode.LOCAL_TOOLS;}
     boolean ready(){return reads.ready();}
     private <T> void read(RepositorySnapshot.Location location, GitReadController.Job<T> job, Consumer<T> accept) {
         reads.read(location, form, job, accept);
     }
-    private RepositoryBranches.Request fresh(RepositorySnapshot.Location location,java.util.function.BooleanSupplier token)throws IOException {
-        var r=service.status(location.workTree(),token);if(r instanceof RepositoryService.Ready ready&&ready.snapshot().location().equals(location))return new RepositoryBranches.Request(location,ready.snapshot().head());throw new IOException("Repository context changed");
-    }
-    private RepositoryWorktrees.Catalog catalog(RepositoryBranches.Request context,java.util.function.BooleanSupplier token)throws IOException {
-        var r=service.worktrees(context,token);if(r instanceof RepositoryWorktrees.CatalogReady ready)return ready.catalog();throw new IOException(r instanceof RepositoryWorktrees.Failure f?f.message():"Worktrees unavailable");
-    }
-    void worktrees(){var s=host.repository();if(s==null||ui.gitWriteBusy)return;Object intent=host.intent();read(s.location(),t->catalog(fresh(s.location(),t),t),c->{if(host.sameIntent(intent))host.show(new GitWorktreesTab(c,this::openWorktree,host.copy()));});}
-    private void openWorktree(RepositoryWorktrees.Entry entry){var s=host.repository();if(s==null)return;Object intent=host.intent();read(s.location(),t->catalog(fresh(s.location(),t),t),c->{if(!host.sameIntent(intent))return;if(c.entries().contains(entry)&&!entry.bare()&&!entry.missing())host.openFolder(Path.of(URI.create(entry.directory())));else host.warning("Worktree changed; Refresh before Open");});}
-    void bisectStatus(){var s=host.repository();if(s==null||ui.gitWriteBusy)return;Object intent=host.intent();read(s.location(),t->{var r=service.bisectState(fresh(s.location(),t),t);if(r instanceof RepositoryBisect.StateReady ready)return ready.state();throw new IOException(r instanceof RepositoryBisect.Failure f?f.message():"Bisect unavailable");},state->{if(host.sameIntent(intent))host.show(new GitBisectTab(state,host.copy()));});}
+    void worktrees(){var s=host.repository();if(s==null||ui.gitWriteBusy)return;Object intent=host.intent();read(s.location(),t->queries.worktrees(preparation.context(s.location(),t),t),c->{if(host.sameIntent(intent))host.show(new GitWorktreesTab(c,this::openWorktree,host.copy()));});}
+    private void openWorktree(RepositoryWorktrees.Entry entry){var s=host.repository();if(s==null)return;Object intent=host.intent();read(s.location(),t->queries.worktree(s.location(),entry,t),selected->{if(host.sameIntent(intent))host.openFolder(Path.of(URI.create(selected.directory())));});}
+    void bisectStatus(){var s=host.repository();if(s==null||ui.gitWriteBusy)return;Object intent=host.intent();read(s.location(),t->queries.bisect(preparation.context(s.location(),t),t),state->{if(host.sameIntent(intent))host.show(new GitBisectTab(state,host.copy()));});}
     void worktree(RepositoryWorktrees.Action action,RepositoryWorktrees.Entry entry){open(Tool.WORKTREE,action,entry,null);}
     void patch(RepositoryPatchTransfer.Action action,GitPath selected){open(Tool.PATCH,action,null,selected);}
     void ignore(GitPath selected){open(Tool.IGNORE,"ignore",null,selected);}
     void bisect(RepositoryBisect.Action action){open(Tool.BISECT,action,null,null);}
     private void open(Tool tool,Object action,RepositoryWorktrees.Entry entry,GitPath selected){
-        if(selected!=null&&selected.utf8().isEmpty()&&(tool==Tool.PATCH||tool==Tool.IGNORE)) {
-            host.warning("This action requires a UTF-8 path; the selected native filename cannot be used as a text filter");return;
-        }
+        String pathProblem=GitToolQueries.textPathProblem(selected,tool==Tool.PATCH||tool==Tool.IGNORE);
+        if(!pathProblem.isEmpty()){host.warning(pathProblem);return;}
         if(!host.writeAvailable())return;var snapshot=host.repository();if(snapshot==null)return;reads.cancel();
         var s=new GitDialogs.State(GitDialogs.Mode.LOCAL_TOOLS,snapshot.location());s.local().draft=new Draft(tool,action,new RepositoryBranches.Request(snapshot.location(),snapshot.head()));s.local().draft.entry=entry;
         s.branch=snapshot.head().label();var root=Path.of(URI.create(snapshot.location().workTree()));
@@ -68,8 +63,8 @@ final class GitLocalToolsWorkflow implements AutoCloseable {
         }
         form=s;ui.gitDialog=s;host.modal(true);refresh(s);
     }
-    private void refresh(GitDialogs.State s){String selected=s.sourcePicker==null?s.local().draft.entry==null?"":s.local().draft.entry.directory():s.sourcePicker.value();s.loading=true;s.error="";s.local().draft.edited();var location=s.location;var tool=s.local().draft.tool;read(location,t->{var context=fresh(location,t);return new Object[]{context,tool==Tool.WORKTREE?catalog(context,t):null};},v->{if(form!=s)return;s.local().draft.context=(RepositoryBranches.Request)v[0];s.branch=s.local().draft.context.head().label();
-        if(v[1] instanceof RepositoryWorktrees.Catalog c){s.local().draft.catalog=c;s.local().draft.entry=c.entries().stream().filter(e->e.directory().equals(selected)).findFirst().orElse(null);
+    private void refresh(GitDialogs.State s){String selected=s.sourcePicker==null?s.local().draft.entry==null?"":s.local().draft.entry.directory():s.sourcePicker.value();s.loading=true;s.error="";s.local().draft.edited();var location=s.location;var tool=s.local().draft.tool;read(location,t->queries.worktrees(location,tool==Tool.WORKTREE,t),v->{if(form!=s)return;s.local().draft.context=v.context();s.branch=s.local().draft.context.head().label();
+        if(v.catalog()!=null){var c=v.catalog();s.local().draft.catalog=c;s.local().draft.entry=c.entries().stream().filter(e->e.directory().equals(selected)).findFirst().orElse(null);
             if(s.local().draft.action!=RepositoryWorktrees.Action.CREATE&&s.local().draft.action!=RepositoryWorktrees.Action.PRUNE){var entries=c.entries().stream().filter(e->!e.main()&&!e.bare()).toList();var options=new ArrayList<DropDown.Option<String>>();options.add(new DropDown.Option<>("","Select a linked worktree"));for(var e:entries)options.add(new DropDown.Option<>(e.directory(),GitPath.display(Path.of(URI.create(e.directory())).toString())));s.sourcePicker=new DropDown<>(options,s.local().draft.entry==null?"":s.local().draft.entry.directory());}}
         s.loading=false;s.focusRequested=true;
     });}
@@ -105,11 +100,20 @@ final class GitLocalToolsWorkflow implements AutoCloseable {
         if(action==GitDialogs.Action.REFRESH){refresh(s);return;}
         if(action==GitDialogs.Action.EXTERNAL&&s.local().draft.plan instanceof RepositoryPatchTransfer.Plan plan){dismiss();host.show(new GitPatchTransferTab(plan,host.copy()));return;}
         if(action!=GitDialogs.Action.APPLY)return;s.error=GitLocalToolsDialog.validation(s);if(!s.error.isEmpty())return;String key=key(s);
-        if(s.local().draft.tool==Tool.IGNORE){if(s.local().draft.rule!=null&&s.local().draft.reviewed.equals(key)){var rule=s.local().draft.rule;dismiss();host.editIgnore(rule);return;}s.loading=true;var context=s.local().draft.context;var path=new GitPath(s.local().source.text().getBytes(StandardCharsets.UTF_8));var file=uri(s);read(s.location,t->{var r=service.prepareIgnore(context,path,file,t);if(r instanceof RepositoryIgnore.Ready ready)return ready.rule();throw new IOException(r instanceof RepositoryIgnore.Failure f?f.message():"Ignore rule unavailable");},rule->{if(form==s){s.local().draft.rule=rule;s.local().draft.reviewed=key;s.loading=false;s.focusRequested=true;}});return;}
+        if(s.local().draft.tool==Tool.IGNORE){if(s.local().draft.rule!=null&&s.local().draft.reviewed.equals(key)){var rule=s.local().draft.rule;dismiss();host.editIgnore(rule);return;}s.loading=true;var context=s.local().draft.context;var path=new GitPath(s.local().source.text().getBytes(StandardCharsets.UTF_8));var file=uri(s);read(s.location,t->queries.ignore(context,path,file,t),rule->{if(form==s){s.local().draft.rule=rule;s.local().draft.reviewed=key;s.loading=false;s.focusRequested=true;}});return;}
         if(s.local().draft.plan==null||!s.local().draft.reviewed.equals(key)){s.loading=true;s.local().draft.edited();read(s.location,prepareJob(s),plan->{if(form==s){s.local().draft.plan=plan;s.local().draft.reviewed=key;s.loading=false;s.focusRequested=true;}else plan.close();});return;}
         apply(s.local().draft.plan);
     }
-    void apply(RepositoryLocal.Request plan){if(!host.writeAvailable())return;String refusal=host.guard(plan);if(!refusal.isEmpty()){MessageRouting.deliver(refusal,form!=null&&ui.gitDialog==form&&host.dialogVisible(form),text->form.error=text,host::error);return;}if(host.dirty(plan)){dismiss();host.confirm(plan);}else if(form!=null)host.write(plan);else host.confirm(plan);}
+    void apply(RepositoryLocal.Request plan){
+        if(!host.writeAvailable())return;
+        switch(GitToolActions.apply(plan,true,form!=null,host::guard,host::dirty)){
+            case GitToolActions.Prepare ignored -> throw new IllegalStateException("A tool review is required");
+            case GitToolActions.Refused refused -> MessageRouting.deliver(refused.message(),form!=null&&ui.gitDialog==form&&host.dialogVisible(form),text->form.error=text,host::error);
+            case GitToolActions.Confirm confirm -> {dismiss();host.confirm(confirm.plan());}
+            case GitToolActions.Write write -> host.write(write.plan());
+        }
+    }
+
     void messages(RepositoryPatchTransfer.Plan plan){var tab=new GitFileTab(List.of(plan.label(),plan.commitCount()+" commit messages and patch details"),plan.details().stream().map(v->v+"\n").toList(),"",-1,host.copy()){@Override public String qualifier(){return "Patch messages";}@Override String status(){return UiSymbols.label("Commit series · Ctrl+F Find · Ctrl+C Copy");}};tab.repositoryDirectory=Path.of(URI.create(plan.location().workTree()));host.show(tab);}
     void resume(RepositoryLocal.Request previous){Object intent=host.intent();previous.close();read(previous.location(),t->preparation.resumeLocal(previous,t),next->{if(host.sameIntent(intent))host.confirm(next);else next.close();});}
     void started(String id){if(form!=null){form.busy=true;form.operationId=id;form.details=true;form.canStop=ui.gitOperation.canStop();}}

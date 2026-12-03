@@ -11,6 +11,8 @@ import java.util.function.Predicate;
 
 /** Replaceable repository reads with generation fences and worker-side disposal of abandoned plans. */
 public final class GitReadCoordinator implements AutoCloseable {
+    /** A detached result that owns preparations and must release them when publication is revoked. */
+    public interface OwnedResult extends AutoCloseable { @Override void close(); }
     private final DocumentIoController worker;
     private final Predicate<RepositorySnapshot.Location> current;
     private final Runnable wakeup;
@@ -43,6 +45,7 @@ public final class GitReadCoordinator implements AutoCloseable {
 
     private static void discard(Object value) {
         if (value instanceof RepositoryWrite.Request request) request.close();
+        else if (value instanceof OwnedResult owned) owned.close();
     }
 
     public boolean ready() { return worker.ready(); }

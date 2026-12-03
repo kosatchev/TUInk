@@ -1,4 +1,4 @@
-package dev.tuink.tui.clipboard;
+package dev.tuink.workbench.jvm.clipboard;
 
 import dev.tuink.editor.clipboard.ClipboardPort;
 import java.io.ByteArrayOutputStream;

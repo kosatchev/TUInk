@@ -1,4 +1,4 @@
-package dev.tuink.tui.clipboard;
+package dev.tuink.workbench.jvm.clipboard;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;

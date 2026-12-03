@@ -41,7 +41,7 @@ import dev.tuink.tui.flow.SearchFocus;
 import dev.tuink.tui.flow.UiModalState;
 import dev.tuink.editor.command.CommandInvocation;
 import dev.tuink.tui.command.TuinkCommand;
-import dev.tuink.tui.clipboard.ProcessClipboard;
+import dev.tuink.workbench.jvm.clipboard.ProcessClipboard;
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;

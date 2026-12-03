@@ -180,6 +180,14 @@ headless save/open/workspace/Git/Notes/Markdown checks. Source/Preview transitio
 operate over the existing `EditorWorkspace`; no parallel document registry was
 introduced. Recovery formats and document ownership remain unchanged.
 
+Git Merge/Stash/Network/Replay/Reset decisions and local-tool admission now use
+typed application actions. Frontends capture their immutable input and project
+the resulting review, confirmation or write decision. Abandoned composite read
+results release their owned plans through `GitReadCoordinator.OwnedResult`.
+External opening, authentication terminals and clipboard helpers use provider
+ports; their Linux process implementations live in `workbench-jvm`. Architecture
+checks prohibit direct process creation and the extracted Git preparations in TUI.
+
 The current boundary and contract inventory is maintained in
 [the architecture map](../00-architecture.md). A native graphical frontend still
 needs its own input, focus, IME, geometry, rendering, forms and launcher acceptance.

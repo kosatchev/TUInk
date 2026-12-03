@@ -28,7 +28,7 @@ TUInk объединяет переносимый движок редактир�
 | `file-operations-jvm` | Нейтральные файловые операции, receipts, история и порт системной корзины |
 | `editor-session` | Документы, views, presentations, I/O и recovery coordination |
 | `workbench` | Общие application workflows, workspace/Source/Preview, Notes, Git, Markdown semantics и frontend ports, Java 17 |
-| `workbench-jvm` | Файловые receipts, external update, recovery persistence/lifecycle, Notes catalog, project search и Git/document JVM coordination |
+| `workbench-jvm` | Файловые receipts, external update, recovery persistence/lifecycle, Notes catalog, project search, Git/document coordination и desktop process providers |
 | `editor-storage-jvm` | Файловая система, атомарная запись и Linux metadata |
 | `editor-diff-jgit`, `highlight-regex` | Провайдер diff и совместимый экспорт подсветки из `language-modules` |
 | `markdown-preview` | Immutable Markdown, Math и Mermaid models и provider ports |
@@ -81,9 +81,9 @@ CLI-backend требует Git 2.31+, использует `--no-optional-locks`
 с NUL-разделителями, раздельно читает ограниченные stdout/stderr и поддерживает
 отмену и общий deadline. Имя файла хранится в исходных байтах; подпись с
 экранированными управляющими символами не становится путём операции.
-`GitReadController` объединяет замещение и отмену UI-запросов Git, проверку
-захваченного repository context и освобождение неопубликованных prepared plans
-на worker. Ошибка адресуется форме, захваченной при запуске; закрытая или скрытая
+`GitReadCoordinator` владеет замещением и отменой запросов Git, проверкой
+захваченного repository context и освобождением неопубликованных prepared plans
+на worker. TUI adapter `GitReadController` адресует ошибку форме, захваченной при запуске; закрытая или скрытая
 форма передаёт её оконному уведомлению. Фоновый опрос Stash сохраняет собственную
 политику без уведомлений, а сетевые адаптеры — скрытие credentials в диагностике.
 `GitDialogs.State` хранит общий focus, размещение и статус; конкретный вариант
@@ -249,6 +249,8 @@ rendering и launchers; `tui` собирает их с терминальным�
 | Файлы и внешние изменения | `FileOperationWorkflow.Outcome`, `ExternalChangeController.Outcome`, `ExternalDocumentWorkflow.Host` | Проверка живого владельца и эффекты принятого обновления в представлениях |
 | Recovery | `RecoveryParticipant<C>`, `RecoveryParticipants<C>`, `RecoveryAutosaveService`, `PreparedRecoveryRestore` | Capture viewport/caret; writer получает подготовленный immutable checkpoint |
 | Git и history | `RepositoryService`, `GitReadCoordinator`, `GitWriteWorkflow`, `GitPreparation`, `GitAuthenticationBroker`, `GitDocumentWorkflow.Host<P>`, `FileVersionComparison` provider ports | Формы/review, текущий UI intent, представление вопросов и диагностики |
+| Git review/control | `GitMergeActions`, `GitStashActions`, `GitNetworkActions`, `GitRewriteActions`, `GitRecoveryActions`, `GitToolQueries`, `GitToolActions`, `GitWriteIntent` | Захват immutable запроса, отображение typed решения Prepare/Confirm/Write, owner-thread dirty/guard callbacks |
+| Внешние приложения и clipboard | `ResourceOpener`, `ExternalTerminal.Launch`, `ClipboardPort`; JVM providers `XdgResourceOpener`, `LinuxTerminalLauncher`, `ProcessClipboard` | Выбор ресурса, scheduling, отображение результата и закрытие владельца |
 | Notes/Search | `NoteGroups.Scope`, `NotesSaveWorkflow<S>`, `NotesDocumentWorkflow`, `NotesInventoryCoordinator`, `NotesCatalogController`, `NotesSearchController`, `ProjectSearchController.Port` | Панели и ввод; поиск получает detached inventory, metadata edit — точную ревизию |
 | Markdown | `MarkdownSemanticService`, `MarkdownParser`, `MarkdownSemanticService.Retention` | Общий budget admission, терминальная либо графическая раскладка и подписки на результат |
 
@@ -257,6 +259,29 @@ rendering и launchers; `tui` собирает их с терминальным�
 review захватывает значения формы на owner thread, а повторный review после Save
 проверяет HEAD, target, scope и lease. Ответ аутентификации адресуется конкретному
 challenge; отмена пробуждает ожидающий worker, завершение очищает retained ответы.
+
+Общие Git actions проверяют соответствие просмотренного плана текущему запросу
+до обращения к dirty callbacks. Merge проверяет index stages и fingerprint сохранённого
+Result; Continue завершённого merge возвращает `CommitRequired`. Stash сохраняет
+привязку к объекту при смещении selector и различает scope выбранного файла и всех
+сохранённых изменений. Network определяет local remote, upstream и повторный review;
+неуспешный Push with lease сохраняет просмотренный lease. Replay проверяет версию
+показанной операции; Reflog допускает старую страницу только при сохранении уже
+показанного префикса. TUI не выполняет эти проверки заново.
+
+`GitReadCoordinator.OwnedResult` задаёт владение составными результатами подготовки:
+после успешной публикации план принадлежит вызывающему коду, а при отмене или смене
+репозитория coordinator вызывает `close()` на worker. Это не заменяет протокол
+долговечных write receipts. `GitRewriteActions.Input` копирует steps до запуска worker;
+редактируемые поля формы не читаются при подготовке в фоне.
+
+`ExternalTerminal.prepare()` на owner создаёт одноразовый запрос с копией аргументов;
+`Launch.open()` исполняется на worker. `cancel()`/`close()` отзывают также ещё не
+начатый запрос и завершают процесс, появившийся после отмены во время запуска.
+`ResourceOpener` принимает URI после проверки допустимости вложения. Linux providers
+вызывают внешние программы с отдельными аргументами; frontend не создаёт процессы.
+`ProcessClipboard` реализует существующий `ClipboardPort` с прежними лимитами и
+fallback на локальный буфер приложения.
 
 `WorkspaceWorkflow` использует единственный `EditorWorkspace`; `Views<P>` не
 передаёт controls в общий код. `DocumentPreview` хранит live/frozen attachment,
@@ -269,7 +294,8 @@ Source/Preview проверяются также отдельным headless att
 ширину/symbols и терминальную раскладку; общего UI toolkit не появляется.
 
 `WorkbenchBoundaryArchitectureTest` запрещает зависимости общих сценариев от TUI,
-а переносимой части — от файловой системы и JVM adapters. Gradle проверяет
+а переносимой части — от файловой системы и JVM adapters; TUI запрещены прямые
+Git preparations и создание `ProcessBuilder`. Gradle проверяет
 направление зависимостей, Java 17 variants и runtime closure. Эти Java API остаются
 внутренними incubating contracts согласно [политике совместимости](compatibility.md).
 

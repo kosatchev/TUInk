@@ -1,5 +1,6 @@
 package dev.tuink.tui;
 
+import dev.tuiframe.text.UiSymbols;
 import dev.tuink.workbench.concurrent.DocumentIoController;
 import dev.tuiframe.widget.TextField;
 import dev.tuink.editor.storage.*;
@@ -20,7 +21,11 @@ final class LogModeController implements AutoCloseable {
     private DocumentOpenContext prepareContext;
     private DocumentReadyRange baseRange;
     private long nextHistory;
-    private long failedHistoryGeneration = -1;
+    private record HistoryBlock(long generation, String message, long sizeLimit) {
+        boolean retryable() { return sizeLimit == 0; }
+    }
+    private HistoryBlock blocked;
+    private String admissionFailure;
     final TextField query = new TextField();
     final DocumentResource resource;
     private final DocumentOpenMode mode;
@@ -37,12 +42,10 @@ final class LogModeController implements AutoCloseable {
     private boolean exiting;
     private boolean admitting;
     private boolean closed;
-    private boolean initialPreparationRequested;
     boolean searchOpen;
     boolean history;
     dev.tuiframe.geometry.Rect disableBounds = new dev.tuiframe.geometry.Rect(0, 0, 0, 0);
     private String readerFailure;
-    private String preparationFailure;
     private Consumer<DocumentLoad> publishEditor;
     private Consumer<DocumentLoad> publishBase = ignored -> {};
 
@@ -65,7 +68,6 @@ final class LogModeController implements AutoCloseable {
         view.adopt(opening.firstFrame());
         ranges.adoptLive(opening.firstFrame());
         awaitingInitialPreparation = true;
-        initialPreparationRequested = true;
     }
 
     void preparedBase(DocumentLoad loaded, long generation, long bytes) {
@@ -73,25 +75,93 @@ final class LogModeController implements AutoCloseable {
     }
 
     void preparedBase(DocumentLoad loaded, long generation, long bytes, DocumentReadyRange supplied) {
+        awaitingInitialPreparation = false;
+        if (stale(generation)) return;
         base = new Prepared(loaded, generation, bytes);
-        failedHistoryGeneration = -1;
+        if (blocked != null) clearBlock();
         var source = dev.tuink.editor.document.ImmutableLineSources.sourceOfStrings(loaded.lines());
         if (source == null) source = dev.tuink.editor.document.ImmutableLineSources.fromStringBacked(loaded.lines());
         baseRange = supplied != null && supplied.complete() && supplied.readyBytes() == bytes && supplied.generation() == generation ? supplied
             : new DocumentReadyRange(source, bytes, bytes, loaded.metadata().charset().name(), Math.max(1, generation), 1, true);
         ranges.adoptReady(baseRange);
+        wakeup.run();
+    }
+
+    boolean stale(long generation) {
+        return view.latest() != null && generation < view.latest().generation();
+    }
+
+    void abandonOpening() {
         awaitingInitialPreparation = false;
         wakeup.run();
     }
 
-    void preparationFailed(String message) {
+    void preparationFailed(long generation, Throwable cause) {
         awaitingInitialPreparation = false;
-        preparationFailure = "Подготовка редактора: " + message;
+        long limit = 0;
+        if (cause instanceof DocumentSizeLimitException size) {
+            limit = size.limitBytes();
+            if (size.generation() > 0) generation = size.generation();
+        }
+        if (!stale(generation)) {
+            blocked = new HistoryBlock(generation, cause.getMessage(), limit);
+            if (sizeLimited() && exiting) cancelExit();
+            ranges.historyBlocked(generation);
+        }
+        wakeup.run();
+    }
+
+    void admissionFailed(String message) {
+        admissionFailure = message;
+        wakeup.run();
+    }
+
+    private void clearBlock() {
+        blocked = null;
+        ranges.historyBlocked(-1);
+        nextHistory = 0;
+    }
+
+    boolean sizeLimited() { return blocked != null && !blocked.retryable(); }
+    boolean canRetry() { return blocked != null && blocked.retryable() && !searchOpen && !exiting(); }
+
+    String status(String primary) {
+        String separator = UiSymbols.label(" · ");
+        if (readerFailure != null) primary += separator + readerFailure;
+        if (admissionFailure != null) primary += separator + admissionFailure;
+        if (sizeLimited()) {
+            return primary + separator + (searchOpen ? "поиск по доступной части" : "частичная история");
+        }
+        if (blocked != null) {
+            if (canRetry()) primary += separator + UiSymbols.label("F5 — повтор подготовки");
+            primary += separator + blocked.message();
+        }
+        return primary;
+    }
+
+    String sizeNotice() {
+        long bytes = blocked.sizeLimit();
+        String limit = (bytes % (1L << 30)) == 0 ? (bytes >> 30) + " ГиБ" : bytes + " Б";
+        return UiSymbols.label("Лог · только чтение · лимит редактирования ") + limit;
+    }
+
+    private void trackGeneration(LogFrame frame) {
+        if (blocked != null && frame.generation() > blocked.generation()) clearBlock();
+        if (view.latest() != null && frame.generation() > view.latest().generation()) {
+            admissionFailure = null;
+            nextHistory = 0;
+        }
+    }
+
+    private void cancelExit() {
+        exiting = false;
+        publishEditor = null;
         wakeup.run();
     }
 
     void disable(Consumer<DocumentLoad> publish) {
-        if (closed || exiting) return;
+        if (closed || exiting || sizeLimited()) return;
+        admissionFailure = null;
         exiting = true;
         searchOpen = false;
         view.cancelDrag();
@@ -103,8 +173,17 @@ final class LogModeController implements AutoCloseable {
     boolean exiting() { return exiting || admitting; }
     boolean baseReady() { return base != null; }
     void onPreparedBase(Consumer<DocumentLoad> publish) { publishBase = Objects.requireNonNull(publish); }
-    String failure() { return preparationFailure != null ? preparationFailure : readerFailure; }
+    String failure() {
+        if (readerFailure != null) return readerFailure;
+        return blocked != null && blocked.retryable() ? blocked.message() : admissionFailure;
+    }
     boolean busy() { return tail.busy() || preparation.busy() || awaitingInitialPreparation; }
+
+    boolean adoptProgress(DocumentOpenPreview preview, DocumentReadyRange ready) {
+        boolean changed = preview != null && !stale(preview.sourceGeneration()) && ranges.adopt(preview);
+        if (ready != null && !stale(ready.generation())) changed |= ranges.adoptReady(ready);
+        return changed;
+    }
 
     void tick(long now, int intervalMs) {
         if (closed) return;
@@ -114,9 +193,7 @@ final class LogModeController implements AutoCloseable {
         if (ranges.collect() | search.collect() | projection.collect()) wakeup.run();
         if (searchOpen) search.update(ranges.searchAvailable(), query.text(), search.options());
         search.tick();
-        if (prepareContext != null) {
-            if (ranges.adopt(prepareContext.preview()) | ranges.adoptReady(prepareContext.readyRange())) wakeup.run();
-        }
+        if (prepareContext != null && adoptProgress(prepareContext.preview(), prepareContext.readyRange())) wakeup.run();
         if (closed) return;
         if (admitting) return;
         if (reader == null && !tail.busy() && now >= nextPoll) {
@@ -151,15 +228,10 @@ final class LogModeController implements AutoCloseable {
             if (!tail.busy() && !preparation.busy() && !awaitingInitialPreparation) prepareEditor(true);
         } else {
             var latest = view.latest();
-            if (base != null && latest != null && !preparation.busy() && !awaitingInitialPreparation && now >= nextHistory
-                && latest.generation() != failedHistoryGeneration
-                && (latest.generation() != base.generation() || latest.endByteOffset() > base.bytes())) {
-                nextHistory = now + 500_000_000L; prepareEditor(false);
-            }
-            if (base == null && latest != null && failedHistoryGeneration > 0 && latest.generation() != failedHistoryGeneration)
-                initialPreparationRequested = false;
-            if (!initialPreparationRequested && !preparation.busy()) {
-                initialPreparationRequested = true;
+            if (latest != null && blocked == null && !preparation.busy() && !awaitingInitialPreparation
+                && (base == null || latest.generation() > base.generation()
+                    || latest.generation() == base.generation() && latest.endByteOffset() > base.bytes() && now >= nextHistory)) {
+                if (base != null) nextHistory = now + 500_000_000L;
                 prepareEditor(false);
             }
             if (!tail.busy() && now >= nextPoll) {
@@ -169,6 +241,7 @@ final class LogModeController implements AutoCloseable {
                 LogTailReader detached = reader;
                 tail.submit(() -> detached.poll(operation), completion -> {
                     if (completion.succeeded()) {
+                        trackGeneration(completion.value());
                         boolean changed = view.adopt(completion.value()) | ranges.adoptLive(completion.value());
                         changed |= readerFailure != null;
                         readerFailure = null;
@@ -188,12 +261,13 @@ final class LogModeController implements AutoCloseable {
         prepareContext.previewPolicy(DocumentPreviewPolicy.LOG);
         var context = prepareContext;
         LogFrame observed = view.latest();
+        context.generation(observed.generation());
         DocumentReadyRange previousRange = baseRange;
         preparation.submit(() -> {
             LogFrame frame = forExit ? detached.poll(operation) : null;
             LogFrame latest = frame == null ? observed : frame;
+            context.generation(latest.generation());
             if (previous != null && latest.generation() == previous.generation()) {
-                context.generation(previous.generation());
                 if (previousRange != null) context.resumeDecoding(previousRange);
                 DocumentLoad loaded = forExit ? detached.prepareForEditing(previous.loaded(), mode, context)
                     : detached.extend(previous.loaded(), mode, context);
@@ -210,9 +284,13 @@ final class LogModeController implements AutoCloseable {
         }, completion -> {
             if (completion.succeeded()) {
                 boolean first = base == null;
-                base = completion.value();
-                preparedBase(base.loaded(), base.generation(), base.bytes());
-                preparationFailure = null;
+                Prepared result = completion.value();
+                if (stale(result.generation())) {
+                    prepareContext = null;
+                    wakeup.run();
+                    return;
+                }
+                preparedBase(result.loaded(), result.generation(), result.bytes());
                 if (forExit && !closed && exiting) {
                     exiting = false;
                     Consumer<DocumentLoad> publish = publishEditor;
@@ -220,9 +298,10 @@ final class LogModeController implements AutoCloseable {
                     publish.accept(base.loaded());
                 } else if (!forExit && first) publishBase.accept(base.loaded());
             } else {
-                preparationFailure = "Подготовка редактора: " + completion.failure().getMessage();
-                if (!forExit) failedHistoryGeneration = context.generation();
-                if (forExit) { exiting = false; publishEditor = null; }
+                if (forExit && !(completion.failure() instanceof DocumentSizeLimitException))
+                    admissionFailed(completion.failure().getMessage());
+                else preparationFailed(context.generation(), completion.failure());
+                if (forExit && exiting) cancelExit();
             }
             wakeup.run();
         });
@@ -240,15 +319,15 @@ final class LogModeController implements AutoCloseable {
         preparation.submit(() -> prepared.compare(loaded, operation), completion -> {
             admitting = false;
             if (completion.succeeded()) accept.accept(completion.value());
-            else preparationFailed(completion.failure().getMessage());
+            else admissionFailed(completion.failure().getMessage());
             wakeup.run();
         });
     }
 
     void refreshNow() { nextPoll = 0; }
     void retryHistory() {
-        failedHistoryGeneration = -1; nextHistory = 0; preparationFailure = null;
-        if (base == null) initialPreparationRequested = false;
+        if (!canRetry()) return;
+        clearBlock();
         wakeup.run();
     }
 

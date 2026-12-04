@@ -35,6 +35,48 @@ import org.junit.jupiter.api.Test;
 class LogModeControllerTest {
     private static final long LATER = Long.MAX_VALUE / 4;
 
+    @Test void failedOpeningIsScopedToItsGenerationAndSearchOwnsF5() throws Exception {
+        try (var f = new Fixture()) {
+            var reader = f.storage.reader;
+            var log = f.controller;
+            log.adoptOpening(new dev.tuink.editor.session.document.PreparedDocumentOpen.LogOpening(reader, reader.next));
+            log.preparationFailed(1, new IOException("unavailable"));
+            assertTrue(log.status("live").contains("F5"));
+            log.searchOpen = true;
+            assertFalse(log.status("search").contains("F5"));
+            log.retryHistory();
+            log.tick(0, 250);
+            assertTrue(f.preparation.isEmpty());
+            reader.next = frame(2, 1, 24);
+            f.runTail();
+            log.tick(0, 250);
+            assertNull(log.failure());
+            assertEquals(1, f.preparation.size());
+            log.preparationFailed(1, new IOException("late error"));
+            assertNull(log.failure());
+            f.runPreparation();
+            log.tick(0, 250);
+            assertTrue(log.baseReady());
+        }
+    }
+
+    @Test void growthPastTheLimitKeepsHistoryWithoutRetryingOrAdmittingAnOldBase() throws Exception {
+        try (var f = new Fixture()) {
+            f.openAndPrepare();
+            var log = f.controller;
+            log.preparationFailed(1, new dev.tuink.editor.storage.DocumentSizeLimitException(10L << 30, 1));
+            assertTrue(log.sizeLimited());
+            assertTrue(log.baseReady());
+            assertFalse(log.canRetry());
+            assertFalse(log.status("live").contains("F5"));
+            log.retryHistory();
+            log.disable(ignored -> fail("must not publish an incomplete file"));
+            log.tick(LATER, 250);
+            assertTrue(f.preparation.isEmpty());
+            assertFalse(log.exiting());
+        }
+    }
+
     @Test void manualEnablePreparesTheBaseOnItsOwnWorkerAndSerializesTailPolls() throws Exception {
         try (var fixture = new Fixture()) {
             fixture.controller.tick(0, 250);

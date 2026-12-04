@@ -14,6 +14,7 @@ import dev.tuink.editor.storage.ByteIndexedLineSource;
 import dev.tuink.editor.storage.CanonicalTextSource;
 import dev.tuink.editor.storage.DocumentFileMetadata;
 import dev.tuink.editor.storage.DocumentLoad;
+import dev.tuink.editor.storage.DocumentSizeLimitException;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.DocumentOpenContext;
 import dev.tuink.editor.storage.DocumentReadyRange;
@@ -165,7 +166,7 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
         java.util.function.Consumer<DocumentOpenMode> decoding)
         throws IOException {
         long maximumBytes = canonical ? MAXIMUM_BYTES * 3 : MAXIMUM_BYTES;
-        if (observedSize > maximumBytes) throw new IOException("File too large to open: exceeds the supported document size");
+        if (observedSize > maximumBytes) throw new DocumentSizeLimitException(maximumBytes, origin == null ? 0 : origin.generation());
         long available = Runtime.getRuntime().maxMemory()
             - (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory());
         long lineLimit = Math.min((Integer.MAX_VALUE - 8L) / 2, Math.max(1, available / 24));
@@ -313,7 +314,7 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
         // An empty UTF-8 source may acquire a BOM when its writer starts producing bytes.
         if (before == 0 && bytes > 0) return null;
         if (bytes < before) return null;
-        if (bytes > MAXIMUM_BYTES) throw new IOException("File too large to prepare as an editable document");
+        if (bytes > MAXIMUM_BYTES) throw new DocumentSizeLimitException(MAXIMUM_BYTES, generation);
         synchronized (prior.backing) {
             // Another successor already owns the appended extent. Capture afresh rather than overwrite it.
             if (prior.backing.channel.size() != before) return null;
@@ -922,7 +923,7 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
             int count = in.read(target, offset, (int) Math.min(length, advertisedSize - bytes));
             if (count < 0 && bytes < advertisedSize) throw new IOException("Document was truncated while preparing its snapshot");
             if (count > 0) {
-                if (bytes + count > maximumBytes) throw new IOException("File too large to open: exceeds the supported document size");
+                if (bytes + count > maximumBytes) throw new DocumentSizeLimitException(maximumBytes, 0);
                 digest.update(target, offset, count);
                 ByteBuffer output = ByteBuffer.wrap(target, offset, count);
                 while (output.hasRemaining()) destination.write(output);

@@ -1,6 +1,7 @@
 package dev.tuink.storage.jvm;
 
 import dev.tuink.editor.storage.DocumentLoad;
+import dev.tuink.editor.storage.DocumentSizeLimitException;
 import dev.tuink.editor.storage.DocumentOpenContext;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.DocumentResource;
@@ -58,7 +59,7 @@ final class JvmFrozenLogSnapshot implements FrozenLogSnapshot {
         FileChannel input, BasicFileAttributes identity, StorageOperation operation, Path cacheDirectory,
         java.util.function.Consumer<DocumentOpenMode> decoding) throws IOException {
         operation.checkCancelled();
-        if (bytes > PagedFileText.MAXIMUM_BYTES) throw new IOException("File too large to prepare as an editable document");
+        if (bytes > PagedFileText.MAXIMUM_BYTES) throw new DocumentSizeLimitException(PagedFileText.MAXIMUM_BYTES, generation);
         PagedFileText.Cleanup backing = PagedFileText.createBacking(cacheDirectory);
         boolean accepted = false;
         try {

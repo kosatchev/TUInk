@@ -30,6 +30,130 @@ import org.junit.jupiter.api.io.TempDir;
 class LogModeWindowIntegrationTest {
     @TempDir Path directory;
 
+    @Test void openingAnOrdinaryDocumentFromALogPreservesTheFollowingTab() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("first"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            var next = Files.writeString(directory.resolve("z-note.txt"), "second");
+            openLastFile(window, next);
+            assertNull(window.active().uiState().log);
+            assertEquals(List.of("second"), window.active().tabSession().model().snapshotLines());
+            assertEquals(2, window.tabs.size());
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            assertSame(log, window.active().uiState().log);
+            append(window.document, "still following");
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("still following"));
+        }
+    }
+
+    @Test void anOversizeLogNeverReceivesAnotherDocumentsPreviewOrHistory() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("first"))) {
+            var log = openOversizeLog(window);
+            int originalHead = log.ranges.available().headCount();
+            var next = Files.writeString(directory.resolve("z-note.txt"), "OTHER-ONLY\n" + ("x".repeat(80) + "\n").repeat(97000));
+            int tabs = window.tabs.size();
+            openLastFile(window, next);
+            assertEquals(tabs + 1, window.tabs.size());
+            assertNull(window.active().uiState().log);
+            assertEquals("OTHER-ONLY", window.active().tabSession().model().getLine(0));
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            assertSame(log, window.active().uiState().log);
+            assertEquals(originalHead, log.ranges.available().headCount());
+            assertTrue(log.sizeLimited());
+        }
+    }
+
+    @Test void encodingQuestionAndCancellationBelongToTheNewFileOnly() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("first"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            var next = Files.write(directory.resolve("z-ambiguous.txt"),
+                new byte[] {(byte) 0xff, (byte) 0xfe, 0, 0, 65, 0, 0, 0});
+            openLastFile(window, next);
+            assertTrue(screen(window).contains("Ambiguous:"), () -> screen(window));
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertSame(log, window.active().uiState().log);
+            assertTrue(log.baseReady());
+            assertNull(log.failure());
+            append(window.document, "after cancel");
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("after cancel"));
+        }
+    }
+
+    @Test void openingAnotherOversizeLogKeepsBothReaders() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("first"))) {
+            var first = openOversizeLog(window);
+            var next = oversizeFile("z-second.log", "SECOND-TAIL");
+            int tabs = window.tabs.size();
+            openLastFile(window, next);
+            assertEquals(tabs + 1, window.tabs.size());
+            var second = window.active().uiState().log;
+            assertNotNull(second);
+            assertNotSame(first, second);
+            pump(window, () -> screen(window).contains("SECOND-TAIL"));
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            assertSame(first, window.active().uiState().log);
+            pump(window, () -> screen(window).contains("FIRST-TAIL"));
+        }
+    }
+
+    private Path oversizeFile(String name, String tail) throws IOException {
+        Path path = directory.resolve(name);
+        try (var out = new java.io.RandomAccessFile(path.toFile(), "rw")) {
+            out.writeBytes("first line\n".repeat(220));
+            out.seek(JvmDocumentStorage.MAX_DOCUMENT_BYTES);
+            out.writeBytes("\n" + tail + "\n");
+        }
+        return path;
+    }
+
+    private LogModeController openOversizeLog(EditorWindowFixture window) throws Exception {
+        window.ui.logAutoThresholdMiBSetting = 100;
+        var path = oversizeFile("first.log", "FIRST-TAIL");
+        window.controller.openInitialPath(path, new PreparedDocumentOpen(JvmDocumentStorage.resource(path),
+            DocumentOpenMode.UTF_8, false, ResourceMode.MEMORY, 0, true));
+        pump(window, () -> window.selected().uiState().log != null && window.selected().uiState().log.sizeLimited());
+        return window.selected().uiState().log;
+    }
+
+    private static void openLastFile(EditorWindowFixture window, Path file) throws Exception {
+        window.command(TuinkCommand.DOCUMENT_OPEN);
+        window.await(() -> !window.tree.loading());
+        window.event(KeyStroke.of(KeyStroke.Key.END));
+        assertEquals(file, window.tree.state().selectedId().path());
+        window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+        window.await(() -> !window.documentIo.busy());
+    }
+
+    @Test void oversizeOpeningRecoversAfterRotationOrTruncationWithoutF5() throws Exception {
+        for (boolean rotate : List.of(true, false)) {
+            Path path = directory.resolve("oversize-" + rotate + ".log");
+            try (var out = new java.io.RandomAccessFile(path.toFile(), "rw")) {
+                out.writeBytes("first line\n".repeat(220));
+                out.seek(JvmDocumentStorage.MAX_DOCUMENT_BYTES);
+                out.writeBytes("\nLIVE-LINE\n");
+            }
+            try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
+                window.controller.openInitialPath(path, new PreparedDocumentOpen(JvmDocumentStorage.resource(path),
+                    DocumentOpenMode.UTF_8, false, ResourceMode.MEMORY, 0, true));
+                pump(window, () -> window.selected().uiState().log != null && window.selected().uiState().log.sizeLimited());
+                var log = window.selected().uiState().log;
+                pump(window, () -> screen(window).contains("LIVE-LINE"));
+                assertTrue(screen(window).contains("слежение"), screen(window));
+                assertFalse(screen(window).contains("повтор подготовки"));
+                if (rotate) Files.move(path, path.resolveSibling("old.log"));
+                Files.writeString(path, "NEW-LINE\n");
+                log.refreshNow();
+                pump(window, () -> log.baseReady() && !log.sizeLimited() && screen(window).contains("NEW-LINE"));
+                assertNull(log.failure());
+                assertEquals(2, log.view.latest().generation());
+            }
+        }
+    }
+
     @Test void manuallyEnablingLogDuringAnEmptyFilesPendingOpenIgnoresTheAutomaticThreshold() throws Exception {
         var jobs = new ArrayDeque<Runnable>();
         try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add)) {

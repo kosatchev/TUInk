@@ -27,7 +27,7 @@ final class OpeningPreviewView implements AutoCloseable {
     }
 
     record Frame(DocumentOpenPreview preview, Rect body, Rect scrollbar, Rect cancel,
-                 int first, int left, int thumbRow, Scrollbar bar, int gutterWidth, AvailableText available, List<DisplayRow> rows, Selection selection) {}
+                 int first, int left, int thumbRow, Scrollbar bar, int gutterWidth, AvailableText available, List<DisplayRow> rows, Selection selection, boolean historyBlocked) {}
     record DisplayRow(int index, CharSequence text, LogTailView.VisibleLine visible,
                       List<dev.tuink.core.SearchMatcher.Match> matches, int currentStart, int currentEnd, boolean clipped) {}
     /** Captured immutable range; read it only on a detached clipboard worker. */
@@ -152,6 +152,8 @@ final class OpeningPreviewView implements AutoCloseable {
 
     private final PreviewReadCache cache = new PreviewReadCache();
     private boolean log;
+    private long blockedGeneration = -1;
+    void historyBlocked(long generation) { blockedGeneration = generation; }
     private boolean following;
     private int first;
     private int left;
@@ -410,7 +412,9 @@ final class OpeningPreviewView implements AutoCloseable {
             first, headCount(), tailCount(), body.height(), available);
         int thumb = scrollbar.isEmpty() ? bounds.y() : scrollbar.y() + bar.thumbOffset();
         return frame = new Frame(preview, body, scrollbar, cancel, first, left, thumb, bar,
-            Math.min(body.width(), digits + 3), available, List.copyOf(rows), anchor == null ? null : selection());
+            Math.min(body.width(), digits + 3), available, List.copyOf(rows), anchor == null ? null : selection(),
+            log && (available.generation == blockedGeneration || displayedLive != null && latestLive != null
+                && displayedLive.generation() < latestLive.generation()));
     }
 
     private static int fraction(int value, int maximum, int extent) {
@@ -594,7 +598,8 @@ final class OpeningPreviewView implements AutoCloseable {
                 int y = frame.body().y() + row.index() - frame.first();
                 if (frame.available().isGap(row.index())) {
                     CellText.drawClipped(canvas, frame.body().x(), y,
-                        frame.preview() != null && (frame.preview().headTruncated() || frame.preview().tailTruncated())
+                        frame.historyBlocked() ? UiSymbols.drawing("… часть истории недоступна …")
+                        : frame.preview() != null && (frame.preview().headTruncated() || frame.preview().tailTruncated())
                             ? UiSymbols.drawing("… фрагменты ограничены; середина подготавливается …")
                             : UiSymbols.drawing("… середина файла подготавливается …"), warning, frame.body().width());
                     continue;

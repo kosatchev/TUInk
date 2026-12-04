@@ -236,6 +236,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         final FilePickerOpenWorkflow.OpenRequest request;
         UiRecipient recipient;
         ViewId createdView;
+        // A picker can start in a different log. Only a reader claimed by this request owns its progress.
+        LogModeController claimedLog;
         final PartialViewState partial = new PartialViewState(eventLoop::invalidate);
         final OpeningPreviewView view = partial.view;
         final PartialSearchController search = partial.search;
@@ -248,6 +250,26 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         OpeningUi(FilePickerOpenWorkflow.OpenRequest request, UiRecipient recipient, ViewId createdView) {
             this.request = request; this.recipient = recipient; this.createdView = createdView;
             view.wakeup(eventLoop::invalidate); search.wakeup(eventLoop::invalidate);
+        }
+
+        LogModeController log() {
+            return recipient.state().log == claimedLog ? claimedLog : null;
+        }
+
+        boolean canReuse(TerminalEditorApp.EditorTab tab) {
+            if (tab == null) return false;
+            // A size-limited log may have an empty, unbound editor for its entire lifetime.
+            if (tab.uiState().log != null) return tab.uiState().log == claimedLog;
+            return createdView != null || tab.state().getCurrentResource() == null && !tab.state().isDirty()
+                && tab.tabSession().model().lineCount() == 1 && tab.tabSession().model().getLine(0).isEmpty();
+        }
+
+        void discardLog() {
+            var log = log();
+            if (log == null) return;
+            recipient.state().log = null;
+            recipient.state().logNotification = null;
+            log.close();
         }
     }
     private boolean disposed;
@@ -1293,10 +1315,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             : new FilePickerOpenWorkflow.OpenTarget(request.read(), null), completion -> finishOpeningWhenSafe(request, () -> {
             adoptOpeningLog(request);
             OpeningPreviewView.Anchor openingAnchor = openingAnchor(request);
-            UiRecipient receiver = openingUi != null && openingUi.request == request ? openingUi.recipient : recipient;
+            var opening = openingUi != null && openingUi.request == request ? openingUi : null;
+            UiRecipient receiver = opening == null ? recipient : opening.recipient;
+            var log = opening == null ? null : opening.log();
             ViewId destinationView = receiver.viewId();
-            boolean createdPreview = openingUi != null && openingUi.request == request && openingUi.createdView != null;
-            PartialViewState preparedPartial = openingUi != null && openingUi.request == request ? openingUi.partial : null;
+            boolean createdPreview = opening != null && opening.createdView != null;
+            PartialViewState preparedPartial = opening == null ? null : opening.partial;
             boolean accepted = pendingOpen == request && initialOpenRequest == request;
             if (accepted) {
                 pendingOpen = initialOpenRequest = null; initialOpenView = null; initialOpenProgress = null;
@@ -1315,12 +1339,15 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 String reason = completion.failure().getMessage();
                 if (completion.failure() instanceof dev.tuink.editor.storage.AmbiguousDocumentEncodingException)
                     reason += " Use --open-as-utf16le to select UTF-16LE.";
-                if (receiver.state().log != null) {
-                    receiver.state().log.preparationFailed(reason);
+                if (log != null) {
+                    log.preparationFailed(request.operation().logBaseGeneration(), completion.failure());
                 } else if (createdPreview && current(recipient) && sessionContext.source(destinationView) != null) {
                     host.closeTab(sessionContext, destinationView, saveAsSuggestions);
                     notice(recipient).error("Open failed: " + reason);
                 } else notice(receiver).error("Open failed: " + reason);
+            } else if (log != null && log.stale(request.operation().logBaseGeneration())) {
+                request.cancel();
+                log.abandonOpening();
             } else if (completion.value().directory() != null) {
                 if (notice(recipient).revision() == noticeRevision) notice(recipient).clear();
                 request.cancel();
@@ -1332,7 +1359,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 if (admission instanceof DocumentOpenWorkflow.Opened opened) {
                     var loaded = opened.loaded();
                     var destination = sessionContext.source(destinationView);
-                    boolean pristine = destination != null && DocumentOpenWorkflow.canReplace(
+                    boolean pristine = destination != null && destination.uiState().log == log && DocumentOpenWorkflow.canReplace(
                         destination.documentSession().document(), destinationView, revision, createdPreview);
                     if (pristine) {
                         destination.documentSession().openPrepared(loaded);
@@ -1348,8 +1375,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     boolean activate = inputIntentRevision == intent && !background(receiver) && windowUi.windowModal().isNone();
                     if (activate) activateTab(sessionContext.indexOf(destination.documentSession().viewId()));
                     applyMarkdownOpenPolicy(destination, activate);
-                    if (destination.uiState().log != null)
-                        destination.uiState().log.preparedBase(loaded, request.operation().logBaseGeneration(),
+                    if (log != null && destination.uiState().log == log)
+                        log.preparedBase(loaded, request.operation().logBaseGeneration(),
                             request.operation().logBaseBytes(), request.operation().readyRange());
                     else {
                         restoreOpeningAnchor(destination, openingAnchor);
@@ -1496,10 +1523,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             materializeOpeningView();
         boolean changed = openingUi.view.adopt(preview) | openingUi.view.adoptReady(openingUi.request.operation().readyRange())
             | openingUi.view.collect() | openingUi.search.collect();
-        if (openingUi.recipient.state().log != null) {
-            var log = openingUi.recipient.state().log;
-            changed |= log.ranges.adopt(preview) | log.ranges.adoptReady(openingUi.request.operation().readyRange());
-        }
+        var log = openingUi.log();
+        if (log != null) changed |= log.adoptProgress(preview, openingUi.request.operation().readyRange());
         if (openingUi.partial.searchOpen || !openingUi.query.text().isEmpty())
             openingUi.search.update(openingUi.view.searchAvailable(), openingUi.query.text(), SearchController.toSearchOptions(ui().searchUi));
         long now = System.nanoTime();
@@ -1528,7 +1553,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var log = new LogModeController(opening.reader().resource(), request.mode(),
             request.operation().resourceMode(), eventLoop::invalidate);
         log.adoptOpening(opening);
-        if (recipient.state().log != null) recipient.state().log.close();
+        openingUi.claimedLog = log;
         recipient.state().log = log;
         recipient.state().logNotification = host.new NotificationState();
         externalFiles.suspend();
@@ -1573,10 +1598,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     if (disposed || current == null || current.uiState().log != log) return;
                     try {
                         if (!document.acceptExternal(prepared, comparison, true)) {
-                            log.preparationFailed("Document changed; retry disabling Log mode"); return;
+                            log.admissionFailed("Document changed; retry disabling Log mode"); return;
                         }
                     } catch (DocumentEditLimitException exhausted) {
-                        log.preparationFailed(exhausted.getMessage()); return;
+                        log.admissionFailed(exhausted.getMessage()); return;
                     }
                     finishLogAdmission(current, log, loaded, finish);
                 }, 128));
@@ -1641,9 +1666,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private void materializeOpeningView(boolean allowActivation) {
         var old = openingUi.recipient;
         var source = old.viewId() == null ? null : sessionContext.source(old.viewId());
-        boolean pristine = source != null && source.state().getCurrentResource() == null && !source.state().isDirty()
-            && source.tabSession().model().lineCount() == 1 && source.tabSession().model().getLine(0).isEmpty();
-        if (pristine) return;
+        if (openingUi.canReuse(source)) return;
         boolean activate = allowActivation && !background(old) && windowUi.windowModal().isNone() && modalState(old).isNone()
             && !topMenu.isOpen() && !old.state().searchMode;
         var view = host.newEditorTab();
@@ -2294,7 +2317,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (ui().partialView != null && ui().partialView.admitted() && view == ui().partialView.view)
             status = UiSymbols.label("Файл готов · только чтение · ") + status;
         if (searchOpen && view.highlightLimited()) status += UiSymbols.label(" · подсветка ограничена");
-        if (logActive() && ui().log.failure() != null) status = UiSymbols.label("F5 — повтор подготовки · ") + ui().log.failure();
+        if (logActive()) status = ui().log.status(status);
         var chrome = prepared.finish(new WindowChrome.Content(activeSurface(), content.body(), status,
             new boolean[sessionContext.presentations().size()]));
         adoptChrome(chrome.layers());
@@ -2319,7 +2342,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var content = log.view.prepare(contentBounds, prepared.textLayout().notification().bounds(),
             !notice().requiresAttention());
         String status = log.exiting() ? UiSymbols.label("Подготовка редактора · только чтение") : log.view.status();
-        if (log.failure() != null) status += UiSymbols.label(" · ") + log.failure();
+        status = log.status(status);
         var chrome = prepared.finish(new WindowChrome.Content(activeSurface(), content.body(), status,
             new boolean[sessionContext.presentations().size()]));
         adoptChrome(chrome.layers());
@@ -2420,7 +2443,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             var progress = log.progress();
             if (progress == null && ui().pendingOpen != null) progress = ui().pendingOpen.operation().progress();
             String suffix = progress == null ? "" : logProgress(progress);
-            String message = LogTailView.warning(suffix, Math.max(1, cols == 0 ? terminal.width() : cols));
+            String message = log.sizeLimited() ? log.sizeNotice() : LogTailView.warning(suffix, Math.max(1, cols == 0 ? terminal.width() : cols));
             if (!message.equals(ui().logNotification.message)) ui().logNotification.persistentWarning(message);
             notification = ui().logNotification;
         }
@@ -3450,7 +3473,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (uiSessionState.sidebar.focused) return null;
         if (inputEvent instanceof KeyStroke key) {
-            if (target.log != null && !target.searchOpen() && key.key() == KeyStroke.Key.F5) {
+            if (target.log != null && target.log.canRetry() && key.key() == KeyStroke.Key.F5) {
                 target.log.retryHistory(); eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE;
             }
             if (target.searchOpen() && (key.key() == KeyStroke.Key.F5 || key.key() == KeyStroke.Key.F6
@@ -8062,18 +8085,20 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             UiRecipient recipient = opening == null ? origin : opening.recipient;
             ViewId createdView = opening == null ? null : opening.createdView;
             var openingOwner = opening == null || recipient.viewId() == null ? null : sessionContext.source(recipient.viewId());
-            // A sampled preview does not prove that its owner was allocated for this open.
-            // In particular, a reconciled sample can arrive before the worker's final receipt.
-            boolean reusableOwner = openingOwner != null && (opening.createdView != null || recipient.state().log != null
-                || openingOwner.state().getCurrentResource() == null && !openingOwner.state().isDirty()
-                    && openingOwner.tabSession().model().lineCount() == 1 && openingOwner.tabSession().model().getLine(0).isEmpty());
-            var destination = reusableOwner ? openingOwner : null;
+            var log = opening == null ? null : opening.log();
+            var destination = opening != null && opening.canReuse(openingOwner) ? openingOwner : null;
             boolean currentAttempt = pendingOpen == request && recipient.state().pendingOpen == request;
             if (currentAttempt) { pendingOpen = null; recipient.state().pendingOpen = null; openingUi = null; }
             if (!disposed && currentAttempt && current(recipient)) {
-                if (!completion.succeeded() && recipient.state().log != null) {
+                if (completion.succeeded() && log != null && log.stale(request.operation().logBaseGeneration())) {
                     request.cancel();
-                    recipient.state().log.preparationFailed(completion.failure().getMessage());
+                    log.abandonOpening();
+                    if (opening != null) opening.partial.close();
+                    afterDocumentIo(); return;
+                }
+                if (!completion.succeeded() && log != null) {
+                    request.cancel();
+                    log.preparationFailed(request.operation().logBaseGeneration(), completion.failure());
                     if (opening != null) opening.partial.close();
                     afterDocumentIo(); return;
                 }
@@ -8081,11 +8106,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     host.toTabSessions(tabs), viewIndex(recipient), () -> destination == null
                         ? TuiDocumentSession.create(host.clipboard) : destination.documentSession());
                 UiRecipient receiver = recipient;
-                if (completed.openedDocument() == null && recipient.state().log != null) {
-                    recipient.state().log.close();
-                    recipient.state().log = null;
-                    recipient.state().logNotification = null;
-                }
+                if (completed.openedDocument() == null && opening != null) opening.discardLog();
                 if (completed.openedDocument() == null && createdView != null && sessionContext.source(createdView) != null) {
                     host.closeTab(sessionContext, createdView, saveAsSuggestions);
                     receiver = current(origin) ? origin : currentRecipient();
@@ -8093,8 +8114,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 applyOpenFileResult(receiver, completed, noticeRevision, context);
                 if (completed.openedDocument() != null) {
                     var opened = sessionContext.source(completed.openedDocument().viewId());
-                    if (opened != null && opened.uiState().log != null)
-                        opened.uiState().log.preparedBase(completion.value().document(), request.operation().logBaseGeneration(),
+                    if (log != null && opened != null && opened.uiState().log == log)
+                        log.preparedBase(completion.value().document(), request.operation().logBaseGeneration(),
                             request.operation().logBaseBytes(), request.operation().readyRange());
                     else {
                         restoreOpeningAnchor(opened, anchor);
@@ -8223,11 +8244,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         pendingOpen = null;
         OpeningUi cancelledOpening = openingUi;
         closeOpeningUi();
-        if (cancelledOpening != null && cancelledOpening.recipient.state().log != null) {
-            cancelledOpening.recipient.state().log.close();
-            cancelledOpening.recipient.state().log = null;
-            cancelledOpening.recipient.state().logNotification = null;
-        }
+        if (cancelledOpening != null) cancelledOpening.discardLog();
         if (initialOpenRequest == request) {
             initialOpenRequest = null; initialOpenView = null; initialOpenProgress = null;
         }

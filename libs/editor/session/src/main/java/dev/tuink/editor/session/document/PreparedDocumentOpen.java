@@ -121,6 +121,7 @@ public final class PreparedDocumentOpen {
                     try { reader.close(); } catch (IOException close) { failure.addSuppressed(close); }
                     throw failure;
                 }
+                logBaseGeneration = logOpening.firstFrame().generation();
                 reader.preview(context);
                 try (var frozen = reader.freeze(operation)) {
                     context.generation(frozen.generation());

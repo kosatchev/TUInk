@@ -1186,13 +1186,27 @@ desktop passes them through. For example, some terminals cannot distinguish
 `Ctrl+Shift+S` from `Ctrl+S`, or `Ctrl+Tab` from `Tab`. Use another listed
 shortcut when a combination is unavailable.
 
+TUIFrame probes for Kitty or xterm extended input at startup. In the default
+`TUIFRAME_KEYBOARD=auto` mode it leaves an existing or unreported xterm keyboard
+mode intact. Use `legacy` to skip negotiation, or `kitty` or `xterm` to force a
+mode on a compatible terminal. Forced xterm mode sends a reset on exit.
+
+In tmux the outer terminal must pass the shortcut through. On versions such as
+tmux 3.4 that cannot report the pane's mode, Ctrl+Tab works if extended keys are
+already enabled (for example with `set -s extended-keys always` in tmux).
+If Ctrl+Tab arrives as Tab, use Ctrl+PageUp and Ctrl+PageDown. For a pane with
+extended keys initially off, `TUIFRAME_KEYBOARD=xterm tuink` explicitly requests them.
+
 **View** groups document modes (including Reading mode), wrapping, appearance
 and Markdown navigation. **Settings** groups close confirmation, mouse behavior,
 editing preferences and Markdown preferences; **Tab width** sits beside Tab insert mode.
 
-A standalone `Esc` can take up to half a second to act while TUInk waits for a
-possible terminal key sequence. Unambiguous key sequences, including Alt
-shortcuts, are handled immediately.
+Kitty's distinct Escape code acts immediately. For an ambiguous standalone
+`Esc` byte TUInk waits up to 500 ms for the rest of a key or paste sequence,
+both locally and over SSH. Complete sequences are processed immediately.
+`TUIFRAME_ESCAPE_MS` (1–500) can shorten the wait on a reliable terminal.
+If the next byte arrives after the deadline, part of an arrow or paste marker
+may appear as text. tmux adds its own `escape-time`.
 
 Mouse controls include click-to-position, drag selection, Shift+Click
 selection from the previous cursor position, wheel scrolling, tab and menu

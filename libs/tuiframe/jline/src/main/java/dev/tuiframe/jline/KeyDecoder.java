@@ -17,18 +17,21 @@ import org.jline.utils.NonBlockingReader;
 /**
  * Decodes terminal input into physical events.
  *
- * <p>Legacy CSI-u support is intentionally limited to the unnegotiated
- * {@code CSI code-point[;modifier]u} form. Extended Kitty fields are reported
- * as {@link KeyStroke.Key#UNKNOWN} until the input model can preserve their
- * additional key, event-type and text data without loss.</p>
+ * <p>Supports the CSI-u form used by Kitty's disambiguation flag.
+ * Extended event types, alternate codes and associated text are never requested.</p>
  */
 public final class KeyDecoder {
     private static final int REPLACEMENT_CHARACTER = 0xFFFD;
     private static final long SEQUENCE_TIMEOUT_MS = 5L;
-    // ESC is also the prefix of Alt chords and terminal keys. Only this
-    // ambiguous first byte (or unclaimed OSC prefix) expires; a recognized
-    // sequence survives idle polls.
-    private static final long ESCAPE_AMBIGUITY_NANOS = 500_000_000L;
+    // A standalone ESC and ambiguous protocol prefixes have independent deadlines.
+    private static final long PREFIX_AMBIGUITY_NANOS = 500_000_000L;
+    static final int DEFAULT_ESCAPE_TIMEOUT_MS = 500;
+    private long bareEscapeNanos = DEFAULT_ESCAPE_TIMEOUT_MS * 1_000_000L;
+
+    void escapeTimeoutMillis(int millis) {
+        if (millis < 1 || millis > DEFAULT_ESCAPE_TIMEOUT_MS) throw new IllegalArgumentException("Invalid Escape timeout");
+        bareEscapeNanos = millis * 1_000_000L;
+    }
     private static final int MAX_SEQUENCE_READ_CODE_UNITS = 128;
     private static final int MAX_PASTE_READS_PER_POLL = 4096;
     private static final int MAX_CSI_LENGTH = 64;
@@ -42,6 +45,9 @@ public final class KeyDecoder {
     private final TerminalKeyMap terminalKeys;
     private final LongSupplier nanoClock;
     private final Consumer<String> colorResponse;
+    private TerminalKeyboard keyboard;
+
+    void keyboard(TerminalKeyboard keyboard) { this.keyboard = keyboard; }
     private final StringBuilder oscSequence = new StringBuilder();
     private boolean oscEscape;
     private boolean discardOsc;
@@ -421,7 +427,11 @@ public final class KeyDecoder {
     }
 
     private TuiInputEvent expireEscapeSequence() {
-        if (nanoClock.getAsLong() - lastEscapeByteAtNanos < ESCAPE_AMBIGUITY_NANOS) {
+        boolean bare = escapeState == EscapeState.AFTER_ESCAPE
+            && (!matchingTerminalKey || terminalSequence.length() == 1);
+        // Kitty sends Esc as CSI 27 u. Its first byte may be followed by a delayed '['.
+        long window = bare && (keyboard == null || !keyboard.kitty()) ? bareEscapeNanos : PREFIX_AMBIGUITY_NANOS;
+        if (nanoClock.getAsLong() - lastEscapeByteAtNanos < window) {
             return null;
         }
         if (matchingTerminalKey && terminalSequence.length() > 1) {
@@ -572,6 +582,7 @@ public final class KeyDecoder {
     }
 
     private TuiInputEvent decodeCsi(String sequence) {
+        if (keyboard != null && keyboard.reply(sequence)) return null;
         if (sequence.startsWith("<")) {
             PointerEvent pointer = parseSgrPointer(sequence);
             return pointer == null ? KeyStroke.of(KeyStroke.Key.UNKNOWN) : pointer;
@@ -579,9 +590,6 @@ public final class KeyDecoder {
         if ("200~".equals(sequence)) {
             beginBracketedPaste();
             return null;
-        }
-        if ("Z".equals(sequence)) {
-            return KeyStroke.of(KeyStroke.Key.TAB, KeyStroke.Modifier.SHIFT);
         }
 
         char suffix = sequence.isEmpty() ? '\0' : sequence.charAt(sequence.length() - 1);
@@ -597,6 +605,7 @@ public final class KeyDecoder {
             case 'Q' -> modifiedKey(KeyStroke.Key.F2, parameters);
             case 'R' -> modifiedKey(KeyStroke.Key.F3, parameters);
             case 'S' -> modifiedKey(KeyStroke.Key.F4, parameters);
+            case 'Z' -> backTab(parameters);
             case 'I' -> parameters.startsWith("1;")
                 ? new KeyStroke(KeyStroke.Key.TAB, modifiersFromParameters(parameters))
                 : KeyStroke.of(KeyStroke.Key.UNKNOWN);
@@ -604,6 +613,16 @@ public final class KeyDecoder {
             case 'u' -> decodeUnicodeKey(parameters);
             default -> KeyStroke.of(KeyStroke.Key.UNKNOWN);
         };
+    }
+
+    private KeyStroke backTab(String parameters) {
+        if (parameters.isEmpty()) return KeyStroke.of(KeyStroke.Key.TAB, KeyStroke.Modifier.SHIFT);
+        int[] values = parseParameters(parameters);
+        if (values == null || values.length != 2 || values[0] != 1 || !isSupportedModifier(values[1]))
+            return KeyStroke.of(KeyStroke.Key.UNKNOWN);
+        var modifiers = copyModifiers(modifiersFromParameter(values[1]));
+        modifiers.add(KeyStroke.Modifier.SHIFT);
+        return new KeyStroke(KeyStroke.Key.TAB, modifiers);
     }
 
     private TuiInputEvent decodeTildeSequence(String parameters) {
@@ -659,7 +678,28 @@ public final class KeyDecoder {
         Set<KeyStroke.Modifier> modifiers = values.length == 2
             ? modifiersFromParameter(values[1])
             : Set.of();
+        if (keyboard != null && keyboard.kitty() && values[0] >= 57344 && values[0] <= 63743)
+            return kittyFunctionalKey(values[0], modifiers);
         return decodeModifiedCodePoint(values[0], modifiers);
+    }
+
+    private TuiInputEvent kittyFunctionalKey(int code, Set<KeyStroke.Modifier> modifiers) {
+        // Reserved functional codes must never become private-use characters in a document.
+        if (code >= 57399 && code <= 57416)
+            return decodeModifiedCodePoint("0123456789./*-+\r=,".charAt(code - 57399), modifiers);
+        return new KeyStroke(switch (code) {
+            case 57417 -> KeyStroke.Key.ARROW_LEFT;
+            case 57418 -> KeyStroke.Key.ARROW_RIGHT;
+            case 57419 -> KeyStroke.Key.ARROW_UP;
+            case 57420 -> KeyStroke.Key.ARROW_DOWN;
+            case 57421 -> KeyStroke.Key.PAGE_UP;
+            case 57422 -> KeyStroke.Key.PAGE_DOWN;
+            case 57423 -> KeyStroke.Key.HOME;
+            case 57424 -> KeyStroke.Key.END;
+            case 57425 -> KeyStroke.Key.INSERT;
+            case 57426 -> KeyStroke.Key.DELETE;
+            default -> KeyStroke.Key.UNKNOWN;
+        }, modifiers);
     }
 
     private TuiInputEvent decodeModifiedCodePoint(int codePoint, Set<KeyStroke.Modifier> modifiers) {
@@ -876,7 +916,10 @@ public final class KeyDecoder {
         return Set.copyOf(modifiers);
     }
 
-    private static boolean isSupportedModifier(int encoded) {
+    private boolean isSupportedModifier(int encoded) {
+        // Kitty also reports Caps Lock and Num Lock. They do not change a physical shortcut.
+        if (keyboard != null && keyboard.kitty() && encoded >= 1 && encoded <= 256)
+            return ((encoded - 1) & 0x30) == 0;
         return encoded >= 1 && encoded <= 16;
     }
 

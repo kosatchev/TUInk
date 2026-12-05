@@ -33,6 +33,8 @@ public final class TerminalRuntime implements AutoCloseable {
         KeyDecoder decoder = queryColors
             ? new KeyDecoder(session.reader(), session.backspaceSendsCtrlH(), session.keyMap(), this::acceptColorResponse)
             : new KeyDecoder(session.reader(), session.backspaceSendsCtrlH(), session.keyMap());
+        decoder.keyboard(session.keyboard());
+        decoder.escapeTimeoutMillis(session.escapeTimeoutMillis());
         this.eventLoop = new TuiEventLoop<>(timeoutMillis -> {
             KeyDecoder.ReadResult result = decoder.read(timeoutMillis);
             return switch (result.status()) {
@@ -48,6 +50,7 @@ public final class TerminalRuntime implements AutoCloseable {
                 Math.max(1, observed.rows()), Math.max(1, observed.columns())));
         });
         session.onInterrupt(eventLoop::requestStop);
+        session.negotiateKeyboard();
         if (queryColors) {
             session.writer().print(TerminalPalette.query());
             session.writer().flush();

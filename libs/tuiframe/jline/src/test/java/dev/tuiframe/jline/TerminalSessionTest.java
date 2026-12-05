@@ -3,6 +3,7 @@ package dev.tuiframe.jline;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -346,6 +347,45 @@ class TerminalSessionTest {
         assertEquals(1, backend.attributesRestoreCount);
         assertEquals(1, backend.closeCount);
         assertEquals(1, hooks.removeCount);
+    }
+
+    @Test
+    void kittyRepliesAreControlTrafficAndTheStackIsPoppedBeforeLeavingTheScreen() throws Exception {
+        FakeBackend backend = new FakeBackend("xterm-kitty");
+        backend.enqueueInput("\033[?0u\033[>4;0m\033[?1;2c\033[?1u\033[9;69u\033[27u\033[57414u\033[57376ux");
+        try (var runtime = TerminalRuntime.start(
+            new TerminalSession.Options(true, false, false), backend, new FakeShutdownHooks(), false)) {
+            assertTrue(backend.output().contains("\033[?u\033[?4m\033[c"));
+            for (int i = 0; i < 4; i++) assertNull(runtime.eventLoop().poll(now -> -1L).event());
+            assertEquals(KeyStroke.of(KeyStroke.Key.TAB, KeyStroke.Modifier.CTRL),
+                runtime.eventLoop().poll(now -> -1L).event());
+            assertEquals(KeyStroke.of(KeyStroke.Key.ESCAPE), runtime.eventLoop().poll(now -> -1L).event());
+            assertEquals(KeyStroke.of(KeyStroke.Key.ENTER), runtime.eventLoop().poll(now -> -1L).event());
+            assertEquals(KeyStroke.of(KeyStroke.Key.UNKNOWN), runtime.eventLoop().poll(now -> -1L).event());
+            assertEquals(new TextInput("x"), runtime.eventLoop().poll(now -> -1L).event());
+        }
+        String output = backend.output();
+        assertTrue(output.contains("\033[>1u"));
+        assertEquals(output.indexOf("\033[>1u"), output.lastIndexOf("\033[>1u"));
+        assertFalse(output.contains("\033[>4;1m"));
+        assertTrue(output.indexOf("\033[<u") >= 0 && output.indexOf("\033[<u") < output.indexOf("\033[?1049l"));
+    }
+
+    @Test
+    void unreportingPaneRetainsItsModeAndDecodesBothTmuxEncodings() throws Exception {
+        FakeBackend backend = new FakeBackend("tmux-256color");
+        backend.enqueueInput("\033[?1;2;4c\t\033[9;5u\033[1;5Z\033[27;5;9~\033[27;6;9~\023");
+        var tab = KeyStroke.of(KeyStroke.Key.TAB, KeyStroke.Modifier.CTRL);
+        var backTab = KeyStroke.of(KeyStroke.Key.TAB, KeyStroke.Modifier.CTRL, KeyStroke.Modifier.SHIFT);
+        try (var runtime = TerminalRuntime.start(
+            new TerminalSession.Options(false, false, false), backend, new FakeShutdownHooks(), false)) {
+            assertTrue(backend.output().contains("\033[?4m"));
+            assertNull(runtime.eventLoop().poll(now -> -1L).event());
+            for (var key : List.of(KeyStroke.of(KeyStroke.Key.TAB), tab, backTab, tab, backTab,
+                KeyStroke.of(KeyStroke.Key.S, KeyStroke.Modifier.CTRL)))
+                assertEquals(key, runtime.eventLoop().poll(now -> -1L).event());
+        }
+        assertFalse(backend.output().contains("\033[>4"));
     }
 
     @Test

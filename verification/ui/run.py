@@ -1612,21 +1612,24 @@ class Regressions:
         assert occupied.read_text(encoding="utf-8") == "occupied"
 
     def fragmented_keys(self):
-        for name, prefix, suffix, gap in (
-            ("escape", b"\x1b", b"[C", 0.3),
-            ("csi", b"\x1b[", b"C", 1.0),
-            ("ss3", b"\x1bO", b"C", 1.0),
+        local = {"SSH_TTY": None, "SSH_CONNECTION": None, "SSH_CLIENT": None, "TMUX": None}
+        for name, environment, prefix, suffix, gap, expected in (
+            ("escape", {}, b"\x1b", b"[CX", 0.3, "AXB"),
+            ("local-escape", local, b"\x1b", b"[CX", 0.3, "AXB"),
+            ("local-paste", local, b"\x1b", b"[200~PASTE\x1b[201~", 0.09, "PASTEAB"),
+            ("csi", {}, b"\x1b[", b"CX", 1.0, "AXB"),
+            ("ss3", {}, b"\x1bO", b"CX", 1.0, "AXB"),
         ):
             document = self.fixture("fragmented-" + name, "AB")
-            with self.session("fragmented-" + name, document) as session:
+            with self.session("fragmented-" + name, document, env_overrides=environment) as session:
                 # Complete an observable edit/undo before splitting input, so the
                 # initial JVM startup cannot buffer both chunks before decoding.
                 session.send(b"Z\x1a")
                 session.save(document, "AB", "ready input loop")
                 session.send(prefix, gap)
-                session.send(suffix + b"X\x13")
-                session.expect(lambda: document.read_text(encoding="utf-8") == "AXB",
-                               "fragmented arrow moves the cursor without inserting its bytes")
+                session.send(suffix + b"\x13")
+                session.expect(lambda: document.read_bytes() == expected.encode("utf-8"),
+                               f"{name} must not insert terminal control bytes")
                 session.finish()
 
         document = self.fixture("fragmented-search", "AB")

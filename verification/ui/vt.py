@@ -120,6 +120,8 @@ class Screen:
         )
 
     def _csi(self, raw, intermediate, command):
+        if not intermediate and (raw, command) in {("?", "u"), ("?4", "m"), (">1", "u"), ("<", "u")}:
+            return  # Extended keyboard queries and push/pop do not move the cursor.
         if raw.startswith("?"):
             values = raw[1:].split(";")
             if command in "hl":

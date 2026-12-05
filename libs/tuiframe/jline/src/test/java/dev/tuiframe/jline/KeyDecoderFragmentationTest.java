@@ -17,6 +17,66 @@ import org.junit.jupiter.api.Test;
 
 class KeyDecoderFragmentationTest {
     @Test
+    void explicitOverridesOnlyAffectBareEscape() throws IOException {
+        assertEquals(500, TerminalSession.escapeTimeoutMillis(null));
+        assertEquals(35, TerminalSession.escapeTimeoutMillis("35"));
+        for (String invalid : new String[] {"", "auto", "0", "501", "-1", "999999999999"})
+            assertEquals(500, TerminalSession.escapeTimeoutMillis(invalid));
+
+        for (var keys : new TerminalKeyMap[] {TerminalKeyMap.EMPTY, linuxKeys()}) {
+            Fixture f = new Fixture(keys);
+            f.decoder.escapeTimeoutMillis(35);
+            f.reader.add("\033");
+            f.idle();
+            f.clock.set(34_999_999L);
+            f.idle();
+            f.clock.set(35_000_000L);
+            f.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            f.reader.add("\033[");
+            f.idle();
+            f.clock.addAndGet(300_000_000L);
+            f.reader.add("C\033");
+            f.event(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT));
+            f.idle();
+            f.clock.addAndGet(30_000_000L);
+            f.reader.add("b\033[27u");
+            f.event(KeyStroke.of(KeyStroke.Key.B, KeyStroke.Modifier.ALT));
+            f.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+        }
+    }
+
+    @Test
+    void defaultSessionAcceptsDelayedPasteStartAsOneEvent() throws IOException {
+        for (var keys : new TerminalKeyMap[] {TerminalKeyMap.EMPTY, linuxKeys()}) {
+            Fixture f = new Fixture(keys);
+            f.decoder.escapeTimeoutMillis(TerminalSession.escapeTimeoutMillis(null));
+            f.reader.add("\033");
+            f.idle();
+            f.clock.set(90_000_000L);
+            f.idle();
+            f.clock.set(300_000_000L);
+            f.reader.add("[200~payload\033[201~x");
+            f.event(new PasteEvent("payload"));
+            f.event(new TextInput("x"));
+        }
+    }
+
+    @Test
+    void explicitKittyEscapeSurvivesAFragmentedPrefixWithAShortLegacyTimeout() throws IOException {
+        Fixture f = new Fixture(linuxKeys());
+        var keyboard = new TerminalKeyboard(ignored -> {});
+        keyboard.start("kitty", "xterm");
+        f.decoder.keyboard(keyboard);
+        f.decoder.escapeTimeoutMillis(30);
+        f.reader.add("\033");
+        f.idle();
+        f.clock.set(300_000_000L);
+        f.reader.add("[27ux");
+        f.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+        f.event(new TextInput("x"));
+    }
+
+    @Test
     void delayedArrowPrefixProducesOneArrowWithoutFirstEmittingEscape() throws IOException {
         for (TerminalKeyMap keys : new TerminalKeyMap[] {TerminalKeyMap.EMPTY, linuxKeys()}) {
             Fixture fixture = new Fixture(keys);

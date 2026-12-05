@@ -45,6 +45,7 @@ public final class TerminalSession implements AutoCloseable {
     private final TerminalCapabilities capabilities;
     private final boolean backspaceSendsCtrlH;
     private final TerminalKeyMap keyMap;
+    private final TerminalKeyboard keyboard = new TerminalKeyboard(this::write);
     private final TerminalLogScope logScope;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Thread shutdownHook;
@@ -169,6 +170,25 @@ public final class TerminalSession implements AutoCloseable {
 
     public NonBlockingReader reader() {
         return backend.reader();
+    }
+
+    TerminalKeyboard keyboard() { return keyboard; }
+
+    int escapeTimeoutMillis() { return backend.escapeTimeoutMillis(); }
+
+    static int escapeTimeoutMillis(String configured) {
+        if (configured != null) {
+            try {
+                int value = Integer.parseInt(configured);
+                if (value >= 1 && value <= KeyDecoder.DEFAULT_ESCAPE_TIMEOUT_MS) return value;
+            } catch (NumberFormatException ignored) { }
+        }
+        // Local PTYs can split arrows and bracketed paste markers just like remote transports.
+        return KeyDecoder.DEFAULT_ESCAPE_TIMEOUT_MS;
+    }
+
+    void negotiateKeyboard() {
+        keyboard.start(backend.keyboardPreference(), backend.type());
     }
 
     public TerminalCapabilities capabilities() {
@@ -302,6 +322,7 @@ public final class TerminalSession implements AutoCloseable {
             if (capabilities.mouseTracking()) {
                 cleanup.append(DISABLE_MOUSE_TRACKING);
             }
+            cleanup.append(keyboard.restore());
             cleanup.append(DISABLE_BRACKETED_PASTE);
             cleanup.append(SHOW_CURSOR);
             if (options.alternateScreenEnabled()) {
@@ -383,6 +404,9 @@ public final class TerminalSession implements AutoCloseable {
     interface Backend extends AutoCloseable {
         String type();
 
+        default String keyboardPreference() { return "auto"; }
+        default int escapeTimeoutMillis() { return KeyDecoder.DEFAULT_ESCAPE_TIMEOUT_MS; }
+
         default TerminalCapabilities capabilities() {
             return TerminalCapabilities.DEFAULT;
         }
@@ -447,6 +471,15 @@ public final class TerminalSession implements AutoCloseable {
                     && hasCapability(terminal, Capability.parm_rindex)
             );
             this.input = terminal.reader();
+        }
+
+        @Override
+        public String keyboardPreference() {
+            return System.getenv().getOrDefault("TUIFRAME_KEYBOARD", "auto");
+        }
+
+        @Override public int escapeTimeoutMillis() {
+            return TerminalSession.escapeTimeoutMillis(System.getenv("TUIFRAME_ESCAPE_MS"));
         }
 
         @Override

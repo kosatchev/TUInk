@@ -122,7 +122,14 @@ class Session:
                            DISPLAY="", WAYLAND_DISPLAY="", SSH_TTY="tuink-isolated-test",
                            XDG_CONFIG_HOME=str(self.config_home), XDG_DATA_HOME=str(home / ".local/share"),
                            XDG_CACHE_HOME=str(home / ".cache"))
-                env.update(env_overrides or {})
+                # Exercise the distribution defaults even when the caller uses a custom terminal.
+                for key in ("TUIFRAME_ESCAPE_MS", "TUIFRAME_KEYBOARD"):
+                    env.pop(key, None)
+                for key, value in (env_overrides or {}).items():
+                    if value is None:
+                        env.pop(key, None)
+                    else:
+                        env[key] = value
                 # Noninteractive CI shells may inherit SIGINT as ignored.
                 # The editor must install its own terminal signal handlers.
                 for signum in (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM):

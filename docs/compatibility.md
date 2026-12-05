@@ -124,10 +124,12 @@ These branches support current environments rather than historical TUInk release
 
 Terminal key sequences may arrive in separate reads. CSI, SS3 and recognized
 terminal-key prefixes retain their decoding state across idle polls until they
-complete or are cancelled. A bare Esc uses an ambiguity window of at most 500 ms;
-unambiguous complete keys and Alt combinations do not wait for that window.
-A complete terminfo key that is also a prefix of a longer key uses the same
-window to select the longest match.
+complete or are cancelled. A bare legacy Esc waits up to 500 ms on all
+transports. `TUIFRAME_ESCAPE_MS` overrides this window
+with an integer from 1 through 500. Invalid values use the session default.
+Unambiguous complete keys and Alt combinations are delivered immediately.
+The first byte of a Kitty sequence, ambiguous OSC and overlapping complete
+terminfo keys retain a separate 500 ms window.
 
 ## Document opening
 

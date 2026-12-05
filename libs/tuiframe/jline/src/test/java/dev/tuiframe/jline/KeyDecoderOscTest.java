@@ -17,6 +17,19 @@ import org.junit.jupiter.api.Test;
 
 class KeyDecoderOscTest {
     @Test
+    void shortBareEscapeDelayDoesNotExpireAnUnclaimedPalettePrefix() throws IOException {
+        Fixture f = new Fixture();
+        f.decoder.escapeTimeoutMillis(30);
+        f.reader.add("\033]1");
+        f.idle();
+        f.clock.set(300_000_000L);
+        f.idle();
+        f.reader.add("0;rgb:ffff/aaaa/0000\007");
+        f.idle();
+        assertEquals(List.of("10;rgb:ffff/aaaa/0000"), f.responses);
+    }
+
+    @Test
     void consumesBelAndStRepliesWithoutTurningThemIntoInput() throws IOException {
         Fixture fixture = new Fixture();
         fixture.reader.add("a\u001B]10;rgb:ffff/aaaa/0000\u0007\u001B]4;7;rgb:1111/2222/3333\u001B\\z");

@@ -23,6 +23,14 @@ from search_unification import PaintScreen, painted_token_cells, result_preview_
 from reordering import _palette_order, _tab_order
 
 
+class KeyboardProtocolTest(unittest.TestCase):
+    def test_keyboard_negotiation_has_no_visible_effect(self):
+        screen = Screen(4, 20)
+        screen.feed(b"a\x1b[?u\x1b[?4m\x1b[c\x1b[>1u\x1b[<u\x1b[>4;1m\x1b[>4mb")
+        self.assertIn("ab", screen.text)
+        self.assertFalse(screen.unknown)
+
+
 class ScenarioArgumentsTest(unittest.TestCase):
     @staticmethod
     def arguments(*values):

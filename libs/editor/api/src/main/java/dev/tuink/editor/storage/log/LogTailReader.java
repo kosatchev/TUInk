@@ -12,6 +12,9 @@ public interface LogTailReader extends AutoCloseable {
     DocumentResource resource();
     LogReadOptions options();
 
+    /** No I/O. Access is tied to this reader's lifetime and may run alongside polling. */
+    default java.util.Optional<LogByteAccess> byteAccess() { return java.util.Optional.empty(); }
+
     /** Reads only bounded new/tail bytes. An unchanged file may return the identical previous frame. */
     LogFrame poll(StorageOperation operation) throws IOException;
 

@@ -20,11 +20,16 @@ record OpeningFrameComposition(FrameComposition.Surface surface, FrameCompositio
     }
 
     static SearchLine prepareSearch(Rect bounds, TextField query, String fullHint, boolean focused) {
+        return prepareField(bounds, query, "Find: ", focused, fullHint,
+            UiSymbols.label("Enter · F5 обновить · F6 область"), UiSymbols.label("F5 · F6"));
+    }
+
+    static SearchLine prepareField(Rect bounds, TextField query, String caption, boolean focused, String... hints) {
         if (bounds.isEmpty()) return null;
         int labelWidth = Math.min(6, Math.max(0, bounds.width() - 3));
         int available = bounds.width() - labelWidth;
         String hint = "";
-        for (String candidate : new String[] {fullHint, UiSymbols.label("Enter · F5 обновить · F6 область"), UiSymbols.label("F5 · F6")}) {
+        for (String candidate : hints) {
             if (available - CellText.width(candidate) - 2 >= 24) {
                 hint = candidate;
                 break;
@@ -35,8 +40,8 @@ record OpeningFrameComposition(FrameComposition.Surface surface, FrameCompositio
         var label = new Rect(bounds.x(), bounds.y(), labelWidth, 1);
         var field = query.layout(new Rect(bounds.x() + labelWidth, bounds.y(), fieldWidth, 1));
         var hintBounds = new Rect(bounds.x() + bounds.width() - hintWidth, bounds.y(), hintWidth, 1);
-        return new SearchLine(label, field, hintBounds, hint, focused);
+        return new SearchLine(label, field, hintBounds, hint, focused, caption);
     }
 
-    record SearchLine(Rect labelBounds, TextField.Placement field, Rect hintBounds, String hint, boolean focused) {}
+    record SearchLine(Rect labelBounds, TextField.Placement field, Rect hintBounds, String hint, boolean focused, String caption) {}
 }

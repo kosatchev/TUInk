@@ -1035,6 +1035,14 @@ copies and bounded decoded caches, with a 10 GiB input cap. This requires
 additional temporary disk space; search and Preview retain their own limits.
 A rejected open preserves existing documents, and reads remain bounded if the file grows.
 
+To browse a larger local log, enable **Settings → Log mode → Auto above**
+before opening it. Log can read beyond the 10 GiB editing limit. Use
+`Ctrl+L` for a zero-based byte offset or a percentage such as `50%`,
+`Ctrl+T` for a forward, case-sensitive literal scan and `Esc` to cancel.
+`Ctrl+F` searches the available text or the selected window. `Ctrl+End`
+resumes following. Byte navigation and streaming search need no full copy.
+A scan to the end of a large file can take substantial time and I/O.
+
 - Save As validation and overwrite confirmation;
 - explicit handling of read-only files and dirty tabs;
 - recovery snapshots for unfinished edits;

@@ -1539,7 +1539,7 @@ public class TerminalEditorApp {
         if (composition.searchLine() != null) {
             var search = composition.searchLine();
             var bodyStyle = services.colorEnabled ? styles.windows().renderBody() : CellStyle.DEFAULT;
-            CellText.drawClipped(canvas, search.labelBounds().x(), search.labelBounds().y(), "Find: ",
+            CellText.drawClipped(canvas, search.labelBounds().x(), search.labelBounds().y(), search.caption(),
                 bodyStyle, search.labelBounds().width());
             search.field().paint(canvas, surface.textLayout().prompt().theme(), new WidgetState(search.focused(), true));
             CellText.drawClipped(canvas, search.hintBounds().x(), search.hintBounds().y(), search.hint(),

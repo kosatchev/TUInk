@@ -138,6 +138,10 @@ remaining JVM heap can reduce that threshold. The JVM filesystem adapter uses
 private immutable disk copies, sparse indices and bounded decoded caches when
 the file's byte size exceeds the resident threshold. Regular filesystem input is capped at
 10 GiB. Logical line counts and per-line UTF-16 positions remain int-bounded.
+Read-only Log navigation and streaming literal search can address larger
+local files using 64-bit byte positions. They read a bounded window or scan
+to a captured end offset without admitting the file into the editing model.
+The volatile line index and cached blocks are local to the reader generation.
 
 The disk-backed representation requires additional temporary disk space and
 bounded worker reads; it does not retain the original file as mutable snapshot

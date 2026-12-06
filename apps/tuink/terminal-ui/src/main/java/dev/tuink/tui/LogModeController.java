@@ -15,6 +15,8 @@ final class LogModeController implements AutoCloseable {
     private record Prepared(DocumentLoad loaded, long generation, long bytes) {}
 
     final LogTailView view = new LogTailView();
+    final LogBrowser browser;
+    OpeningPreviewView activeRanges() { return browser.viewOr(ranges); }
     final OpeningPreviewView ranges = new OpeningPreviewView();
     final PartialSearchController search = new PartialSearchController();
     final SearchHitProjection projection = new SearchHitProjection();
@@ -59,12 +61,14 @@ final class LogModeController implements AutoCloseable {
         this.mode = Objects.requireNonNull(mode);
         this.resourceMode = Objects.requireNonNull(resourceMode);
         this.wakeup = Objects.requireNonNull(wakeup);
+        browser = new LogBrowser(wakeup);
         this.tail = tail; this.preparation = preparation;
         ranges.logMode(); ranges.wakeup(wakeup); search.wakeup(wakeup); projection.wakeup(wakeup);
     }
 
     void adoptOpening(dev.tuink.editor.session.document.PreparedDocumentOpen.LogOpening opening) {
         reader = opening.reader();
+        browser.attach(reader);
         view.adopt(opening.firstFrame());
         ranges.adoptLive(opening.firstFrame());
         awaitingInitialPreparation = true;
@@ -123,13 +127,18 @@ final class LogModeController implements AutoCloseable {
     }
 
     boolean sizeLimited() { return blocked != null && !blocked.retryable(); }
-    boolean canRetry() { return blocked != null && blocked.retryable() && !searchOpen && !exiting(); }
+    boolean canRetry() {
+        return blocked != null && blocked.retryable() && !searchOpen && !exiting()
+            && !browser.prompting() && !browser.reading();
+    }
 
     String status(String primary) {
+        primary = browser.status(primary, searchOpen);
         String separator = UiSymbols.label(" · ");
         if (readerFailure != null) primary += separator + readerFailure;
         if (admissionFailure != null) primary += separator + admissionFailure;
         if (sizeLimited()) {
+            if (browser.browsing() || browser.prompting() || browser.reading()) return primary;
             return primary + separator + (searchOpen ? "поиск по доступной части" : "частичная история");
         }
         if (blocked != null) {
@@ -142,7 +151,8 @@ final class LogModeController implements AutoCloseable {
     String sizeNotice() {
         long bytes = blocked.sizeLimit();
         String limit = (bytes % (1L << 30)) == 0 ? (bytes >> 30) + " ГиБ" : bytes + " Б";
-        return UiSymbols.label("Лог · только чтение · лимит редактирования ") + limit;
+        String keys = browser.available() ? " · Ctrl+L байт/% · Ctrl+T поиск" : "";
+        return UiSymbols.label("Лог · только чтение" + keys + " · лимит редактирования ") + limit;
     }
 
     private void trackGeneration(LogFrame frame) {
@@ -190,8 +200,9 @@ final class LogModeController implements AutoCloseable {
         tail.collect();
         if (closed) return;
         preparation.collect();
+        browser.collect(view.latest());
         if (ranges.collect() | search.collect() | projection.collect()) wakeup.run();
-        if (searchOpen) search.update(ranges.searchAvailable(), query.text(), search.options());
+        if (searchOpen) search.update(activeRanges().searchAvailable(), query.text(), search.options());
         search.tick();
         if (prepareContext != null && adoptProgress(prepareContext.preview(), prepareContext.readyRange())) wakeup.run();
         if (closed) return;
@@ -214,6 +225,7 @@ final class LogModeController implements AutoCloseable {
             }, completion -> {
                 if (completion.succeeded()) {
                     reader = completion.value().reader();
+                    browser.attach(reader);
                     view.adopt(completion.value().frame());
                     ranges.adoptLive(completion.value().frame());
                     readerFailure = null;
@@ -336,7 +348,7 @@ final class LogModeController implements AutoCloseable {
         if (tail.busy() || preparation.busy() || awaitingInitialPreparation || exiting) return 20_000_000L;
         long deadline = Math.max(0, nextPoll - now);
         deadline = TerminalEditorApp.earlierDeadline(deadline, search.nanosUntilWakeup(now));
-        if (ranges.busy() || ranges.pendingSearchWork() || projection.busy())
+        if (browser.busy() || ranges.busy() || ranges.pendingSearchWork() || projection.busy())
             deadline = TerminalEditorApp.earlierDeadline(deadline, 20_000_000L);
         return deadline;
     }
@@ -350,7 +362,7 @@ final class LogModeController implements AutoCloseable {
         preparation.cancelRead();
         if (reader != null) tail.dispose(reader, LogModeController::closeReader);
         reader = null; base = null; baseRange = null; prepareContext = null; publishEditor = null;
-        ranges.close(); search.close(); projection.close();
+        browser.close(); ranges.close(); search.close(); projection.close();
         tail.close();
         preparation.close();
     }

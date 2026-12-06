@@ -1428,7 +1428,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         final LogModeController log;
         ReadOnlyView(PartialViewState partial) { this.partial = Objects.requireNonNull(partial); log = null; }
         ReadOnlyView(LogModeController log) { this.log = Objects.requireNonNull(log); partial = null; }
-        OpeningPreviewView view() { return log == null ? partial.view : log.ranges; }
+        OpeningPreviewView view() { return log == null ? partial.view : log.activeRanges(); }
         PartialSearchController search() { return log == null ? partial.search : log.search; }
         TextField query() { return log == null ? partial.query : log.query; }
         SearchHitProjection projection() { return log == null ? partial.projection : log.projection; }
@@ -1437,6 +1437,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         void pause() { view().pause(); if (log != null) log.view.pause(); }
         void navigated(TuinkCommand command) {
             if (log != null) {
+                if (log.browser.browsing()) { log.view.pause(); log.history = true; return; }
                 log.view.navigate(command);
                 log.history = !log.ranges.available().isTail(log.ranges.first());
             }
@@ -2299,7 +2300,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             TextField query, boolean searchOpen, boolean cancel, boolean fullRedraw, SearchHitProjection projection) {
         var prepared = WindowChrome.prepare(chromeInput(), null);
         Rect bounds = prepared.contentBounds(true);
-        Rect searchBounds = searchOpen && bounds.height() > 1 ? new Rect(bounds.x(), bounds.y(), bounds.width(), 1)
+        var browser = logActive() ? ui().log.browser : null;
+        boolean prompting = browser != null && browser.prompting();
+        Rect searchBounds = (searchOpen || prompting) && bounds.height() > 1 ? new Rect(bounds.x(), bounds.y(), bounds.width(), 1)
             : new Rect(0, 0, 0, 0);
         Rect body = new Rect(bounds.x(), bounds.y() + searchBounds.height(), bounds.width(),
             Math.max(0, bounds.height() - searchBounds.height()));
@@ -2311,6 +2314,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         else projection.cancel();
         if (hit != null)
             view.searchHighlight(query.text(), SearchController.toSearchOptions(ui().searchUi), hit.row(), hit.start(), hit.end());
+        else if (!searchOpen && browser != null && browser.browsing()) browser.highlight();
         else view.searchHighlight(searchOpen ? query.text() : "", SearchController.toSearchOptions(ui().searchUi), -1, 0, 0);
         var content = view.prepare(body, prepared.textLayout().notification().bounds(), cancel && !notice().requiresAttention());
         String status = !searchOpen || query.text().isEmpty() ? view.status() : search.status();
@@ -2323,10 +2327,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         adoptChrome(chrome.layers());
         searchBarPlacement = null; statusBarPlacement = null;
         contentTopRow = body.y(); contentRows = body.height(); contentCols = body.width(); contentLeft = body.x();
-        var searchLine = OpeningFrameComposition.prepareSearch(searchBounds, query,
-            UiSymbols.label("Enter — дальше · F5 обновить · F6 область · F7 Aa · F8 ") + ui().searchUi.matchMode() + UiSymbols.label(" · F9 слово"),
-            searchOpen && modalState().isNone() && !ui().openFileMode && !topMenu.isOpen()
-                && !uiSessionState.sidebar.focused);
+        boolean focused = modalState().isNone() && !ui().openFileMode && !topMenu.isOpen() && !uiSessionState.sidebar.focused;
+        var searchLine = prompting
+            ? OpeningFrameComposition.prepareField(searchBounds, browser.field, browser.label(), focused, browser.hint(), "Enter")
+            : OpeningFrameComposition.prepareSearch(searchBounds, query,
+                UiSymbols.label("Enter — дальше · F5 обновить · F6 область · F7 Aa · F8 ") + ui().searchUi.matchMode()
+                    + UiSymbols.label(" · F9 слово"), searchOpen && focused);
         return new OpeningFrameComposition(chrome.surface(), chrome.layers(), content, searchBounds,
             query.text(), rows, cols, fullRedraw, searchLine);
     }
@@ -3472,6 +3478,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             }
         }
         if (uiSessionState.sidebar.focused) return null;
+        if (target.log != null && !target.searchOpen() && target.log.browser.input(inputEvent)) {
+            target.pause();
+            eventLoop.invalidate();
+            return WindowInput.Consumed.INSTANCE;
+        }
         if (inputEvent instanceof KeyStroke key) {
             if (target.log != null && target.log.canRetry() && key.key() == KeyStroke.Key.F5) {
                 target.log.retryHistory(); eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE;
@@ -8356,11 +8367,22 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             || command == TuinkCommand.DOCUMENT_OPEN_ENCODING || command == TuinkCommand.DOCUMENT_RECOVER_DRAFTS))
             return false;
         if (target.log != null && command == TuinkCommand.CURSOR_DOCUMENT_END) {
+            target.log.browser.follow();
             target.log.history = false; target.searchOpen(false); target.search().cancel();
             target.log.view.resumeFollowing(); target.view().resumeFollowing(); target.log.refreshNow();
             return true;
         }
+        if (target.log != null && target.log.browser.prompting()) {
+            if (command == TuinkCommand.EDIT_COPY || command == TuinkCommand.EDIT_CUT || command == TuinkCommand.EDIT_PASTE)
+                FieldInputDispatcher.command(command, target.log.browser.field, host.clipboard, 4096);
+            return true;
+        }
+        if (target.log != null && !target.searchOpen() && target.log.browser.navigate(command, target.log.sizeLimited())) {
+            target.pause();
+            return true;
+        }
         if (command == TuinkCommand.SEARCH_OPEN) {
+            if (target.log != null && target.log.browser.reading()) return true;
             target.searchOpen(true); target.pause(); target.query().selectAll(); return true;
         }
         if ((target.searchOpen() || target.log != null)

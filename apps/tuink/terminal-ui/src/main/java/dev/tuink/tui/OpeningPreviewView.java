@@ -27,7 +27,7 @@ final class OpeningPreviewView implements AutoCloseable {
     }
 
     record Frame(DocumentOpenPreview preview, Rect body, Rect scrollbar, Rect cancel,
-                 int first, int left, int thumbRow, Scrollbar bar, int gutterWidth, AvailableText available, List<DisplayRow> rows, Selection selection, boolean historyBlocked) {}
+                 int first, int left, int thumbRow, Scrollbar bar, int gutterWidth, AvailableText available, List<DisplayRow> rows, Selection selection, boolean historyBlocked, long pageFirstLine) {}
     record DisplayRow(int index, CharSequence text, LogTailView.VisibleLine visible,
                       List<dev.tuink.core.SearchMatcher.Match> matches, int currentStart, int currentEnd, boolean clipped) {}
     /** Captured immutable range; read it only on a detached clipboard worker. */
@@ -139,7 +139,7 @@ final class OpeningPreviewView implements AutoCloseable {
     }
     /** Closing Find leaves the displayed immutable result in place until explicit Home/End navigation. */
     void finishSearch() {
-        manualNavigation();
+        stopSearchReveal();
         if (searchProjection != null) heldProjection = available;
         searchProjection = null;
         selectedRow = -1;
@@ -151,6 +151,27 @@ final class OpeningPreviewView implements AutoCloseable {
     }
 
     private final PreviewReadCache cache = new PreviewReadCache();
+    private long pageFirstLine = -1;
+    // A seek near EOF can be below the first visible row, even more so after a resize.
+    private int pageTargetRow = -1;
+    private int requestedBottom = -1;
+
+    boolean atEnd() { return first >= maximum(); }
+    boolean atPageTarget() { return pageTargetRow >= 0; }
+
+    void showPage(dev.tuink.editor.storage.log.LogByteAccess.Page page,
+                  dev.tuink.editor.storage.log.LogFrame source, boolean backwards) {
+        pageFirstLine = page.firstLine();
+        long bytes = page.end() - page.start();
+        adoptReady(new dev.tuink.editor.storage.DocumentReadyRange(
+            dev.tuink.editor.document.ImmutableLineSources.fromStringBacked(page.lines()), bytes, bytes,
+            source.encodingName(), source.generation(), 1, true));
+        reveal(page.row());
+        if (backwards) requestedBottom = page.row();
+        else pageTargetRow = page.row();
+        if (page.column() > 0) requestSeek(page.row(), page.column(), null);
+    }
+
     private boolean log;
     private long blockedGeneration = -1;
     void historyBlocked(long generation) { blockedGeneration = generation; }
@@ -181,7 +202,14 @@ final class OpeningPreviewView implements AutoCloseable {
         if (command != null) extendSelection(command);
         return true;
     }
-    private void manualNavigation() {
+    /** A clamped move can leave the exact byte target well below the top of the page. */
+    private void scrollTo(int row) {
+        int next = Math.max(0, Math.min(row, maximum()));
+        if (next != first) pageTargetRow = -1;
+        first = next;
+    }
+
+    private void stopSearchReveal() {
         allowSearchReveal = false; seekRow = -1; seekOffset = -1; pendingSelectionCommand = null;
     }
     private void followEnd() {
@@ -201,7 +229,11 @@ final class OpeningPreviewView implements AutoCloseable {
     boolean following() { return following; }
     AvailableText available() { return available; }
     int first() { return first; }
-    void reveal(int row) { following = false; first = Math.max(0, Math.min(row, maximum())); }
+    void reveal(int row) {
+        if (row != pageTargetRow) pageTargetRow = -1;
+        following = false;
+        first = Math.max(0, Math.min(row, maximum()));
+    }
     void pause() { following = false; }
     void resumeFollowing() {
         clearSelection();
@@ -305,7 +337,7 @@ final class OpeningPreviewView implements AutoCloseable {
 
     void selectAll() {
         if (total() == 0) { clearSelection(); return; }
-        pause(); manualNavigation();
+        pause(); stopSearchReveal();
         selectionText = available;
         int start = headCount() > 0 ? 0 : available.tailFirst();
         anchor = new Point(start, 0); caret = new Point(total() - 1, Integer.MAX_VALUE);
@@ -361,8 +393,14 @@ final class OpeningPreviewView implements AutoCloseable {
             : new Rect(bounds.rightExclusive() - 1, bounds.y(), 1, bounds.height());
         Rect body = new Rect(bounds.x(), bounds.y(), Math.max(0, bounds.width() - scrollbar.width()), bounds.height());
         int maximumFirst = Math.max(0, total() - Math.max(1, body.height()));
+        if (atPageTarget()) first = pageTargetRow;
+        else if (requestedBottom >= 0) {
+            first = requestedBottom - body.height() + 1;
+            requestedBottom = -1;
+        }
         first = following ? maximumFirst : Math.max(0, Math.min(first, maximumFirst));
-        int digits = Integer.toString(Math.max(headCount(), tailCount())).length();
+        int digits = pageFirstLine > 0 ? Long.toString(pageFirstLine + headCount() - 1).length()
+            : Integer.toString(Math.max(headCount(), tailCount())).length() + (pageFirstLine == 0 ? 1 : 0);
         Rect cancel = showCancel && notification.width() >= 9
             ? new Rect(notification.rightExclusive() - 8, notification.y(), 8, notification.height()) : new Rect(0, 0, 0, 0);
         adoptSeek();
@@ -414,7 +452,7 @@ final class OpeningPreviewView implements AutoCloseable {
         return frame = new Frame(preview, body, scrollbar, cancel, first, left, thumb, bar,
             Math.min(body.width(), digits + 3), available, List.copyOf(rows), anchor == null ? null : selection(),
             log && (available.generation == blockedGeneration || displayedLive != null && latestLive != null
-                && displayedLive.generation() < latestLive.generation()));
+                && displayedLive.generation() < latestLive.generation()), pageFirstLine);
     }
 
     private static int fraction(int value, int maximum, int extent) {
@@ -433,17 +471,17 @@ final class OpeningPreviewView implements AutoCloseable {
         }
         if (log && command == TuinkCommand.CURSOR_DOCUMENT_END) { resumeFollowing(); return true; }
         switch (command) {
-            case CURSOR_UP -> first--;
-            case CURSOR_DOWN -> first++;
-            case CURSOR_PAGE_UP -> first -= height();
-            case CURSOR_PAGE_DOWN -> first += height();
+            case CURSOR_UP -> scrollTo(first - 1);
+            case CURSOR_DOWN -> scrollTo(first + 1);
+            case CURSOR_PAGE_UP -> scrollTo(first - height());
+            case CURSOR_PAGE_DOWN -> scrollTo(first + height());
             case CURSOR_DOCUMENT_START -> {
                 searchProjection = heldProjection = null;
                 latestHistory = true; pausedPrefix.clear(); displayedLive = latestLive;
-                refreshAvailable(); first = 0; left = 0;
+                refreshAvailable(); scrollTo(0); left = 0;
             }
             case CURSOR_DOCUMENT_END -> {
-                searchProjection = heldProjection = null; refreshAvailable(); first = maximum();
+                searchProjection = heldProjection = null; refreshAvailable(); scrollTo(maximum());
             }
             case CURSOR_HOME -> left = 0;
             case CURSOR_END -> {
@@ -454,8 +492,7 @@ final class OpeningPreviewView implements AutoCloseable {
             default -> { return false; }
         }
         following = false;
-        if (command != TuinkCommand.CURSOR_END) manualNavigation();
-        first = Math.max(0, Math.min(first, maximum()));
+        if (command != TuinkCommand.CURSOR_END) stopSearchReveal();
         return true;
     }
 
@@ -469,7 +506,7 @@ final class OpeningPreviewView implements AutoCloseable {
 
     private void extendSelection(TuinkCommand command) {
         if (total() == 0) return;
-        pause(); manualNavigation();
+        pause(); stopSearchReveal();
         boolean starting = anchor == null;
         if (starting) {
             caret = new Point(dataRow(Math.max(first, caret.row()), true), caret.offset());
@@ -508,9 +545,8 @@ final class OpeningPreviewView implements AutoCloseable {
             default -> { }
         }
         caret = new Point(at, offset);
-        if (at < first) first = at;
-        else if (at >= first + height()) first = at - height() + 1;
-        first = Math.max(0, Math.min(first, maximum()));
+        if (at < first) scrollTo(at);
+        else if (at >= first + height()) scrollTo(at - height() + 1);
         var target = cache.geometry(available, at, left, contentWidth());
         CharSequence targetText = cache.line(available, at);
         if (target != null && targetText != null && cache.hasOffset(available, at, offset)
@@ -541,15 +577,15 @@ final class OpeningPreviewView implements AutoCloseable {
         }
         var point = new dev.tuiframe.geometry.Point(event.column(), event.row());
         if (Scrollbar.captures(event, scrollbarDrag)) {
-            first = frame.bar().drag(point, scrollbarDrag);
-            following = false; manualNavigation();
+            scrollTo(frame.bar().drag(point, scrollbarDrag));
+            following = false; stopSearchReveal();
             return true;
         }
         if (event.kind() == PointerEvent.Kind.PRESS && event.button() == PointerEvent.Button.LEFT) {
             var press = frame.bar().press(point);
             if (press.isPresent()) {
-                first = press.get().offset(); scrollbarDrag = press.get().drag();
-                following = false; manualNavigation();
+                scrollTo(press.get().offset()); scrollbarDrag = press.get().drag();
+                following = false; stopSearchReveal();
                 return true;
             }
         }
@@ -565,19 +601,18 @@ final class OpeningPreviewView implements AutoCloseable {
                 // Defer adoption until release: next was resolved against this exact frame.
                 if (!extend) { anchor = next; selectionText = available; }
                 else if (selectionText != available) selectionText = available;
-                caret = next; selecting = true; following = false; manualNavigation();
+                caret = next; selecting = true; following = false; stopSearchReveal();
             }
             return true;
         }
         switch (event.kind()) {
-            case SCROLL_DOWN -> first += 3;
-            case SCROLL_UP -> first -= 3;
+            case SCROLL_DOWN -> scrollTo(first + 3);
+            case SCROLL_UP -> scrollTo(first - 3);
             case SCROLL_LEFT -> left = Math.max(0, left - 4);
             case SCROLL_RIGHT -> left = Math.min(256 * 1024, left + 4);
             default -> { return false; }
         }
-        following = false; manualNavigation();
-        first = Math.max(0, Math.min(first, maximum()));
+        following = false; stopSearchReveal();
         return true;
     }
 
@@ -604,7 +639,8 @@ final class OpeningPreviewView implements AutoCloseable {
                             : UiSymbols.drawing("… середина файла подготавливается …"), warning, frame.body().width());
                     continue;
                 }
-                String number = Integer.toString(frame.available().number(row.index()));
+                String number = frame.pageFirstLine() > 0 ? Long.toString(frame.pageFirstLine() + row.index())
+                    : (frame.pageFirstLine() == 0 ? "+" : "") + frame.available().number(row.index());
                 String label = " ".repeat(Math.max(0, frame.gutterWidth() - number.length() - 1)) + number + " ";
                 CellText.drawClipped(canvas, frame.body().x(), y, label, gutter, frame.gutterWidth());
                 int width = Math.max(0, frame.body().width() - frame.gutterWidth());

@@ -7,6 +7,7 @@ import dev.tuink.editor.storage.DocumentResource;
 import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.editor.storage.log.FrozenLogSnapshot;
 import dev.tuink.editor.storage.log.LogFrame;
+import dev.tuink.editor.storage.log.LogByteAccess;
 import dev.tuink.editor.storage.log.LogReadOptions;
 import dev.tuink.editor.storage.log.LogTailReader;
 import java.io.IOException;
@@ -41,6 +42,7 @@ final class JvmLogTailReader implements LogTailReader {
     private boolean utf8Bom, dirty = true, closed;
     private LogFrame.Change change = LogFrame.Change.INITIAL;
     private LogFrame latest;
+    private final JvmLogByteAccess navigation = new JvmLogByteAccess(this);
 
     JvmLogTailReader(DocumentResource resource, Path path, LogReadOptions options, StorageOperation operation)
         throws IOException {
@@ -59,6 +61,35 @@ final class JvmLogTailReader implements LogTailReader {
 
     @Override public DocumentResource resource() { return resource; }
     @Override public LogReadOptions options() { return options; }
+
+    @Override public java.util.Optional<LogByteAccess> byteAccess() { return java.util.Optional.of(navigation); }
+
+    synchronized FileChannel openRange(LogFrame frame, StorageOperation operation) throws IOException {
+        operation.checkCancelled();
+        requireOpen();
+        if (!sameFile(identity, Files.readAttributes(path, BasicFileAttributes.class)))
+            throw new IOException("Log rotated before navigation");
+        FileChannel source = FileChannel.open(path, StandardOpenOption.READ);
+        try {
+            validateRange(frame, source, operation);
+            return source;
+        } catch (IOException | RuntimeException | Error failure) {
+            source.close();
+            throw failure;
+        }
+    }
+
+    synchronized void validateRange(LogFrame frame, FileChannel source, StorageOperation operation) throws IOException {
+        requireOpen();
+        operation.checkCancelled();
+        // An interrupted search may close its channel. Never perform interruptible reads on the polling channel here.
+        var current = Files.readAttributes(path, BasicFileAttributes.class);
+        if (generation != frame.generation() || decoderMode == null || !sameFile(identity, current)
+            || current.size() < offset || source.size() < frame.endByteOffset()
+            || !charset(decoderMode).name().equals(frame.encodingName())
+            || anchor.length > 0 && !Arrays.equals(anchor, read(source, offset - anchor.length, anchor.length, operation)))
+            throw new IOException("Log changed during navigation");
+    }
 
     @Override public synchronized LogFrame poll(StorageOperation operation) throws IOException {
         Objects.requireNonNull(operation, "operation").checkCancelled();
@@ -440,7 +471,7 @@ final class JvmLogTailReader implements LogTailReader {
         readInto(source, bytes, 0, count, position, operation);
         return bytes;
     }
-    private static void readInto(FileChannel source, byte[] target, int from, int count, long position,
+    static void readInto(FileChannel source, byte[] target, int from, int count, long position,
         StorageOperation operation) throws IOException {
         ByteBuffer bytes = ByteBuffer.wrap(target, from, count);
         while (bytes.hasRemaining()) {

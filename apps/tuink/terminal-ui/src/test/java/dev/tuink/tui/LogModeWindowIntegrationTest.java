@@ -128,6 +128,205 @@ class LogModeWindowIntegrationTest {
         window.await(() -> !window.documentIo.busy());
     }
 
+    @Test void navigateSearchAndReturnToLiveTailWithoutAnEditableSnapshot() throws Exception {
+        Path path = directory.resolve("navigation.log");
+        long middle = 50L << 30;
+        try (var out = new java.io.RandomAccessFile(path.toFile(), "rw")) {
+            out.writeBytes("START\n" + "head\n".repeat(15000));
+            out.seek(middle - 60000);
+            out.writeBytes("line\n".repeat(12000) + "MIDDLE\n" + "line\n".repeat(23000)
+                + "FOUND-ONE\n" + "line\n".repeat(12000) + "FOUND-TWO\n");
+            out.seek(middle * 2 - 5);
+            out.writeBytes("\nEND\n");
+        }
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
+            window.controller.openInitialPath(path, new PreparedDocumentOpen(JvmDocumentStorage.resource(path),
+                DocumentOpenMode.UTF_8, false, ResourceMode.MEMORY, 0, true));
+            pump(window, () -> window.selected().uiState().log != null && window.selected().uiState().log.sizeLimited());
+            var log = window.selected().uiState().log;
+            var jump = KeyStroke.of(KeyStroke.Key.L, KeyStroke.Modifier.CTRL);
+            var find = KeyStroke.of(KeyStroke.Key.T, KeyStroke.Modifier.CTRL);
+            window.event(jump);
+            window.event(new TextInput("150%"));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            assertTrue(log.browser.prompting());
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            window.event(jump);
+            window.event(new TextInput("50%"));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            pump(window, () -> screen(window).contains("MIDDLE"));
+            assertTrue(screen(window).contains(Long.toString(middle)));
+            window.event(find);
+            window.event(new TextInput("FOUND-"));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            pump(window, () -> screen(window).contains("FOUND-ONE"));
+            window.event(find);
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            pump(window, () -> screen(window).contains("FOUND-TWO"));
+            window.command(TuinkCommand.CURSOR_DOCUMENT_START);
+            pump(window, () -> screen(window).contains("START"));
+            window.event(find);
+            window.event(new TextInput("ABSENT"));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            assertTrue(log.browser.reading());
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertFalse(log.browser.reading());
+            append(path, "NEWEST");
+            log.refreshNow();
+            pump(window, () -> log.view.latest().lines().contains("NEWEST"));
+            assertTrue(screen(window).contains("START"));
+            window.command(TuinkCommand.CURSOR_DOCUMENT_END);
+            pump(window, () -> screen(window).contains("NEWEST") && log.ranges.following());
+            assertFalse(log.browser.browsing());
+            assertFalse(log.baseReady());
+            assertFalse(window.active().state().isDirty());
+        }
+    }
+
+    @Test void byteSeekSurvivesViewportClampingAndOnlyFindsLaterMatches() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("BEGIN", "UNIQUE", "MIDDLE", "LAST", ""))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            for (String target : List.of("20", "100%")) {
+                var offset = target.equals("20") ? "20" : "25";
+                submit(window, KeyStroke.Key.L, target);
+                pump(window, () -> log.browser.browsing() && !log.browser.reading());
+                assertTrue(screen(window).contains("байт " + offset + " / 25"), () -> screen(window));
+                window.event(KeyStroke.of(KeyStroke.Key.T, KeyStroke.Modifier.CTRL));
+                assertTrue(screen(window).contains("с байта " + offset), () -> screen(window));
+                window.event(new TextInput("UNIQUE"));
+                window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+                pump(window, () -> screen(window).contains("совпадений нет"));
+            }
+            window.command(TuinkCommand.CURSOR_DOCUMENT_START);
+            pump(window, () -> !log.browser.reading());
+            submit(window, KeyStroke.Key.T, "UNIQUE");
+            pump(window, () -> screen(window).contains("байт 6 / 25"));
+            window.event(KeyStroke.of(KeyStroke.Key.T, KeyStroke.Modifier.CTRL));
+            assertTrue(screen(window).contains("с байта 7"));
+        }
+    }
+
+    @Test void navigationWithoutVerticalMovementKeepsTheExactSeekPosition() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("BEGIN", "UNIQUE", "MIDDLE", "LAST", ""))) {
+            window.resize(24, 120);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, KeyStroke.Key.L, "20");
+            pump(window, () -> screen(window).contains("байт 20 / 25"));
+            for (var command : List.of(TuinkCommand.CURSOR_DOWN, TuinkCommand.CURSOR_PAGE_DOWN,
+                    TuinkCommand.CURSOR_UP, TuinkCommand.CURSOR_PAGE_UP, TuinkCommand.CURSOR_LEFT,
+                    TuinkCommand.CURSOR_RIGHT, TuinkCommand.CURSOR_HOME)) {
+                window.command(command);
+                assertTrue(screen(window).contains("байт 20 / 25"), () -> command + "\n" + screen(window));
+            }
+            window.wheel(PointerEvent.Kind.SCROLL_DOWN, 2);
+            window.wheel(PointerEvent.Kind.SCROLL_UP, 2);
+            assertFalse(screen(window).contains("история снимка"), () -> screen(window));
+            assertTrue(log.browser.browsing());
+            submit(window, KeyStroke.Key.T, "UNIQUE");
+            pump(window, () -> !log.browser.reading());
+            assertTrue(screen(window).contains("совпадений нет"), () -> screen(window));
+        }
+    }
+
+    @Test void repeatSearchAfterHittingTheEdgeContinuesPastThePreviousMatch() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("MARKER1", "BEGIN", "MARKER2", ""))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, KeyStroke.Key.T, "MARKER");
+            pump(window, () -> screen(window).contains("байт 0 / 22"));
+            window.command(TuinkCommand.CURSOR_LEFT);
+            window.command(TuinkCommand.CURSOR_PAGE_DOWN);
+            window.event(KeyStroke.of(KeyStroke.Key.T, KeyStroke.Modifier.CTRL));
+            assertTrue(screen(window).contains("с байта 1 "), () -> screen(window));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            pump(window, () -> !log.browser.reading());
+            assertTrue(screen(window).contains("байт 14 / 22"), () -> screen(window));
+        }
+    }
+
+    @Test void repeatSearchFindsOverlappingUtf8MatchesAfterResizeAndBackgroundAppend() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("яяя"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            var find = KeyStroke.of(KeyStroke.Key.T, KeyStroke.Modifier.CTRL);
+            var enter = KeyStroke.of(KeyStroke.Key.ENTER);
+            submit(window, KeyStroke.Key.T, "яя");
+            pump(window, () -> screen(window).contains("байт 0 / 6"));
+            window.resize(12, 72);
+            window.command(TuinkCommand.CURSOR_RIGHT);
+            window.command(TuinkCommand.CURSOR_PAGE_DOWN);
+            window.event(find);
+            window.event(enter);
+            pump(window, () -> screen(window).contains("байт 2 / 6"));
+            window.event(find);
+            window.event(enter);
+            pump(window, () -> screen(window).contains("совпадений нет"));
+
+            window.command(TuinkCommand.TAB_NEW);
+            Files.writeString(window.document, "я", StandardOpenOption.APPEND);
+            log.refreshNow();
+            pump(window, () -> log.view.latest().endByteOffset() == 8);
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            window.resize(24, 120);
+            window.event(find);
+            window.event(enter);
+            pump(window, () -> screen(window).contains("байт 4 / 8"));
+        }
+    }
+
+    @Test void manualScrollingReplacesTheByteTargetWithTheVisibleRow() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, lines(90))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, KeyStroke.Key.L, "17");
+            pump(window, () -> screen(window).contains("байт 17 /"));
+            window.command(TuinkCommand.CURSOR_DOWN);
+            window.event(KeyStroke.of(KeyStroke.Key.T, KeyStroke.Modifier.CTRL));
+            assertTrue(screen(window).contains("с байта 28 "), () -> screen(window));
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            window.wheel(PointerEvent.Kind.SCROLL_DOWN, 1);
+            window.event(KeyStroke.of(KeyStroke.Key.T, KeyStroke.Modifier.CTRL));
+            assertTrue(screen(window).contains("с байта 70 "), () -> screen(window));
+            assertFalse(log.browser.reading());
+        }
+    }
+
+    @Test void rotationKeepsTheOldPageAndItsOwnSizeUntilTheNextSeek() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("OLD".repeat(100)))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, KeyStroke.Key.L, "50%");
+            pump(window, () -> screen(window).contains("байт 150 / 300"));
+            Files.move(window.document, directory.resolve("previous.log"));
+            Files.writeString(window.document, "NEW");
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("Файл изменился"));
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertTrue(screen(window).contains("Файл изменился"), () -> screen(window));
+            assertTrue(screen(window).contains("байт 150 / 300"), () -> screen(window));
+            assertTrue(screen(window).contains("OLD"));
+            submit(window, KeyStroke.Key.L, "0");
+            pump(window, () -> screen(window).contains("байт 0 / 3") && screen(window).contains("NEW"));
+            assertFalse(screen(window).contains("Файл изменился"));
+        }
+    }
+
+    private static void submit(EditorWindowFixture window, KeyStroke.Key key, String text) {
+        window.event(KeyStroke.of(key, KeyStroke.Modifier.CTRL));
+        window.event(new TextInput(text));
+        window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+    }
+
+    @Test void percentOffsetsAvoidOverflowAndRejectOutOfRangeValues() {
+        assertEquals(Long.MAX_VALUE, LogBrowser.offset("100%", Long.MAX_VALUE));
+        assertEquals(Long.MAX_VALUE / 2, LogBrowser.offset("50%", Long.MAX_VALUE));
+        assertEquals(123456789012L, LogBrowser.offset("123456789012", Long.MAX_VALUE));
+        for (String invalid : List.of("-1", "101%", "21", "1.5%", "9223372036854775808", "%"))
+            assertThrows(NumberFormatException.class, () -> LogBrowser.offset(invalid, 20));
+    }
+
     @Test void oversizeOpeningRecoversAfterRotationOrTruncationWithoutF5() throws Exception {
         for (boolean rotate : List.of(true, false)) {
             Path path = directory.resolve("oversize-" + rotate + ".log");

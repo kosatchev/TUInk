@@ -1,5 +1,6 @@
 package dev.tuink.storage.jvm;
 
+import dev.tuink.editor.storage.DocumentResource;
 import dev.tuink.editor.storage.ResourceBinding;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -44,9 +45,35 @@ public final class JvmFileAdvisory {
             && (baseline == null || physical.equals(current) && !Files.isSymbolicLink(current))) {
             return true;
         }
+        return samePhysicalFile(physical, target);
+    }
+
+    /** A freshly loaded target already has a resolved path. Unversioned documents still use their names. */
+    public static boolean matchesLoadedTarget(ResourceBinding binding, FileBaseline loaded) {
+        if (binding.version() == null) return matchesOpenResource(binding, loaded.target());
         try {
-            return physical.equals(physical.toRealPath()) && Files.isSameFile(target, physical);
+            return samePhysicalFile(JvmDocumentStorage.boundPhysicalPath(binding), loaded.target());
+        } catch (IllegalArgumentException foreignProvider) {
+            return false;
+        }
+    }
+
+    private static boolean samePhysicalFile(Path physical, Path target) {
+        try {
+            // Only a possible alias needs the more expensive check for a retargeted path.
+            return Files.isSameFile(target, physical) && physical.equals(physical.toRealPath());
         } catch (IOException | SecurityException unavailable) {
+            return false;
+        }
+    }
+
+    /** A live reader follows the named path through rotation, including a change of symlink target. */
+    public static boolean matchesFollowedResource(DocumentResource resource, Path requested) {
+        if (resource == null || requested == null) return false;
+        try {
+            Path followed = JvmDocumentStorage.pathOf(resource);
+            return followed.equals(requested.toAbsolutePath()) || Files.isSameFile(followed, requested);
+        } catch (IOException | SecurityException | IllegalArgumentException unavailable) {
             return false;
         }
     }

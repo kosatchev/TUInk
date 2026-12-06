@@ -1966,7 +1966,7 @@ public class TerminalEditorApp {
         var ownership = recoveryAutosave.prepareRestoration(
             prepared.stream().map(PreparedRecoveredTab::ownership).toList(), nowNanos);
         boolean replacePlaceholder = activate && sessionContext.presentations().size() == 1 && tabs.size() == 1
-            && WorkspaceDocuments.isPristinePlaceholder(tabs.getFirst().tabSession());
+            && tabs.getFirst().uiState().log == null && WorkspaceDocuments.isPristinePlaceholder(tabs.getFirst().tabSession());
         sessionContext.addAll(restored);
         // The registry commit allocates nothing; activation can fail without
         // turning a published draft into an abandoned startup entry.

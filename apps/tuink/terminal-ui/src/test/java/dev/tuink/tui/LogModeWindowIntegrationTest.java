@@ -25,6 +25,8 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Real window routing and file-backed workers; no log controller shortcuts replace user input. */
 class LogModeWindowIntegrationTest {
@@ -83,6 +85,97 @@ class LogModeWindowIntegrationTest {
         }
     }
 
+    @Test void reopeningAnOversizeLogReusesItsReaderEvenFromAnotherTab() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("first"))) {
+            var log = openOversizeLog(window);
+            int count = window.tabs.size();
+            Path file = directory.resolve("first.log");
+            openLastFile(window, file);
+            assertEquals(count, window.tabs.size());
+            assertSame(log, window.active().uiState().log);
+            window.command(TuinkCommand.TAB_NEW);
+            window.event(new TextInput("draft"));
+            var draft = window.active();
+            openLastFile(window, file);
+            assertEquals(count + 1, window.tabs.size());
+            assertSame(log, window.active().uiState().log);
+            assertEquals("draft", draft.tabSession().model().getLine(0));
+        }
+    }
+
+    @Test void aRotatedLogKeepsItsPathThroughSaveAsReopenAndDisable() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("first"))) {
+            var log = openOversizeLog(window);
+            int count = window.tabs.size();
+            Path file = directory.resolve("first.log");
+            Files.move(file, directory.resolve("archived.log"));
+            Files.writeString(file, "replacement");
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("replacement"));
+            window.command(TuinkCommand.TAB_NEW);
+            window.event(new TextInput("draft"));
+            SaveWorkflowIntegrationTest.submitFilename(window, file);
+            assertTrue(String.valueOf(window.notification.message).contains("already open in tab"), () -> screen(window));
+            assertEquals("replacement", Files.readString(file));
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            openLastFile(window, file);
+            assertEquals(count + 1, window.tabs.size());
+            assertSame(log, window.active().uiState().log);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            pump(window, () -> window.active().uiState().log == null);
+            assertEquals("replacement", window.active().tabSession().model().getLine(0));
+            openLastFile(window, file);
+            assertEquals(count + 1, window.tabs.size());
+        }
+    }
+
+    @Test void disablingLogRefusesAReplacementAlreadyOwnedByAnotherEditor() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(Files.getFileStore(directory).supportsFileAttributeView("posix"));
+        try (var window = new EditorWindowFixture(directory, false, List.of("existing editor"))) {
+            var log = openOversizeLog(window);
+            Path file = directory.resolve("first.log");
+            Files.move(file, directory.resolve("archived.log"));
+            Files.createLink(file, window.document);
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("existing editor"));
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            pump(window, () -> log.failure() != null);
+            assertTrue(log.failure().contains("already open"), log.failure());
+            assertSame(log, window.active().uiState().log);
+            assertNull(window.active().state().getCurrentResource());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"original", "replacement"})
+    void disablingBoundLogChecksOtherEditorsEvenWhenRotatedBytesMatch(String replacement) throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(Files.getFileStore(directory).supportsFileAttributeView("posix"));
+        try (var window = new EditorWindowFixture(directory, "app.log", false, List.of("original"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            long generation = log.view.latest().generation();
+            Path other = Files.writeString(directory.resolve("z.txt"), replacement);
+            openLastFile(window, other);
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            Files.move(window.document, directory.resolve("archive"));
+            Files.createLink(window.document, other);
+            log.refreshNow();
+            pump(window, () -> log.view.latest().generation() > generation);
+
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            pump(window, () -> log.failure() != null || window.active().uiState().log == null);
+            assertSame(log, window.active().uiState().log);
+            assertTrue(log.failure().contains("already open"), log.failure());
+            assertEquals("original", window.active().tabSession().model().getLine(0));
+            window.command(TuinkCommand.TAB_NEXT);
+            window.command(TuinkCommand.TAB_CLOSE);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            pump(window, () -> window.active().uiState().log == null);
+            assertEquals(replacement, window.active().tabSession().model().getLine(0));
+            assertTrue(Files.isSameFile(window.document, other));
+        }
+    }
+
     @Test void openingAnotherOversizeLogKeepsBothReaders() throws Exception {
         try (var window = new EditorWindowFixture(directory, false, List.of("first"))) {
             var first = openOversizeLog(window);
@@ -121,6 +214,7 @@ class LogModeWindowIntegrationTest {
 
     private static void openLastFile(EditorWindowFixture window, Path file) throws Exception {
         window.command(TuinkCommand.DOCUMENT_OPEN);
+        if (!window.tree.root().equals(file.getParent())) window.tree.setRoot(file.getParent());
         window.await(() -> !window.tree.loading());
         window.event(KeyStroke.of(KeyStroke.Key.END));
         assertEquals(file, window.tree.state().selectedId().path());

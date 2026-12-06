@@ -683,9 +683,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 ui().openFileFocusState.focus(OpenFileInputRouter.Focus.LIST);
             }
             public boolean reopenAllowed(TuiDocumentSession document, dev.tuink.editor.storage.DocumentLoad loaded) {
-                return WorkspaceDocuments.findOpenFile(tabs.stream()
-                    .filter(tab -> tab.documentSession().document() != document.document())
-                    .map(TerminalEditorApp.EditorTab::tabSession).toList(), -1,
+                return WorkspaceDocuments.findOpenFile(WorkspaceDocuments.entries(tabs.stream()
+                    .filter(tab -> tab.documentSession().document() != document.document()).toList()), -1,
                     ((dev.tuink.storage.jvm.FileBaseline) loaded.baseline()).target()) < 0;
             }
             public void reopened(TuiDocumentSession document) { host.externalNotices.clear(document.document().documentId()); }
@@ -1216,7 +1215,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var resource = captured.binding().resource();
         Path path = JvmDocumentStorage.pathOf(resource);
         if (resource == null || path == null) { notice().error("This snapshot has no file. Use Save As first."); return; }
-        int existing = WorkspaceDocuments.findOpenFile(host.toTabSessions(tabs), -1, path);
+        int existing = WorkspaceDocuments.findOpenFile(WorkspaceDocuments.entries(tabs), -1, path);
         if (existing >= 0) {
             var editor = tabs.get(existing);
             var transfer = rebasePreviewResult(preview, editor, resultTarget);
@@ -1245,7 +1244,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             }
             PreviewTab owner = (PreviewTab) sessionContext.presentation(token.owner());
             var result = FilePickerOpenWorkflow.complete(request, completion.value(), completion.failure(),
-                host.toTabSessions(tabs), -1, () -> TuiDocumentSession.create(host.clipboard));
+                WorkspaceDocuments.entries(tabs), -1, () -> TuiDocumentSession.create(host.clipboard));
             TerminalEditorApp.EditorTab editor = result.openedDocument() == null ? null
                 : new TerminalEditorApp.EditorTab(result.openedDocument(), result.openedDocument().newRenderPlanBuilder(
                     host.resolveHighlighter(JvmDocumentStorage.pathOf(result.openedDocument().view().state().getCurrentResource()),
@@ -1587,16 +1586,26 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         log.disable(loaded -> admitLogDocument(source, log, loaded, true));
     }
 
+    private boolean canAdmitLog(TerminalEditorApp.EditorTab source, LogModeController log,
+                                dev.tuink.editor.storage.DocumentLoad loaded) {
+        if (!(loaded.baseline() instanceof dev.tuink.storage.jvm.FileBaseline file)
+            || WorkspaceDocuments.canAdmit(tabs, source, file)) return true;
+        log.admissionFailed("File is already open in another tab. Close that tab before disabling Log mode.");
+        return false;
+    }
+
     private void admitLogDocument(TerminalEditorApp.EditorTab source, LogModeController log,
                                   dev.tuink.editor.storage.DocumentLoad loaded, boolean finish) {
             var target = sessionContext.source(source.documentSession().viewId());
             if (disposed || target == null || target.uiState().log != log) return;
             var document = target.documentSession().document();
-            if (document.binding().resource() != null && !Objects.equals(document.binding().version(), loaded.baseline())) {
-                var prepared = document.prepareExternal(document.binding());
+            var binding = document.binding();
+            if (binding.resource() != null && !Objects.equals(binding.version(), loaded.baseline())) {
+                var prepared = document.prepareExternal(binding);
                 log.compareForAdmission(prepared, loaded, finish, comparison -> pagedText.executeInput(() -> {
                     var current = sessionContext.source(source.documentSession().viewId());
                     if (disposed || current == null || current.uiState().log != log) return;
+                    if (!canAdmitLog(current, log, loaded)) return;
                     try {
                         if (!document.acceptExternal(prepared, comparison, true)) {
                             log.admissionFailed("Document changed; retry disabling Log mode"); return;
@@ -1608,7 +1617,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 }, 128));
                 return;
             }
-            if (document.binding().resource() == null) target.documentSession().openPrepared(loaded);
+            // Rotation can keep the path and bytes unchanged while introducing a hard link.
+            boolean unbound = binding.resource() == null;
+            if ((finish || unbound) && !canAdmitLog(target, log, loaded)) return;
+            if (unbound) target.documentSession().openPrepared(loaded);
             finishLogAdmission(target, log, loaded, finish);
     }
 
@@ -4282,7 +4294,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     target = target.toAbsolutePath().normalize();
                     if (!reference.anchor().isEmpty()) pendingLanguageAnchor = new LanguageAnchor(target, reference.anchor(), inputIntentRevision);
                     var resultOpen = FilePickerOpenWorkflow.apply(new OpenFileInputRouter.OpenFile(target),
-                        uiSessionState.sidebar.tree, host.toTabSessions(tabs), sessionContext.activeTabIndex(),
+                        uiSessionState.sidebar.tree, WorkspaceDocuments.entries(tabs), sessionContext.activeTabIndex(),
                         () -> TuiDocumentSession.create(host.clipboard), dev.tuink.editor.storage.DocumentOpenMode.DETECT);
                     applyOpenFileResult(currentRecipient(), resultOpen, -1,
                         new FileOpenContext(FileOpenContext.Origin.REFERENCE, inputIntentRevision));
@@ -4696,7 +4708,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 if(documentIo.busy()){notice().warning("Finish the current file operation first");return;}
                 pendingVersionUse=new PendingVersionUse(path,content,inputIntentRevision);
                 var result=FilePickerOpenWorkflow.apply(new OpenFileInputRouter.OpenFile(path),uiSessionState.sidebar.tree,
-                    host.toTabSessions(tabs),activeEditingIndex(),()->TuiDocumentSession.create(host.clipboard));
+                    WorkspaceDocuments.entries(tabs),activeEditingIndex(),()->TuiDocumentSession.create(host.clipboard));
                 applyOpenFileResult(currentRecipient(),result,notice().revision(),new FileOpenContext(FileOpenContext.Origin.EXPLORER,inputIntentRevision));
             } else {
                 var document=TuiDocumentSession.create(host.clipboard);
@@ -5825,7 +5837,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                         notice(recipient).info("File restored to the working tree; index unchanged");
                         if (sessionContext.activePresentation() == tab && inputIntentRevision == intent && modalState().isNone() && !ui().openFileMode) {
                             var result = FilePickerOpenWorkflow.apply(new OpenFileInputRouter.OpenFile(Path.of(java.net.URI.create(restored.uri()))), tree,
-                                host.toTabSessions(tabs), sessionContext.activeTabIndex(), () -> TuiDocumentSession.create(host.clipboard));
+                                WorkspaceDocuments.entries(tabs), sessionContext.activeTabIndex(), () -> TuiDocumentSession.create(host.clipboard));
                             applyExplorerOpenResult(currentRecipient(), result, -1);
                         }
                     } else if (deleted.result() instanceof dev.tuink.project.git.RepositoryDeletedFile.Failure failed) notice(recipient).warning(failed.message());
@@ -6537,7 +6549,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var mode = request.version() instanceof dev.tuink.notes.jvm.VaultScanner.Entry entry
             ? entry.openMode() : dev.tuink.editor.storage.DocumentOpenMode.DETECT;
         var result = FilePickerOpenWorkflow.apply(new OpenFileInputRouter.OpenFile(request.path()), uiSessionState.sidebar.tree,
-            host.toTabSessions(tabs), sessionContext.activeTabIndex(), () -> TuiDocumentSession.create(host.clipboard), mode);
+            WorkspaceDocuments.entries(tabs), sessionContext.activeTabIndex(), () -> TuiDocumentSession.create(host.clipboard), mode);
         applyOpenFileResult(currentRecipient(), result, -1,
             new FileOpenContext(FileOpenContext.Origin.NOTES, inputIntentRevision, null, request));
     }
@@ -6921,7 +6933,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             uiSessionState.sidebar.focused = uiSessionState.sidebar.visible;
             if (result.action() == dev.tuiframe.explorer.file.ExplorerFileService.Action.CREATE_FILE) {
                 var opened = FilePickerOpenWorkflow.apply(new OpenFileInputRouter.OpenFile(result.destination()), tree,
-                    host.toTabSessions(tabs), sessionContext.activeTabIndex(), () -> TuiDocumentSession.create(host.clipboard));
+                    WorkspaceDocuments.entries(tabs), sessionContext.activeTabIndex(), () -> TuiDocumentSession.create(host.clipboard));
                 applyExplorerOpenResult(currentRecipient(), opened, -1);
             }
         }
@@ -7026,7 +7038,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (documentIo.busy()) { notice().info("A file operation is already in progress"); return; }
             explorer.focused = false;
             var result = FilePickerOpenWorkflow.apply(new OpenFileInputRouter.OpenFile(open.file()), explorer.tree,
-                host.toTabSessions(tabs), sessionContext.activeTabIndex(), () -> TuiDocumentSession.create(host.clipboard));
+                WorkspaceDocuments.entries(tabs), sessionContext.activeTabIndex(), () -> TuiDocumentSession.create(host.clipboard));
             applyExplorerOpenResult(currentRecipient(), result, -1);
         }
     }
@@ -7061,7 +7073,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             }
         }
         applyOpenFileResult(FilePickerOpenWorkflow.apply(intent, openFileTree(),
-            host.toTabSessions(tabs), sessionContext.activeTabIndex(),
+            WorkspaceDocuments.entries(tabs), sessionContext.activeTabIndex(),
             () -> TuiDocumentSession.create(host.clipboard), ui().pickerOpenMode));
     }
 
@@ -8114,7 +8126,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     afterDocumentIo(); return;
                 }
                 var completed = FilePickerOpenWorkflow.completeInspected(request, completion.value(), completion.failure(),
-                    host.toTabSessions(tabs), viewIndex(recipient), () -> destination == null
+                    WorkspaceDocuments.entries(tabs, log), viewIndex(recipient), () -> destination == null
                         ? TuiDocumentSession.create(host.clipboard) : destination.documentSession());
                 UiRecipient receiver = recipient;
                 if (completed.openedDocument() == null && opening != null) opening.discardLog();
@@ -8151,7 +8163,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         FileOpenContext.Origin origin = previous == null ? FileOpenContext.Origin.PICKER : previous.origin();
         if (choice == ConfirmChoice.SAVE) {
             applyOpenFileResult(currentRecipient(), FilePickerOpenWorkflow.openAsUtf16(target,
-                host.toTabSessions(tabs), sessionContext.activeTabIndex(),
+                WorkspaceDocuments.entries(tabs), sessionContext.activeTabIndex(),
                 () -> TuiDocumentSession.create(host.clipboard)), -1, previous == null ? new FileOpenContext(origin, inputIntentRevision)
                     : new FileOpenContext(origin, inputIntentRevision, previous.search(), previous.notes()));
         } else {

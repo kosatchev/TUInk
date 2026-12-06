@@ -27,6 +27,8 @@ class JvmFileAdvisoryTest {
 
         assertTrue(JvmFileAdvisory.matchesOpenResource(binding, alias));
         assertFalse(JvmFileAdvisory.matchesOpenResource(binding, unrelated));
+        assertTrue(JvmFileAdvisory.matchesLoadedTarget(binding, loadedTarget(alias)));
+        assertFalse(JvmFileAdvisory.matchesLoadedTarget(binding, loadedTarget(unrelated)));
         assertFalse(JvmFileAdvisory.matchesOpenResource(binding, directory.getRoot()));
         assertFalse(JvmFileAdvisory.matchesOpenResource(ResourceBinding.unbound(), original));
     }
@@ -44,6 +46,22 @@ class JvmFileAdvisoryTest {
         assertFalse(JvmFileAdvisory.matchesOpenResource(binding, alias));
         assertFalse(JvmFileAdvisory.matchesOpenResource(binding, replacement));
         assertTrue(JvmFileAdvisory.matchesOpenResource(binding, original));
+        assertFalse(JvmFileAdvisory.matchesLoadedTarget(binding, loadedTarget(alias)));
+        assertTrue(JvmFileAdvisory.matchesLoadedTarget(binding, loadedTarget(original)));
+
+        Files.move(original, directory.resolve("archive.txt"));
+        Files.createSymbolicLink(original, replacement.getFileName());
+        assertFalse(JvmFileAdvisory.matchesLoadedTarget(binding, loadedTarget(replacement)));
+    }
+
+    @Test
+    void aNamedDraftStillClaimsItsTargetWhenAnotherReaderLoadsTheNewFile() throws Exception {
+        Path path = directory.resolve("draft.txt");
+        ResourceBinding draft = loadBinding(path, true);
+        FileBaseline loaded = loadedTarget(Files.writeString(path, "published"));
+
+        assertTrue(JvmFileAdvisory.matchesLoadedTarget(draft, loaded));
+        assertFalse(JvmFileAdvisory.matchesLoadedTarget(ResourceBinding.unbound(), loaded));
     }
 
     @Test
@@ -75,6 +93,10 @@ class JvmFileAdvisoryTest {
             JvmFileAdvisory.inspectSaveTarget(directory.resolve(".")).kind());
         assertEquals(JvmFileAdvisory.SaveIssueKind.UNRESOLVED_PATH,
             JvmFileAdvisory.inspectSaveTarget(directory.resolve("absent/document.txt")).kind());
+    }
+
+    private FileBaseline loadedTarget(Path path) throws Exception {
+        return JvmDocumentStorage.baselineOf(loadBinding(path, false).version());
     }
 
     private ResourceBinding loadBinding(Path path, boolean allowMissing) throws Exception {

@@ -21,7 +21,7 @@ import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.core.EditorClipboard;
 import dev.tuink.core.Position;
 import dev.tuink.editor.storage.SaveDisposition;
-import dev.tuink.core.TabSession;
+import dev.tuink.tui.WorkspaceDocuments.Entry;
 import dev.tuink.core.TextModel;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -163,7 +163,7 @@ class FilePickerOpenWorkflowTest {
         long revision = existing.model().revision();
         try (Explorer tree = new Explorer(directory, true, false)) {
             var result = FilePickerOpenWorkflow.apply(new OpenFileInputRouter.OpenFile(file), tree,
-                List.of(existing), 0, () -> fail("an already open file must not allocate another document"));
+                List.of(new Entry(existing)), 0, () -> fail("an already open file must not allocate another document"));
 
             assertFalse(result.openFileMode());
             assertNull(result.openedDocument());
@@ -210,7 +210,7 @@ class FilePickerOpenWorkflowTest {
             existing.engine().moveCursorTo(new Position(0, 2));
             long revision = existing.model().revision();
 
-            var result = FilePickerOpenWorkflow.complete(request, loaded, null, List.of(existing), 0,
+            var result = FilePickerOpenWorkflow.complete(request, loaded, null, List.of(new Entry(existing)), 0,
                 () -> fail("completion must reuse the existing physical file"));
 
             assertEquals(0, result.activateTabIndex());
@@ -235,7 +235,7 @@ class FilePickerOpenWorkflowTest {
         var other = TuiDocumentSession.create(new EditorClipboard()).view();
         other.engine().open(JvmDocumentStorage.resource(second));
 
-        var result = FilePickerOpenWorkflow.complete(request, loaded, null, List.of(other), 0,
+        var result = FilePickerOpenWorkflow.complete(request, loaded, null, List.of(new Entry(other)), 0,
             () -> TuiDocumentSession.create(new EditorClipboard()));
 
         assertEquals(-1, result.activateTabIndex());
@@ -316,7 +316,7 @@ class FilePickerOpenWorkflowTest {
     }
 
     private static FilePickerOpenWorkflow.Result complete(FilePickerOpenWorkflow.Result requested,
-                                                          List<TabSession> tabs, int active,
+                                                          List<Entry> tabs, int active,
                                                           Supplier<TuiDocumentSession> newDocument) {
         var request = requested.pendingOpen();
         DocumentLoad loaded;

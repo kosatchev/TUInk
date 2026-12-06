@@ -244,7 +244,7 @@ final class SnapshotSaveController implements AutoCloseable {
         var presentations = context.presentations();
         for (int index = 0; index < presentations.size(); index++) {
             if (presentations.get(index) instanceof TerminalEditorApp.EditorTab source) {
-                documents.add(new WorkspaceSaveConflictPolicy.OpenDocument(source.documentSession().document(), index + 1));
+                documents.add(new WorkspaceSaveConflictPolicy.OpenDocument(source, index + 1));
             }
         }
         PreviewTab preview = current(owner);

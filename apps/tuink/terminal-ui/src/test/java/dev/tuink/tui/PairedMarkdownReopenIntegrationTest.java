@@ -145,7 +145,7 @@ class PairedMarkdownReopenIntegrationTest {
             var firstCursor = first.state().getCursor();
             long revision = first.tabSession().model().revision();
             assertSame(first.documentSession().document(), secondSession.document());
-            assertEquals(0, WorkspaceDocuments.findOpenFile(window.host.toTabSessions(window.tabs), -1, window.document));
+            assertEquals(0, WorkspaceDocuments.findOpenFile(WorkspaceDocuments.entries(window.tabs), -1, window.document));
             assertEquals(secondSession.viewId(), ((DocumentPreview.LiveSource) existing.source()).viewId());
 
             select(window, frozen.presentationId());

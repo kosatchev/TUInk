@@ -1,8 +1,12 @@
 package dev.tuink.tui;
 
+import dev.tuink.core.TabSession;
+import dev.tuink.editor.document.ViewId;
+import dev.tuink.editor.storage.DocumentResource;
+import dev.tuink.editor.storage.ResourceBinding;
+import dev.tuink.storage.jvm.FileBaseline;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
 import dev.tuink.storage.jvm.JvmFileAdvisory;
-import dev.tuink.core.TabSession;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -10,16 +14,58 @@ import java.util.List;
 final class WorkspaceDocuments {
     private WorkspaceDocuments() {}
 
-    static int findOpenFile(List<TabSession> tabs, int activeIndex, Path requested) {
-        if (activeIndex >= 0 && activeIndex < tabs.size() && matches(tabs.get(activeIndex), requested)) {
+    /** A log may follow a file without ever acquiring an editable document or a save baseline. */
+    record Entry(TabSession tab, DocumentResource followed) {
+        Entry(TabSession tab) {
+            this(tab, null);
+        }
+
+        ViewId viewId() { return new ViewId(tab.state().viewId()); }
+
+        boolean matches(Path requested) {
+            return WorkspaceDocuments.matches(tab.engine().resourceBinding(), followed, requested);
+        }
+    }
+
+    static List<Entry> entries(List<TerminalEditorApp.EditorTab> tabs) {
+        return entries(tabs, null);
+    }
+
+    /** The reader just claimed by the finishing request is not a competing open document. */
+    static List<Entry> entries(List<TerminalEditorApp.EditorTab> tabs, LogModeController opening) {
+        return tabs.stream().map(tab -> {
+            var log = tab.uiState().log;
+            return log == null || log == opening ? new Entry(tab.tabSession()) : new Entry(tab.tabSession(), log.resource);
+        }).toList();
+    }
+
+    static boolean matches(ResourceBinding binding, DocumentResource followed, Path requested) {
+        return followed == null ? JvmFileAdvisory.matchesOpenResource(binding, requested)
+            : JvmFileAdvisory.matchesFollowedResource(followed, requested);
+    }
+
+    /** A link or rotation may have brought a different editor's file under a live log. */
+    static boolean canAdmit(List<TerminalEditorApp.EditorTab> tabs, TerminalEditorApp.EditorTab source,
+                            FileBaseline observed) {
+        if (tabs.size() < 2) return true;
+        var owner = source.documentSession().document();
+        for (var tab : tabs) {
+            var other = tab.documentSession().document();
+            if (other != owner && JvmFileAdvisory.matchesLoadedTarget(other.binding(), observed)) return false;
+        }
+        return true;
+    }
+
+    static int findOpenFile(List<Entry> tabs, int activeIndex, Path requested) {
+        if (activeIndex >= 0 && activeIndex < tabs.size() && tabs.get(activeIndex).matches(requested)) {
             return activeIndex;
         }
         return findOtherOpenFile(tabs, activeIndex, requested);
     }
 
-    static int findOtherOpenFile(List<TabSession> tabs, int excludedIndex, Path requested) {
+    static int findOtherOpenFile(List<Entry> tabs, int excludedIndex, Path requested) {
         for (int index = 0; index < tabs.size(); index++) {
-            if (index != excludedIndex && matches(tabs.get(index), requested)) {
+            if (index != excludedIndex && tabs.get(index).matches(requested)) {
                 return index;
             }
         }
@@ -29,9 +75,5 @@ final class WorkspaceDocuments {
     static boolean isPristinePlaceholder(TabSession tab) {
         return JvmDocumentStorage.pathOf(tab.state().getCurrentResource()) == null && !tab.state().isDirty()
             && tab.model().revision() == 0 && tab.model().lineCount() == 1 && tab.model().lineText(0).isEmpty();
-    }
-
-    private static boolean matches(TabSession tab, Path requested) {
-        return JvmFileAdvisory.matchesOpenResource(tab.engine().resourceBinding(), requested);
     }
 }

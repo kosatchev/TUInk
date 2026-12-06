@@ -1,6 +1,7 @@
 package dev.tuink.tui;
 
 import dev.tuink.storage.jvm.JvmDocumentStorage;
+import dev.tuink.tui.WorkspaceDocuments.Entry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -27,9 +28,9 @@ class WorkspaceDocumentsTest {
         Path different = Files.writeString(directory.resolve("different.txt"), "same contents");
         TabSession tab = open(file);
 
-        assertEquals(0, WorkspaceDocuments.findOpenFile(List.of(tab), 0, symlink));
-        assertEquals(0, WorkspaceDocuments.findOpenFile(List.of(tab), 0, hardlink));
-        assertEquals(-1, WorkspaceDocuments.findOpenFile(List.of(tab), 0, different));
+        assertEquals(0, WorkspaceDocuments.findOpenFile(List.of(new Entry(tab)), 0, symlink));
+        assertEquals(0, WorkspaceDocuments.findOpenFile(List.of(new Entry(tab)), 0, hardlink));
+        assertEquals(-1, WorkspaceDocuments.findOpenFile(List.of(new Entry(tab)), 0, different));
     }
 
     @Test
@@ -42,10 +43,27 @@ class WorkspaceDocumentsTest {
         Files.delete(link);
         Files.createSymbolicLink(link, replacement.getFileName());
 
-        assertEquals(-1, WorkspaceDocuments.findOpenFile(List.of(tab), 0, link));
-        assertEquals(-1, WorkspaceDocuments.findOpenFile(List.of(tab), 0, replacement));
-        assertEquals(0, WorkspaceDocuments.findOpenFile(List.of(tab), 0, original));
+        assertEquals(-1, WorkspaceDocuments.findOpenFile(List.of(new Entry(tab)), 0, link));
+        assertEquals(-1, WorkspaceDocuments.findOpenFile(List.of(new Entry(tab)), 0, replacement));
+        assertEquals(0, WorkspaceDocuments.findOpenFile(List.of(new Entry(tab)), 0, original));
         assertEquals(List.of("original"), tab.model().snapshotLines());
+    }
+
+    @Test
+    void liveReaderFollowsAliasesAcrossRotationWithoutBindingTheEmptyEditor() throws Exception {
+        assumeTrue(Files.getFileStore(directory).supportsFileAttributeView("posix"));
+        Path first = Files.writeString(directory.resolve("first.txt"), "first");
+        Path next = Files.writeString(directory.resolve("next.txt"), "next");
+        Path link = Files.createSymbolicLink(directory.resolve("tail.log"), first.getFileName());
+        var editor = TuiDocumentSession.create(new EditorClipboard());
+        var entry = new Entry(editor.view(), JvmDocumentStorage.resource(link));
+        assertTrue(entry.matches(first));
+        Files.delete(link);
+        assertTrue(entry.matches(link));
+        Files.createSymbolicLink(link, next.getFileName());
+        assertFalse(entry.matches(first));
+        assertTrue(entry.matches(next));
+        assertTrue(WorkspaceDocuments.isPristinePlaceholder(editor.view()));
     }
 
     @Test
@@ -56,7 +74,7 @@ class WorkspaceDocumentsTest {
         Path link = Files.createSymbolicLink(directory.resolve("linked-directory"), directory.relativize(nested));
         TabSession tab = open(original);
 
-        assertEquals(0, WorkspaceDocuments.findOpenFile(List.of(tab), 0, link.resolve("../document.txt")));
+        assertEquals(0, WorkspaceDocuments.findOpenFile(List.of(new Entry(tab)), 0, link.resolve("../document.txt")));
     }
 
     @Test
@@ -65,7 +83,7 @@ class WorkspaceDocumentsTest {
         TabSession tab = open(absent);
         tab.engine().insertInput("unsaved");
 
-        assertEquals(0, WorkspaceDocuments.findOpenFile(List.of(tab), 0, absent));
+        assertEquals(0, WorkspaceDocuments.findOpenFile(List.of(new Entry(tab)), 0, absent));
         assertFalse(Files.exists(absent));
         assertEquals(List.of("unsaved"), tab.model().snapshotLines());
     }
@@ -78,11 +96,12 @@ class WorkspaceDocumentsTest {
         TabSession second = open(file);
         second.engine().insertInput("second draft ");
 
-        assertEquals(1, WorkspaceDocuments.findOpenFile(List.of(first, second), 1, file));
-        assertEquals(0, WorkspaceDocuments.findOpenFile(List.of(first, second), 0, file));
-        assertEquals(0, WorkspaceDocuments.findOtherOpenFile(List.of(first, second), 1, file));
-        assertEquals(1, WorkspaceDocuments.findOtherOpenFile(List.of(first, second), 0, file));
-        assertEquals(-1, WorkspaceDocuments.findOtherOpenFile(List.of(first), 0, file));
+        var entries = List.of(new Entry(first), new Entry(second));
+        assertEquals(1, WorkspaceDocuments.findOpenFile(entries, 1, file));
+        assertEquals(0, WorkspaceDocuments.findOpenFile(entries, 0, file));
+        assertEquals(0, WorkspaceDocuments.findOtherOpenFile(entries, 1, file));
+        assertEquals(1, WorkspaceDocuments.findOtherOpenFile(entries, 0, file));
+        assertEquals(-1, WorkspaceDocuments.findOtherOpenFile(List.of(new Entry(first)), 0, file));
         assertEquals(List.of("first draft disk"), first.model().snapshotLines());
         assertEquals(List.of("second draft disk"), second.model().snapshotLines());
     }

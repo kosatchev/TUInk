@@ -208,16 +208,18 @@ final class WindowSaveController {
     private SaveWorkflow.Context saveContext() { return saveContext(currentRecipient()); }
 
     private SaveWorkflow.Context saveContext(UiRecipient recipient) {
-        Map<ViewId, Integer> displayNumbers = new HashMap<>();
+        Map<ViewId, WorkspaceSaveConflictPolicy.OpenDocument> openDocuments = new HashMap<>();
         for (int index = 0; index < sessionContext.presentations().size(); index++) {
             WindowTab presentation = sessionContext.presentations().get(index);
             if (presentation instanceof TerminalEditorApp.EditorTab source)
-                displayNumbers.put(source.documentSession().viewId(), index + 1);
-            else if (presentation instanceof PreviewTab preview && preview.replacesSource())
-                displayNumbers.put(((DocumentPreview.LiveSource) preview.source()).viewId(), index + 1);
+                openDocuments.put(source.editingViewId(), new WorkspaceSaveConflictPolicy.OpenDocument(source, index + 1));
+            else if (presentation instanceof PreviewTab preview && preview.replacesSource()) {
+                var view = ((DocumentPreview.LiveSource) preview.source()).viewId();
+                openDocuments.put(view, new WorkspaceSaveConflictPolicy.OpenDocument(sessionContext.source(view), index + 1));
+            }
         }
         return new SaveWorkflow.Context(tabs.stream().map(TerminalEditorApp.EditorTab::documentSession).toList(),
-            viewIndex(recipient), saveAsSuggestions, recipient.state().overwriteApproval, displayNumbers).withPrepareSave(notesSave);
+            viewIndex(recipient), saveAsSuggestions, recipient.state().overwriteApproval, openDocuments).withPrepareSave(notesSave);
     }
 
     private boolean applyFilenameEffect(UiRecipient recipient, SaveFlowController.TextInputEffect effect) {

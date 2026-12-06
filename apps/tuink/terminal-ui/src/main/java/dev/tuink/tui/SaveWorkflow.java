@@ -33,24 +33,23 @@ final class SaveWorkflow {
     }
 
     record Context(List<TuiDocumentSession> documents, int activeTabIndex, SaveAsSuggestionStore suggestions,
-                   OverwriteApproval overwriteApproval, java.util.Map<ViewId, Integer> displayNumbers,
+                   OverwriteApproval overwriteApproval, java.util.Map<ViewId, WorkspaceSaveConflictPolicy.OpenDocument> openDocuments,
                    PrepareSave prepareSave) {
         Context(List<TuiDocumentSession> documents, int activeTabIndex, SaveAsSuggestionStore suggestions,
-                OverwriteApproval overwriteApproval, java.util.Map<ViewId, Integer> displayNumbers) {
-            this(documents, activeTabIndex, suggestions, overwriteApproval, displayNumbers, PrepareSave.NONE);
+                OverwriteApproval overwriteApproval, java.util.Map<ViewId, WorkspaceSaveConflictPolicy.OpenDocument> openDocuments) {
+            this(documents, activeTabIndex, suggestions, overwriteApproval, openDocuments, PrepareSave.NONE);
         }
         Context(List<TuiDocumentSession> documents, int activeTabIndex, SaveAsSuggestionStore suggestions,
                 OverwriteApproval overwriteApproval) {
             this(documents, activeTabIndex, suggestions, overwriteApproval, java.util.Map.of());
         }
         Context {
-            displayNumbers = java.util.Map.copyOf(displayNumbers);
+            openDocuments = java.util.Map.copyOf(openDocuments);
             java.util.Objects.requireNonNull(prepareSave, "prepareSave");
         }
         Context(List<TuiDocumentSession> documents, int activeTabIndex, SaveAsSuggestionStore suggestions) {
             this(documents, activeTabIndex, suggestions, null);
         }
-        List<TabSession> tabs() { return documents.stream().map(TuiDocumentSession::view).toList(); }
         TabSession active() { return activeDocument().view(); }
         TuiDocumentSession activeDocument() { return documents.get(activeTabIndex); }
         int indexOf(ViewId viewId) {
@@ -59,11 +58,15 @@ final class SaveWorkflow {
             }
             return -1;
         }
-        Context at(int index) { return new Context(documents, index, suggestions, overwriteApproval, displayNumbers, prepareSave); }
+        Context at(int index) { return new Context(documents, index, suggestions, overwriteApproval, openDocuments, prepareSave); }
         Context withPrepareSave(PrepareSave prepare) {
-            return new Context(documents, activeTabIndex, suggestions, overwriteApproval, displayNumbers, prepare);
+            return new Context(documents, activeTabIndex, suggestions, overwriteApproval, openDocuments, prepare);
         }
-        int displayNumber(int index) { return displayNumbers.getOrDefault(documents.get(index).viewId(), index + 1); }
+        WorkspaceSaveConflictPolicy.OpenDocument openDocument(int index) {
+            var session = documents.get(index);
+            var open = openDocuments.get(session.viewId());
+            return open != null ? open : new WorkspaceSaveConflictPolicy.OpenDocument(session.document(), index + 1);
+        }
         TuiDocumentSession document(TabSession tab) {
             return documents.stream().filter(document -> document.view() == tab).findFirst().orElseThrow();
         }
@@ -228,7 +231,7 @@ final class SaveWorkflow {
             public String conflict(dev.tuink.editor.session.document.DocumentSaveSubject saving, DocumentResource target) {
                 var documents = new java.util.ArrayList<WorkspaceSaveConflictPolicy.OpenDocument>();
                 for (int index = 0; index < context.documents().size(); index++)
-                    documents.add(new WorkspaceSaveConflictPolicy.OpenDocument(context.documents().get(index).document(), context.displayNumber(index)));
+                    documents.add(context.openDocument(index));
                 return WorkspaceSaveConflictPolicy.conflict(documents, saving, JvmDocumentStorage.pathOf(target));
             }
             public String suggest(DocumentSaveWorkflow.Document document, boolean writableCopy) {
@@ -324,7 +327,7 @@ final class SaveWorkflow {
     }
 
     private static String suggestFilename(Context context, int index, boolean writableCopy) {
-        TabSession tab = context.tabs().get(index);
+        TabSession tab = context.documents().get(index).view();
         Path file = JvmDocumentStorage.pathOf(tab.state().getCurrentResource());
         return context.suggestions().suggestionFor(tab, () -> {
             if (writableCopy) {
@@ -347,7 +350,9 @@ final class SaveWorkflow {
         if (JvmFileAdvisory.exists(target)) {
             return true;
         }
-        return WorkspaceDocuments.findOtherOpenFile(context.tabs(), index, target) >= 0;
+        for (int other = 0; other < context.documents().size(); other++)
+            if (other != index && context.openDocument(other).matches(target)) return true;
+        return false;
     }
 
 }

@@ -124,6 +124,7 @@ class UnifiedRangesWindowIntegrationTest {
             assertEquals(2000, controlled.context.get().preview().tailLines().size());
             assertTrue(screen(window).contains("▒"));
             assertTrue(screen(window).contains("[Disable log]"));
+            assertTrue(screen(window).contains("[Cancel]"));
 
             window.event(KeyStroke.of(KeyStroke.Key.HOME, KeyStroke.Modifier.CTRL));
             pump(window, () -> screen(window).contains("ROW0000|"));
@@ -155,6 +156,7 @@ class UnifiedRangesWindowIntegrationTest {
             controlled.finish();
             pump(window, () -> !window.documentIo.busy() && log.baseReady());
             assertTrue(screen(window).contains("[Disable log]"));
+            assertFalse(screen(window).contains("[Cancel]"));
             assertEquals(0, controlled.writes.get());
         }
     }

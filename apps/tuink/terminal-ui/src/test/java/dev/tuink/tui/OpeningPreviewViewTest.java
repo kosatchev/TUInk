@@ -18,12 +18,14 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class OpeningPreviewViewTest {
     @Test void paintsBothBoundedFragmentsWithPositiveAndNegativeNumbersAndAnExplicitGap() {
         var view = view(200, 200);
         Rect bounds = new Rect(2, 1, 90, 401);
-        var frame = view.prepare(bounds, new Rect(2, 402, 90, 1), true);
+        var frame = view.prepare(bounds);
         CellBuffer cells = paint(frame, 404, 96);
 
         assertEquals("1", gutter(cells, frame, 0));
@@ -40,71 +42,70 @@ class OpeningPreviewViewTest {
     @Test void pageAndDocumentCommandsCrossTheGapAndClampWithoutAcceptingEditCommands() {
         var view = view(200, 200);
         Rect bounds = new Rect(2, 1, 70, 8);
-        Rect notification = new Rect(2, 9, 70, 1);
-        view.prepare(bounds, notification, true);
+        view.prepare(bounds);
         for (int page = 0; page < 25; page++) assertTrue(view.navigate(TuinkCommand.CURSOR_PAGE_DOWN));
-        var gap = view.prepare(bounds, notification, true);
+        var gap = view.prepare(bounds);
         assertTrue(row(paint(gap, 12, 75), bounds.y()).contains("фрагменты ограничены"));
 
         assertTrue(view.navigate(TuinkCommand.CURSOR_DOCUMENT_END));
-        var end = view.prepare(bounds, notification, true);
+        var end = view.prepare(bounds);
         assertEquals("-8", gutter(paint(end, 12, 75), end, 0));
         assertEquals(new OpeningPreviewView.Anchor(true, -8), view.anchor());
         assertTrue(view.navigate(TuinkCommand.CURSOR_PAGE_UP));
         assertTrue(view.navigate(TuinkCommand.CURSOR_PAGE_DOWN));
-        assertEquals(end.first(), view.prepare(bounds, notification, true).first());
+        assertEquals(end.first(), view.prepare(bounds).first());
         assertTrue(view.navigate(TuinkCommand.CURSOR_DOWN));
-        assertEquals(end.first(), view.prepare(bounds, notification, true).first());
+        assertEquals(end.first(), view.prepare(bounds).first());
 
         assertTrue(view.navigate(TuinkCommand.CURSOR_DOCUMENT_START));
         assertTrue(view.navigate(TuinkCommand.CURSOR_UP));
         assertFalse(view.navigate(TuinkCommand.EDIT_PASTE));
         assertFalse(view.navigate(TuinkCommand.DOCUMENT_SAVE));
         assertFalse(view.navigate(null));
-        assertEquals(0, view.prepare(bounds, notification, true).first());
+        assertEquals(0, view.prepare(bounds).first());
     }
 
     @Test void draggingTheThreeScrollbarRangesVisitsHeadAndTailWhileTheMiddleIsUnavailable() {
         var view = view(200, 200);
         Rect bounds = new Rect(4, 3, 48, 10);
-        var frame = view.prepare(bounds, new Rect(4, 13, 48, 1), true);
+        var frame = view.prepare(bounds);
         int bar = frame.scrollbar().x();
 
         assertTrue(view.pointer(pointer(bounds.y(), bar, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
         assertTrue(view.dragging());
         assertEquals(new OpeningPreviewView.Anchor(false, 0), view.anchor());
-        view.prepare(bounds, new Rect(4, 13, 48, 1), true);
+        view.prepare(bounds);
         assertTrue(view.pointer(pointer(bounds.y() + 2, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
         assertEquals(new OpeningPreviewView.Anchor(false, 190), view.anchor());
         assertTrue(view.status().contains("начало"));
-        view.prepare(bounds, new Rect(4, 13, 48, 1), true);
+        view.prepare(bounds);
         assertTrue(view.pointer(pointer(bounds.y() + 4, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
         assertEquals(new OpeningPreviewView.Anchor(false, 190), view.anchor(), "Unavailable middle keeps the loaded position");
-        view.prepare(bounds, new Rect(4, 13, 48, 1), true);
+        view.prepare(bounds);
         assertTrue(view.pointer(pointer(bounds.y() + 7, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
         assertEquals(new OpeningPreviewView.Anchor(true, -200), view.anchor());
         assertTrue(view.status().contains("конец"));
-        view.prepare(bounds, new Rect(4, 13, 48, 1), true);
+        view.prepare(bounds);
         assertTrue(view.pointer(pointer(bounds.bottomExclusive() - 1, bar, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
         assertEquals(new OpeningPreviewView.Anchor(true, -10), view.anchor());
-        view.prepare(bounds, new Rect(4, 13, 48, 1), true);
+        view.prepare(bounds);
         assertTrue(view.pointer(pointer(99, 0, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
         assertEquals(new OpeningPreviewView.Anchor(true, -10), view.anchor());
     }
 
     @Test void partialTrackPagesAvailableRangesAndIgnoresTheUnavailableMiddleWithoutCapture() {
         var view = view(200, 200);
-        Rect bounds = new Rect(4, 3, 48, 10), notification = new Rect(4, 13, 48, 1);
-        var frame = view.prepare(bounds, notification, true);
+        Rect bounds = new Rect(4, 3, 48, 10);
+        var frame = view.prepare(bounds);
         int bar = frame.scrollbar().x();
         assertTrue(view.pointer(pointer(bounds.y() + 4, bar, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
         assertFalse(view.dragging());
         assertEquals(new OpeningPreviewView.Anchor(false, 0), view.anchor());
-        view.prepare(bounds, notification, true);
+        view.prepare(bounds);
         assertTrue(view.pointer(pointer(bounds.y() + 2, bar, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
         assertFalse(view.dragging());
         assertEquals(new OpeningPreviewView.Anchor(false, 9), view.anchor());
-        view.prepare(bounds, notification, true);
+        view.prepare(bounds);
         assertFalse(view.pointer(pointer(99, 0, PointerEvent.Kind.DRAG, PointerEvent.Button.LEFT)));
     }
 
@@ -113,7 +114,7 @@ class OpeningPreviewViewTest {
         var view = new OpeningPreviewView();
         view.adopt(preview);
         Rect narrow = new Rect(0, 0, 14, 3);
-        var initial = view.prepare(narrow, new Rect(0, 3, 14, 1), true);
+        var initial = view.prepare(narrow);
         String first = row(paint(initial, 5, 20), 0);
         assertTrue(first.contains("😀"));
         assertTrue(first.contains("漢"));
@@ -123,39 +124,53 @@ class OpeningPreviewViewTest {
         assertDoesNotThrow(() -> Utf16Text.requireWellFormed(first, "painted preview"));
 
         assertTrue(view.navigate(TuinkCommand.CURSOR_RIGHT));
-        String panned = row(paint(view.prepare(narrow, new Rect(0, 3, 14, 1), true), 5, 20), 0);
+        String panned = row(paint(view.prepare(narrow), 5, 20), 0);
         assertFalse(panned.contains("😀"));
         assertTrue(panned.contains("漢éTAIL"));
         assertDoesNotThrow(() -> Utf16Text.requireWellFormed(panned, "panned preview"));
 
         Rect wide = new Rect(0, 0, 100, 3);
-        assertTrue(row(paint(view.prepare(wide, new Rect(0, 3, 100, 1), true), 5, 102), 1)
+        assertTrue(row(paint(view.prepare(wide), 5, 102), 1)
             .contains("фрагменты ограничены"));
     }
 
-    @Test void progressButtonAndCancelHitboxAgreeEvenWhenTheNotificationIsVeryNarrowOrWide() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void progressButtonsMatchTheirHitboxesAcrossNotificationWidths(boolean log) {
         var progress = new StorageOperation.Progress(StorageOperation.Phase.STAGING, 1L << 29, 1L << 30, true);
-        assertTrue(OpeningPreviewView.progress(progress, true, 160).contains("0,5 / 1,0 ГиБ"));
-        assertTrue(OpeningPreviewView.progress(progress, true, 160).contains("предпросмотр"));
+        assertTrue(OpeningPreviewView.progress(progress, true, false, 160).contains("0,5 / 1,0 ГиБ"));
+        assertTrue(OpeningPreviewView.progress(progress, true, false, 160).contains("предпросмотр"));
 
+        var host = new TerminalEditorApp();
+        var owner = host.new NotificationState();
+        var other = host.new NotificationState();
         for (int width = 0; width <= 160; width++) {
-            var view = view(2, 2);
             Rect notification = new Rect(2, 3, width, 1);
-            var frame = view.prepare(new Rect(2, 0, Math.max(1, width), 3), notification, true);
-            String text = OpeningPreviewView.progress(progress, true, width);
+            String text = OpeningPreviewView.progress(progress, true, log, width);
             assertTrue(CellText.width(text) <= width, "progress exceeds " + width + " columns");
             CellBuffer cells = new CellBuffer(5, width + 5);
             CellText.drawClipped(new Canvas(cells), notification.x(), notification.y(), text, CellStyle.DEFAULT, width);
+            var placement = new WindowChrome.NoticePlacement(owner, text, notification);
+            var cancel = placement.button(OpeningPreviewView.CANCEL_LABEL);
+            var disable = placement.button(LogTailView.DISABLE_LABEL);
+            if (log && width >= CellText.width(" [Disable log] [Cancel]")) {
+                assertTrue(disable.rightExclusive() < cancel.x());
+                assertEquals("[Disable log]", cells(cells, notification.y(), disable.x(), disable.rightExclusive()));
+            } else assertTrue(disable.isEmpty());
             if (text.contains("[Cancel]")) {
-                assertFalse(frame.cancel().isEmpty());
-                assertTrue(notification.contains(frame.cancel()));
-                assertEquals("[Cancel]", cells(cells, notification.y(), frame.cancel().x(), frame.cancel().rightExclusive()),
+                assertFalse(cancel.isEmpty());
+                assertTrue(notification.contains(cancel));
+                assertEquals("[Cancel]", cells(cells, notification.y(), cancel.x(), cancel.rightExclusive()),
                     "button and hitbox diverge at width " + width);
-                assertTrue(view.cancelPressed(pointer(notification.y(), frame.cancel().x(), PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
-                assertFalse(view.cancelPressed(pointer(notification.y(), frame.cancel().x(), PointerEvent.Kind.RELEASE, PointerEvent.Button.LEFT)));
-                assertFalse(view.cancelPressed(pointer(notification.y(), frame.cancel().x(), PointerEvent.Kind.PRESS, PointerEvent.Button.RIGHT)));
+                var click = pointer(notification.y(), cancel.x(), PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT);
+                assertTrue(placement.pressed(owner, OpeningPreviewView.CANCEL_LABEL, click));
+                assertFalse(placement.pressed(other, OpeningPreviewView.CANCEL_LABEL, click));
+                assertFalse(placement.pressed(owner, OpeningPreviewView.CANCEL_LABEL,
+                    pointer(notification.y(), cancel.x(), PointerEvent.Kind.RELEASE, PointerEvent.Button.LEFT)));
+                assertFalse(placement.pressed(owner, OpeningPreviewView.CANCEL_LABEL,
+                    pointer(notification.y(), cancel.x(), PointerEvent.Kind.PRESS, PointerEvent.Button.RIGHT)));
             } else {
-                assertTrue(frame.cancel().isEmpty(), "invisible Cancel hitbox at width " + width);
+                assertTrue(cancel.isEmpty(), "invisible Cancel hitbox at width " + width);
             }
         }
     }
@@ -165,10 +180,9 @@ class OpeningPreviewViewTest {
             for (int height = 0; height <= 4; height++) {
                 var view = view(200, 200);
                 Rect bounds = new Rect(2, 1, width, height);
-                Rect notification = new Rect(2, height + 1, width, 1);
-                view.prepare(bounds, notification, true);
+                view.prepare(bounds);
                 view.navigate(TuinkCommand.CURSOR_DOCUMENT_END);
-                var frame = view.prepare(bounds, notification, true);
+                var frame = view.prepare(bounds);
                 if (!frame.scrollbar().isEmpty()) {
                     assertTrue(frame.scrollbar().contains(frame.scrollbar().x(), frame.thumbRow()),
                         "thumb outside " + width + "x" + height);
@@ -188,8 +202,7 @@ class OpeningPreviewViewTest {
     @Test void adoptingReconciledFragmentsPreservesTailDistanceAndHorizontalPan() {
         var view = view(200, 200);
         Rect bounds = new Rect(2, 1, 70, 8);
-        Rect notification = new Rect(2, 9, 70, 1);
-        var oldFrame = view.prepare(bounds, notification, true);
+        var oldFrame = view.prepare(bounds);
         view.navigate(TuinkCommand.CURSOR_RIGHT);
         view.navigate(TuinkCommand.CURSOR_DOCUMENT_END);
         OpeningPreviewView.Anchor anchor = view.anchor();
@@ -199,7 +212,7 @@ class OpeningPreviewViewTest {
             true, true, "UTF-16LE", false, 50_000, true, true);
         assertTrue(view.adopt(next));
         assertFalse(view.adopt(next));
-        var reconciled = view.prepare(bounds, notification, true);
+        var reconciled = view.prepare(bounds);
         assertSame(next, view.preview());
         assertSame(next, reconciled.preview());
         assertNotSame(next, oldFrame.preview());
@@ -212,7 +225,7 @@ class OpeningPreviewViewTest {
     @Test void releaseOutsideTheViewportEndsDragAndStopsCapturingUnrelatedPointerInput() {
         var view = view(200, 200);
         assertFalse(view.pointer(pointer(1, 1, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT)));
-        var frame = view.prepare(new Rect(2, 2, 40, 8), new Rect(2, 10, 40, 1), true);
+        var frame = view.prepare(new Rect(2, 2, 40, 8));
         PointerEvent press = pointer(frame.scrollbar().y(), frame.scrollbar().x(), PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT);
         PointerEvent outsideRelease = pointer(30, 60, PointerEvent.Kind.RELEASE, PointerEvent.Button.LEFT);
         assertTrue(view.pointer(press));

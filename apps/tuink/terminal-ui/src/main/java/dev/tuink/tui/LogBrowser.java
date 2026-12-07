@@ -59,6 +59,7 @@ final class LogBrowser implements AutoCloseable {
     boolean busy() { return jobs.busy() || viewport != null && (viewport.busy() || viewport.pendingSearchWork()); }
     boolean prompting() { return prompt != null; }
     boolean reading() { return jobs.busy(); }
+    boolean promptingOrReading() { return prompting() || reading(); }
     boolean browsing() { return viewport != null; }
     OpeningPreviewView viewOr(OpeningPreviewView live) { return viewport == null ? live : viewport; }
     boolean available() { return access != null; }
@@ -95,7 +96,7 @@ final class LogBrowser implements AutoCloseable {
     boolean input(TuiInputEvent event) {
         if (latest == null) return false;
         if (event instanceof KeyStroke key) {
-            if (key.equals(KeyStroke.of(KeyStroke.Key.ESCAPE)) && (prompt != null || jobs.busy() || message != null)) {
+            if (key.equals(KeyStroke.of(KeyStroke.Key.ESCAPE)) && (promptingOrReading() || message != null)) {
                 cancel();
                 return true;
             }

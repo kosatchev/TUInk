@@ -33,7 +33,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 class OpeningPreviewPauseTest {
     @TempDir Path directory;
-    private static final Rect BODY = new Rect(0, 0, 60, 2), NOTICE = new Rect(0, 2, 60, 1);
+    private static final Rect BODY = new Rect(0, 0, 60, 2);
 
     @Test void pausedTailRemainsAtItsOriginalBytesWhenHistoryCatchesUpBeyondIt() throws Exception {
         String initial = rows(0, 30);
@@ -64,7 +64,7 @@ class OpeningPreviewPauseTest {
             assertSame(frozenAvailable, view.available(), "pending byte lookup cannot replace the paused viewport");
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             do {
-                view.collect(); view.prepare(BODY, NOTICE, false);
+                view.collect(); view.prepare(BODY);
                 assertTrue(System.nanoTime() < deadline, "paused history lookup must finish");
                 LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
             } while (view.busy());
@@ -255,7 +255,7 @@ class OpeningPreviewPauseTest {
     private static OpeningPreviewView.Frame frame(OpeningPreviewView view) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (true) {
-            view.collect(); var frame = view.prepare(BODY, NOTICE, false);
+            view.collect(); var frame = view.prepare(BODY);
             if (frame.rows().stream().allMatch(row -> frame.available().isGap(row.index()) || row.text() != null)) return frame;
             assertTrue(System.nanoTime() < deadline, "visible pages must become available");
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));

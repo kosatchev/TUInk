@@ -28,7 +28,8 @@ final class LogTailView {
     private static final Rect EMPTY = new Rect(0, 0, 0, 0);
     private static final int TAB_WIDTH = 4;
     private static final int MAX_LEFT = 16 * 1024 * 1024;
-    private static final String DISABLE = " [Disable log]";
+    static final String DISABLE_LABEL = "[Disable log]";
+    private static final String DISABLE = " " + DISABLE_LABEL;
 
     record Glyph(int from, int to, int column, int width, boolean tab, String display) {}
     record VisibleLine(List<Glyph> glyphs, int endColumn) {

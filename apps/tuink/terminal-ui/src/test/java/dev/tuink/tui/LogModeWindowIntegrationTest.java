@@ -650,6 +650,89 @@ class LogModeWindowIntegrationTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cancelBeforePreviewDiscardsOnlyTheNewRequestFromALog(boolean click) throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add)) {
+            window.resize(24, 120);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            var request = startPendingOpen(window);
+            if (click) {
+                window.frame();
+                int row = rowContaining(window, "[Cancel]");
+                window.pointer(PointerEvent.Kind.PRESS, row, window.screenRow(row).indexOf("[Cancel]") + 2);
+            } else window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertTrue(request.operation().cancelled());
+            assertFalse(window.documentIo.busy());
+            jobs.removeFirst().run();
+            append(window.document, "still following");
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("still following"));
+            assertSame(log, window.active().uiState().log);
+            assertEquals(1, window.tabs.size());
+        }
+    }
+
+    private FilePickerOpenWorkflow.OpenRequest startPendingOpen(EditorWindowFixture window) throws Exception {
+        Files.writeString(directory.resolve("z-next.txt"), "never publish");
+        window.command(TuinkCommand.DOCUMENT_OPEN);
+        window.await(() -> !window.tree.loading());
+        window.event(KeyStroke.of(KeyStroke.Key.END));
+        window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+        var request = window.selected().uiState().pendingOpen;
+        assertNotNull(request);
+        assertNull(request.operation().preview());
+        return request;
+    }
+
+    @Test void completedLogSearchDoesNotConsumeEscapeDuringTheNextOpen() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add)) {
+            window.resize(24, 120);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, KeyStroke.Key.T, "absent");
+            pump(window, () -> screen(window).contains("совпадений нет"));
+            var request = startPendingOpen(window);
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertTrue(request.operation().cancelled());
+            jobs.removeFirst().run();
+            window.frame();
+            assertEquals(1, window.tabs.size());
+            assertSame(log, window.active().uiState().log);
+            assertTrue(screen(window).contains("original"));
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertFalse(screen(window).contains("совпадений нет"));
+        }
+    }
+
+    @Test void escapeClosesLogSearchBeforeCancellingTheOpeningReader() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add);
+             var automatic = new AutomaticOpen(directory.resolve("cancel.log"))) {
+            var original = window.active();
+            window.controller.openInitialPath(automatic.path, automatic.prepared);
+            automatic.start(jobs.removeFirst());
+            assertTrue(automatic.freezeEntered.await(5, TimeUnit.SECONDS));
+            pump(window, () -> window.selected().uiState().log != null);
+            var log = window.selected().uiState().log;
+            window.event(KeyStroke.of(KeyStroke.Key.F, KeyStroke.Modifier.CTRL));
+            assertTrue(log.searchOpen);
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertFalse(log.searchOpen);
+            assertFalse(automatic.prepared.cancelled());
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertTrue(automatic.prepared.cancelled());
+            automatic.finish();
+            pump(window, () -> automatic.closedReaders.get() == 1);
+            assertSame(original, window.active());
+            assertEquals(1, window.tabs.size());
+            assertEquals("original", original.tabSession().model().getLine(0));
+        }
+    }
+
     @Test void automaticLogAppearsBeforeFullPreparationOnTheFirstFrameAndClosesItsClaimedLeaseOnAWorker() throws Exception {
         var jobs = new ArrayDeque<Runnable>();
         try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add, false);

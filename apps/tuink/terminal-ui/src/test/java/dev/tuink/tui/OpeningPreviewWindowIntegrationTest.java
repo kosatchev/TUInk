@@ -125,6 +125,49 @@ class OpeningPreviewWindowIntegrationTest {
         }
     }
 
+    @Test void visibleCancelWorksBeforeTheWorkerPublishesAnyPreview() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add)) {
+            window.resize(24, 120);
+            var original = window.active();
+            var file = Files.writeString(directory.resolve("queued.txt"), "never publish");
+            window.controller.openInitialPath(file, DocumentOpenMode.DETECT);
+            var request = window.selected().uiState().pendingOpen;
+            window.frame();
+            int row = rowContaining(window, "[Cancel]");
+            int column = window.screenRow(row).indexOf("[Cancel]") + 2;
+            window.pointer(PointerEvent.Kind.PRESS, row, column);
+            assertTrue(request.operation().cancelled());
+            assertFalse(window.documentIo.busy());
+            jobs.removeFirst().run();
+            window.frame();
+            assertSame(original, window.active());
+            assertEquals(1, window.tabs.size());
+            assertEquals(List.of("original"), original.tabSession().model().snapshotLines());
+        }
+    }
+
+    @Test void escapeInAnotherTabLeavesTheOpeningRequestAlone() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add);
+             var opening = new DelayedOpen(directory.resolve("background.txt"), false)) {
+            var original = window.active();
+            opening.start(window, jobs);
+            window.frame();
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            assertSame(original, window.active());
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertFalse(opening.prepared.cancelled());
+            window.command(TuinkCommand.TAB_NEXT);
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertTrue(opening.prepared.cancelled());
+            opening.finish();
+            window.frame();
+            assertSame(original, window.active());
+            assertEquals(1, window.tabs.size());
+        }
+    }
+
     @Test void visibleCancelWorksWhileTheSidebarOwnsKeyboardFocus() throws Exception {
         var jobs = new ArrayDeque<Runnable>();
         try (var window = new EditorWindowFixture(directory, false, List.of("original"), jobs::add);

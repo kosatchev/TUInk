@@ -159,10 +159,9 @@ class PreviewReadCacheTest {
         try (var view = new OpeningPreviewView()) {
             view.adoptReady(new DocumentReadyRange(source, 30_000, 30_000, "UTF-8", 1, 1, true));
             var bounds = new Rect(0, 0, 80, 1);
-            var notification = new Rect(0, 1, 80, 1);
             long deadline = System.nanoTime() + 5_000_000_000L;
             OpeningPreviewView.Frame frame;
-            while ((frame = view.prepare(bounds, notification, false)).rows().getFirst().text() == null) {
+            while ((frame = view.prepare(bounds)).rows().getFirst().text() == null) {
                 view.collect();
                 assertTrue(System.nanoTime() < deadline);
                 Thread.sleep(1);
@@ -172,10 +171,10 @@ class PreviewReadCacheTest {
             assertEquals(0, source.fullReads.get());
 
             view.searchHighlight("^a+$", new SearchOptions(false, SearchOptions.MatchMode.REGEX), -1, 0, 0);
-            frame = view.prepare(bounds, notification, false);
+            frame = view.prepare(bounds);
             assertTrue(frame.rows().getFirst().matches().isEmpty(), "clipped a-prefix must not satisfy the $ anchor");
             while (frame.rows().getFirst().text().length() != line.length()) {
-                view.collect(); frame = view.prepare(bounds, notification, false);
+                view.collect(); frame = view.prepare(bounds);
                 assertTrue(System.nanoTime() < deadline);
                 Thread.sleep(1);
             }
@@ -184,7 +183,7 @@ class PreviewReadCacheTest {
             assertEquals(1, source.fullReads.get());
 
             view.searchHighlight("^a+b$", new SearchOptions(false, SearchOptions.MatchMode.REGEX), -1, 0, 0);
-            frame = view.prepare(bounds, notification, false);
+            frame = view.prepare(bounds);
             assertTrue(frame.rows().getFirst().matches().isEmpty());
             assertTrue(view.highlightLimited(), "full-line regex must retain the canonical viewport work budget");
             assertEquals(line.length(), frame.rows().getFirst().text().length());

@@ -3,6 +3,8 @@ package dev.tuink.tui;
 import dev.tuink.workbench.presentation.DocumentPreview;
 import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.geometry.Rect;
+import dev.tuiframe.cell.CellText;
+import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.widget.DialogFocusTraversal;
 import dev.tuiframe.widget.SplitPane;
 import dev.tuiframe.widget.TabBar;
@@ -30,6 +32,24 @@ import java.util.function.Supplier;
 
 /** Owner-thread preparation of the window around either content surface. Paint receives only its result. */
 final class WindowChrome {
+    /** Notification actions belong to the painted request, even before a preview exists. */
+    record NoticePlacement(TerminalEditorApp.NotificationState owner, String text, Rect bounds) {
+        Rect button(String label) {
+            int start = text == null ? -1 : text.lastIndexOf(label);
+            if (start < 0) return new Rect(0, 0, 0, 0);
+            int offset = CellText.width(text.substring(0, start));
+            int width = CellText.width(label);
+            return offset + width <= bounds.width()
+                ? new Rect(bounds.x() + offset, bounds.y(), width, bounds.height())
+                : new Rect(0, 0, 0, 0);
+        }
+
+        boolean pressed(TerminalEditorApp.NotificationState expected, String label, PointerEvent event) {
+            return owner == expected && event.kind() == PointerEvent.Kind.PRESS
+                && event.button() == PointerEvent.Button.LEFT && button(label).contains(event.column(), event.row());
+        }
+    }
+
     record Input(TerminalEditorApp host, TerminalEditorApp.SessionContext context,
         UiSessionState preferences, Supplier<ActiveSurface> surfaceSource, TabUiState tab, TabUiState focus, UiModalState modal,
         TerminalEditorApp.NotificationState notice, int recoveryEntryCount, int rows, int cols,
@@ -294,13 +314,9 @@ final class WindowChrome {
             }
         }
         String status = content.status();
-        if (tab.log != null) {
-            Rect notification = prepared.textLayout().notification().bounds();
-            tab.log.disableBounds = input.notice() == tab.logNotification && notification.width() >= 14
-                ? new Rect(notification.rightExclusive() - 13, notification.y(), 13, notification.height())
-                : new Rect(0, 0, 0, 0);
-            if (tab.log.history && !tab.log.browser.browsing()) status = UiSymbols.label("Лог · история снимка · Ctrl+End — хвост · ") + status;
-        }
+        tab.visibleNotice = new NoticePlacement(input.notice(), input.notice().message, prepared.textLayout().notification().bounds());
+        if (tab.log != null && tab.log.history && !tab.log.browser.browsing())
+            status = UiSymbols.label("Лог · история снимка · Ctrl+End — хвост · ") + status;
         var sidebar = input.preferences().sidebar;
         ProjectSearchPanel search = sidebar.content == SidebarState.Content.NOTE_SEARCH ? sidebar.notesSearch : sidebar.search;
         if (explorer != null && explorer.focused() && !explorer.headerFocused() && (sidebar.content == SidebarState.Content.SEARCH || sidebar.content == SidebarState.Content.NOTE_SEARCH)

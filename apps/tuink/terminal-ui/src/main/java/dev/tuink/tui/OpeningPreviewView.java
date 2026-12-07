@@ -26,7 +26,7 @@ final class OpeningPreviewView implements AutoCloseable {
         int line(int count) { return Math.max(0, Math.min(count - 1, tail ? count + offset : offset)); }
     }
 
-    record Frame(DocumentOpenPreview preview, Rect body, Rect scrollbar, Rect cancel,
+    record Frame(DocumentOpenPreview preview, Rect body, Rect scrollbar,
                  int first, int left, int thumbRow, Scrollbar bar, int gutterWidth, AvailableText available, List<DisplayRow> rows, Selection selection, boolean historyBlocked, long pageFirstLine) {}
     record DisplayRow(int index, CharSequence text, LogTailView.VisibleLine visible,
                       List<dev.tuink.core.SearchMatcher.Match> matches, int currentStart, int currentEnd, boolean clipped) {}
@@ -366,14 +366,20 @@ final class OpeningPreviewView implements AutoCloseable {
             + (preview != null && preview.provisionalEncoding() ? "?" : "") + limitation;
     }
 
-    static String progress(StorageOperation.Progress progress, boolean preview, int width) {
+    static final String CANCEL_LABEL = "[Cancel]";
+
+    static String progress(StorageOperation.Progress progress, boolean preview, boolean log, int width) {
         String amount = progress.totalBytes() < 0 ? size(progress.completedBytes())
             : pair(progress.completedBytes(), progress.totalBytes());
-        String base = "Подготовка файла: " + amount + (preview ? UiSymbols.drawing(" · предпросмотр") : "") + UiSymbols.drawing(" · Esc — отмена");
-        String button = " [Cancel]";
-        if (width < CellText.width(button)) return NotificationPresentation.fit(UiSymbols.drawing("Esc — отмена"), width);
-        int available = Math.max(0, width - CellText.width(button));
-        return CellText.fit(NotificationPresentation.fit(base, available), available) + button;
+        String prefix = log ? "Лог · только чтение · " : "Подготовка файла: ";
+        String base = UiSymbols.drawing(prefix) + amount + (preview ? UiSymbols.drawing(" · предпросмотр") : "")
+            + UiSymbols.drawing(" · Esc — отмена");
+        String cancel = " " + CANCEL_LABEL;
+        if (width < CellText.width(cancel)) return NotificationPresentation.fit(UiSymbols.drawing("Esc — отмена"), width);
+        String both = " " + LogTailView.DISABLE_LABEL + cancel;
+        String actions = log && width >= CellText.width(both) ? both : cancel;
+        int available = width - CellText.width(actions);
+        return CellText.fit(NotificationPresentation.fit(base, available), available) + actions;
     }
 
     private static String size(long bytes) {
@@ -388,7 +394,7 @@ final class OpeningPreviewView implements AutoCloseable {
             .replace('.', ',') + (unit == (1L << 30) ? " ГиБ" : " МиБ");
     }
 
-    Frame prepare(Rect bounds, Rect notification, boolean showCancel) {
+    Frame prepare(Rect bounds) {
         Rect scrollbar = bounds.width() < 2 ? new Rect(0, 0, 0, 0)
             : new Rect(bounds.rightExclusive() - 1, bounds.y(), 1, bounds.height());
         Rect body = new Rect(bounds.x(), bounds.y(), Math.max(0, bounds.width() - scrollbar.width()), bounds.height());
@@ -401,8 +407,6 @@ final class OpeningPreviewView implements AutoCloseable {
         first = following ? maximumFirst : Math.max(0, Math.min(first, maximumFirst));
         int digits = pageFirstLine > 0 ? Long.toString(pageFirstLine + headCount() - 1).length()
             : Integer.toString(Math.max(headCount(), tailCount())).length() + (pageFirstLine == 0 ? 1 : 0);
-        Rect cancel = showCancel && notification.width() >= 9
-            ? new Rect(notification.rightExclusive() - 8, notification.y(), 8, notification.height()) : new Rect(0, 0, 0, 0);
         adoptSeek();
         int contentWidth = Math.max(0, body.width() - Math.min(body.width(), digits + 3));
         int horizon = highlightMatcher == null ? 0 : highlightMatcher.prefixLookAheadUtf16();
@@ -449,7 +453,7 @@ final class OpeningPreviewView implements AutoCloseable {
         Scrollbar bar = RangeScrollbar.bar(scrollbar.isEmpty() ? new Rect(bounds.x(), bounds.y(), 1, 0) : scrollbar,
             first, headCount(), tailCount(), body.height(), available);
         int thumb = scrollbar.isEmpty() ? bounds.y() : scrollbar.y() + bar.thumbOffset();
-        return frame = new Frame(preview, body, scrollbar, cancel, first, left, thumb, bar,
+        return frame = new Frame(preview, body, scrollbar, first, left, thumb, bar,
             Math.min(body.width(), digits + 3), available, List.copyOf(rows), anchor == null ? null : selection(),
             log && (available.generation == blockedGeneration || displayedLive != null && latestLive != null
                 && displayedLive.generation() < latestLive.generation()), pageFirstLine);
@@ -614,11 +618,6 @@ final class OpeningPreviewView implements AutoCloseable {
         }
         following = false; stopSearchReveal();
         return true;
-    }
-
-    boolean cancelPressed(PointerEvent event) {
-        return frame != null && event.kind() == PointerEvent.Kind.PRESS && event.button() == PointerEvent.Button.LEFT
-            && frame.cancel().contains(event.column(), event.row());
     }
 
     static void paint(Canvas canvas, Frame frame, UiStyles.Palette palette, boolean color) {

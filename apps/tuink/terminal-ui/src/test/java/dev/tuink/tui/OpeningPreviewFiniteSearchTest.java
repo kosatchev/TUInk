@@ -25,7 +25,7 @@ class OpeningPreviewFiniteSearchTest {
                 OpeningPreviewView.DisplayRow row;
                 do {
                     view.collect();
-                    row = view.prepare(new Rect(0, 0, 80, 1), new Rect(0, 1, 80, 1), false).rows().getFirst();
+                    row = view.prepare(new Rect(0, 0, 80, 1)).rows().getFirst();
                     assertTrue(System.nanoTime() < deadline, "bounded search viewport was not prepared");
                     if (row.text() == null) Thread.sleep(1);
                 } while (row.text() == null);

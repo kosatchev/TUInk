@@ -126,7 +126,7 @@ class EndLineWindowTest {
         long deadline = System.nanoTime() + 5_000_000_000L;
         while (true) {
             view.collect();
-            var frame = view.prepare(new Rect(0, 0, 80, 1), new Rect(0, 1, 80, 1), false);
+            var frame = view.prepare(new Rect(0, 0, 80, 1));
             if (complete.test(frame)) return frame;
             assertTrue(System.nanoTime() < deadline, "End viewport was not prepared");
             Thread.sleep(1);

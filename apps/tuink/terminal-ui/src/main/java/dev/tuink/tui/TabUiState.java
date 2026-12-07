@@ -25,6 +25,7 @@ final class TabUiState implements AutoCloseable {
     PartialViewState partialView;
     LogModeController log;
     TerminalEditorApp.NotificationState logNotification;
+    WindowChrome.NoticePlacement visibleNotice;
     TextField searchQueryInput;
     TextField searchReplaceInput;
     TextField saveAsInput;

@@ -24,11 +24,11 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class OpeningPreviewSelectionTest {
-    private static final Rect BODY = new Rect(0, 0, 70, 8), NOTICE = new Rect(0, 8, 70, 1);
+    private static final Rect BODY = new Rect(0, 0, 70, 8);
 
     @Test void mouseAndShiftSelectionCopyWholeUnicodeGraphemes() throws Exception {
         try (var view = view(List.of("a😀éz"), List.of(), false)) {
-            var frame = view.prepare(BODY, NOTICE, false);
+            var frame = view.prepare(BODY);
             int x = frame.gutterWidth();
             view.pointer(pointer(0, x + 1, PointerEvent.Kind.PRESS));
             view.pointer(pointer(0, x + 4, PointerEvent.Kind.DRAG));
@@ -49,7 +49,7 @@ class OpeningPreviewSelectionTest {
 
     @Test void multilineCopyPreservesLineBreaksAndEnforcesItsExactBudget() throws Exception {
         try (var view = view(List.of("first", "second", "third"), List.of(), false)) {
-            int x = view.prepare(BODY, NOTICE, false).gutterWidth();
+            int x = view.prepare(BODY).gutterWidth();
             view.pointer(pointer(0, x + 1, PointerEvent.Kind.PRESS));
             view.pointer(pointer(1, x + 3, PointerEvent.Kind.DRAG));
             view.pointer(pointer(1, x + 3, PointerEvent.Kind.RELEASE));
@@ -64,7 +64,7 @@ class OpeningPreviewSelectionTest {
 
     @Test void selectAllRejectsTheUnpreparedMiddleAndNeverFabricatesItsText() {
         try (var view = view(List.of("head"), List.of("tail"), true)) {
-            view.prepare(BODY, NOTICE, false);
+            view.prepare(BODY);
             view.selectAll();
             assertNotNull(view.selection());
             IOException failure = assertThrows(IOException.class, () -> copy(view.selection(), 100));
@@ -75,7 +75,7 @@ class OpeningPreviewSelectionTest {
     @Test void prefixGrowthIsDeferredDuringDragAndKeepsTheCapturedHeadSelection() throws Exception {
         try (var view = view(List.of("abc", "def"), List.of("tail"), true)) {
             view.adoptReady(ready(List.of("abc", "def"), 10, 100));
-            var frame = view.prepare(BODY, NOTICE, false);
+            var frame = view.prepare(BODY);
             int x = frame.gutterWidth();
             view.pointer(pointer(0, x + 1, PointerEvent.Kind.PRESS));
             view.pointer(pointer(1, x + 2, PointerEvent.Kind.DRAG));
@@ -91,13 +91,13 @@ class OpeningPreviewSelectionTest {
 
     @Test void selectionPaintTakesPriorityOverSearchDecorationAndIncludesTheSelectedNewline() {
         try (var view = view(List.of("abc", "def"), List.of(), false)) {
-            var frame = view.prepare(BODY, NOTICE, false);
+            var frame = view.prepare(BODY);
             int x = frame.gutterWidth();
             view.searchHighlight("b", dev.tuink.editor.search.SearchOptions.DEFAULT, 0, 1, 2);
             view.pointer(pointer(0, x + 1, PointerEvent.Kind.PRESS));
             view.pointer(pointer(1, x + 1, PointerEvent.Kind.DRAG));
             view.pointer(pointer(1, x + 1, PointerEvent.Kind.RELEASE));
-            frame = view.prepare(BODY, NOTICE, false);
+            frame = view.prepare(BODY);
             var cells = new CellBuffer(10, 75);
             var palette = UiStyles.forTheme(UiStyles.Theme.CYAN);
             OpeningPreviewView.paint(new Canvas(cells), frame, palette, true);
@@ -140,7 +140,7 @@ class OpeningPreviewSelectionTest {
         };
         try (var view = new OpeningPreviewView()) {
             view.adoptReady(new DocumentReadyRange(source, 200000, 200000, "UTF-8", 1, 1, true));
-            view.prepare(BODY, NOTICE, false);
+            view.prepare(BODY);
             var frame = await(view, next -> next.rows().getFirst().text() != null);
             assertSame(source, frame.available().source(0));
             assertTrue(frame.rows().getFirst().text().length() < 16_384);
@@ -166,7 +166,7 @@ class OpeningPreviewSelectionTest {
             view.logMode();
             view.adoptReady(new DocumentReadyRange(ImmutableLineSources.fromStringBacked(
                 List.of("head", "middle", "tail😀")), 100, 100, "UTF-8", 1, 1, true));
-            view.prepare(BODY, NOTICE, false);
+            view.prepare(BODY);
             view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
             await(view, next -> view.selection() != null);
             assertEquals(2, view.selection().firstRow());
@@ -184,7 +184,7 @@ class OpeningPreviewSelectionTest {
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (true) {
                 view.collect();
-                var frame = view.prepare(BODY, NOTICE, false);
+                var frame = view.prepare(BODY);
                 if (frame.rows().stream().allMatch(row -> row.text() != null)) break;
                 assertTrue(System.nanoTime() < deadline);
                 java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
@@ -193,7 +193,7 @@ class OpeningPreviewSelectionTest {
             deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (true) {
                 view.collect();
-                var frame = view.prepare(BODY, NOTICE, false);
+                var frame = view.prepare(BODY);
                 var ninth = frame.rows().stream().filter(row -> row.index() == 8).findFirst();
                 if (ninth.isPresent() && ninth.get().text() != null) {
                     assertEquals('I', ninth.get().text().charAt(0));
@@ -213,9 +213,9 @@ class OpeningPreviewSelectionTest {
 
     @Test void currentSearchHitCopiesCompleteGraphemesAndRetainsItsOwnPaintStyle() throws Exception {
         try (var view = view(List.of("éx"), List.of(), false)) {
-            view.prepare(BODY, NOTICE, false);
+            view.prepare(BODY);
             view.searchHighlight("́", dev.tuink.editor.search.SearchOptions.DEFAULT, 0, 1, 2);
-            var frame = view.prepare(BODY, NOTICE, false);
+            var frame = view.prepare(BODY);
             assertEquals("é", copy(view.selection(), 100));
             assertNull(frame.selection(), "search hit remains distinct from manual selection decoration");
             var cells = new CellBuffer(10, 75);
@@ -236,7 +236,7 @@ class OpeningPreviewSelectionTest {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (true) {
             view.collect();
-            var frame = view.prepare(BODY, NOTICE, false);
+            var frame = view.prepare(BODY);
             if (ready.test(frame)) return frame;
             assertTrue(System.nanoTime() < deadline, "preview did not prepare its requested viewport");
             java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);

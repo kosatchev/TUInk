@@ -1453,6 +1453,18 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             && current(openingUi.recipient);
     }
 
+    private boolean requestsOpeningCancellation(TuiInputEvent event) {
+        if (!openingOwnerActive() || !modalState().isNone() || topMenu.isOpen() || ui().openFileMode) return false;
+        if (event instanceof PointerEvent pointer)
+            return uiSessionState.mouseModeSetting && terminal.mouseAvailable() && ui().visibleNotice != null
+                && ui().visibleNotice.pressed(openingUi.progress, OpeningPreviewView.CANCEL_LABEL, pointer);
+        if (!(event instanceof KeyStroke key)) return false;
+        if (openingUi.partial.searchOpen || ui().searchMode
+            || logActive() && (ui().log.searchOpen || ui().log.browser.promptingOrReading())) return false;
+        return commandRouter.invocationFor(key).flatMap(binding -> TuinkCommand.fromId(binding.id()))
+            .filter(intent -> intent == TuinkCommand.UI_ESCAPE).isPresent();
+    }
+
     private static boolean openingChromeCommand(TuinkCommand command) {
         return command != null && (command.name().startsWith("MENU_") || command.name().startsWith("SETTINGS_")
             || command.name().startsWith("TAB_") || command == TuinkCommand.APP_QUIT
@@ -1534,7 +1546,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             openingUi.nextProgress = now + 200_000_000L;
             openingUi.progressWidth = notificationWidth;
             String text = OpeningPreviewView.progress(openingUi.request.operation().progress(),
-                openingUi.view.preview() != null, notificationWidth);
+                openingUi.view.preview() != null, openingUi.log() != null, notificationWidth);
             if (!text.equals(openingUi.progress.message)) {
                 openingUi.progress.persistentWarning(text);
                 changed = true;
@@ -1554,6 +1566,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             request.operation().resourceMode(), eventLoop::invalidate);
         log.adoptOpening(opening);
         openingUi.claimedLog = log;
+        openingUi.nextProgress = 0;
         recipient.state().log = log;
         recipient.state().logNotification = host.new NotificationState();
         externalFiles.suspend();
@@ -2305,11 +2318,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (target.searchOpen()) target.search().update(target.view().searchAvailable(), target.query().text(),
             SearchController.toSearchOptions(ui().searchUi));
         return prepareRangeComposition(target.view(), target.search(), target.query(), target.searchOpen(),
-            target.partial != null && openingActive(), fullRedraw, target.projection());
+            fullRedraw, target.projection());
     }
 
     private OpeningFrameComposition prepareRangeComposition(OpeningPreviewView view, PartialSearchController search,
-            TextField query, boolean searchOpen, boolean cancel, boolean fullRedraw, SearchHitProjection projection) {
+            TextField query, boolean searchOpen, boolean fullRedraw, SearchHitProjection projection) {
         var prepared = WindowChrome.prepare(chromeInput(), null);
         Rect bounds = prepared.contentBounds(true);
         var browser = logActive() ? ui().log.browser : null;
@@ -2328,7 +2341,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             view.searchHighlight(query.text(), SearchController.toSearchOptions(ui().searchUi), hit.row(), hit.start(), hit.end());
         else if (!searchOpen && browser != null && browser.browsing()) browser.highlight();
         else view.searchHighlight(searchOpen ? query.text() : "", SearchController.toSearchOptions(ui().searchUi), -1, 0, 0);
-        var content = view.prepare(body, prepared.textLayout().notification().bounds(), cancel && !notice().requiresAttention());
+        var content = view.prepare(body);
         String status = !searchOpen || query.text().isEmpty() ? view.status() : search.status();
         if (ui().partialView != null && ui().partialView.admitted() && view == ui().partialView.view)
             status = UiSymbols.label("Файл готов · только чтение · ") + status;
@@ -2455,11 +2468,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (!message.equals(gitProgress.message)) gitProgress.persistentInfo(message);
             notification = gitProgress;
         }
-        if (logActive() && !notice().requiresAttention()) {
+        if (logActive() && !openingOwnerActive() && !notice().requiresAttention()) {
             if (ui().logNotification == null) ui().logNotification = host.new NotificationState();
             var log = ui().log;
             var progress = log.progress();
-            if (progress == null && ui().pendingOpen != null) progress = ui().pendingOpen.operation().progress();
             String suffix = progress == null ? "" : logProgress(progress);
             String message = log.sizeLimited() ? log.sizeNotice() : LogTailView.warning(suffix, Math.max(1, cols == 0 ? terminal.width() : cols));
             if (!message.equals(ui().logNotification.message)) ui().logNotification.persistentWarning(message);
@@ -3434,10 +3446,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     .filter(intent -> intent == TuinkCommand.UI_ESCAPE).isPresent()) {
             pagedText.resetPreparation(); unavailableFrame = null;
         }
-        if (!logActive() && openingOwnerActive() && !openingUi.partial.searchOpen && modalState().isNone() && !topMenu.isOpen() && !ui().openFileMode
-            && inputEvent instanceof KeyStroke stroke
-            && commandRouter.invocationFor(stroke).flatMap(binding -> TuinkCommand.fromId(binding.id()))
-                .filter(intent -> intent == TuinkCommand.UI_ESCAPE).isPresent()) {
+        if (requestsOpeningCancellation(inputEvent)) {
             cancelPendingOpen();
             notice().info("Opening cancelled");
             eventLoop.invalidate();
@@ -3470,14 +3479,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (!modalState().isNone() || topMenu.isOpen() || ui().openFileMode)
             return null;
         if (inputEvent instanceof PointerEvent pointer && uiSessionState.mouseModeSetting && terminal.mouseAvailable()) {
-            if (target.log != null && pointer.kind() == PointerEvent.Kind.PRESS
-                && pointer.button() == PointerEvent.Button.LEFT
-                && target.log.disableBounds.contains(pointer.column(), pointer.row())) {
-                disableLogMode(); return WindowInput.Consumed.INSTANCE;
-            }
-            if (target.partial != null && openingActive() && target.view().cancelPressed(pointer)) {
-                cancelPendingOpen(); notice().info("Opening cancelled"); eventLoop.invalidate();
-                return WindowInput.Consumed.INSTANCE;
+            if (target.log != null && ui().visibleNotice != null) {
+                var owner = openingOwnerActive() && openingUi.log() == target.log ? openingUi.progress : ui().logNotification;
+                if (ui().visibleNotice.pressed(owner, LogTailView.DISABLE_LABEL, pointer)) {
+                    disableLogMode(); return WindowInput.Consumed.INSTANCE;
+                }
             }
             if (target.view().pointer(pointer)) {
                 focusDocument();

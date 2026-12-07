@@ -46,7 +46,6 @@ final class LogModeController implements AutoCloseable {
     private boolean closed;
     boolean searchOpen;
     boolean history;
-    dev.tuiframe.geometry.Rect disableBounds = new dev.tuiframe.geometry.Rect(0, 0, 0, 0);
     private String readerFailure;
     private Consumer<DocumentLoad> publishEditor;
     private Consumer<DocumentLoad> publishBase = ignored -> {};
@@ -129,7 +128,7 @@ final class LogModeController implements AutoCloseable {
     boolean sizeLimited() { return blocked != null && !blocked.retryable(); }
     boolean canRetry() {
         return blocked != null && blocked.retryable() && !searchOpen && !exiting()
-            && !browser.prompting() && !browser.reading();
+            && !browser.promptingOrReading();
     }
 
     String status(String primary) {
@@ -138,7 +137,7 @@ final class LogModeController implements AutoCloseable {
         if (readerFailure != null) primary += separator + readerFailure;
         if (admissionFailure != null) primary += separator + admissionFailure;
         if (sizeLimited()) {
-            if (browser.browsing() || browser.prompting() || browser.reading()) return primary;
+            if (browser.browsing() || browser.promptingOrReading()) return primary;
             return primary + separator + (searchOpen ? "поиск по доступной части" : "частичная история");
         }
         if (blocked != null) {

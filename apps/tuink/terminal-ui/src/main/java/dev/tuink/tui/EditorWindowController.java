@@ -265,11 +265,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
 
         void discardLog() {
-            var log = log();
-            if (log == null) return;
-            recipient.state().log = null;
-            recipient.state().logNotification = null;
-            log.close();
+            if (log() != null) recipient.state().closeLog();
         }
     }
     private boolean disposed;
@@ -353,7 +349,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         this.externalChanges = new ExternalChangeController(documentIo, host.externalNotices,
             this::acceptExternalChange, eventLoop::invalidate);
         this.explorerFiles = new ExplorerFileController(documentIo,
-            () -> uiSessionState.sidebar.tree == null ? null : uiSessionState.sidebar.tree.operations(), this::fileOperationBindings,
+            () -> uiSessionState.sidebar.tree == null ? null : uiSessionState.sidebar.tree.operations(), this::mutationBindings,
             this::acceptFileOperation, eventLoop::invalidate);
         this.projectSearch = new ProjectSearchController(uiSessionState.project,
             new ProjectSearchStateAdapter(uiSessionState.sidebar.search), eventLoop::invalidate, searchWorker);
@@ -647,7 +643,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 }
             }
             public void notice(String text, boolean error) { if (!disposed) { if (error) EditorWindowController.this.notice().error(text); else EditorWindowController.this.notice().info(text); } }
-            public List<FileOperationWorkflow.Binding> bindings() { return fileOperationBindings(); }
+            public List<FileOperationWorkflow.Binding> bindings() { return mutationBindings(); }
             public void fileReceipt(FileOperationWorkflow.Outcome outcome) { acceptFileOperation(outcome, false); }
             public void invalidate() { eventLoop.invalidate(); }
         }, new NotesCatalogController(eventLoop::invalidate),
@@ -1594,7 +1590,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var source = sessionContext.active();
         var log = source.uiState().log;
         if (log.view.snapshot() == null && source.state().getCurrentResource() != null) {
-            source.uiState().log = null; log.close(); eventLoop.invalidate(); return;
+            source.uiState().closeLog(); eventLoop.invalidate(); return;
         }
         log.disable(loaded -> admitLogDocument(source, log, loaded, true));
     }
@@ -1633,6 +1629,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             // Rotation can keep the path and bytes unchanged while introducing a hard link.
             boolean unbound = binding.resource() == null;
             if ((finish || unbound) && !canAdmitLog(target, log, loaded)) return;
+            if (unbound && target.state().isDirty()) {
+                log.admissionFailed("Save the draft before opening another document"); return;
+            }
             if (unbound) target.documentSession().openPrepared(loaded);
             finishLogAdmission(target, log, loaded, finish);
     }
@@ -1643,9 +1642,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 target.documentSession().newRenderPlanBuilder(host.resolveHighlighter(
                     JvmDocumentStorage.pathOf(loaded.resource()), sourceSyntax())));
             if (!finish) { eventLoop.invalidate(); return; }
-            target.uiState().log = null;
-            target.uiState().logNotification = null;
-            log.close();
+            target.uiState().closeLog();
             restoreOpeningAnchor(sessionContext.source(target.documentSession().viewId()),
                 new OpeningPreviewView.Anchor(true, -Math.max(1, contentRows)));
             eventLoop.invalidate();
@@ -1673,14 +1670,17 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (resource == null || !(resource.storage() instanceof dev.tuink.editor.storage.log.LogDocumentStorage)) {
             notice().warning("Log mode requires a saved local file"); return;
         }
-        source.uiState().log = new LogModeController(resource, source.documentSession().document().reopenMode(),
-            uiSessionState.resourceModeSetting, eventLoop::invalidate);
-        var log = source.uiState().log;
+        attachLog(source, new LogModeController(resource, source.documentSession().document().reopenMode(),
+            uiSessionState.resourceModeSetting, eventLoop::invalidate));
+        topMenu.close();
+    }
+
+    private void attachLog(TerminalEditorApp.EditorTab source, LogModeController log) {
+        source.uiState().log = log;
         log.onPreparedBase(loaded -> admitLogDocument(source, log, loaded, false));
         source.uiState().logNotification = host.new NotificationState();
         source.uiState().searchMode = false;
         externalFiles.suspend();
-        topMenu.close();
         eventLoop.invalidate();
     }
 
@@ -6876,13 +6876,17 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         explorerFiles.confirm();
     }
 
-    private List<FileOperationWorkflow.Binding> fileOperationBindings() {
+    private List<FileOperationWorkflow.Binding> fileOperationBindings() { return captureBindings(false); }
+    private List<FileOperationWorkflow.Binding> mutationBindings() { return captureBindings(true); }
+
+    private List<FileOperationWorkflow.Binding> captureBindings(boolean includeReaders) {
         var captured = new java.util.ArrayList<FileOperationWorkflow.Binding>();
         var seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<dev.tuink.editor.session.document.DocumentSaveSubject, Boolean>());
         for (var tab : tabs) {
             var subject = tab.documentSession().document();
-            if (seen.add(subject) && subject.binding().resource() != null)
-                captured.add(new FileOperationWorkflow.Binding(subject, subject.binding()));
+            var log = includeReaders ? tab.uiState().log : null;
+            if (seen.add(subject) && (subject.binding().resource() != null || log != null))
+                captured.add(new FileOperationWorkflow.Binding(subject, subject.binding(), log == null ? null : log.followedFile()));
         }
         for (WindowTab presentation : sessionContext.presentations()) {
             if (presentation instanceof PreviewTab preview && preview.source() instanceof DocumentPreview.ClosedSnapshot frozen
@@ -6895,8 +6899,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private void acceptFileOperation(FileOperationWorkflow.Outcome outcome) { acceptFileOperation(outcome, true); }
 
     private void acceptFileOperation(FileOperationWorkflow.Outcome outcome, boolean filesUi) {
-        for (var update : FileOperationWorkflow.accept(outcome)) {
+        var accepted = FileOperationWorkflow.accept(outcome);
+        for (var update : accepted) {
             var subject = update.binding().subject();
+            relocateLogReaders(update);
             if (update.replacement().resource() == null) {
                 Path removed = JvmDocumentStorage.pathOf(update.binding().expected().resource());
                 host.deletedNotices.show(subject.documentId(), removed,
@@ -6905,7 +6911,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 host.externalNotices.clear(subject.documentId());
             }
         }
-        refreshRelocatedPresentations(outcome.bindings().stream().map(FileOperationWorkflow.Relocated::binding).toList());
+        refreshRelocatedPresentations(accepted.stream().map(FileOperationWorkflow.Relocated::binding).toList());
         uiSessionState.sidebar.mutating = false;
         if (disposed || closingFileOperations) return;
         var result = outcome.result();
@@ -6954,6 +6960,18 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         };
         return action + " failed: " + (result.destination() == null ? result.source() : result.destination())
             + ": " + (result.failure() == null ? "Unknown failure" : result.failure().getMessage());
+    }
+
+    private void relocateLogReaders(FileOperationWorkflow.Relocated update) {
+        var binding = update.binding();
+        var previous = binding.followed() == null ? binding.expected().resource() : binding.followed().resource();
+        for (var tab : tabs) {
+            var log = tab.uiState().log;
+            if (log == null || tab.documentSession().document() != binding.subject() || !log.resource.equals(previous)) continue;
+            tab.uiState().closeLog();
+            if (update.replacement().resource() != null && !disposed && !closingFileOperations)
+                attachLog(tab, log.relocated(update.replacement().resource()));
+        }
     }
 
     private void refreshRelocatedPresentations(List<FileOperationWorkflow.Binding> bindings) {

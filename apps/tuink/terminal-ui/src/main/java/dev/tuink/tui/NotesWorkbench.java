@@ -10,6 +10,7 @@ import dev.tuink.workbench.concurrent.DocumentIoController;
 import dev.tuink.workbench.open.ResourceRangeRequest;
 import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.explorer.file.ExplorerOperations;
+import dev.tuiframe.explorer.file.ExplorerFileService;
 import dev.tuink.editor.command.DocumentCommandTarget;
 import dev.tuink.editor.command.DocumentCommand;
 import dev.tuink.editor.command.DocumentCommandResult;
@@ -520,10 +521,10 @@ final class NotesWorkbench implements AutoCloseable {
         catch (IllegalArgumentException invalid) { state.error = "Invalid attachment path"; return; }
         Path input = source; var config = catalog.configuration().configuration(); Object vault = catalog.identity();
         var operations = ui.fileOperations; var files = new VaultFiles(operations);
-        var operation = beginMutation(state); List<FileOperationWorkflow.Binding> bindings = host.bindings();
+        var operation = beginMutation(state);
         io.submitMutation(() -> {
             var receipt = files.importAttachment(config, input, operation);
-            return new ImportedAttachment(receipt, FileOperationWorkflow.reconcile(operations, input, () -> receipt.result(), bindings, null));
+            return new ImportedAttachment(receipt, new FileOperationWorkflow.Outcome(receipt.result(), List.of(), operations, null));
         }, completion -> {
             finishMutation(state);
             if (!completion.succeeded()) { failure(state, completion.failure()); return; }
@@ -569,7 +570,8 @@ final class NotesWorkbench implements AutoCloseable {
         var target = deleteTarget; var config = catalog.configuration().configuration(); var operations = ui.fileOperations;
         var files = new VaultFiles(operations); var bindings = host.bindings(); Object vault = catalog.identity();
         var operation = beginMutation(state);
-        io.submitMutation(() -> FileOperationWorkflow.reconcile(operations, target.path(), () -> files.delete(config, target, operation), bindings, null), completion -> {
+        io.submitMutation(FileOperationWorkflow.prepare(operations, ExplorerFileService.Action.DELETE,
+            target.path(), () -> files.delete(config, target, operation), bindings, null), completion -> {
             finishMutation(state);
             if (!completion.succeeded()) { failure(state, completion.failure()); return; }
             host.fileReceipt(completion.value());

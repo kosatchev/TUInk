@@ -2,6 +2,7 @@ package dev.tuink.tui;
 
 import dev.tuiframe.text.UiSymbols;
 import dev.tuink.workbench.concurrent.DocumentIoController;
+import dev.tuink.workbench.jvm.files.FollowedFile;
 import dev.tuiframe.widget.TextField;
 import dev.tuink.editor.storage.*;
 import dev.tuink.editor.storage.log.*;
@@ -63,6 +64,15 @@ final class LogModeController implements AutoCloseable {
         browser = new LogBrowser(wakeup);
         this.tail = tail; this.preparation = preparation;
         ranges.logMode(); ranges.wakeup(wakeup); search.wakeup(wakeup); projection.wakeup(wakeup);
+    }
+
+    /** A new path starts a new reader lifetime, including navigation and pending searches. */
+    LogModeController relocated(DocumentResource destination) {
+        return new LogModeController(destination, mode, resourceMode, wakeup);
+    }
+
+    FollowedFile followedFile() {
+        return new FollowedFile(resource, mode, resourceMode);
     }
 
     void adoptOpening(dev.tuink.editor.session.document.PreparedDocumentOpen.LogOpening opening) {

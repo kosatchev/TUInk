@@ -3,18 +3,12 @@ package dev.tuink.tui;
 import dev.tuink.workbench.jvm.files.FileOperationWorkflow;
 import dev.tuink.workbench.jvm.files.FileOperationWorkflow.*;
 import dev.tuink.workbench.concurrent.DocumentIoController;
-import dev.tuink.editor.session.document.DocumentSaveSubject;
-import dev.tuink.editor.storage.ResourceBinding;
-import dev.tuink.storage.jvm.JvmDocumentStorage;
 import dev.tuiframe.explorer.file.ExplorerFileService;
 import dev.tuiframe.explorer.file.ExplorerOperations;
-import java.util.concurrent.Callable;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -111,7 +105,7 @@ final class ExplorerFileController implements AutoCloseable {
         }
         mutating = true;
         if (draft != null) { draft.busy = true; draft.error = null; }
-        io.submitMutation(() -> perform(operations, source, mutation, captured, historyAction), completion -> {
+        io.submitMutation(FileOperationWorkflow.prepare(operations, action, source, mutation, captured, historyAction), completion -> {
             mutating = false;
             if (draft != null) draft.busy = false;
             if (completion.succeeded()) {
@@ -130,12 +124,6 @@ final class ExplorerFileController implements AutoCloseable {
         });
         invalidate.run();
     }
-
-    private Outcome perform(ExplorerOperations operations, Path source, Callable<ExplorerFileService.Result> mutation,
-        List<Binding> captured, String historyAction) throws Exception {
-        return FileOperationWorkflow.reconcile(operations, source, mutation, captured, historyAction);
-    }
-
 
     @Override public void close() {
         if (mutating) return;

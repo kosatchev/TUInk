@@ -1454,6 +1454,11 @@ contents after confirmation. The open root cannot be renamed, moved or deleted;
 it can be copied to a folder outside its own tree.
 Open document text, unsaved edits and
 text undo history survive renames and moves.
+An open log follows a file renamed or moved in Explorer, including moves of a
+parent directory and their Undo and Redo. External rotation still follows the
+original name. Before removing an open log, Explorer reads the complete file
+for a Save As draft. If that fails or the log exceeds the editing limit, close
+the log first to remove it without a draft.
 
 **View → Document Path** shows a path below the document tabs (or below the menu
 when the tabs are hidden). It is enabled by default and saved in preferences.

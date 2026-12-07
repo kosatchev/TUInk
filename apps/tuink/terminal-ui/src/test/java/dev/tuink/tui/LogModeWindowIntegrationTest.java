@@ -203,6 +203,128 @@ class LogModeWindowIntegrationTest {
         return path;
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void explorerRenameFollowsTheDocumentAcrossUndoAndRedo(boolean folder) throws Exception {
+        Path parent = Files.createDirectory(directory.resolve("logs"));
+        try (var window = new EditorWindowFixture(directory, "logs/live.txt", false, List.of("start"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            awaitLog(window);
+            Path moved = folder ? directory.resolve("archive/live.txt") : parent.resolve("moved.txt");
+            if (folder) window.command(TuinkCommand.TAB_NEW);
+            rename(window, folder ? parent : window.document, folder ? "archive" : "moved.txt");
+            if (folder) window.command(TuinkCommand.TAB_PREVIOUS);
+            assertFollowing(window, moved, "after-rename");
+            window.command(TuinkCommand.EXPLORER_UNDO);
+            assertFollowing(window, window.document, "after-undo");
+            window.command(TuinkCommand.EXPLORER_REDO);
+            assertFollowing(window, moved, "after-redo");
+            if (!folder) Files.writeString(window.document, "replacement");
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            pump(window, () -> window.active().uiState().log == null);
+            assertEquals(moved, JvmDocumentStorage.pathOf(window.active().state().getCurrentResource()));
+            assertEquals("after-redo", window.active().tabSession().model().snapshotLines().getLast());
+        }
+    }
+
+    @Test void renamingAnOversizeLogKeepsFollowingWithoutBindingAnEmptyEditor() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("first"))) {
+            openOversizeLog(window);
+            Path before = directory.resolve("first.log");
+            Path moved = directory.resolve("moved.log");
+            rename(window, before, "moved.log");
+            Files.writeString(before, "replacement");
+            assertFollowing(window, moved, "moved-tail");
+            pump(window, () -> window.active().uiState().log.sizeLimited());
+            assertNull(window.active().state().getCurrentResource());
+            assertFalse(window.active().state().isDirty());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void deletingALogKeepsItsLastBytesAsADraftEvenAfterThePathIsReused(boolean folder) throws Exception {
+        Path parent = Files.createDirectory(directory.resolve("logs"));
+        try (var window = new EditorWindowFixture(directory, "logs/live.txt", false, List.of("start"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            append(window.document, "visible");
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("visible"));
+            append(window.document, "not-yet-polled");
+            delete(window, folder ? parent : window.document);
+            pump(window, () -> window.controller.explorerFileDialog() == null && !window.documentIo.busy());
+            assertFalse(Files.exists(window.document));
+            Files.createDirectories(parent);
+            Files.writeString(window.document, "replacement");
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            window.frame();
+            assertNull(window.active().uiState().log);
+            assertNull(window.active().state().getCurrentResource());
+            assertTrue(window.active().state().isDirty());
+            assertEquals(List.of("start", "visible", "not-yet-polled"), window.active().tabSession().model().snapshotLines());
+            window.command(TuinkCommand.DOCUMENT_SAVE);
+            assertTrue(window.active().uiState().modalState.isSaveAs());
+            Path copy = directory.resolve("rescue.txt");
+            window.event(KeyStroke.of(KeyStroke.Key.A, KeyStroke.Modifier.CTRL));
+            window.event(new TextInput(copy.toString()));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            pump(window, () -> !window.documentIo.busy() && window.active().uiState().modalState.isNone());
+            assertEquals("start\nvisible\nnot-yet-polled", Files.readString(copy));
+            assertEquals("replacement", Files.readString(window.document));
+        }
+    }
+
+    @Test void removalRequiresACompleteDraftBeforeTouchingTheFile() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("first"))) {
+            var log = openOversizeLog(window);
+            var path = directory.resolve("first.log");
+            delete(window, path);
+            pump(window, () -> !window.documentIo.busy());
+            assertTrue(Files.exists(path));
+            assertSame(log, window.active().uiState().log);
+            assertTrue(window.controller.explorerFileDialog().error.contains("Close the log"));
+            assertFalse(window.active().state().isDirty());
+        }
+    }
+
+    private void delete(EditorWindowFixture window, Path path) throws Exception {
+        beginFileAction(window, path, TuinkCommand.EXPLORER_DELETE);
+        var dialog = window.controller.explorerFileDialog();
+        for (int i = 0; i < 5 && dialog.focus.focused().orElse(null) != ExplorerFileDialogView.Target.APPLY; i++)
+            window.event(KeyStroke.of(KeyStroke.Key.TAB));
+        assertEquals(ExplorerFileDialogView.Target.APPLY, dialog.focus.focused().orElseThrow());
+        window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+    }
+
+    private void beginFileAction(EditorWindowFixture window, Path path, TuinkCommand action) throws Exception {
+        window.controller.openFolder(directory);
+        window.await(() -> !window.ui.sidebar.tree.loading());
+        window.ui.sidebar.tree.reveal(path);
+        window.await(() -> !window.ui.sidebar.tree.loading() && window.ui.sidebar.tree.selectedEntry() != null
+            && path.equals(window.ui.sidebar.tree.selectedEntry().path()));
+        window.command(action);
+        window.await(() -> window.controller.explorerFileDialog() != null
+            && window.controller.explorerFileDialog().inspected != null && !window.documentIo.busy());
+    }
+
+    private void rename(EditorWindowFixture window, Path path, String name) throws Exception {
+        beginFileAction(window, path, TuinkCommand.EXPLORER_RENAME);
+        window.event(new TextInput(name));
+        window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+        pump(window, () -> window.controller.explorerFileDialog() == null && !window.documentIo.busy());
+    }
+
+    private static void assertFollowing(EditorWindowFixture window, Path path, String marker) throws IOException {
+        pump(window, () -> !window.documentIo.busy() && window.active().uiState().log != null
+            && path.equals(JvmDocumentStorage.pathOf(window.active().uiState().log.resource)));
+        append(path, marker);
+        window.active().uiState().log.refreshNow();
+        pump(window, () -> screen(window).contains(marker));
+    }
+
     private LogModeController openOversizeLog(EditorWindowFixture window) throws Exception {
         window.ui.logAutoThresholdMiBSetting = 100;
         var path = oversizeFile("first.log", "FIRST-TAIL");

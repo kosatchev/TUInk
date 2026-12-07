@@ -103,6 +103,13 @@ final class TabUiState implements AutoCloseable {
         preview.close(); preview = previous.preview; previous.preview = detached;
     }
 
+    void closeLog() {
+        var old = log;
+        log = null;
+        logNotification = null;
+        if (old != null) old.close();
+    }
+
     /** Retiring a view abandons its reads and prompts while document writes keep their own lifetime. */
     @Override public void close() {
         if (closed) return;
@@ -110,7 +117,7 @@ final class TabUiState implements AutoCloseable {
         merge=null;
         searchResultTarget = null;
         replacingPreview = null;
-        if (log != null) { log.close(); log = null; }
+        closeLog();
         if (partialView != null) { partialView.close(); partialView = null; }
         searchPresentation.close();
         preview.close();

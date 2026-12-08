@@ -1,6 +1,9 @@
 package dev.tuink.workbench.jvm.files;
 
 import dev.tuink.editor.session.document.DocumentSaveSubject;
+import dev.tuink.editor.document.DocumentId;
+import dev.tuink.editor.session.document.EditorDocumentSession;
+import dev.tuink.storage.jvm.FileBaseline;
 import dev.tuink.editor.session.document.FrozenDocumentSession;
 import dev.tuink.editor.storage.ResourceBinding;
 import java.nio.file.Path;
@@ -12,6 +15,7 @@ public final class ExternalDocumentWorkflow {
         boolean disposed();
         boolean live(DocumentSaveSubject subject);
         boolean autoReload();
+        DocumentId competingEditor(DocumentSaveSubject subject, FileBaseline target);
         void missing(DocumentSaveSubject subject, ResourceBinding expected, Path path);
         void updated(DocumentSaveSubject subject, boolean automatic);
         void status(DocumentSaveSubject subject, String message, boolean error);
@@ -61,6 +65,18 @@ public final class ExternalDocumentWorkflow {
                 ExternalFileObserver.Kind.CHANGED, result.loaded(), result.version(), result.failure()));
             host.status(subject, "The file changed again; choose Update from disk for the new version", false);
             return;
+        }
+        // Existing bindings can legitimately be shared by restored drafts. Only
+        // a new target needs a fresh ownership check, after all asynchronous work.
+        if (subject instanceof EditorDocumentSession && result.loaded().baseline() instanceof FileBaseline target
+                && (!(attempt.expected().version() instanceof FileBaseline prior) || !prior.target().equals(target.target()))) {
+            var other = host.competingEditor(subject, target);
+            if (other != null) {
+                notices.conflict(new ExternalFileObserver.Observation(subject, attempt.expected(), attempt.generation(),
+                    attempt.path(), attempt.mode(), ExternalFileObserver.Kind.CHANGED, result.loaded(), result.version(), null), other);
+                host.invalidate();
+                return;
+            }
         }
         try {
             boolean accepted = subject instanceof dev.tuink.editor.session.document.FrozenDocumentSession frozen

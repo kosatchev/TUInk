@@ -336,6 +336,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 public boolean disposed() { return disposed; }
                 public boolean live(dev.tuink.editor.session.document.DocumentSaveSubject subject) { return liveSubject(subject); }
                 public boolean autoReload() { return uiSessionState.autoReloadUnmodifiedFilesSetting; }
+                public DocumentId competingEditor(dev.tuink.editor.session.document.DocumentSaveSubject subject,
+                                                  dev.tuink.storage.jvm.FileBaseline target) {
+                    return WorkspaceDocuments.competingEditor(tabs, subject, target);
+                }
                 public void missing(dev.tuink.editor.session.document.DocumentSaveSubject subject, dev.tuink.editor.storage.ResourceBinding expected, Path path) {
                     detachMissingExternal(subject, expected, path);
                 }
@@ -1598,7 +1602,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private boolean canAdmitLog(TerminalEditorApp.EditorTab source, LogModeController log,
                                 dev.tuink.editor.storage.DocumentLoad loaded) {
         if (!(loaded.baseline() instanceof dev.tuink.storage.jvm.FileBaseline file)
-            || WorkspaceDocuments.canAdmit(tabs, source, file)) return true;
+            || WorkspaceDocuments.competingEditor(tabs, source.documentSession().document(), file) == null) return true;
         log.admissionFailed("File is already open in another tab. Close that tab before disabling Log mode.");
         return false;
     }
@@ -3636,6 +3640,23 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (uiSessionState.sidebar.placement != null && uiSessionState.sidebar.placement.menu() != null
             && routePaletteInput(inputEvent, navigationCommand)) return WindowInput.Consumed.INSTANCE;
         if(inputEvent instanceof PointerEvent pointer&&modalState().isNone()&&!topMenu.isOpen()&&!ui().openFileMode&&mergePlacement()!=null&&mergePlacement().input(pointer,pointerCapture,this)){eventLoop.invalidate();return WindowInput.Consumed.INSTANCE;}
+        if (inputEvent instanceof PointerEvent pointer && externalNoticePlacement != null && modalState().isNone()
+            && !ui().openFileMode && !topMenu.isOpen() && externalNoticePlacement.interactionReady()) {
+            var action = externalNoticePlacement.handle(pointer, new FocusContext(false, true,
+                FocusSpace.root(new Rect(0, 0, cols, rows)))).output();
+            if (action.isPresent()) {
+                var current = host.externalNotices.notice(TerminalEditorApp.documentId(sessionContext.activePresentation()));
+                if (current != null && current.scopeId() == externalNoticePlacement.scope().id()
+                        && current.competingEditor() != null) {
+                    if (action.get().equals(TerminalEditorApp.SWITCH_OWNER)) {
+                        var owner = sourceView(current.competingEditor());
+                        if (owner != null) activateTab(sessionContext.indexOf(owner.editingViewId()));
+                    } else host.externalNotices.dismissConflict(current);
+                }
+                eventLoop.invalidate();
+                return WindowInput.Consumed.INSTANCE;
+            }
+        }
         if (inputEvent instanceof PointerEvent pointer && deletedNoticePlacement != null && modalState().isNone()
             && !ui().openFileMode && !topMenu.isOpen()) {
             var dismissal = deletedNoticePlacement.handle(pointer, new FocusContext(false, true,

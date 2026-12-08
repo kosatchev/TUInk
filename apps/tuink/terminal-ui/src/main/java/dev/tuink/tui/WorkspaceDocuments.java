@@ -1,7 +1,9 @@
 package dev.tuink.tui;
 
 import dev.tuink.core.TabSession;
+import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.ViewId;
+import dev.tuink.editor.session.document.DocumentSaveSubject;
 import dev.tuink.editor.storage.DocumentResource;
 import dev.tuink.editor.storage.ResourceBinding;
 import dev.tuink.storage.jvm.FileBaseline;
@@ -44,16 +46,16 @@ final class WorkspaceDocuments {
             : JvmFileAdvisory.matchesFollowedResource(followed, requested);
     }
 
-    /** A link or rotation may have brought a different editor's file under a live log. */
-    static boolean canAdmit(List<TerminalEditorApp.EditorTab> tabs, TerminalEditorApp.EditorTab source,
-                            FileBaseline observed) {
-        if (tabs.size() < 2) return true;
-        var owner = source.documentSession().document();
+    /** Check the loaded physical target before changing an editor's binding. */
+    static DocumentId competingEditor(List<TerminalEditorApp.EditorTab> tabs, DocumentSaveSubject owner,
+                                      FileBaseline observed) {
+        if (tabs.size() < 2) return null;
         for (var tab : tabs) {
             var other = tab.documentSession().document();
-            if (other != owner && JvmFileAdvisory.matchesLoadedTarget(other.binding(), observed)) return false;
+            if (other != owner && JvmFileAdvisory.matchesLoadedTarget(other.binding(), observed))
+                return other.documentId();
         }
-        return true;
+        return null;
     }
 
     static int findOpenFile(List<Entry> tabs, int activeIndex, Path requested) {

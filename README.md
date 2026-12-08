@@ -1520,7 +1520,13 @@ local edits reloads automatically, keeping the cursor and scroll within the new
 text. Dirty documents keep their text and show a persistent yellow warning.
 Turning the setting off makes all external updates manual.
 
-The warning has no buttons. It explains **Update: File → Update from disk
+If a symbolic link changes to a file already open in another editor, both
+automatic and manual updates keep the original text, binding and Undo history.
+Use **Go to tab** to visit the existing editor. **Cancel** dismisses the offer
+and keeps the external change warning. Close the other editor and choose
+**Update from disk** to accept the new target, or use **Save As** for a copy.
+
+The usual warning explains **Update: File → Update from disk
 (F1 → U)** and **Keep current text: File → Save (Ctrl+S)**. Saving the current
 text over external changes requires explicit confirmation that those changes
 will be destroyed. Cancelling, editing, or returning the disk to its earlier

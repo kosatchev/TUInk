@@ -15,10 +15,72 @@ import java.util.ArrayDeque;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Real owner turns, detached disk observations, explicit decisions and document history. */
 class ExternalChangeIntegrationTest {
     @TempDir Path directory;
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void changingAnAliasToAnOpenEditorRetainsBothDocumentsUntilTheOwnerCloses(boolean automatic) throws Exception {
+        String original = automatic ? "original" : "second";
+        var first = Files.writeString(directory.resolve("first.txt"), original);
+        var second = Files.writeString(directory.resolve("second.txt"), "second");
+        var alias = Files.createSymbolicLink(directory.resolve("alias.txt"), first);
+        try (var window = new EditorWindowFixture(directory, "alias.txt", false, List.of(original))) {
+            window.ui.autoReloadUnmodifiedFilesSetting = automatic;
+            var subject = window.active().documentSession().document();
+            var binding = subject.binding();
+            window.command(TuinkCommand.DOCUMENT_OPEN);
+            window.await(() -> !window.tree.loading());
+            window.event(KeyStroke.of(KeyStroke.Key.END));
+            assertEquals(second, window.tree.state().selectedId().path());
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            window.await(() -> !window.documentIo.busy() && window.tabs.size() == 2);
+            var other = window.active();
+            window.event(new TextInput("local "));
+            Files.move(Files.createSymbolicLink(directory.resolve("next"), second), alias,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            if (!automatic) {
+                awaitNotice(window, subject.documentId());
+                window.command(TuinkCommand.DOCUMENT_UPDATE_EXTERNAL);
+            }
+            window.await(() -> screenContains(window, "Go to tab"));
+            assertEquals(binding, subject.binding());
+            assertEquals(List.of(original), lines(window));
+            assertEquals(other.documentId(), window.host.externalNotices.notice(subject.documentId()).competingEditor());
+            click(window, "Cancel");
+            window.frame();
+            assertTrue(window.host.externalNotices.visible(subject.documentId()));
+            assertSame(subject, window.active().documentSession().document());
+            window.event(new TextInput("mine "));
+            window.command(TuinkCommand.DOCUMENT_SAVE);
+            window.await(() -> !window.documentIo.busy());
+            assertFalse(window.selected().uiState().modalState.isSaveOverwriteConfirm());
+            assertEquals("second", Files.readString(second));
+            assertEquals(original, Files.readString(first));
+            assertTrue(window.active().state().isDirty());
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            window.command(TuinkCommand.DOCUMENT_UPDATE_EXTERNAL);
+            window.await(() -> screenContains(window, "Go to tab"));
+            assertEquals(List.of("mine " + original), lines(window));
+            click(window, "Go to tab");
+            assertEquals(other.documentId(), window.active().documentId());
+            assertEquals(List.of("local second"), lines(window));
+            window.event(ctrl(KeyStroke.Key.Z));
+            window.command(TuinkCommand.TAB_CLOSE);
+            window.await(() -> window.tabs.size() == 1);
+            window.command(TuinkCommand.DOCUMENT_UPDATE_EXTERNAL);
+            decisionComplete(window, subject.documentId());
+            assertEquals(second.toRealPath(), JvmDocumentStorage.boundPhysicalPath(subject.binding()));
+            assertEquals(List.of("second"), lines(window));
+            window.event(ctrl(KeyStroke.Key.Z));
+            assertEquals(List.of("mine " + original), lines(window));
+        }
+    }
 
     @Test void retargetedAliasNoticeRequiresConfirmationAndCancelPreservesBothFiles() throws Exception {
         Path first = Files.writeString(directory.resolve("first.txt"), "original");

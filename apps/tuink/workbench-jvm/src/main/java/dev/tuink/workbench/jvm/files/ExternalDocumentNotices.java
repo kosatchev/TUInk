@@ -13,7 +13,8 @@ import java.util.Set;
 
 /** One unresolved external byte version per document; independent of transient and resource-loss notices. */
 public final class ExternalDocumentNotices {
-    public record Notice(ExternalFileObserver.Observation observation, Object scopeId, boolean busy) {
+    public record Notice(ExternalFileObserver.Observation observation, Object scopeId, boolean busy,
+                         DocumentId competingEditor) {
         public Notice { Objects.requireNonNull(observation); Objects.requireNonNull(scopeId); }
         public DocumentSaveSubject subject() { return observation.subject(); }
         public ResourceBinding expected() { return observation.expected(); }
@@ -42,8 +43,20 @@ public final class ExternalDocumentNotices {
             && previous.expected().equals(observation.expected())
             && ExternalFileObserver.sameVersion(previous.observation(), observation);
         if (same && previous.busy()) return false;
-        entries.put(id, new Notice(observation, same ? previous.scopeId() : new Object(), false));
+        entries.put(id, new Notice(observation, same ? previous.scopeId() : new Object(), false,
+            same ? previous.competingEditor() : null));
         return !same;
+    }
+
+    public void conflict(ExternalFileObserver.Observation observation, DocumentId owner) {
+        entries.put(observation.subject().documentId(), new Notice(observation, new Object(), false, Objects.requireNonNull(owner)));
+    }
+
+    /** Dismissing a navigation offer never acknowledges or authorizes the external version. */
+    public void dismissConflict(Notice expected) {
+        var id = expected.subject().documentId();
+        if (entries.get(id) == expected)
+            entries.put(id, new Notice(expected.observation(), expected.scopeId(), expected.busy(), null));
     }
 
     public boolean setBusy(Notice expected, boolean busy) {
@@ -51,7 +64,7 @@ public final class ExternalDocumentNotices {
         DocumentId id = expected.subject().documentId();
         Notice current = entries.get(id);
         if (current == null || current.scopeId() != expected.scopeId() || current.subject() != expected.subject()) return false;
-        entries.put(id, new Notice(current.observation(), current.scopeId(), busy));
+        entries.put(id, new Notice(current.observation(), current.scopeId(), busy, current.competingEditor()));
         return true;
     }
 
@@ -66,5 +79,9 @@ public final class ExternalDocumentNotices {
 
     public void clear(DocumentId id) { entries.remove(id); }
     public void saved(DocumentId id) { clear(id); }
-    public void retain(Set<DocumentId> documents) { entries.keySet().retainAll(documents); }
+    public void retain(Set<DocumentId> documents) {
+        entries.keySet().retainAll(documents);
+        for (var notice : entries.values())
+            if (notice.competingEditor() != null && !documents.contains(notice.competingEditor())) dismissConflict(notice);
+    }
 }

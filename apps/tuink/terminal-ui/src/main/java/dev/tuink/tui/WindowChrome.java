@@ -173,7 +173,7 @@ final class WindowChrome {
         PathBar.Placement pathBar = null;
         var pathDocument = TerminalEditorApp.documentId(input.context().activePresentation());
         var pathDeleted = input.surface().logMode() ? null : host.deletedNotices.banner(pathDocument);
-        var pathExternal = input.surface().logMode() ? null : host.externalNoticeBanner(pathDocument);
+        var pathExternal = input.surface().logMode() ? null : host.externalNoticeBanner(pathDocument, input.context());
         int pathNoticeRows = windowPrompt ? 0
             : (pathDeleted == null ? 0 : pathDeleted.preferredHeight(documentPane.width()))
                 + (pathExternal == null ? 0 : pathExternal.preferredHeight(documentPane.width()));
@@ -206,7 +206,7 @@ final class WindowChrome {
         var documentId = TerminalEditorApp.documentId(input.context().activePresentation());
         var gitDeleted = input.context().activePresentation() instanceof DeletedGitFileTab missing ? missing : null;
         var deletedBanner = input.surface().logMode() ? null : gitDeleted == null ? host.deletedNotices.banner(documentId) : gitDeleted.banner();
-        var externalBanner = input.surface().logMode() ? null : host.externalNoticeBanner(documentId);
+        var externalBanner = pathExternal;
         NoticeBanner.Placement deletedNotice = null;
         NoticeBanner.Placement externalNotice = null;
         int bannerRows = Math.max(0, input.rows() - 1 - top - prompt.height() - notification.height());

@@ -187,8 +187,19 @@ public class TerminalEditorApp {
         return deletedNotices.originalPath(documentId(presentation));
     }
 
-    NoticeBanner externalNoticeBanner(dev.tuink.editor.document.DocumentId document) {
+    static final NoticeBanner.Action SWITCH_OWNER = new NoticeBanner.Action("show-owner", "Go to tab");
+    static final NoticeBanner.Action CANCEL_SWITCH = new NoticeBanner.Action("cancel-switch", "Cancel");
+
+    NoticeBanner externalNoticeBanner(DocumentId document, SessionContext context) {
         var notice = externalNotices.notice(document);
+        if (notice != null && notice.competingEditor() != null) {
+            var visible = context.presentations();
+            for (int i = 0; i < visible.size(); i++) {
+                if (notice.competingEditor().equals(documentId(visible.get(i))))
+                    return new NoticeBanner("File already open in tab " + (i + 1) + ". Update cancelled.",
+                        NoticeBanner.Severity.WARNING, List.of(SWITCH_OWNER, CANCEL_SWITCH));
+            }
+        }
         return notice == null ? null : new NoticeBanner("File changed on disk. "
             + UiSymbols.label("Update: File → Update from disk (F1 → U). ")
             + UiSymbols.label("Keep current text: File → Save (Ctrl+S)."), NoticeBanner.Severity.WARNING, List.of()).wrapped();

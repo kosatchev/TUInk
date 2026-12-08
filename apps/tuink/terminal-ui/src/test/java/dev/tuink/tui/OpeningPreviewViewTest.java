@@ -22,6 +22,16 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class OpeningPreviewViewTest {
+    @Test void openingFindAndRevealingTheLastHitTogetherUsesTheNewBodyHeight() {
+        try (var view = view(20, 20)) {
+            view.prepare(new Rect(0, 0, 90, 20));
+            int row = view.available().count() - 2;
+            view.searchHighlight("TAIL", dev.tuink.editor.search.SearchOptions.DEFAULT, row, 0, 4);
+            var frame = view.prepare(new Rect(0, 2, 90, 18));
+            assertTrue(frame.rows().stream().anyMatch(line -> line.index() == row));
+        }
+    }
+
     @Test void paintsBothBoundedFragmentsWithPositiveAndNegativeNumbersAndAnExplicitGap() {
         var view = view(200, 200);
         Rect bounds = new Rect(2, 1, 90, 401);

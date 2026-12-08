@@ -98,6 +98,14 @@ final class PartialSearchController implements AutoCloseable {
         tick();
     }
 
+    /** Enter the same captured scope as the cross-tab navigator, including a backward hit. */
+    void select(AvailableText captured, Hit hit, String value, SearchOptions settings) {
+        cancel();
+        update(captured, value, settings);
+        selected = hit;
+        selectedScope = captured;
+    }
+
     void refresh() {
         if (available != null && !query.isEmpty()) {
             invalidateNavigation();

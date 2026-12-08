@@ -10,6 +10,7 @@ import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.text.TerminalText;
 import dev.tuiframe.style.CellStyle;
+import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.storage.DocumentOpenPreview;
 import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.tui.command.TuinkCommand;
@@ -19,6 +20,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
 import java.util.Locale;
+import java.util.UUID;
 
 /** Bounded read-only opening viewport. No editing model, storage handle or worker is retained here. */
 final class OpeningPreviewView implements AutoCloseable {
@@ -130,7 +132,22 @@ final class OpeningPreviewView implements AutoCloseable {
     private final PausedLogPrefix pausedPrefix = new PausedLogPrefix();
     private boolean latestHistory;
 
+    private TabContent content;
+    private DocumentId readId;
+    private long readRevision;
+
     AvailableText searchAvailable() { return searchable; }
+
+    /** Allocate only when a consumer outside this view requests a read scope. */
+    TabContent content() { return content(TabContent.Window.NONE); }
+
+    TabContent content(TabContent.Window window) {
+        if (readId == null) readId = new DocumentId(UUID.randomUUID().toString());
+        if (content == null || content.window() != window)
+            content = TabContent.capture(readId, ++readRevision, searchable, window);
+        return content;
+    }
+
     void displaySearchProjection(AvailableText projected) {
         AvailableText desired = projected == null || projected.sameContent(baseAvailable) ? null : projected;
         if (desired == searchProjection && !(projected != null && heldProjection != null)) return;
@@ -147,7 +164,10 @@ final class OpeningPreviewView implements AutoCloseable {
     private void refreshSearchable() {
         var next = AvailableText.capture(previewPending ? pendingPreview : preview,
             pendingReady == null ? ready : pendingReady, latestLive == null ? displayedLive : latestLive);
-        if (!next.sameContent(searchable)) searchable = next;
+        if (!next.sameContent(searchable)) {
+            searchable = next;
+            content = null;
+        }
     }
 
     private final PreviewReadCache cache = new PreviewReadCache();
@@ -405,6 +425,10 @@ final class OpeningPreviewView implements AutoCloseable {
             requestedBottom = -1;
         }
         first = following ? maximumFirst : Math.max(0, Math.min(first, maximumFirst));
+        // A tab switch can reveal a hit before the Find bar reduces the new frame's height.
+        if (allowSearchReveal && selectedRow >= 0 && body.height() != height()
+                && (selectedRow < first || selectedRow - first >= body.height()))
+            first = Math.min(selectedRow, maximumFirst);
         int digits = pageFirstLine > 0 ? Long.toString(pageFirstLine + headCount() - 1).length()
             : Integer.toString(Math.max(headCount(), tailCount())).length() + (pageFirstLine == 0 ? 1 : 0);
         adoptSeek();
@@ -691,7 +715,7 @@ final class OpeningPreviewView implements AutoCloseable {
     @Override public void close() {
         cache.close(); pausedPrefix.close(); decorations.clear(); preview = pendingPreview = null; ready = pendingReady = null;
         latestLive = displayedLive = null; searchProjection = heldProjection = null;
-        available = AvailableText.capture(null, null, null); searchable = available;
+        available = AvailableText.capture(null, null, null); searchable = available; content = null;
         baseAvailable = available;
         selectionText = null; anchor = null; frame = null;
     }

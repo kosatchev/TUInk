@@ -6,6 +6,7 @@ import dev.tuink.editor.format.DocumentEncoding;
 import dev.tuink.editor.format.DocumentFormatSummary;
 import dev.tuink.editor.storage.BomKind;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
+import dev.tuink.tui.DocumentStatusBarView.Search;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 
@@ -17,7 +18,7 @@ class DocumentStatusBarViewTest {
         tab.state().setCurrentResource(JvmDocumentStorage.resource(Path.of("/notes.MD")));
         for (int count : new int[] {1, 2}) {
             var bar = host.buildStatusBar(tab.state(), tab.tabSession().model(), 140, false,
-                0, count, "Find 1/3", null, 23);
+                0, count, new Search("Find 1/3"), null, 23);
             assertTrue(bar.text().contains("Tab 1/" + count + "  Ctrl+P: Preview  Find 1/3"), bar.text());
         }
     }
@@ -29,7 +30,7 @@ class DocumentStatusBarViewTest {
         for (String name : new String[] {"notes.txt", "notes.md.txt"}) {
             tab.state().setCurrentResource(JvmDocumentStorage.resource(Path.of("/" + name)));
             var bar = host.buildStatusBar(tab.state(), tab.tabSession().model(), 140, false,
-                0, 1, "", null, 23);
+                0, 1, new Search(""), null, 23);
             assertFalse(bar.text().contains("Ctrl+P"), bar.text());
             assertFalse(bar.text().contains("Tab 1/1"), bar.text());
         }
@@ -41,7 +42,7 @@ class DocumentStatusBarViewTest {
         var tab = host.newEditorTab();
         var summary = new DocumentFormatSummary(DocumentEncoding.UTF8_BOM, "UTF-8", BomKind.UTF_8,
             "\r\n", DocumentFormatSummary.LineEnding.LF, true);
-        var bar = host.buildStatusBar(tab.state(), tab.tabSession().model(), 100, false, 0, 1, "", summary, 23);
+        var bar = host.buildStatusBar(tab.state(), tab.tabSession().model(), 100, false, 0, 1, new Search(""), summary, 23);
         assertTrue(bar.text().contains("ENC:UTF-8+BOM"));
         assertTrue(bar.text().contains("EOL:LF"));
         assertFalse(bar.text().contains("EOL:CRLF"));
@@ -52,9 +53,9 @@ class DocumentStatusBarViewTest {
     @Test
     void sourceStatusUsesRightAnchoredMetadataWithCompleteActionBounds() {
         var first = new DocumentStatusBarView.Reading("Ln 1/120, Col 1/300", "Ln 1/120, Col 1",
-            "Tab 1/2", "Ctrl+P: Preview", "");
+            "Tab 1/2", "Ctrl+P: Preview", new Search(""));
         var moved = new DocumentStatusBarView.Reading("Ln 104/120, Col 99/300", "Ln 104/120, Col 99",
-            "Tab 1/2", "Ctrl+P: Preview", "");
+            "Tab 1/2", "Ctrl+P: Preview", new Search(""));
         var before = DocumentStatusBarView.place(first, "RW", "4Sp", "UTF-8", "LF", false, 100, 23);
         var after = DocumentStatusBarView.place(moved, "RW", "4Sp", "UTF-8", "LF", false, 100, 23);
         assertEquals(before.indentation(), after.indentation());
@@ -69,7 +70,7 @@ class DocumentStatusBarViewTest {
     @Test
     void narrowMarkdownStatusRetainsItsTabAndSwitchBeforeOptionalFields() {
         var left = new DocumentStatusBarView.Reading("Ln 104/120, Col 99/300", "Ln 104/120, Col 99",
-            "Tab 1/2", "Ctrl+P: Preview", "Find 3 in 2 tabs");
+            "Tab 1/2", "Ctrl+P: Preview", new Search("Find 3 in 2 tabs"));
         for (int width : new int[] {35, 45, 80}) {
             var placed = DocumentStatusBarView.place(left, "RW", "Tabs", "UTF-8+BOM", "Mixed", false, width, 23);
             assertTrue(placed.text().contains("Tab 1/2  Ctrl+P"), placed.text());
@@ -85,7 +86,7 @@ class DocumentStatusBarViewTest {
     void sourceSearchSummarySurvivesOptionalMetadataAtNormalWidth() {
         for (String summary : new String[] {"Search is too complex", "Find 262144"}) {
             var left = new DocumentStatusBarView.Reading("Ln 104/120, Col 99/300", "Ln 104/120, Col 99",
-                "Tab 1/2", "Ctrl+P: Preview", summary);
+                "Tab 1/2", "Ctrl+P: Preview", new Search(summary));
             var placed = DocumentStatusBarView.place(left, "RW", "Tabs", "UTF-8+BOM", "Mixed", false, 80, 23);
             assertTrue(placed.text().contains(summary), placed.text());
             assertTrue(placed.text().contains("Tab 1/2  Ctrl+P"), placed.text());
@@ -95,8 +96,18 @@ class DocumentStatusBarViewTest {
     }
 
     @Test
+    void narrowSearchKeepsACompletePartialCountAheadOfPositionAndTabNumbers() {
+        var left = new DocumentStatusBarView.Reading("Ln 104/120, Col 99/300", "Ln 104/120, Col 99",
+            "Tab 1/2", "Ctrl+P: Preview", new Search("Find 123 in 2 tabs · partial", "Find 123 · partial"));
+        var placed = DocumentStatusBarView.place(left, "RW", "Tabs", "UTF-8+BOM", "Mixed", false, 35, 23);
+        assertTrue(placed.text().contains("Ctrl+P  Find 123 · partial"), placed.text());
+        assertTrue(placed.text().endsWith("INS "), placed.text());
+        assertEquals(35, dev.tuiframe.cell.CellText.width(placed.text()));
+    }
+
+    @Test
     void partiallyClippedLabelsNeverCreateActionableHitRegions() {
-        var bar = DocumentStatusBarView.place(new DocumentStatusBarView.Reading("L", "L", "", "", ""),
+        var bar = DocumentStatusBarView.place(new DocumentStatusBarView.Reading("L", "L", "", "", new Search("")),
             "RW", "Tabs", "UTF-8+BOM", "Mixed", false, 12, 3);
         assertTrue(bar.indentation().isEmpty());
         assertTrue(bar.encoding().isEmpty());

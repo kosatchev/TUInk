@@ -1326,11 +1326,12 @@ public class TerminalEditorApp {
         int totalTabs,
         String searchSummary
     ) {
-        return buildStatusBar(state, model, cols, readingMode, activeTabIndex, totalTabs, searchSummary, null, 0).text();
+        return buildStatusBar(state, model, cols, readingMode, activeTabIndex, totalTabs,
+            new DocumentStatusBarView.Search(searchSummary), null, 0).text();
     }
 
     DocumentStatusBarView.Placement buildStatusBar(EditorState state, TextModel model, int cols,
-        boolean readingMode, int activeTabIndex, int totalTabs, String searchSummary,
+        boolean readingMode, int activeTabIndex, int totalTabs, DocumentStatusBarView.Search search,
         dev.tuink.editor.format.DocumentFormatSummary summary, int row) {
         Position p = state.getCursor();
         int totalLines = model.lineCount();
@@ -1341,7 +1342,7 @@ public class TerminalEditorApp {
         boolean markdown = MarkdownOpenPolicy.isMarkdown(JvmDocumentStorage.pathOf(state.getCurrentResource()));
         String tabs = totalTabs > 1 || markdown ? "Tab " + (activeTabIndex + 1) + "/" + totalTabs : "";
         var left = new DocumentStatusBarView.Reading(position, compactPosition, tabs,
-            markdown ? "Ctrl+P: Preview" : "", searchSummary);
+            markdown ? "Ctrl+P: Preview" : "", search);
         String ro = fileAccess.indicator(JvmDocumentStorage.pathOf(state.getCurrentResource()));
         String enc = summary == null ? state.getFileEncoding() == null ? "UTF-8" : state.getFileEncoding().name()
             : summary.charsetName() + (summary.bomKind() == dev.tuink.editor.storage.BomKind.NONE ? "" : "+BOM");

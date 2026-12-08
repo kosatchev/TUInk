@@ -622,6 +622,119 @@ class LogModeWindowIntegrationTest {
         }
     }
 
+    private void findAcrossTabs(EditorWindowFixture window, String query) {
+        window.command(TuinkCommand.SEARCH_OPEN);
+        window.active().uiState().searchUi = new SearchController.SearchUiOptions(false,
+            dev.tuink.editor.search.SearchOptions.MatchMode.SUBSTRING, true);
+        window.event(new TextInput(query));
+    }
+
+    @Test void allTabsFindsAnAppendAndRetiresTheHitAcrossRotation() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "a.log", false, List.of("start"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            append(window.document, "NEEDLE");
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("NEEDLE"));
+            openLastFile(window, Files.writeString(directory.resolve("z.txt"), "plain"));
+            findAcrossTabs(window, "NEEDLE");
+            pump(window, () -> screen(window).contains("Find 1 in 2 tabs"));
+            var replacement = Files.writeString(directory.resolve("new.log"), "rotated");
+            Files.move(replacement, window.document, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("Find 0 in 2 tabs"));
+            window.command(TuinkCommand.SEARCH_NEXT);
+            pump(window, () -> screen(window).contains("Not found"));
+            assertNull(window.active().uiState().log);
+        }
+    }
+
+    @Test void allTabsRevealsTheActualLogRowAndLeavesTheEditingSelectionAlone() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "a.log", false, lines(100))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            assertFalse(screen(window).contains("ROW0000"));
+            openLastFile(window, Files.writeString(directory.resolve("z.txt"), "plain"));
+            findAcrossTabs(window, "ROW0000");
+            pump(window, () -> screen(window).contains("Find 1 in 2 tabs"));
+            window.command(TuinkCommand.SEARCH_NEXT);
+            pump(window, () -> log.searchOpen && screen(window).contains("ROW0000|entry"));
+            assertEquals("ROW0000", log.query.text());
+            assertFalse(window.active().uiState().searchMode);
+            assertNull(window.active().state().getSelectionAnchor());
+            window.command(TuinkCommand.UI_ESCAPE);
+            assertFalse(log.searchOpen);
+            assertFalse(window.active().state().isDirty());
+        }
+    }
+
+    @Test void allTabsIdentifiesTheByteWindowEvenIfTheEntireLogIsPrepared() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "a.log", false, lines(16000))) {
+            window.resize(24, 120);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, KeyStroke.Key.L, "112000");
+            pump(window, () -> screen(window).contains("ROW8000"));
+            openLastFile(window, Files.writeString(directory.resolve("z.txt"), "plain"));
+            findAcrossTabs(window, "ROW0000");
+            pump(window, () -> screen(window).contains("Find 0 in 2 tabs"));
+            assertTrue(screen(window).contains("partial · window"), () -> screen(window));
+            assertWindowCountAfterResize(window, 0, "window");
+            window.command(TuinkCommand.SEARCH_NEXT);
+            pump(window, () -> screen(window).contains("Not found in available text"));
+            assertTrue(log.browser.browsing());
+        }
+    }
+
+    @Test void allTabsRelabelsThePausedWindowOnRotationAndStillNavigatesItsText() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "a.log", false, lines(16000))) {
+            window.resize(24, 120);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, KeyStroke.Key.L, "112000");
+            pump(window, () -> screen(window).contains("ROW8000"));
+            openLastFile(window, Files.writeString(directory.resolve("z.txt"), "plain"));
+            findAcrossTabs(window, "ROW8000");
+            pump(window, () -> screen(window).contains("Find 1 in 2 tabs"));
+            var replacement = Files.writeString(directory.resolve("new.log"), "rotated");
+            Files.move(replacement, window.document, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("Find 1 in 2 tabs · partial · old window"));
+            assertWindowCountAfterResize(window, 1, "old window");
+            window.command(TuinkCommand.SEARCH_NEXT);
+            pump(window, () -> log.searchOpen && screen(window).contains("ROW8000|entry"));
+            assertTrue(screen(window).contains("снимок"), () -> screen(window));
+        }
+    }
+
+    private static void assertWindowCountAfterResize(EditorWindowFixture window, int matches, String label) {
+        var scope = window.active().uiState().searchPresentation.capturedScope();
+        // Document widths in a 96- or 80-column terminal with the default tree and divider.
+        for (int columns : new int[]{65, 49}) {
+            window.resize(24, columns);
+            String status = window.screenRow(window.height - 1);
+            assertTrue(status.contains("Find " + matches + " · " + label), status);
+            assertTrue(status.contains("INS"), status);
+        }
+        window.resize(24, 120);
+        String status = window.screenRow(window.height - 1);
+        assertTrue(status.contains("Find " + matches + " in 2 tabs · partial · " + label), status);
+        assertSame(scope, window.active().uiState().searchPresentation.capturedScope());
+    }
+
+    @Test void allTabsIncludesTheAvailableTailAndMarksThePartialCount() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("start"))) {
+            var log = openOversizeLog(window);
+            openLastFile(window, Files.writeString(directory.resolve("z.txt"), "plain"));
+            findAcrossTabs(window, "FIRST-TAIL");
+            pump(window, () -> screen(window).contains("Find 1 in 3 tabs") && screen(window).contains("partial"));
+            window.command(TuinkCommand.SEARCH_PREVIOUS);
+            pump(window, () -> log.searchOpen && "FIRST-TAIL".equals(selectedText(log))
+                && screen(window).lines().anyMatch(row -> row.contains("FIRST-TAIL") && !row.contains("Find:")));
+            assertSame(log, window.active().uiState().log);
+        }
+    }
+
     @Test void repeatedLogSearchNextVisitsTheThirdMatchAndWrapsWithoutRestartingAtTheFirst() throws Exception {
         List<String> original = List.of("row0 Needle", "row1 NEEDLE", "row2 nEeDlE");
         try (var window = new EditorWindowFixture(directory, "search.log", false, original)) {

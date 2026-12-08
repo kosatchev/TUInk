@@ -37,6 +37,7 @@ final class SearchPresentation implements AutoCloseable {
     private final Supplier<DocumentIoController> workerFactory;
     private DocumentIoController worker;
     private DetachedScan pending;
+    private TabSearchScope mixedScope;
     private FailureKey detachedKey;
     private long detachedTabsRevision;
     private Snapshot detachedSnapshot;
@@ -74,6 +75,12 @@ final class SearchPresentation implements AutoCloseable {
     void wakeup(Runnable wakeup) { this.wakeup = wakeup; }
     boolean busy() { return pending != null; }
     void cancel() { cancelDetached(); }
+    void leaveTab() {
+        // A fixed query must not pin old log generations in background tabs.
+        if (mixedScope != null) cancelDetached();
+    }
+
+    TabSearchScope capturedScope() { return mixedScope; }
 
     /** Collect even while this tab is inactive, so completed scans release their captured roots. */
     boolean collect() {
@@ -105,6 +112,11 @@ final class SearchPresentation implements AutoCloseable {
 
     Snapshot resolve(boolean active, String query, SearchController.SearchUiOptions ui,
         List<TabSession> tabs, int activeIndex) {
+        return resolve(active, query, ui, tabs, activeIndex, null);
+    }
+
+    Snapshot resolve(boolean active, String query, SearchController.SearchUiOptions ui,
+        List<TabSession> tabs, int activeIndex, TabSearchScope scope) {
         if (!active) {
             cancelDetached();
             failedKey = null;
@@ -122,7 +134,8 @@ final class SearchPresentation implements AutoCloseable {
         long revision = allTabs ? tabsRevision(tabs) : model.revision();
         FailureKey key = new FailureKey(query, options, allTabs, identity, revision, allTabs ? -1 : activeIndex);
         long tabsRevision = tabsRevision(tabs);
-        if (key.equals(detachedKey) && (!allTabs || detachedTabsRevision == tabsRevision)) {
+        if (key.equals(detachedKey) && (!allTabs || detachedTabsRevision == tabsRevision)
+                && mixedScope == scope) {
             collect();
             if (pending == null && detachedSnapshot.tabMatchFlags().length != tabs.size()) {
                 boolean[] flags = new boolean[tabs.size()];
@@ -133,6 +146,10 @@ final class SearchPresentation implements AutoCloseable {
             return pending == null ? detachedSnapshot : pending.snapshot();
         }
         cancelDetached();
+        if (scope != null) {
+            mixedScope = scope;
+            return startDetached(key, tabsRevision, mixedScope.snapshots(), activeIndex, mixedScope.label());
+        }
         if (sizeIdentity != identity || sizeRevision != revision) {
             sizeIdentity = identity;
             sizeRevision = revision;
@@ -199,7 +216,12 @@ final class SearchPresentation implements AutoCloseable {
             snapshots.add(DocumentSnapshot.fromSource(new DocumentId("search-" + model.cacheIdentity()),
                 model.revision(), model.captureLineSource()));
         }
-        DetachedScan scan = new DetachedScan(key, java.util.Collections.unmodifiableList(snapshots), activeIndex, maximumWork);
+        return startDetached(key, tabsRevision, java.util.Collections.unmodifiableList(snapshots), activeIndex, "");
+    }
+
+    private Snapshot startDetached(FailureKey key, long tabsRevision, List<DocumentSnapshot> snapshots,
+                                   int activeIndex, String scopeLabel) {
+        DetachedScan scan = new DetachedScan(key, snapshots, activeIndex, maximumWork, scopeLabel);
         detachedKey = key;
         detachedTabsRevision = tabsRevision;
         pending = scan;
@@ -248,6 +270,7 @@ final class SearchPresentation implements AutoCloseable {
             pending = null;
         }
         detachedKey = null;
+        mixedScope = null;
         detachedSnapshot = null;
         detachedLines = null;
     }
@@ -266,16 +289,20 @@ final class SearchPresentation implements AutoCloseable {
         private volatile long linesDone;
         private final long totalLines;
         private final long totalUnits;
+        private final String scopeLabel;
         private final long maximumWork;
         private final long requestId = SearchMetrics.nextRequestId();
 
-        private DetachedScan(FailureKey key, List<DocumentSnapshot> documents, int activeIndex, long maximumWork) {
+        private DetachedScan(FailureKey key, List<DocumentSnapshot> documents, int activeIndex, long maximumWork,
+                             String scopeLabel) {
             this.key = key; this.documents = documents; this.activeIndex = activeIndex;
+            this.scopeLabel = scopeLabel;
             this.maximumWork = maximumWork;
             long total = 0, units = 0;
             for (int index = 0; index < documents.size(); index++) {
                 if (!key.allTabs && index != activeIndex) continue;
                 var document = documents.get(index);
+                if (document == null) continue;
                 total += document.lineCount();
                 long length = document.source().utf16Length();
                 if (length < 0 || units < 0) units = -1;
@@ -287,7 +314,7 @@ final class SearchPresentation implements AutoCloseable {
 
         private Snapshot snapshot() {
             return new Snapshot(key.query, key.options, -1,
-                "Searching " + linesDone + "/" + totalLines + " lines", new boolean[documents.size()], "");
+                "Searching " + linesDone + "/" + totalLines + " lines" + scopeLabel, new boolean[documents.size()], "");
         }
 
         private ScanResult perform() throws java.io.IOException {
@@ -303,6 +330,7 @@ final class SearchPresentation implements AutoCloseable {
                 for (int tab = 0; tab < documents.size(); tab++) {
                     if (!key.allTabs && tab != activeIndex) continue;
                     var document = documents.get(tab);
+                    if (document == null) continue;
                     try (var lines = document.source().openLineCursor(0, document.lineCount(), operation)) {
                         while (lines.next()) {
                             operation.checkCancelled();
@@ -325,7 +353,7 @@ final class SearchPresentation implements AutoCloseable {
                 SearchMetrics.publish(requestId, key.query, "fixed", key.sourceRevision, "utf16",
                     totalUnits, totalUnits, units, count, true, false);
                 String summary = "Find " + count + (key.allTabs && documents.size() > 1
-                    ? " in " + documents.size() + " tabs" : "");
+                    ? " in " + documents.size() + " tabs" : "") + scopeLabel;
                 return new ScanResult(new Snapshot(key.query, key.options, count, summary, flags, ""), completedLines);
             } catch (CancellationException cancelled) {
                 SearchMetrics.publish(requestId, key.query, "fixed", key.sourceRevision, "utf16",

@@ -1938,6 +1938,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         systemClipboard.collect();
         synchronizeUiLifetime();
         for (TabUiState owner : knownUiStates) {
+            if (owner != ui()) owner.searchPresentation.leaveTab();
             if (owner.searchPresentation.collect()) eventLoop.invalidate();
             if (owner.partialView != null) {
                 var partial = owner.partialView;
@@ -2513,10 +2514,19 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         return true;
     }
 
+    private TabSearchScope tabSearchScope(TabUiState owner, String query, SearchOptions options) {
+        var captured = owner.searchPresentation.capturedScope();
+        return captured != null && captured.matches(tabs, query, options) ? captured
+            : new TabSearchScope(tabs, query, options);
+    }
+
     private FrameComposition prepareComposition(boolean fullRedraw) {
         ui().searchPresentation.wakeup(eventLoop::invalidate);
+        String query = ui().searchQueryInput.text();
+        var scope = ui().searchMode && ui().searchUi.allTabs() && !query.isEmpty() && TabSearchScope.hasLogs(tabs)
+            ? tabSearchScope(ui(), query, SearchController.toSearchOptions(ui().searchUi)) : null;
         SearchPresentation.Snapshot searchSnapshot = ui().searchPresentation.resolve(
-            ui().searchMode, ui().searchQueryInput.text(), ui().searchUi, host.toTabSessions(tabs), activeTabIndex);
+            ui().searchMode, query, ui().searchUi, host.toTabSessions(tabs), activeTabIndex, scope);
         reportSearchError(searchSnapshot.error());
         if (host.profileEnabled) host.frameProfiler.searchNanos = host.frameProfiler.stopwatchNanos();
         var windowInput = chromeInput();
@@ -2623,8 +2633,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             ? new DocumentStatusBarView.Placement(preparation, new Rect(0, rows - 1, 0, 1),
                 new Rect(0, rows - 1, 0, 1), new Rect(0, rows - 1, 0, 1))
             : host.buildStatusBar(state, model, chromePreparation.documentPane().width(), uiSessionState.readingModeSetting,
-                sessionContext.activePresentationIndex(), sessionContext.presentations().size(), searchSnapshot.summary()
-                    + (ui().searchMode && renderPlanBuilder.searchHighlightLimited() ? UiSymbols.label(" · подсветка ограничена") : ""),
+                sessionContext.activePresentationIndex(), sessionContext.presentations().size(),
+                DocumentStatusBarView.Search.describe(searchSnapshot, scope, ui().searchMode && renderPlanBuilder.searchHighlightLimited()),
                 activeDocument().document().formatSummary(), rows - 1);
         statusBarPlacement = new DocumentStatusBarView.Placement(status.text(),
             status.indentation().translate(chromePreparation.documentPane().x(), 0),
@@ -3174,7 +3184,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var context = new SearchCommandHandler.Context(tabs.stream().map(TerminalEditorApp.EditorTab::documentSession).toList(), activeTabIndex,
             uiSessionState.readingModeSetting, ui().searchUi, ui().searchQueryInput.text(), ui().searchReplaceInput.text());
         boolean navigates = command == TuinkCommand.SEARCH_NEXT || command == TuinkCommand.SEARCH_PREVIOUS;
-        if ((!context.readingMode() || navigates) && SearchCommandHandler.requiresDetached(context)) {
+        boolean acrossLogs = navigates && context.options().allTabs() && !context.query().isEmpty()
+            && TabSearchScope.hasLogs(tabs);
+        if (acrossLogs || (!context.readingMode() || navigates) && SearchCommandHandler.requiresDetached(context)) {
             executeDetachedSearch(command, context, source);
             return;
         }
@@ -3249,25 +3261,29 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     private void executeDetachedTabSearch(TuinkCommand command, SearchCommandHandler.Context context, TabUiState source) {
         var targets = context.documents().stream().map(tab -> tab.document().commandTarget(tab.viewId())).toList();
-        var snapshots = context.documents().stream().map(tab -> tab.document().snapshot()).toList();
         TuiDocumentSession active = context.documents().get(context.activeTabIndex());
         var activeView = active.document().view(active.viewId());
         boolean next = command == TuinkCommand.SEARCH_NEXT;
         int originatingIndex = context.activeTabIndex();
         String query = context.query();
         SearchOptions options = SearchController.toSearchOptions(context.options());
+        var scope = context.options().allTabs() ? tabSearchScope(source, query, options) : null;
+        var local = scope == null ? active.document().snapshot() : null;
         var countedLines = source.searchPresentation.navigationIndex(query, options, context.options().allTabs(),
             host.toTabSessions(tabs), originatingIndex);
         notice().info(UiSymbols.label("Searching tabs… Esc cancels"));
         performDetachedFind(command, operation -> {
             var work = dev.tuink.core.SearchOperationContext.cancellable(Long.MAX_VALUE, operation::cancelled);
-            if (context.options().allTabs())
-                return searchNavigator.findAcrossSnapshots(snapshots, originatingIndex, activeView,
-                    query, options, next, countedLines, operation, work);
-            var found = searchNavigator.findAcrossSnapshots(List.of(snapshots.get(originatingIndex)), 0,
+            if (scope != null)
+                return scope.find(searchNavigator, originatingIndex, activeView, next, countedLines, operation, work);
+            var found = searchNavigator.findAcrossSnapshots(List.of(local), 0,
                 activeView, query, options, next, countedLines, operation, work);
             return found == null ? null : new dev.tuink.core.TabSearch.ViewMatch(originatingIndex, found.cursor(), found.anchor());
         }, match -> {
+            if (scope != null && !scope.matches(tabs, query, options)) {
+                notice().info("Search cancelled because a tab changed");
+                return;
+            }
             for (int index = 0; index < targets.size(); index++) {
                 TuiDocumentSession tab = context.documents().get(index);
                 if (!tab.document().ownsView(tab.viewId())
@@ -3276,8 +3292,15 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     return;
                 }
             }
-            if (match == null) { notice().info("Not found"); return; }
+            if (match == null) {
+                notice().info(scope != null && scope.partial() ? "Not found in available text (partial)" : "Not found");
+                return;
+            }
             int index = match.tabIndex();
+            if (scope != null && scope.content(index).ranges() != null) {
+                revealLogMatch(source, scope.content(index), match);
+                return;
+            }
             if (index != activeTabIndex && !prepareSearchNavigation(source, tabs.get(index).uiState())) return;
             TuiDocumentSession tab = context.documents().get(index);
             var applied = tab.document().execute(targets.get(index), new DocumentCommand.Select(
@@ -3288,6 +3311,28 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (index != activeTabIndex) activateTab(index);
             notice().info(next ? "Found next match" : "Found previous match");
         });
+    }
+
+    private void revealLogMatch(TabUiState source, TabContent captured, dev.tuink.core.TabSearch.ViewMatch match) {
+        var destination = tabs.get(match.tabIndex()).uiState();
+        var log = destination.log;
+        if (log.browser.promptingOrReading() || log.exiting()) {
+            notice().info("Wait for the log operation to finish");
+            return;
+        }
+        String query = source.searchQueryInput.text();
+        if (query.length() > 4096 || !log.query.set(query)) {
+            notice().error("Cannot open this query in Log search");
+            return;
+        }
+        var hit = captured.hit(match.anchor().line(), match.anchor().utf16Offset(), match.cursor().utf16Offset());
+        var target = new ReadOnlyView(log);
+        target.pause();
+        target.searchOpen(true);
+        target.view().enableSearchReveal();
+        destination.searchUi = source.searchUi;
+        log.search.select(captured.ranges(), hit, query, SearchController.toSearchOptions(source.searchUi));
+        activateTab(match.tabIndex());
     }
 
     /** Explicit cross-tab search carries values into independent destination controls. */

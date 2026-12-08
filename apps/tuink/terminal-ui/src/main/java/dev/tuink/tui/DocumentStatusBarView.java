@@ -1,6 +1,7 @@
 package dev.tuink.tui;
 
 import dev.tuiframe.geometry.Rect;
+import dev.tuiframe.text.UiSymbols;
 import java.util.List;
 import static dev.tuink.tui.StatusBarLayout.Field;
 import static dev.tuink.tui.StatusBarLayout.Key;
@@ -9,7 +10,26 @@ import static dev.tuink.tui.StatusBarLayout.Key;
 final class DocumentStatusBarView {
     private DocumentStatusBarView() {}
 
-    record Reading(String position, String compactPosition, String tabs, String shortcut, String search) {}
+    record Reading(String position, String compactPosition, String tabs, String shortcut, Search search) {}
+
+    record Search(String text, String compact) {
+        private static final Search EMPTY = new Search("");
+        Search(String text) { this(text, null); }
+
+        static Search describe(SearchPresentation.Snapshot result, TabSearchScope scope, boolean limited) {
+            if (!limited && result.summary().isEmpty()) return EMPTY;
+            String text = limited ? result.summary() + UiSymbols.label(" · подсветка ограничена") : result.summary();
+            if (scope == null || !scope.partial() || !"".equals(result.error())) return new Search(text);
+            String count = result.matchCount() < 0 ? "Searching" : "Find " + result.matchCount();
+            return new Search(text, count + scope.compactLabel());
+        }
+
+        Field field() {
+            if (compact == null) return Field.required(Key.DETAIL, text, text, 65);
+            // Shorten after the position. Keep a partial count and its scope together even in a split pane.
+            return Field.required(Key.DETAIL, text, compact, 85, 75);
+        }
+    }
 
     static String indentationLabel(dev.tuink.editor.language.IndentationSummary summary) {
         return switch (summary.style()) {
@@ -27,7 +47,7 @@ final class DocumentStatusBarView {
             Field.required(Key.POSITION, left.position(), left.compactPosition(), 70),
             Field.required(Key.TABS, left.tabs(), left.tabs(), 80),
             Field.required(Key.SWITCH, left.shortcut(), left.shortcut().isEmpty() ? "" : "Ctrl+P", 100, 20),
-            Field.required(Key.DETAIL, left.search(), left.search(), 65));
+            left.search().field());
         var right = List.of(
             Field.optional(Key.ACCESS, access, 40),
             Field.optional(Key.INDENTATION, "TAB:" + indentation, 35),

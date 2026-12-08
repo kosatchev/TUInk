@@ -1297,8 +1297,19 @@ With the search panel focused, use `Ctrl+F` for the next match, `Ctrl+G` for the
 match and `Ctrl+R` to replace. Activate the `Replace all` button to replace all matches
 in the active tab.
 The `All tabs` option extends matching and next/previous navigation to all open tabs.
+For a Log tab the query captures the same available ranges as Ctrl+F in that tab.
+The count is marked `partial` when a range is missing. A fixed search keeps
+its scope across appends. Change the query or toggle All tabs to refresh it.
+After Ctrl+L or Ctrl+T, `partial · window` means the search covers only the
+displayed byte window. If the file rotates while that window is paused,
+`partial · old window` identifies the retained snapshot. In a narrow pane,
+the count keeps the shorter label `window` or `old window`.
+Ctrl+End in the Log returns to the live tail. Rotation and encoding changes invalidate results
+from the live reader. A match in a Log
+opens its read-only Find at the matched row with the same query and options.
+Use Ctrl+T in the Log for a sequential search through unread data.
 `Replace` and `Replace all` change the active tab.
-A result in another tab carries a copy of the current query, replacement, and
+A result in another editable tab carries a copy of the current query, replacement, and
 options into that tab. The original tab keeps its search; later edits to either
 tab's controls are independent. Ordinary tab switching leaves each search unchanged.
 `Enter` advances to the next match from a text field. Enter or Space activates

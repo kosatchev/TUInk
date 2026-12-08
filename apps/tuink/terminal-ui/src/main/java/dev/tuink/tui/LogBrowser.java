@@ -61,6 +61,13 @@ final class LogBrowser implements AutoCloseable {
     boolean reading() { return jobs.busy(); }
     boolean promptingOrReading() { return prompting() || reading(); }
     boolean browsing() { return viewport != null; }
+    TabContent.Window window() {
+        if (!browsing()) return TabContent.Window.NONE;
+        if (!current()) return TabContent.Window.PREVIOUS;
+        return page.start() == 0 && page.end() == latest.endByteOffset()
+            ? TabContent.Window.NONE : TabContent.Window.CURRENT;
+    }
+
     OpeningPreviewView viewOr(OpeningPreviewView live) { return viewport == null ? live : viewport; }
     boolean available() { return access != null; }
 
@@ -82,7 +89,8 @@ final class LogBrowser implements AutoCloseable {
             return "Чтение " + progress.completedBytes() + (progress.totalBytes() < 0 ? "" : " / " + progress.totalBytes())
                 + UiSymbols.label(" · Esc отмена");
         }
-        if (searching) return primary + (browsing() ? UiSymbols.label(" · в окне") : "");
+        if (searching) return browsing()
+            ? primary + UiSymbols.label(current() ? " · в окне" : " · снимок окна") : primary;
         if (message != null) return message + UiSymbols.label(" · ") + primary;
         if (page == null) return primary;
         boolean current = current();

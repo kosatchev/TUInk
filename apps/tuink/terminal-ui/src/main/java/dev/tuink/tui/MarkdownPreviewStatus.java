@@ -10,9 +10,15 @@ import static dev.tuink.tui.StatusBarLayout.Key;
 final class MarkdownPreviewStatus {
     private MarkdownPreviewStatus() {}
 
-    static String text(MarkdownPreviewState.Placement preview, boolean snapshot,
+    enum Mode {
+        LIVE("live"), SNAPSHOT("snapshot"), UPDATING("updating");
+        final String label;
+        Mode(String label) { this.label = label; }
+    }
+
+    static String text(MarkdownPreviewState.Placement preview, Mode state,
         String encoding, BomKind bom, int tabIndex, int tabCount, int columns) {
-        String mode = snapshot ? "snapshot" : "live";
+        String mode = state.label;
         String position = "", compactPosition = "";
         if (preview.caret() != null && preview.result() != null) {
             position = "Row " + (preview.caret().row() + 1) + "/" + preview.result().lines().size()

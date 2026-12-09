@@ -121,7 +121,8 @@ public class WorkspaceWorkflow<P> {
         }
         return null;
     }
-    private P linkedPreview(ViewId viewId) {
+    /** Unlike the document-wide previewFor lookup, require this specific editing view. */
+    public P linkedPreview(ViewId viewId) {
         P preview = previewFor(viewId);
         return preview != null && ((DocumentPreview.LiveSource) views.preview(preview).source()).viewId().equals(viewId) ? preview : null;
     }

@@ -27,12 +27,17 @@ final class PreviewPresentationView {
         var prepared = WindowChrome.prepare(window, searchBar);
         var surface = window.surface();
         var bounds = prepared.contentBounds(true);
-        if (!preview.active) preview.activate(input.source(), input.tab().generation(), bounds, input.service());
-        else preview.refresh(input.source(), input.tab().generation(), bounds, input.service());
+        var editor = input.tab().source() instanceof DocumentPreview.LiveSource live
+            ? window.context().source(live.viewId()) : null;
+        var log = editor == null ? null : editor.uiState().log;
+        var source = log == null ? input.source() : log.previewSource();
+        if (source == null) preview.waitForLog(bounds, log.previewProblem());
+        else if (!preview.active) preview.activate(source, input.tab().generation(), bounds, input.service());
+        else preview.refresh(source, input.tab().generation(), bounds, input.service());
         preview.syncSearchOptions(SearchController.toSearchOptions(window.tab().searchUi));
         var placement = preview.placement(MarkdownPreviewState.Placement.Focus.NONE);
         var chrome = prepared.finish(new WindowChrome.Content(surface, bounds,
-            status(input, placement, prepared.documentPane().width()), null));
+            status(input, placement, prepared.documentPane().width(), source, log), null));
         preview.prepareSearch(chrome.search());
         placement = preview.placement(MarkdownPreviewState.Placement.Focus.NONE);
         var layers = chrome.layers();
@@ -48,9 +53,14 @@ final class PreviewPresentationView {
             chrome.surface(), layers, chrome.search(), input.fullRedraw());
     }
 
-    private static String status(Input input, MarkdownPreviewState.Placement preview, int columns) {
-        var metadata = input.source().metadata();
-        return MarkdownPreviewStatus.text(preview, input.tab().source() instanceof DocumentPreview.ClosedSnapshot,
+    private static String status(Input input, MarkdownPreviewState.Placement preview, int columns,
+                                 FrozenDocumentSource source, LogModeController log) {
+        if (source == null) return log.previewProblem() == null ? "Preparing Markdown preview…" : "Preview unavailable";
+        var metadata = source.metadata();
+        var mode = log != null && log.previewBehind() ? MarkdownPreviewStatus.Mode.UPDATING
+            : input.tab().source() instanceof DocumentPreview.ClosedSnapshot ? MarkdownPreviewStatus.Mode.SNAPSHOT
+            : MarkdownPreviewStatus.Mode.LIVE;
+        return MarkdownPreviewStatus.text(preview, mode,
             metadata.charset().name(), metadata.bomKind(), input.window().context().activePresentationIndex(),
             input.window().context().presentations().size(), columns);
     }

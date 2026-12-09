@@ -78,6 +78,23 @@ class HeadlessWorkspaceWorkflowTest {
         assertNull(workspace.activePresentation().preview()); assertTrue(preview.state().suspended);
         workspace.remove(source.editing().viewId());
     }
+    @Test void aDocumentPreviewBelongsToOneOfItsEditingViews() {
+        var workspace = new WorkspaceWorkflow<>(new Views());
+        var first = source("shared");
+        var document = first.editing().document();
+        var second = new Attachment(PresentationId.create(), PresentationGroupId.create(),
+            new EditorWorkspace.Editing(document, document.attachView()), null, new ViewState());
+        workspace.addAll(List.of(first, second));
+        var preview = preview(first);
+        workspace.addPreview(preview, first.editing().viewId());
+        assertSame(preview, workspace.linkedPreview(first.editing().viewId()));
+        assertSame(preview, workspace.previewFor(second.editing().viewId()));
+        assertNull(workspace.linkedPreview(second.editing().viewId()));
+        workspace.removePresentation(preview.id());
+        workspace.remove(second.editing().viewId());
+        workspace.remove(first.editing().viewId());
+    }
+
     @Test void reorderingKeepsSelectionAndDocumentMembershipInTheSingleRegistry() {
         var workspace = new WorkspaceWorkflow<>(new Views()); var first = source("first"); var second = source("second");
         workspace.addAll(List.of(first, second)); workspace.activatePresentation(second.id());

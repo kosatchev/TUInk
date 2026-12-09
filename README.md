@@ -257,6 +257,18 @@ protocols. `Ctrl+F` searches preview text, `Ctrl+A` selects all, and `Ctrl+C`
 copies the selection or the whole preview. **Edit → Copy special** also provides **Block source** and **Table as TSV**. Esc leaves Find or cancels a dialog while
 keeping Preview selected.
 
+While Source follows a log, linked Preview renders the last fully prepared
+Markdown document. `Ctrl+P` switches between the two existing tabs, keeping
+each position independent. Open Preview before enabling Log to use this pair.
+`Preview (updating)` means new data is still being processed.
+Copy uses the displayed text. After rotation Preview waits for the new version.
+If the log exceeds the editing limit, a complete preview is unavailable.
+Closing Source while keeping Preview verifies the log in the background.
+If the file disappeared, Preview keeps the last complete text as an unsaved
+draft. If the latest observed data is incomplete, Source stays open.
+Pressing a key during verification cancels the pending close and keeps Source
+in Log mode. The same applies to Save and Save As from Preview.
+
 **Settings → Markdown → Copy as displayed** makes ordinary Preview copy use rendered
 characters: formula layouts, diagram lines and arrows, table frames and quote
 markers. It is off by default and remembered between launches. `Ctrl+C` and
@@ -287,7 +299,9 @@ stays open while TUInk waits for the result; an unconfirmed outcome keeps the ap
 and snapshot open for verification.
 
 Save and Save As remain available in Preview. With Source open they save the
-latest shared buffer even if only its linked Preview remains. Snapshot-only
+latest shared buffer even if only its linked Preview remains. When Source is
+following a log, either command first leaves Log mode and verifies the latest
+complete text. If preparation fails, nothing is saved. Snapshot-only
 previews save the captured raw Markdown
 and its encoding, BOM and line endings through the ordinary version and
 publication checks. Confirmed Save As updates the linked filename and reopen

@@ -239,6 +239,13 @@ final class MarkdownPreviewState implements AutoCloseable {
         pending = service.submit(input.text(), width, immediate || acceptedEnvelope == null ? 0 : 50, notesBodyOnly);
     }
 
+    /** Retire the displayed result immediately on rotation or an unavailable log history. */
+    void waitForLog(Rect bounds, String problem) {
+        if (active) suspend();
+        this.bounds = bounds;
+        error = problem == null ? "" : "Preview unavailable: " + problem;
+    }
+
     void suspend() {
         if (closed) return;
         cancelSourceCaret();
@@ -263,10 +270,16 @@ final class MarkdownPreviewState implements AutoCloseable {
 
     /** Publishes an authoritative frozen-subject change before any replacement layout can finish. */
     boolean adoptExternalSource(FrozenDocumentSource source, long generation) {
+        return adoptExternalSource(source, generation, null);
+    }
+
+    /** A linked log renders under an independent read identity until its owner resumes editing. */
+    boolean adoptExternalSource(FrozenDocumentSource source, long generation, DocumentId owner) {
         Objects.requireNonNull(source);
         if (closed || generation < linkGeneration) return false;
         if (service == null) throw new IllegalStateException("External adoption requires an initialized preview");
-        if (!sourceForFreeze().text().documentId().equals(source.text().documentId()))
+        DocumentId expected = owner == null ? sourceForFreeze().text().documentId() : owner;
+        if (!expected.equals(source.text().documentId()))
             throw new IllegalArgumentException("External source belongs to another document");
         if (resultTarget != null && !resultTarget.matches(source.text().documentId(), source.text().revision())) clearResult();
         captureAnchor(); cancel(); releaseResult();
@@ -421,7 +434,7 @@ final class MarkdownPreviewState implements AutoCloseable {
     }
 
     boolean ready() {
-        return active && !closed && result != null && result.document().documentId().equals(requestedId)
+        return active && !closed && error.isEmpty() && result != null && result.document().documentId().equals(requestedId)
             && result.document().revision() == requestedRevision && result.columns() == requestedWidth
             && requestedBodyOnly == notesBodyOnly && requestedSymbols == UiSymbols.current();
     }

@@ -55,6 +55,55 @@ class MarkdownPreviewEligibilityIntegrationTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(EntryPoint.class)
+    void logSwitchesOnlyTheExistingPairWithoutMovingTheEditorCaret(EntryPoint entry) throws Exception {
+        try (var window = window("paired-log-" + entry, "notes.md")) {
+            window.event(ctrlP());
+            window.await(() -> window.preview().ready());
+            var preview = window.selected();
+            window.event(ctrlP());
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = window.active().uiState().log;
+            window.await(log::baseReady);
+            var source = window.selected();
+            var cursor = window.active().state().getCursor();
+            window.ui.markdownReplaceTabOnToggleSetting = entry == EntryPoint.KEYBOARD || entry == EntryPoint.MOUSE_MENU;
+            window.command(TuinkCommand.SEARCH_OPEN);
+            assertFalse(window.controller.activeSurface().allows(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW));
+            window.command(TuinkCommand.SEARCH_CLOSE);
+            assertTrue(window.controller.activeSurface().allows(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW));
+            openPreview(window, entry);
+            assertSame(preview, window.selected());
+            window.await(() -> window.preview().ready());
+            window.command(TuinkCommand.CURSOR_DOCUMENT_END);
+            int offset = window.preview().cursorOffset();
+            assertTrue(offset > 0);
+            window.event(ctrlP());
+            assertEquals(source.presentationId(), window.selected().presentationId());
+            assertSame(log, window.selected().uiState().log);
+            assertEquals(cursor, window.active().state().getCursor());
+            window.event(ctrlP());
+            assertSame(preview, window.selected());
+            window.await(() -> window.preview().ready());
+            assertEquals(offset, window.preview().cursorOffset());
+            assertEquals(2, window.context.presentations().size());
+        }
+    }
+
+    @Test void logCannotCreateAPreviewFromTheDormantEditor() throws Exception {
+        try (var window = window("unpaired-log", "notes.md")) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var source = window.selected();
+            window.await(source.uiState().log::baseReady);
+            assertFalse(window.controller.activeSurface().allows(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW));
+            window.event(ctrlP());
+            assertEquals(source.presentationId(), window.selected().presentationId());
+            assertNull(window.preview());
+            assertEquals(1, window.context.presentations().size());
+        }
+    }
+
     static Stream<Arguments> namedAdmissions() {
         return Stream.concat(MARKDOWN_NAMES.stream().map(name -> new Object[] {name, true}),
             OTHER_NAMES.stream().map(name -> new Object[] {name, false}))
@@ -101,6 +150,9 @@ class MarkdownPreviewEligibilityIntegrationTest {
             assertFalse(window.controller.activeSurface().allows(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW));
             window.event(ctrlP());
             assertInstanceOf(TerminalEditorApp.EditorTab.class, window.selected(), "a non-Markdown Source cannot reactivate even an existing Preview");
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            window.await(window.active().uiState().log::baseReady);
+            assertFalse(window.controller.activeSurface().allows(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW));
             window.command(TuinkCommand.TAB_NEXT);
             assertEquals(preview.presentationId(), window.selected().presentationId());
             assertSame(preview.uiState(), window.selected().uiState());
@@ -184,19 +236,21 @@ class MarkdownPreviewEligibilityIntegrationTest {
             case MOUSE_MENU -> {
                 window.command(TuinkCommand.MENU_VIEW);
                 window.openMenuSubmenu("markdown");
-                Point at = menuItem(window, "Preview");
+                Point at = previewMenuItem(window);
                 window.pointer(PointerEvent.Kind.PRESS, at.y(), at.x());
                 window.pointer(PointerEvent.Kind.RELEASE, at.y(), at.x());
             }
         }
     }
 
-    private static Point menuItem(EditorWindowFixture window, String label) {
+    private static Point previewMenuItem(EditorWindowFixture window) {
+        // An existing tab can carry the same label above the dropdown.
         for (int row = 0; row < window.height; row++) {
-            int column = window.screenRow(row).indexOf(label);
-            if (column >= 0) return new Point(column + 2, row);
+            String text = window.screenRow(row);
+            int column = text.indexOf("Preview");
+            if (column >= 0 && text.contains("Ctrl+P")) return new Point(column + 2, row);
         }
-        throw new AssertionError("Missing menu item: " + label);
+        throw new AssertionError("Missing Preview menu item");
     }
 
     private static KeyStroke ctrlP() { return KeyStroke.of(KeyStroke.Key.P, KeyStroke.Modifier.CTRL); }

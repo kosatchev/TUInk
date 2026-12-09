@@ -13,8 +13,8 @@ class LogSettingsMenuTest {
         var ui = UiSessionState.from(AppSettings.defaults());
         var controller = new TopMenuController();
         controller.adopt(MenuBar.State.open(TopMenuController.VIEW_INDEX));
-        var ordinary = TestSurfaces.source(ui).withLogMode(false);
-        var log = ordinary.withLogMode(true);
+        var ordinary = TestSurfaces.source(ui);
+        var log = ordinary.withLogMode(ActiveSurface.LogMode.ACTIVE);
         assertFalse(MenuTestSupport.item(view(ui, controller, ordinary), TopMenuController.VIEW_INDEX, TuinkCommand.VIEW_TOGGLE_LOG).indicator().selected());
         assertTrue(MenuTestSupport.item(view(ui, controller, log), TopMenuController.VIEW_INDEX, TuinkCommand.VIEW_TOGGLE_LOG).indicator().selected());
         assertFalse(MenuTestSupport.item(view(ui, controller, ordinary), TopMenuController.VIEW_INDEX, TuinkCommand.VIEW_TOGGLE_LOG).indicator().selected());

@@ -4,16 +4,20 @@ import dev.tuiframe.text.UiSymbols;
 import dev.tuink.workbench.concurrent.DocumentIoController;
 import dev.tuink.workbench.jvm.files.FollowedFile;
 import dev.tuiframe.widget.TextField;
+import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.storage.*;
 import dev.tuink.editor.storage.log.*;
 import java.io.IOException;
+import java.nio.file.NoSuchFileException;
 import java.util.Objects;
 import java.util.function.Consumer;
 
 /** One view's live reader and immutable editor preparation; all provider work stays on workers. */
 final class LogModeController implements AutoCloseable {
     private record Opened(LogTailReader reader, LogFrame frame) {}
-    private record Prepared(DocumentLoad loaded, long generation, long bytes) {}
+    private sealed interface PreparationResult {}
+    private record Prepared(DocumentLoad loaded, long generation, long bytes) implements PreparationResult {}
+    record ExitFailure(String message, NoSuchFileException missingAtPoll) implements PreparationResult {}
 
     final LogTailView view = new LogTailView();
     final LogBrowser browser;
@@ -23,6 +27,9 @@ final class LogModeController implements AutoCloseable {
     final SearchHitProjection projection = new SearchHitProjection();
     private DocumentOpenContext prepareContext;
     private DocumentReadyRange baseRange;
+    private DocumentId previewId;
+    private long previewRevision;
+    private FrozenDocumentSource previewSource;
     private long nextHistory;
     private record HistoryBlock(long generation, String message, long sizeLimit) {
         boolean retryable() { return sizeLimit == 0; }
@@ -49,6 +56,7 @@ final class LogModeController implements AutoCloseable {
     boolean history;
     private String readerFailure;
     private Consumer<DocumentLoad> publishEditor;
+    private Consumer<ExitFailure> exitFailure;
     private Consumer<DocumentLoad> publishBase = ignored -> {};
 
     LogModeController(DocumentResource resource, DocumentOpenMode mode, ResourceMode resourceMode, Runnable wakeup) {
@@ -91,6 +99,7 @@ final class LogModeController implements AutoCloseable {
         awaitingInitialPreparation = false;
         if (stale(generation)) return;
         base = new Prepared(loaded, generation, bytes);
+        previewSource = null;
         if (blocked != null) clearBlock();
         var source = dev.tuink.editor.document.ImmutableLineSources.sourceOfStrings(loaded.lines());
         if (source == null) source = dev.tuink.editor.document.ImmutableLineSources.fromStringBacked(loaded.lines());
@@ -118,15 +127,29 @@ final class LogModeController implements AutoCloseable {
         }
         if (!stale(generation)) {
             blocked = new HistoryBlock(generation, cause.getMessage(), limit);
-            if (sizeLimited() && exiting) cancelExit();
+            if (sizeLimited() && exiting) {
+                rejectExit(new ExitFailure(blocked.message(), null));
+                cancelExit();
+            }
             ranges.historyBlocked(generation);
         }
         wakeup.run();
     }
 
     void admissionFailed(String message) {
-        admissionFailure = message;
+        admissionFailed(new ExitFailure(message, null));
+    }
+
+    private void admissionFailed(ExitFailure failure) {
+        admissionFailure = failure.message();
+        rejectExit(failure);
         wakeup.run();
+    }
+
+    private void rejectExit(ExitFailure failure) {
+        var recipient = exitFailure;
+        exitFailure = null;
+        if (recipient != null) recipient.accept(failure);
     }
 
     private void clearBlock() {
@@ -172,25 +195,65 @@ final class LogModeController implements AutoCloseable {
         }
     }
 
-    private void cancelExit() {
+    void cancelExit() {
         exiting = false;
         publishEditor = null;
+        exitFailure = null;
         wakeup.run();
     }
 
     void disable(Consumer<DocumentLoad> publish) {
-        if (closed || exiting || sizeLimited()) return;
+        disable(publish, null);
+    }
+
+    void disable(Consumer<DocumentLoad> publish, Consumer<ExitFailure> failure) {
+        if (closed || exiting() || sizeLimited()) return;
         admissionFailure = null;
         exiting = true;
         searchOpen = false;
         view.cancelDrag();
         publishEditor = Objects.requireNonNull(publish);
+        exitFailure = failure;
         nextPoll = 0;
         wakeup.run();
     }
 
     boolean exiting() { return exiting || admitting; }
     boolean baseReady() { return base != null; }
+
+    /** A missing file can leave a complete draft, never a partial tail or a previous generation. */
+    DocumentLoad lastCompleteDraft() {
+        var latest = view.latest();
+        if (base == null || latest == null || blocked != null || latest.generation() != base.generation()
+            || latest.observedBytes() > base.bytes() || latest.moreAvailable()
+            || AvailableText.incompatibleEncoding(baseRange.encodingName(), latest.encodingName())) return null;
+        return base.loaded();
+    }
+
+    /** Rendering never authorizes saving. Only the verified exit can publish an editable binding. */
+    FrozenDocumentSource previewSource() {
+        if (base == null || stale(base.generation()) || previewProblem() != null) return null;
+        var latest = view.latest();
+        if (latest != null && AvailableText.incompatibleEncoding(baseRange.encodingName(), latest.encodingName())) return null;
+        if (previewSource == null) {
+            if (previewId == null) previewId = new DocumentId(java.util.UUID.randomUUID().toString());
+            var prepared = TabContent.capture(previewId, ++previewRevision, AvailableText.capture(null, baseRange, null));
+            previewSource = new FrozenDocumentSource(prepared.snapshot(), base.loaded().metadata(), ResourceBinding.unbound(), mode);
+        }
+        return previewSource;
+    }
+
+    String previewProblem() {
+        if (readerFailure != null) return readerFailure;
+        if (sizeLimited()) return "Log exceeds the editing limit";
+        return blocked == null ? null : Objects.requireNonNullElse(blocked.message(), "Cannot prepare log history");
+    }
+
+    boolean previewBehind() {
+        var latest = view.latest();
+        return base == null || latest != null && (latest.generation() != base.generation()
+            || latest.endByteOffset() > base.bytes());
+    }
     void onPreparedBase(Consumer<DocumentLoad> publish) { publishBase = Objects.requireNonNull(publish); }
     String failure() {
         if (readerFailure != null) return readerFailure;
@@ -284,9 +347,14 @@ final class LogModeController implements AutoCloseable {
         LogFrame observed = view.latest();
         context.generation(observed.generation());
         DocumentReadyRange previousRange = baseRange;
-        preparation.submit(() -> {
-            LogFrame frame = forExit ? detached.poll(operation) : null;
-            LogFrame latest = frame == null ? observed : frame;
+        preparation.<PreparationResult>submit(() -> {
+            LogFrame latest = observed;
+            if (forExit) {
+                // Only absence at the first poll allows recovery. A later failure can follow
+                // a new observation that the previous snapshot no longer covers.
+                try { latest = detached.poll(operation); }
+                catch (NoSuchFileException missing) { return new ExitFailure(missing.getMessage(), missing); }
+            }
             context.generation(latest.generation());
             if (previous != null && latest.generation() == previous.generation()) {
                 if (previousRange != null) context.resumeDecoding(previousRange);
@@ -303,9 +371,8 @@ final class LogModeController implements AutoCloseable {
                 return new Prepared(loaded, frozen.generation(), frozen.byteCount());
             }
         }, completion -> {
-            if (completion.succeeded()) {
+            if (completion.value() instanceof Prepared result) {
                 boolean first = base == null;
-                Prepared result = completion.value();
                 if (stale(result.generation())) {
                     prepareContext = null;
                     wakeup.run();
@@ -319,7 +386,8 @@ final class LogModeController implements AutoCloseable {
                     publish.accept(base.loaded());
                 } else if (!forExit && first) publishBase.accept(base.loaded());
             } else {
-                if (forExit && !(completion.failure() instanceof DocumentSizeLimitException))
+                if (completion.value() instanceof ExitFailure failure) admissionFailed(failure);
+                else if (forExit && !(completion.failure() instanceof DocumentSizeLimitException))
                     admissionFailed(completion.failure().getMessage());
                 else preparationFailed(context.generation(), completion.failure());
                 if (forExit && exiting) cancelExit();
@@ -370,7 +438,8 @@ final class LogModeController implements AutoCloseable {
         tail.cancelRead();
         preparation.cancelRead();
         if (reader != null) tail.dispose(reader, LogModeController::closeReader);
-        reader = null; base = null; baseRange = null; prepareContext = null; publishEditor = null;
+        reader = null; base = null; baseRange = null; previewSource = null;
+        prepareContext = null; publishEditor = null; exitFailure = null;
         browser.close(); ranges.close(); search.close(); projection.close();
         tail.close();
         preparation.close();

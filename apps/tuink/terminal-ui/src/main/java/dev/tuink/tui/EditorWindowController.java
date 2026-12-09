@@ -42,6 +42,7 @@ import dev.tuiframe.explorer.Explorer;
 import dev.tuink.editor.language.LanguageId;
 import dev.tuink.editor.clipboard.ClipboardPort;
 import dev.tuink.editor.language.LanguageRegistry;
+import dev.tuink.editor.storage.DocumentLoad;
 import dev.tuink.editor.storage.DocumentResource;
 import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
@@ -1058,7 +1059,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         refreshRelocatedPresentations(List.of(new FileOperationWorkflow.Binding(subject, subject.binding())));
         for (WindowTab tab : sessionContext.presentations()) {
             if (tab instanceof PreviewTab preview && TerminalEditorApp.documentId(tab).equals(subject.documentId()))
-                preview.uiState().preview.adoptExternalSource(previewSource(preview), preview.generation());
+                preview.uiState().preview.adoptExternalSource(previewSource(preview), preview.generation(), preview.documentId());
         }
     }
 
@@ -1070,6 +1071,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         return source.documentSession().document().freezeSource();
     }
 
+    private PreviewTab linkedLogPreview(TerminalEditorApp.EditorTab editor) {
+        var log = editor.uiState().log;
+        if (log == null || log.exiting() || log.browser.promptingOrReading()) return null;
+        var preview = sessionContext.linkedPreview(editor.documentSession().viewId());
+        return preview != null && !preview.replacesSource() ? preview : null;
+    }
+
     private void switchMarkdownPresentation() {
         WindowTab current = sessionContext.activePresentation();
         var reveal = presentationCommands(current).revealSource();
@@ -1078,6 +1086,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             return;
         }
         if (!(current instanceof TerminalEditorApp.EditorTab editor)) return;
+        if (editor.uiState().log != null) {
+            // Log and Preview have independent positions. The dormant editor has neither coordinate map.
+            var linked = linkedLogPreview(editor);
+            if (linked != null) activatePresentation(sessionContext.presentations().indexOf(linked));
+            return;
+        }
         var resultTarget = sourceResultTarget(editor);
         PreviewTab preview = replaceMarkdownTab(editor) ? ensureReplacingPreview(editor) : ensureMarkdownPreview(editor);
         if (preview != null) {
@@ -1091,6 +1105,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private void revealPreviewSource(PreviewTab preview) {
+        if (!preview.replacesSource() && preview.source() instanceof DocumentPreview.LiveSource live
+            && sessionContext.source(live.viewId()).uiState().log != null) {
+            activateTab(sessionContext.indexOf(live.viewId()));
+            return;
+        }
         var state = preview.uiState().preview;
         var resultTarget = state.resultTarget();
         var source = state.ready()
@@ -1130,9 +1149,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (replacingViewBusy(editor)) {
             notice().info("Finish the document operation before switching Markdown views"); return null;
         }
-        PreviewTab paired = sessionContext.previewFor(editor.documentSession().viewId());
-        if (paired != null && (!(paired.source() instanceof DocumentPreview.LiveSource live)
-            || !live.viewId().equals(editor.documentSession().viewId()))) paired = null;
+        PreviewTab paired = sessionContext.linkedPreview(editor.documentSession().viewId());
         if (paired != null && paired.uiState().awaitingAnswer()) {
             notice().info("Finish the Preview dialog before replacing its tab"); return null;
         }
@@ -1596,11 +1613,31 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (log.view.snapshot() == null && source.state().getCurrentResource() != null) {
             source.uiState().closeLog(); eventLoop.invalidate(); return;
         }
-        log.disable(loaded -> admitLogDocument(source, log, loaded, true));
+        log.disable(loaded -> admitLogDocument(source, log, loaded, LogAdmission.EDIT));
     }
 
-    private boolean canAdmitLog(TerminalEditorApp.EditorTab source, LogModeController log,
-                                dev.tuink.editor.storage.DocumentLoad loaded) {
+    /** A dependent action and the switch to editable text must commit in the same owner turn. */
+    private record LogAdmission(BooleanSupplier current, Runnable afterExit) {
+        static final LogAdmission FOLLOW = new LogAdmission(() -> true, null);
+        static final LogAdmission EDIT = new LogAdmission(() -> true, () -> {});
+
+        boolean exitsLog() { return afterExit != null; }
+        boolean requested() { return current.getAsBoolean(); }
+    }
+
+    private TerminalEditorApp.EditorTab logAdmissionTarget(ViewId viewId, LogModeController log, LogAdmission admission) {
+        var target = sessionContext.source(viewId);
+        if (disposed || target == null || target.uiState().log != log) return null;
+        if (admission.requested()) return target;
+        log.cancelExit();
+        return null;
+    }
+
+    private boolean canAdmitLog(TerminalEditorApp.EditorTab source, LogModeController log, DocumentLoad loaded) {
+        if (source.state().isDirty()) {
+            log.admissionFailed("Save the draft before opening another document");
+            return false;
+        }
         if (!(loaded.baseline() instanceof dev.tuink.storage.jvm.FileBaseline file)
             || WorkspaceDocuments.competingEditor(tabs, source.documentSession().document(), file) == null) return true;
         log.admissionFailed("File is already open in another tab. Close that tab before disabling Log mode.");
@@ -1608,48 +1645,45 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private void admitLogDocument(TerminalEditorApp.EditorTab source, LogModeController log,
-                                  dev.tuink.editor.storage.DocumentLoad loaded, boolean finish) {
-            var target = sessionContext.source(source.documentSession().viewId());
-            if (disposed || target == null || target.uiState().log != log) return;
-            var document = target.documentSession().document();
-            var binding = document.binding();
-            if (binding.resource() != null && !Objects.equals(binding.version(), loaded.baseline())) {
-                var prepared = document.prepareExternal(binding);
-                log.compareForAdmission(prepared, loaded, finish, comparison -> pagedText.executeInput(() -> {
-                    var current = sessionContext.source(source.documentSession().viewId());
-                    if (disposed || current == null || current.uiState().log != log) return;
-                    if (!canAdmitLog(current, log, loaded)) return;
-                    try {
-                        if (!document.acceptExternal(prepared, comparison, true)) {
-                            log.admissionFailed("Document changed; retry disabling Log mode"); return;
-                        }
-                    } catch (DocumentEditLimitException exhausted) {
-                        log.admissionFailed(exhausted.getMessage()); return;
+                                  DocumentLoad loaded, LogAdmission admission) {
+        var viewId = source.documentSession().viewId();
+        var target = logAdmissionTarget(viewId, log, admission);
+        if (target == null) return;
+        var document = target.documentSession().document();
+        var binding = document.binding();
+        if (binding.resource() != null && !Objects.equals(binding.version(), loaded.baseline())) {
+            var prepared = document.prepareExternal(binding);
+            log.compareForAdmission(prepared, loaded, admission.exitsLog(), comparison -> pagedText.executeInput(() -> {
+                var current = logAdmissionTarget(viewId, log, admission);
+                if (current == null || !canAdmitLog(current, log, loaded)) return;
+                try {
+                    if (!document.acceptExternal(prepared, comparison, true)) {
+                        log.admissionFailed("Document changed; retry disabling Log mode"); return;
                     }
-                    finishLogAdmission(current, log, loaded, finish);
-                }, 128));
-                return;
-            }
-            // Rotation can keep the path and bytes unchanged while introducing a hard link.
-            boolean unbound = binding.resource() == null;
-            if ((finish || unbound) && !canAdmitLog(target, log, loaded)) return;
-            if (unbound && target.state().isDirty()) {
-                log.admissionFailed("Save the draft before opening another document"); return;
-            }
-            if (unbound) target.documentSession().openPrepared(loaded);
-            finishLogAdmission(target, log, loaded, finish);
+                } catch (DocumentEditLimitException exhausted) {
+                    log.admissionFailed(exhausted.getMessage()); return;
+                }
+                finishLogAdmission(current, loaded, admission);
+            }, 128));
+            return;
+        }
+        // Rotation can keep the path and bytes unchanged while introducing a hard link.
+        boolean unbound = binding.resource() == null;
+        if ((admission.exitsLog() || unbound) && !canAdmitLog(target, log, loaded)) return;
+        if (unbound) target.documentSession().openPrepared(loaded);
+        finishLogAdmission(target, loaded, admission);
     }
 
-    private void finishLogAdmission(TerminalEditorApp.EditorTab target, LogModeController log,
-                                    dev.tuink.editor.storage.DocumentLoad loaded, boolean finish) {
-            sessionContext.replaceRenderPlanBuilder(target.documentSession().viewId(),
-                target.documentSession().newRenderPlanBuilder(host.resolveHighlighter(
-                    JvmDocumentStorage.pathOf(loaded.resource()), sourceSyntax())));
-            if (!finish) { eventLoop.invalidate(); return; }
-            target.uiState().closeLog();
-            restoreOpeningAnchor(sessionContext.source(target.documentSession().viewId()),
-                new OpeningPreviewView.Anchor(true, -Math.max(1, contentRows)));
-            eventLoop.invalidate();
+    private void finishLogAdmission(TerminalEditorApp.EditorTab target, DocumentLoad loaded, LogAdmission admission) {
+        sessionContext.replaceRenderPlanBuilder(target.documentSession().viewId(),
+            target.documentSession().newRenderPlanBuilder(host.resolveHighlighter(
+                JvmDocumentStorage.pathOf(loaded.resource()), sourceSyntax())));
+        if (!admission.exitsLog()) { eventLoop.invalidate(); return; }
+        target.uiState().closeLog();
+        restoreOpeningAnchor(sessionContext.source(target.documentSession().viewId()),
+            new OpeningPreviewView.Anchor(true, -Math.max(1, contentRows)));
+        eventLoop.invalidate();
+        admission.afterExit().run();
     }
 
     private void toggleLogMode() {
@@ -1681,7 +1715,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     private void attachLog(TerminalEditorApp.EditorTab source, LogModeController log) {
         source.uiState().log = log;
-        log.onPreparedBase(loaded -> admitLogDocument(source, log, loaded, false));
+        log.onPreparedBase(loaded -> admitLogDocument(source, log, loaded, LogAdmission.FOLLOW));
         source.uiState().logNotification = host.new NotificationState();
         source.uiState().searchMode = false;
         externalFiles.suspend();
@@ -1816,13 +1850,15 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             return;
         }
         PreviewTab retained = sessionContext.previewFor(viewId);
-        if (replacingViewBusy(tab) && retained != null
-            && retained.source() instanceof DocumentPreview.LiveSource live && live.viewId().equals(viewId)) {
-            notice(UiRecipient.presentation(tab, UiRecipient.Flow.LOCAL)).info("Finish the document operation before closing its view"); return;
-        }
-        if (!tab.uiState().awaitingAnswer() && sessionContext.retainSourceInPreview(viewId)) {
-            cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
-            cancelDocumentPointerInteraction(); invalidatePresentationUi(); return;
+        if (retained != null && retained.source() instanceof DocumentPreview.LiveSource live && live.viewId().equals(viewId)) {
+            if (replacingViewBusy(tab)) {
+                notice(UiRecipient.presentation(tab, UiRecipient.Flow.LOCAL)).info("Finish the document operation before closing its view"); return;
+            }
+            if (!retained.replacesSource() && !tab.uiState().awaitingAnswer()) {
+                if (tab.uiState().log == null) retainSourceInPreview(viewId);
+                else closeLogSource(tab, retained);
+                return;
+            }
         }
         saves.cancelPendingSave(viewId);
         if (!sessionContext.canClose(viewId)) {
@@ -1842,6 +1878,50 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             confirmBarPlacement = null;
         }
         eventLoop.invalidate();
+    }
+
+    private void retainSourceInPreview(ViewId viewId) {
+        if (!sessionContext.retainSourceInPreview(viewId)) return;
+        cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+        cancelDocumentPointerInteraction();
+        invalidatePresentationUi();
+    }
+
+    /** The reader belongs to the closing view. Hand its text to the document before retiring that view. */
+    private void closeLogSource(TerminalEditorApp.EditorTab source, PreviewTab preview) {
+        var owner = UiRecipient.presentation(source, UiRecipient.Flow.LOCAL);
+        var log = source.uiState().log;
+        if (log.sizeLimited()) {
+            notice(owner).warning("Cannot keep a complete Preview. Close Preview first to discard the log."); return;
+        }
+        if (log.exiting() || log.view.snapshot() == null) {
+            notice(owner).info("Wait for the log to finish loading"); return;
+        }
+        long intent = inputIntentRevision;
+        var viewId = source.documentSession().viewId();
+        BooleanSupplier requested = () -> {
+            var linked = sessionContext.previewFor(viewId);
+            return inputIntentRevision == intent && current(owner) && !owner.state().awaitingAnswer()
+                && linked != null && !linked.replacesSource() && linked.presentationId().equals(preview.presentationId());
+        };
+        var retain = new LogAdmission(requested, () -> retainSourceInPreview(viewId));
+        log.disable(loaded -> admitLogDocument(source, log, loaded, retain), failure -> {
+            if (!retain.requested()) return;
+            Path path = JvmDocumentStorage.pathOf(log.resource);
+            var draft = log.lastCompleteDraft();
+            if (draft == null || failure.missingAtPoll() == null
+                || path == null || !path.toString().equals(failure.missingAtPoll().getFile())) {
+                notice(owner).warning("Cannot keep a complete Preview. Source remains open: " + failure.message());
+                return;
+            }
+            // The original path no longer identifies this snapshot. Detach in the same owner turn
+            // as publication, before the retained document can receive a Save command.
+            var document = source.documentSession().document();
+            admitLogDocument(source, log, draft, new LogAdmission(requested, () -> {
+                detachMissingExternal(document, document.binding(), path);
+                retainSourceInPreview(viewId);
+            }));
+        });
     }
 
     /** Window navigation remains reachable while a view owns an input dialog. */
@@ -2440,17 +2520,25 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             && readOnly != null && readOnly.searchOpen()) focus = ActiveSurface.Focus.EDITABLE_TEXT;
         boolean locked = readOnly != null || presentation instanceof TerminalEditorApp.EditorTab source
             && (source.documentSession().document().io().busy() || formatWorkflow.affects(source.documentSession()));
+        var language = presentationLanguage(presentation);
         return new ActiveSurface(presentation.presentationId(), kind, focus, scope,
             uiSessionState.readingModeSetting || kind != ActiveSurface.Kind.SOURCE, locked, documentIo.busy(),
-            terminal.mouseAvailable(), sourceSyntax().available(), uiSessionState.wrapLinesSetting, presentationLanguage(presentation))
+            terminal.mouseAvailable(), sourceSyntax().available(), uiSessionState.wrapLinesSetting, language)
             .withExternal(currentDocumentSubject() != null && currentDocumentSubject().binding().version() != null
                     && !host.externalNotices.busy(TerminalEditorApp.documentId(presentation)),
                 host.externalNotices.visible(TerminalEditorApp.documentId(presentation))
                     && !host.externalNotices.busy(TerminalEditorApp.documentId(presentation)),
                 currentDocumentSubject() != null && currentDocumentSubject().canUndoExternal(),
                 currentDocumentSubject() != null && currentDocumentSubject().canRedoExternal())
-            .withLogMode(logActive())
+            .withLogMode(logMode(presentation, language))
             .withCapabilities(presentationCommands(presentation).capabilities());
+    }
+
+    private ActiveSurface.LogMode logMode(WindowTab presentation, LanguageId language) {
+        if (!(presentation instanceof TerminalEditorApp.EditorTab editor) || editor.uiState().log == null)
+            return ActiveSurface.LogMode.OFF;
+        return language == LanguageId.MARKDOWN && linkedLogPreview(editor) != null
+            ? ActiveSurface.LogMode.WITH_PREVIEW : ActiveSurface.LogMode.ACTIVE;
     }
 
     private void applyUiIntent(InputActionDispatcher.Intent intent) {
@@ -8466,6 +8554,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private boolean handleReadOnlyCommand(ReadOnlyView target, TuinkCommand command) {
         if (command == null) return true;
         if (openingChromeCommand(command) || target.log != null && (command == TuinkCommand.DOCUMENT_OPEN
+            || command == TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW
             || command == TuinkCommand.DOCUMENT_OPEN_ENCODING || command == TuinkCommand.DOCUMENT_RECOVER_DRAFTS))
             return false;
         if (target.log != null && command == TuinkCommand.CURSOR_DOCUMENT_END) {
@@ -8811,6 +8900,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             || documentIo.busy() && (preview || command == TuinkCommand.DOCUMENT_SAVE && currentPresentationPath() != null)) {
             notice().info("A file operation is already in progress"); return;
         }
+        if (preview && source.uiState().log != null) {
+            saveFollowingPreview(source, command);
+            return;
+        }
         if (preview) windowUi.saveOwner(owner, presentation.presentationId());
         else windowUi.forgetSaveOwner(owner);
         UiRecipient recipient = currentRecipient();
@@ -8819,6 +8912,26 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             uiSessionState.confirmOnCloseSetting, host.hasDirtyTabs(tabs), false, viewIndex(recipient), path,
             path != null && SaveTargetPolicy.isReadOnlyFile(path));
         saves.applyAction(recipient, action);
+    }
+
+    /** A linked preview shares the editor buffer, which can lag behind its live reader. */
+    private void saveFollowingPreview(TerminalEditorApp.EditorTab source, TuinkCommand command) {
+        var log = source.uiState().log;
+        if (log.sizeLimited()) {
+            notice().warning("The log exceeds the editing limit and cannot be saved from Preview"); return;
+        }
+        if (log.exiting() || log.view.snapshot() == null) {
+            notice().info("Wait for the log to finish loading"); return;
+        }
+        long intent = inputIntentRevision;
+        var recipient = currentRecipient();
+        notice().info("Preparing the latest log text for saving");
+        var save = new LogAdmission(
+            () -> inputIntentRevision == intent && current(recipient) && !background(recipient) && modalState().isNone(),
+            () -> executeDocumentSaveCommand(command));
+        log.disable(loaded -> admitLogDocument(source, log, loaded, save), failure -> {
+            if (save.requested()) notice(recipient).error("Cannot save the log: " + failure.message());
+        });
     }
 
     private void executeCommonContentCommand(TuinkCommand command) {

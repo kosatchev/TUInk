@@ -67,6 +67,8 @@ class LogModeControllerTest {
             log.preparationFailed(1, new dev.tuink.editor.storage.DocumentSizeLimitException(10L << 30, 1));
             assertTrue(log.sizeLimited());
             assertTrue(log.baseReady());
+            assertNull(log.previewSource());
+            assertTrue(log.previewProblem().contains("editing limit"));
             assertFalse(log.canRetry());
             assertFalse(log.status("live").contains("F5"));
             log.retryHistory();
@@ -100,6 +102,9 @@ class LogModeControllerTest {
             fixture.controller.tick(0, 250);
             assertFalse(fixture.controller.busy());
             assertNull(fixture.controller.progress());
+            var preview = fixture.controller.previewSource();
+            assertSame(preview, fixture.controller.previewSource());
+            assertNull(preview.binding().resource(), "A read snapshot cannot authorize a save");
 
             var appended = frame(1, 2, 200);
             fixture.storage.reader.next = appended;
@@ -111,8 +116,44 @@ class LogModeControllerTest {
             assertNotSame(appended, fixture.controller.view.snapshot());
             fixture.controller.tick(LATER, 250);
             assertSame(appended, fixture.controller.view.snapshot());
+            assertTrue(fixture.controller.previewBehind());
+            assertSame(preview, fixture.controller.previewSource());
             assertEquals(2, fixture.storage.reader.polls);
             assertEquals(1, fixture.storage.reader.freezes, "Following must not recopy the full base on every update");
+        }
+    }
+
+    @Test void recoveryRequiresTheWholeLastObservedGenerationIncludingUndecodedBytes() throws Exception {
+        for (var next : List.of(frame(1, 2, 200), frame(2, 1, 100),
+                new LogFrame(1, 2, 0, 100, 101, List.of("tail"), false, true, false, LogFrame.Change.APPEND))) {
+            try (var fixture = new Fixture()) {
+                var original = fixture.openAndPrepare();
+                var log = fixture.controller;
+                assertSame(original, log.lastCompleteDraft());
+                fixture.storage.reader.next = next;
+                log.tick(LATER, 250);
+                fixture.runTail();
+                log.tick(LATER, 250);
+                assertSame(next, log.view.latest());
+                assertNull(log.lastCompleteDraft());
+            }
+        }
+    }
+
+    @Test void disappearanceAfterTheExitPollCannotOfferTheOlderDraft() throws Exception {
+        try (var fixture = new Fixture()) {
+            fixture.openAndPrepare();
+            var log = fixture.controller;
+            fixture.storage.reader.next = frame(1, 2, 200);
+            fixture.storage.reader.missingDuringVerification = true;
+            var failure = new AtomicReference<LogModeController.ExitFailure>();
+            log.disable(ignored -> fail("the verified version was lost"), failure::set);
+            log.tick(0, 250);
+            fixture.runPreparation();
+            log.tick(0, 250);
+            assertNotNull(failure.get());
+            assertNull(failure.get().missingAtPoll());
+            assertFalse(log.exiting());
         }
     }
 
@@ -355,7 +396,7 @@ class LogModeControllerTest {
             LogFrame next = frame(1, 1, 100);
             int polls, freezes, prepares, captureCloses, closes, editingChecks;
             long lastBytes, lastGeneration;
-            boolean failNextPrepare;
+            boolean failNextPrepare, missingDuringVerification;
             boolean syntheticExtensions, rotateDuringNextExtension;
             int extensions;
             final java.util.List<Long> extensionDecoderRevisions = new java.util.ArrayList<>();
@@ -396,6 +437,7 @@ class LogModeControllerTest {
             @Override public DocumentLoad prepareForEditing(DocumentLoad previous, DocumentOpenMode mode,
                 DocumentOpenContext context) throws IOException {
                 workerOnly(); context.operation().checkCancelled(); editingChecks++;
+                if (missingDuringVerification) throw new java.nio.file.NoSuchFileException("log");
                 if (previous == lastPrepared && lastBytes == next.observedBytes() && lastGeneration == next.generation()) return previous;
                 return LogTailReader.super.prepareForEditing(previous, mode, context);
             }

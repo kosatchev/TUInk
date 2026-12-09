@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
+import dev.tuiframe.runtime.TuiEventLoop;
+import dev.tuink.editor.command.CommandInvocation;
 import dev.tuink.editor.session.document.PreparedDocumentOpen;
 import dev.tuink.editor.storage.*;
 import dev.tuink.editor.storage.log.*;
@@ -323,6 +325,208 @@ class LogModeWindowIntegrationTest {
         append(path, marker);
         window.active().uiState().log.refreshNow();
         pump(window, () -> screen(window).contains(marker));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void savingALinkedPreviewAdmitsTheLatestLogBeforeWriting(boolean saveAs) throws Exception {
+        try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# original"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            append(window.document, "last line");
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("last line"));
+            window.command(TuinkCommand.TAB_NEXT);
+            assertInstanceOf(PreviewTab.class, window.selected());
+            window.command(saveAs ? TuinkCommand.DOCUMENT_SAVE_AS : TuinkCommand.DOCUMENT_SAVE);
+            Path target = saveAs ? directory.resolve("copy.md") : window.document;
+            if (saveAs) {
+                pump(window, () -> window.selected().uiState().modalState.isSaveAs());
+                window.event(KeyStroke.of(KeyStroke.Key.A, KeyStroke.Modifier.CTRL));
+                window.event(new TextInput(target.toString()));
+                window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            }
+            pump(window, () -> window.active().uiState().log == null && !window.documentIo.busy()
+                && window.selected().uiState().modalState.isNone() && Files.exists(target));
+            assertInstanceOf(PreviewTab.class, window.selected());
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            assertNull(window.active().uiState().log);
+            assertEquals(target, JvmDocumentStorage.pathOf(window.active().state().getCurrentResource()));
+            assertEquals(List.of("# original", "last line"), window.active().tabSession().model().snapshotLines());
+            assertEquals("# original\nlast line", Files.readString(target));
+            assertEquals("# original\nlast line", Files.readString(window.document));
+        }
+    }
+
+    @Test void livePreviewDisplaysAndCopiesCompleteLogRevisionsWhileTheEditorStaysUntouched() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# original"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            var editor = window.active().tabSession().model();
+            long revision = editor.revision();
+            window.command(TuinkCommand.TAB_NEXT);
+            pump(window, () -> screen(window).contains("original") && window.selected().uiState().preview.ready());
+            append(window.document, "FIRST_NEW");
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("FIRST_NEW"));
+            window.command(TuinkCommand.EDIT_COPY);
+            assertTrue(window.host.clipboard.text().contains("FIRST_NEW"));
+            var replacement = Files.writeString(directory.resolve("other.md"), "# AFTER_ROTATION");
+            Files.move(replacement, window.document, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("AFTER_ROTATION"));
+            assertFalse(screen(window).contains("FIRST_NEW"));
+            window.command(TuinkCommand.EDIT_COPY);
+            assertTrue(window.host.clipboard.text().contains("AFTER_ROTATION"));
+            assertFalse(window.host.clipboard.text().contains("FIRST_NEW"));
+            assertEquals(revision, editor.revision());
+            assertEquals(List.of("# original"), editor.snapshotLines());
+            assertSame(log, window.active().uiState().log);
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            pump(window, () -> window.active().uiState().log == null);
+            window.command(TuinkCommand.TAB_NEXT);
+            pump(window, () -> screen(window).contains("AFTER_ROTATION"));
+            assertEquals(window.active().documentId(), window.selected().uiState().preview.acceptedEnvelope().text().documentId());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void closingLogSourceRetainsTheLastCompleteTextInPreview(boolean removed) throws Exception {
+        try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# original"))) {
+            window.ui.autoReloadUnmodifiedFilesSetting = removed;
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            var replacement = Files.writeString(directory.resolve("other.md"), "# current\r\nnew line");
+            Files.move(replacement, window.document, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            log.refreshNow();
+            window.command(TuinkCommand.TAB_NEXT);
+            pump(window, () -> screen(window).contains("new line"));
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            if (removed) Files.delete(window.document);
+            else append(window.document, "before close");
+            window.command(TuinkCommand.TAB_CLOSE);
+            pump(window, () -> window.context.presentations().size() == 1 && window.selected() instanceof PreviewTab
+                && screen(window).contains(removed ? "new line" : "before close"));
+            assertNull(window.active().uiState().log);
+            assertEquals(removed, window.active().state().isDirty());
+            assertEquals(removed, window.active().state().getCurrentResource() == null);
+            assertFalse(screen(window).contains("original"));
+
+            var target = directory.resolve("copy.md");
+            window.command(TuinkCommand.DOCUMENT_SAVE_AS);
+            pump(window, () -> window.selected().uiState().modalState.isSaveAs());
+            window.event(KeyStroke.of(KeyStroke.Key.A, KeyStroke.Modifier.CTRL));
+            window.event(new TextInput(target.toString()));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            pump(window, () -> !window.documentIo.busy() && Files.exists(target));
+            assertEquals(removed ? "# current\r\nnew line" : "# current\r\nnew line\nbefore close", Files.readString(target));
+            assertEquals(!removed, Files.exists(window.document));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void interruptedSourceCloseKeepsTheReaderAndCanBeRetried(boolean duringComparison) throws Exception {
+        try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# original"))) {
+            window.ui.autoReloadUnmodifiedFilesSetting = false;
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            var owner = UiRecipient.presentation(window.selected(), UiRecipient.Flow.LOCAL);
+            if (duringComparison) append(window.document, "before close");
+            var close = CommandInvocation.of(TuinkCommand.TAB_CLOSE.id());
+            window.controller.invokeCommand(close, owner);
+            assertTrue(log.exiting());
+            if (duringComparison) {
+                // The verified base is available one owner turn before the comparison can be collected.
+                pump(window, () -> log.lastCompleteDraft() != null && log.lastCompleteDraft().lines().size() == 2);
+                assertTrue(log.exiting());
+                window.controller.handlePoll(new TuiEventLoop.Poll<>(KeyStroke.of(KeyStroke.Key.ARROW_UP), false, false));
+            } else window.controller.invokeCommand(close, owner);
+            pump(window, () -> !log.exiting());
+            assertSame(log, owner.state().log);
+            assertEquals(2, window.context.presentations().size());
+            assertEquals(1, window.active().tabSession().model().lineCount());
+            append(window.document, "still following");
+            log.refreshNow();
+            pump(window, () -> log.view.latest().lines().contains("still following"));
+            // Up pins the visible text as usual, while the reader continues polling.
+            if (duringComparison) window.event(KeyStroke.of(KeyStroke.Key.END, KeyStroke.Modifier.CTRL));
+            pump(window, () -> screen(window).contains("still following"));
+            window.command(TuinkCommand.TAB_CLOSE);
+            pump(window, () -> window.context.presentations().size() == 1 && window.selected() instanceof PreviewTab
+                && screen(window).contains("still following"));
+        }
+    }
+
+    @Test void closingLogSourceCannotRetireAnotherViewAfterASwitch() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# original"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            var source = window.active().uiState();
+            var owner = UiRecipient.presentation(window.selected(), UiRecipient.Flow.LOCAL);
+            window.controller.invokeCommand(CommandInvocation.of(TuinkCommand.TAB_CLOSE.id()), owner);
+            assertTrue(log.exiting());
+            window.controller.invokeCommand(CommandInvocation.of(TuinkCommand.TAB_NEW.id()), owner);
+            pump(window, () -> !log.exiting());
+            assertSame(log, source.log);
+            assertEquals(3, window.context.presentations().size());
+            window.event(new TextInput("other draft"));
+            assertEquals("other draft", window.active().tabSession().model().getLine(0));
+        }
+    }
+
+    @Test void unavailableLogCannotBeRecreatedFromAStalePreview() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# original"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            var source = window.active().uiState();
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            window.command(TuinkCommand.TAB_NEXT);
+            var moved = Files.move(window.document, directory.resolve("moved.md"));
+            window.command(TuinkCommand.DOCUMENT_SAVE);
+            pump(window, () -> !log.exiting() && screen(window).contains("Cannot save the log"));
+            assertSame(log, source.log);
+            assertTrue(window.selected().uiState().modalState.isNone());
+            assertFalse(Files.exists(window.document));
+            assertEquals("# original", Files.readString(moved));
+        }
+    }
+
+    @Test void delayedPreviewSaveCannotOpenADialogInAnotherTab() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# original"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            var source = window.active().uiState();
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            append(window.document, "last line");
+            window.command(TuinkCommand.TAB_NEXT);
+            var preview = UiRecipient.presentation(window.selected(), UiRecipient.Flow.LOCAL);
+            // Both inputs reach the owner before it can collect the worker's result.
+            window.controller.invokeCommand(CommandInvocation.of(TuinkCommand.DOCUMENT_SAVE_AS.id()), preview);
+            assertTrue(log.exiting());
+            window.controller.invokeCommand(CommandInvocation.of(TuinkCommand.TAB_NEW.id()), preview);
+            pump(window, () -> !log.exiting());
+            assertSame(log, source.log);
+            assertTrue(preview.state().modalState.isNone());
+            assertTrue(window.selected().uiState().modalState.isNone());
+            window.event(new TextInput("other draft"));
+            assertEquals("other draft", window.active().tabSession().model().getLine(0));
+            assertEquals("# original\nlast line", Files.readString(window.document));
+        }
     }
 
     private LogModeController openOversizeLog(EditorWindowFixture window) throws Exception {

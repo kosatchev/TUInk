@@ -96,7 +96,8 @@ class MarkdownPreviewStatusTest {
     }
 
     private static String status(MarkdownPreviewState.Placement p, boolean snapshot, BomKind bom, int columns) {
-        return MarkdownPreviewStatus.text(p, snapshot, "UTF-8", bom, 1, 2, columns);
+        return MarkdownPreviewStatus.text(p, snapshot ? MarkdownPreviewStatus.Mode.SNAPSHOT
+            : MarkdownPreviewStatus.Mode.LIVE, "UTF-8", bom, 1, 2, columns);
     }
 
     private static MarkdownPreviewState.Placement placement(boolean searching, String query,

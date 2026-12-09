@@ -2235,6 +2235,7 @@ public class TerminalEditorApp {
         @Override public EditorTab source(ViewId view) { return (EditorTab) super.source(view); }
         @Override public EditorTab active() { return (EditorTab) super.active(); }
         @Override public PreviewTab previewFor(ViewId view) { return (PreviewTab) super.previewFor(view); }
+        @Override public PreviewTab linkedPreview(ViewId view) { return (PreviewTab) super.linkedPreview(view); }
         EditorTab linkPreview(PreviewTab preview, EditorTab source) { return (EditorTab) super.linkPreview(preview, source); }
         EditorTab linkPreview(PreviewTab preview, EditorTab source, boolean activate) { return (EditorTab) super.linkPreview(preview, source, activate); }
         EditorTab replacePreviewWithSource(PreviewTab preview, EditorTab source, boolean activate) { return (EditorTab) super.replacePreviewWithSource(preview, source, activate); }

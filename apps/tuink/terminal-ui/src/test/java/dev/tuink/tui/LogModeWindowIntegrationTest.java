@@ -7,6 +7,7 @@ import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
 import dev.tuiframe.runtime.TuiEventLoop;
 import dev.tuink.editor.command.CommandInvocation;
+import dev.tuink.editor.format.DocumentEncoding;
 import dev.tuink.editor.session.document.PreparedDocumentOpen;
 import dev.tuink.editor.storage.*;
 import dev.tuink.editor.storage.log.*;
@@ -28,6 +29,7 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Real window routing and file-backed workers; no log controller shortcuts replace user input. */
@@ -833,6 +835,114 @@ class LogModeWindowIntegrationTest {
         window.event(new TextInput(query));
     }
 
+    @ParameterizedTest
+    @EnumSource(value = DocumentEncoding.class, names = {"UTF8", "UTF8_BOM", "UTF16LE_BOM", "UTF16BE_BOM"})
+    void localFindMarksOnlyCurrentResidentLogMatchesWithoutChangingTheCount(DocumentEncoding format) throws Exception {
+        assertLocalLogMarker(format, List.of("plain"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {10_000, 10_001})
+    void aShortLogKeepsItsMarkerAcrossTheActiveDocumentsBackgroundSearchThreshold(int rows) throws Exception {
+        assertLocalLogMarker(DocumentEncoding.UTF8_BOM, java.util.Collections.nCopies(rows, "plain"));
+    }
+
+    private void assertLocalLogMarker(DocumentEncoding format, List<String> active) throws Exception {
+        try (var window = new EditorWindowFixture(directory, "0.txt", false, active)) {
+            window.resize(24, 120);
+            String bom = format.bomKind() == BomKind.NONE ? "" : "\ufeff";
+            var path = Files.writeString(directory.resolve("a.log"), bom + "OLDKEY", format.charset());
+            openLastFile(window, path);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            window.command(TuinkCommand.SEARCH_OPEN);
+            window.event(new TextInput("OLDKEY"));
+            pump(window, () -> screen(window).contains("[#a.log"));
+            assertTrue(screen(window).contains("Find 0"));
+            var replacement = Files.writeString(directory.resolve("new.log"), bom + "NEWKEY", format.charset());
+            Files.move(replacement, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            log.refreshNow();
+            pump(window, () -> log.view.latest().lines().contains("NEWKEY"));
+            pump(window, () -> screen(window).contains("[a.log"));
+            assertFalse(screen(window).contains("[#a.log"));
+            window.event(KeyStroke.of(KeyStroke.Key.A, KeyStroke.Modifier.CTRL));
+            window.event(new TextInput("NEWKEY"));
+            pump(window, () -> screen(window).contains("[#a.log"));
+            assertTrue(screen(window).contains("Find 0"));
+            assertFalse(log.searchOpen);
+            assertTrue(log.view.following());
+        }
+    }
+
+    @Test void localFindOmitsUnconfirmedMarkersForAFileOutsideTheLogWindow() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "a.log", false, lines(16000))) {
+            window.resize(24, 120);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            awaitLog(window);
+            submit(window, KeyStroke.Key.L, "112000");
+            pump(window, () -> screen(window).contains("ROW8000"));
+            openLastFile(window, Files.writeString(directory.resolve("z.txt"), "plain"));
+            window.command(TuinkCommand.SEARCH_OPEN);
+            window.event(new TextInput("ROW0000"));
+            pump(window, () -> screen(window).contains("Find 0"));
+            assertFalse(screen(window).contains("[#a.log"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void allTabsDropsUnreadableLogMatchesUntilTheNextSuccessfulPoll(boolean missing) throws Exception {
+        try (var window = new EditorWindowFixture(directory, "a.log", false, List.of("OLDKEY"))) {
+            window.resize(24, 120);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            openLastFile(window, Files.writeString(directory.resolve("z.txt"), "plain"));
+            findAcrossTabs(window, "OLDKEY");
+            pump(window, () -> screen(window).contains("Find 1 in 2 tabs · fixed"));
+
+            var moved = Files.move(window.document, directory.resolve("moved.log"));
+            if (!missing) Files.write(window.document, new byte[] {(byte) 0xff, (byte) 0xfe, 65, 0});
+            log.refreshNow();
+            pump(window, () -> log.previewProblem() != null);
+            pump(window, () -> screen(window).contains("Find 0 in 2 tabs · partial · log unavailable"));
+            assertWindowCountAfterResize(window, 0, "log unavailable");
+            assertFalse(screen(window).contains("[#a.log"));
+            window.command(TuinkCommand.SEARCH_NEXT);
+            pump(window, () -> screen(window).contains("Not found in available text"));
+            assertNull(window.active().uiState().log);
+
+            Files.move(moved, window.document, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            log.refreshNow();
+            // After a rotation the query can capture the live tail before history is prepared.
+            pump(window, () -> screen(window).contains("Find 1 in 2 tabs"));
+            assertFalse(screen(window).contains("log unavailable"));
+            window.command(TuinkCommand.SEARCH_NEXT);
+            pump(window, () -> log.searchOpen && selectedText(log).equals("OLDKEY"));
+        }
+    }
+
+    @Test void aNewSearchFromAnotherTabSkipsUnreadableLogsAndKeepsOtherTabsSearchable() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "a.log", false, List.of("OLDKEY"))) {
+            window.resize(24, 120);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            openLastFile(window, Files.writeString(directory.resolve("z.txt"), "plain OLDKEY"));
+            Files.write(window.document, new byte[] {(byte) 0xff}, StandardOpenOption.APPEND);
+            log.refreshNow();
+            pump(window, () -> log.previewProblem() != null);
+            window.command(TuinkCommand.SEARCH_OPEN);
+            window.event(new TextInput("OLDKEY"));
+            pump(window, () -> screen(window).contains("Find 1"));
+            assertFalse(screen(window).contains("[#a.log"));
+            window.active().uiState().searchUi = new SearchController.SearchUiOptions(false,
+                dev.tuink.editor.search.SearchOptions.MatchMode.SUBSTRING, true);
+            pump(window, () -> screen(window).contains("Find 1 in 2 tabs · partial · log unavailable"));
+            assertFalse(screen(window).contains("[#a.log"));
+            assertEquals("OLDKEY", log.view.latest().lines().getFirst());
+        }
+    }
+
     @Test void allTabsFindsAnAppendAndRetiresTheHitAcrossRotation() throws Exception {
         try (var window = new EditorWindowFixture(directory, "a.log", false, List.of("start"))) {
             window.command(TuinkCommand.VIEW_TOGGLE_LOG);
@@ -890,7 +1000,9 @@ class LogModeWindowIntegrationTest {
         }
     }
 
-    @Test void allTabsRelabelsThePausedWindowOnRotationAndStillNavigatesItsText() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void allTabsRelabelsThePausedWindowOnRotationAndStillNavigatesItsText(boolean unreadable) throws Exception {
         try (var window = new EditorWindowFixture(directory, "a.log", false, lines(16000))) {
             window.resize(24, 120);
             window.command(TuinkCommand.VIEW_TOGGLE_LOG);
@@ -901,6 +1013,7 @@ class LogModeWindowIntegrationTest {
             findAcrossTabs(window, "ROW8000");
             pump(window, () -> screen(window).contains("Find 1 in 2 tabs"));
             var replacement = Files.writeString(directory.resolve("new.log"), "rotated");
+            if (unreadable) Files.write(replacement, new byte[]{(byte) 0xff});
             Files.move(replacement, window.document, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             log.refreshNow();
             pump(window, () -> screen(window).contains("Find 1 in 2 tabs · partial · old window"));
@@ -908,6 +1021,30 @@ class LogModeWindowIntegrationTest {
             window.command(TuinkCommand.SEARCH_NEXT);
             pump(window, () -> log.searchOpen && screen(window).contains("ROW8000|entry"));
             assertTrue(screen(window).contains("снимок"), () -> screen(window));
+        }
+    }
+
+    @Test void allTabsKeepsBothTheOldWindowAndTheUnavailableLogVisible() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "a.log", false, lines(16000))) {
+            window.resize(24, 140);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var paused = awaitLog(window);
+            submit(window, KeyStroke.Key.L, "112000");
+            pump(window, () -> screen(window).contains("ROW8000"));
+            var second = Files.writeString(directory.resolve("b.log"), "ROW8000");
+            openLastFile(window, second);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var live = awaitLog(window);
+            openLastFile(window, Files.writeString(directory.resolve("z.txt"), "plain"));
+            findAcrossTabs(window, "ROW8000");
+            pump(window, () -> screen(window).contains("Find 2 in 3 tabs"));
+            Files.delete(window.document);
+            Files.delete(second);
+            paused.refreshNow();
+            live.refreshNow();
+            pump(window, () -> screen(window).contains("Find 1 in 3 tabs · partial · old window · log unavailable"));
+            window.resize(24, 49);
+            assertTrue(screen(window).contains("Find 1 · old window · error"), () -> screen(window));
         }
     }
 

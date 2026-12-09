@@ -12,9 +12,12 @@ import dev.tuink.core.SearchOperationContext;
 import dev.tuink.core.SearchLineIndex;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentSnapshot;
+import dev.tuink.editor.document.ImmutableLineSource;
 import dev.tuink.editor.document.TextReadPendingException;
 import dev.tuink.editor.storage.StorageOperation;
+import java.util.BitSet;
 import java.util.List;
+import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import java.util.function.LongSupplier;
 import java.util.concurrent.CancellationException;
@@ -23,6 +26,8 @@ import java.util.concurrent.CancellationException;
 final class SearchPresentation implements AutoCloseable {
     static final long INTERACTIVE_SEARCH_WORK_LIMIT = 8_000_000L;
     static final long IMMEDIATE_COUNT_MAX_UTF16 = 2L * 1024 * 1024;
+    private static final int INTERACTIVE_LINES = 10_000;
+    private static final long INTERACTIVE_UTF16 = 1_000_000L;
     private final SearchMatchCountCache matchCountCache = new SearchMatchCountCache();
     private final TabMatchCache tabMatchCache = new TabMatchCache();
     private final long maximumWork;
@@ -112,11 +117,11 @@ final class SearchPresentation implements AutoCloseable {
 
     Snapshot resolve(boolean active, String query, SearchController.SearchUiOptions ui,
         List<TabSession> tabs, int activeIndex) {
-        return resolve(active, query, ui, tabs, activeIndex, null);
+        return resolve(active, query, ui, tabs, activeIndex, null, index -> null);
     }
 
     Snapshot resolve(boolean active, String query, SearchController.SearchUiOptions ui,
-        List<TabSession> tabs, int activeIndex, TabSearchScope scope) {
+        List<TabSession> tabs, int activeIndex, TabSearchScope scope, IntFunction<TabContent> logAt) {
         if (!active) {
             cancelDetached();
             failedKey = null;
@@ -137,13 +142,17 @@ final class SearchPresentation implements AutoCloseable {
         if (key.equals(detachedKey) && (!allTabs || detachedTabsRevision == tabsRevision)
                 && mixedScope == scope) {
             collect();
-            if (pending == null && detachedSnapshot.tabMatchFlags().length != tabs.size()) {
-                boolean[] flags = new boolean[tabs.size()];
-                if (!allTabs) flags[activeIndex] = detachedSnapshot.matchCount() > 0;
+            if (pending != null) return pending.snapshot();
+            boolean[] flags = detachedSnapshot.tabMatchFlags();
+            if (!allTabs && detachedSnapshot.matchCount() >= 0) {
+                // A log may change while this local count and its navigation index stay valid.
+                flags = tabMatchCache.resolve(tabs, query, options, tabsRevision, maximumWork,
+                    activeIndex, detachedSnapshot.matchCount() > 0, logAt);
+            } else if (flags.length != tabs.size()) flags = new boolean[tabs.size()];
+            if (flags != detachedSnapshot.tabMatchFlags())
                 detachedSnapshot = new Snapshot(detachedSnapshot.query(), options, detachedSnapshot.matchCount(),
                     detachedSnapshot.summary(), flags, detachedSnapshot.error());
-            }
-            return pending == null ? detachedSnapshot : pending.snapshot();
+            return detachedSnapshot;
         }
         cancelDetached();
         if (scope != null) {
@@ -175,8 +184,8 @@ final class SearchPresentation implements AutoCloseable {
             failedKey = null;
             // Markers share the same detached fallback: a cache miss in an inactive
             // tab must never force the rendering owner to read its backing file.
-            flags = tabMatchCache.resolve(tabs.size(), query, options, tabsRevision, maximumWork,
-                allTabs ? -1 : activeIndex, count > 0, () -> findTabsWithMatches(tabs, query, options, allTabs, activeIndex));
+            flags = tabMatchCache.resolve(tabs, query, options, tabsRevision, maximumWork,
+                allTabs ? -1 : activeIndex, count > 0, logAt);
         } catch (TextReadPendingException missing) {
             return startDetached(key, tabsRevision, tabs, activeIndex);
         } catch (SearchException limit) {
@@ -195,15 +204,15 @@ final class SearchPresentation implements AutoCloseable {
 
     /** Metadata for provider-backed sources, bounded length inspection for resident buffers. */
     static boolean requiresDetachedModel(TextModel model) {
-        if (model.lineCount() > 10_000) return true;
+        if (model.lineCount() > INTERACTIVE_LINES) return true;
         if (model.hasPersistentStorage()) {
             long units = model.captureLineSource().utf16Length();
-            return units < 0 || units > 1_000_000L;
+            return units < 0 || units > INTERACTIVE_UTF16;
         }
         long units = 0;
         for (int line = 0; line < model.lineCount(); line++) {
             units += model.lineLength(line);
-            if (units > 1_000_000L) return true;
+            if (units > INTERACTIVE_UTF16) return true;
         }
         return false;
     }
@@ -401,22 +410,37 @@ final class SearchPresentation implements AutoCloseable {
         return hash ^ tabs.size();
     }
 
+    private static ImmutableLineSource markerText(TabContent log) {
+        var source = log.residentLogText();
+        if (source == null || source.lineCount() > INTERACTIVE_LINES) return null;
+        long length = source.utf16Length();
+        return length >= 0 && length <= INTERACTIVE_UTF16 ? source : null;
+    }
+
+    private static boolean containsMatch(SearchMatcher matcher, int count, IntFunction<? extends CharSequence> lines) {
+        for (int line = 0; line < count; line++)
+            if (matcher.findFirstAtOrAfter(lines.apply(line), 0) != null) return true;
+        return false;
+    }
+
     private static boolean[] findTabsWithMatches(List<TabSession> tabs, String query, SearchOptions options,
-                                                  boolean allTabs, int activeIndex) {
-        boolean[] flags = new boolean[tabs.size()];
+        int activeIndex, IntFunction<TabContent> logAt, boolean[] previous, BitSet changed) {
+        boolean[] flags = previous == null ? new boolean[tabs.size()] : previous.clone();
         SearchMatcher matcher = SearchMatcher.compile(query, options);
         for (int index = 0; index < tabs.size(); index++) {
+            if (index == activeIndex || previous != null && !changed.get(index)) continue;
+            var log = logAt.apply(index);
+            if (log != null) {
+                var text = markerText(log);
+                flags[index] = text != null && containsMatch(matcher, text.lineCount(), text::lineText);
+                continue;
+            }
             TextModel candidate = tabs.get(index).model();
             // Inactive disk-backed documents are optional decoration. Reading
             // them would turn one local query into unrelated file-wide I/O.
-            if (!allTabs && index != activeIndex
-                && (candidate.hasPersistentStorage() || requiresDetachedModel(candidate))) continue;
-            for (int line = 0; line < candidate.lineCount(); line++) {
-                if (matcher.findFirstAtOrAfter(candidate.lineText(line), 0) != null) {
-                    flags[index] = true;
-                    break;
-                }
-            }
+            boolean eligible = activeIndex < 0
+                || !candidate.hasPersistentStorage() && !requiresDetachedModel(candidate);
+            flags[index] = eligible && containsMatch(matcher, candidate.lineCount(), candidate::lineText);
         }
         return flags;
     }
@@ -426,19 +450,50 @@ final class SearchPresentation implements AutoCloseable {
         private String query;
         private SearchOptions options;
         private long tabsFingerprint = Long.MIN_VALUE;
+        private LogRevision[] logs = new LogRevision[0];
         private boolean[] flags = new boolean[0];
         private boolean failed;
-        private int fallbackActiveIndex = -1;
-        private boolean[] fallbackFlags = new boolean[0];
+        private int countedTab = -1;
 
-        private boolean[] resolve(int tabCount, String query, SearchOptions options,
-            long tabsFingerprint, long maximumWork, int activeIndex, boolean activeMatches, Supplier<boolean[]> compute) {
+        /** Keep only identity and revision. Background searches must not pin old log text. */
+        private record LogRevision(DocumentId id, long revision) {
+            static final LogRevision UNAVAILABLE = new LogRevision(null, 0);
+
+            static LogRevision current(TabContent log, LogRevision previous) {
+                if (log == null) return null;
+                if (markerText(log) == null) return UNAVAILABLE;
+                var text = log.snapshot();
+                if (previous != null && text.documentId().equals(previous.id) && text.revision() == previous.revision)
+                    return previous;
+                return new LogRevision(text.documentId(), text.revision());
+            }
+        }
+
+        private BitSet changedLogs(int tabCount, IntFunction<TabContent> logAt) {
+            if (logs.length != tabCount) logs = new LogRevision[tabCount];
+            BitSet changed = null;
+            for (int i = 0; i < tabCount; i++) {
+                var revision = LogRevision.current(logAt.apply(i), logs[i]);
+                if (logs[i] == revision) continue;
+                logs[i] = revision;
+                if (changed == null) changed = new BitSet(tabCount);
+                changed.set(i);
+            }
+            return changed;
+        }
+
+        private boolean[] resolve(List<TabSession> tabs, String query, SearchOptions options,
+            long tabsFingerprint, long maximumWork, int activeIndex, boolean activeMatches, IntFunction<TabContent> logAt) {
+            int tabCount = tabs.size();
+            var changed = changedLogs(tabCount, logAt);
             boolean cached = this.query != null && this.query.equals(query)
                 && this.options != null && this.options.equals(options)
-                && this.tabsFingerprint == tabsFingerprint && this.flags.length == tabCount;
-            if (!cached) {
+                && this.tabsFingerprint == tabsFingerprint && this.flags.length == tabCount && countedTab == activeIndex;
+            if (!cached || changed != null) {
+                boolean[] previous = cached && !failed ? flags : null;
                 try {
-                    flags = SearchWorkBudget.run(maximumWork, compute);
+                    flags = SearchWorkBudget.run(maximumWork,
+                        () -> findTabsWithMatches(tabs, query, options, activeIndex, logAt, previous, changed));
                     failed = false;
                 } catch (SearchException limit) {
                     // Cache the failed scan as well: cursor-only frames must not
@@ -446,18 +501,12 @@ final class SearchPresentation implements AutoCloseable {
                     flags = new boolean[tabCount];
                     failed = true;
                 }
+                // The exact count already answers this question, even for worker-only text.
+                if (activeIndex >= 0) flags[activeIndex] = activeMatches;
+                countedTab = activeIndex;
                 this.query = query;
                 this.options = options;
                 this.tabsFingerprint = tabsFingerprint;
-                fallbackActiveIndex = -1;
-            }
-            if (failed && activeIndex >= 0) {
-                if (fallbackActiveIndex != activeIndex || fallbackFlags[activeIndex] != activeMatches) {
-                    fallbackFlags = new boolean[tabCount];
-                    fallbackFlags[activeIndex] = activeMatches;
-                    fallbackActiveIndex = activeIndex;
-                }
-                return fallbackFlags;
             }
             return flags;
         }

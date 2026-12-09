@@ -2618,7 +2618,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var scope = ui().searchMode && ui().searchUi.allTabs() && !query.isEmpty() && TabSearchScope.hasLogs(tabs)
             ? tabSearchScope(ui(), query, SearchController.toSearchOptions(ui().searchUi)) : null;
         SearchPresentation.Snapshot searchSnapshot = ui().searchPresentation.resolve(
-            ui().searchMode, query, ui().searchUi, host.toTabSessions(tabs), activeTabIndex, scope);
+            ui().searchMode, query, ui().searchUi, host.toTabSessions(tabs), activeTabIndex, scope,
+            index -> TabContent.captureLog(tabs.get(index)));
         reportSearchError(searchSnapshot.error());
         if (host.profileEnabled) host.frameProfiler.searchNanos = host.frameProfiler.stopwatchNanos();
         var windowInput = chromeInput();

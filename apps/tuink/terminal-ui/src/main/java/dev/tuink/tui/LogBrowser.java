@@ -45,8 +45,8 @@ final class LogBrowser implements AutoCloseable {
     void attach(LogTailReader reader) { access = reader.byteAccess().orElse(null); }
 
     void collect(LogFrame frame) {
-        if (access == null || frame == null) return;
-        if (latest != null && (latest.generation() != frame.generation()
+        if (access == null) return;
+        if (latest != null && (frame == null || latest.generation() != frame.generation()
                 || !latest.encodingName().equals(frame.encodingName()))) {
             cancel();
             previousHit = -1;
@@ -94,7 +94,8 @@ final class LogBrowser implements AutoCloseable {
         if (message != null) return message + UiSymbols.label(" · ") + primary;
         if (page == null) return primary;
         boolean current = current();
-        String label = current ? "Лог · пауза · байт " : "Файл изменился · снимок · байт ";
+        String label = current ? "Лог · пауза · байт "
+            : latest == null ? "Лог · снимок · байт " : "Файл изменился · снимок · байт ";
         return UiSymbols.label(label) + position() + " / " + (current ? latest.endByteOffset() : source.bytes())
             + (page.firstLine() == 0 ? UiSymbols.label(" · строки окна") : "")
             + (page.leadingPartial() || page.trailingPartial() ? UiSymbols.label(" · фрагмент") : "")
@@ -167,7 +168,7 @@ final class LogBrowser implements AutoCloseable {
     }
 
     private boolean current() {
-        return source.matches(latest);
+        return latest != null && source.matches(latest);
     }
 
     private void submit() {

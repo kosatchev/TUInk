@@ -21,7 +21,6 @@ final class LogModeController implements AutoCloseable {
 
     final LogTailView view = new LogTailView();
     final LogBrowser browser;
-    OpeningPreviewView activeRanges() { return browser.viewOr(ranges); }
     final OpeningPreviewView ranges = new OpeningPreviewView();
     final PartialSearchController search = new PartialSearchController();
     final SearchHitProjection projection = new SearchHitProjection();
@@ -81,6 +80,14 @@ final class LogModeController implements AutoCloseable {
 
     FollowedFile followedFile() {
         return new FollowedFile(resource, mode, resourceMode);
+    }
+
+    OpeningPreviewView activeRanges() { return browser.viewOr(ranges); }
+
+    /** A deliberately opened byte window remains searchable as a labelled snapshot. */
+    TabContent searchContent() {
+        if (readerFailure != null && !browser.browsing()) return TabContent.UNAVAILABLE;
+        return activeRanges().content(browser.window());
     }
 
     void adoptOpening(dev.tuink.editor.session.document.PreparedDocumentOpen.LogOpening opening) {
@@ -272,7 +279,7 @@ final class LogModeController implements AutoCloseable {
         tail.collect();
         if (closed) return;
         preparation.collect();
-        browser.collect(view.latest());
+        browser.collect(readerFailure == null ? view.latest() : null);
         if (ranges.collect() | search.collect() | projection.collect()) wakeup.run();
         if (searchOpen) search.update(activeRanges().searchAvailable(), query.text(), search.options());
         search.tick();

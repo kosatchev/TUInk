@@ -1,5 +1,6 @@
 package dev.tuink.storage.jvm;
 
+import dev.tuink.editor.storage.BomKind;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.DocumentOpenContext;
 import dev.tuink.editor.storage.DocumentLoad;
@@ -39,7 +40,7 @@ final class JvmLogTailReader implements LogTailReader {
     private int length;
     private byte[] preceding = new byte[0], anchor = new byte[0];
     private DocumentOpenMode decoderMode;
-    private boolean utf8Bom, dirty = true, closed;
+    private boolean dirty = true, closed;
     private LogFrame.Change change = LogFrame.Change.INITIAL;
     private LogFrame latest;
     private final JvmLogByteAccess navigation = new JvmLogByteAccess(this);
@@ -100,12 +101,13 @@ final class JvmLogTailReader implements LogTailReader {
             if (latest.moreAvailable()) {
                 latest = new LogFrame(latest.generation(), ++sequence, latest.startByteOffset(),
                     latest.endByteOffset(), boundary, latest.lines(), latest.leadingPartial(),
-                    latest.trailingPartial(), false, LogFrame.Change.UNCHANGED, latest.lineByteOffsets(), latest.encodingName());
+                    latest.trailingPartial(), false, LogFrame.Change.UNCHANGED, latest.lineByteOffsets(),
+                    latest.encodingName(), latest.bomKind());
             }
             return latest;
         }
         dirty = true;
-        selectEncoding(operation);
+        BomKind bomKind = selectEncoding(boundary, operation);
         if (latest == null || length == 0 || boundary - offset > window.length) {
             long from = Math.max(0, boundary - window.length);
             windowOffset = from;
@@ -132,12 +134,12 @@ final class JvmLogTailReader implements LogTailReader {
         offset = boundary;
         anchor = Arrays.copyOfRange(window, Math.max(0, length - 32), length);
         Decoded decoded;
-        try { decoded = decode(); }
+        try { decoded = decode(bomKind); }
         catch (java.nio.charset.CharacterCodingException malformed) {
-            if (options.openMode() != DocumentOpenMode.DETECT || decoderMode != DocumentOpenMode.UTF_8 || utf8Bom)
+            if (options.openMode() != DocumentOpenMode.DETECT || decoderMode != DocumentOpenMode.UTF_8 || bomKind != BomKind.NONE)
                 throw new IOException("Invalid " + charset(decoderMode).name() + " log input", malformed);
             decoderMode = DocumentOpenMode.WINDOWS_1251;
-            try { decoded = decode(); }
+            try { decoded = decode(bomKind); }
             catch (java.nio.charset.CharacterCodingException invalidLegacy) {
                 throw new IOException("Invalid log input", invalidLegacy);
             }
@@ -151,7 +153,7 @@ final class JvmLogTailReader implements LogTailReader {
         java.util.List<Long> offsets = byteOffsets(decoded.text(), fragment.starts(), windowOffset + decoded.skipped());
         latest = new LogFrame(generation, ++sequence, offsets.get(0), complete,
             boundary, fragment.lines(), fragment.clipped() || decoded.leadingPartial(), partial,
-            input.size() > boundary, change, offsets, charset(decoderMode).name());
+            input.size() > boundary, change, offsets, charset(decoderMode).name(), bomKind);
         dirty = false;
         change = LogFrame.Change.APPEND;
         return latest;
@@ -227,7 +229,7 @@ final class JvmLogTailReader implements LogTailReader {
         synchronized (this) {
             requireOpen();
             refresh(context.operation());
-            selectEncoding(context.operation());
+            selectEncoding(input.size(), context.operation());
             encoding = decoderMode;
             Path target = path.toRealPath();
             FileChannel source = FileChannel.open(target, StandardOpenOption.READ);
@@ -252,7 +254,7 @@ final class JvmLogTailReader implements LogTailReader {
             Objects.requireNonNull(operation, "operation").checkCancelled();
             requireOpen();
             refresh(operation);
-            selectEncoding(operation);
+            selectEncoding(input.size(), operation);
             Path target = path.toRealPath();
             FileChannel source = FileChannel.open(target, StandardOpenOption.READ);
             try {
@@ -312,9 +314,9 @@ final class JvmLogTailReader implements LogTailReader {
         change = reason;
     }
 
-    private void selectEncoding(StorageOperation operation) throws IOException {
-        byte[] prefix = read(input, 0, (int) Math.min(4, input.size()), operation);
-        utf8Bom = starts(prefix, 0xef, 0xbb, 0xbf);
+    private BomKind selectEncoding(long boundary, StorageOperation operation) throws IOException {
+        byte[] prefix = read(input, 0, (int) Math.min(4, boundary), operation);
+        boolean utf8Bom = starts(prefix, 0xef, 0xbb, 0xbf);
         DocumentOpenMode requested = options.openMode();
         if (requested == DocumentOpenMode.DETECT) {
             if (starts(prefix, 0xff, 0xfe, 0, 0) || starts(prefix, 0, 0, 0xfe, 0xff))
@@ -328,13 +330,18 @@ final class JvmLogTailReader implements LogTailReader {
                 || requested == DocumentOpenMode.UTF_16BE && !starts(prefix, 0xfe, 0xff))
                 throw new IOException("Explicit " + charset(requested).name() + " log opening requires its BOM");
         }
+        return switch (decoderMode) {
+            case UTF_8 -> utf8Bom ? BomKind.UTF_8 : BomKind.NONE;
+            case UTF_16LE -> BomKind.UTF_16_LE;
+            case UTF_16BE -> BomKind.UTF_16_BE;
+            default -> BomKind.NONE;
+        };
     }
 
-    private Decoded decode() throws java.nio.charset.CharacterCodingException {
+    private Decoded decode(BomKind bomKind) throws java.nio.charset.CharacterCodingException {
         Charset charset = charset(decoderMode);
         int skip = 0;
-        int bom = decoderMode == DocumentOpenMode.UTF_8 ? utf8Bom ? 3 : 0
-            : decoderMode == DocumentOpenMode.UTF_16LE || decoderMode == DocumentOpenMode.UTF_16BE ? 2 : 0;
+        int bom = bomKind.byteLength();
         if (windowOffset == 0) skip = Math.min(bom, length);
         else if (decoderMode == DocumentOpenMode.UTF_8) {
             while (skip < Math.min(3, length) && (window[skip] & 0xc0) == 0x80) skip++;

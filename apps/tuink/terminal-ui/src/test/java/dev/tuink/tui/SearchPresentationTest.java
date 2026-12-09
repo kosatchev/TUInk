@@ -23,6 +23,8 @@ import dev.tuink.editor.document.TextPosition;
 import dev.tuink.editor.document.ViewId;
 import dev.tuink.editor.document.ViewSnapshot;
 import dev.tuink.editor.storage.StorageOperation;
+import dev.tuink.editor.storage.DocumentReadyRange;
+import dev.tuink.editor.storage.log.LogFrame;
 import java.util.List;
 import dev.tuink.editor.document.ImmutableLineSource;
 import dev.tuink.editor.document.ImmutableText;
@@ -207,6 +209,76 @@ class SearchPresentationTest {
             assertEquals(1, result.matchCount());
             assertArrayEquals(new boolean[] {true, false}, result.tabMatchFlags());
             assertEquals(0, reads.get());
+            assertTrue(jobs.isEmpty());
+        }
+    }
+
+    @Test
+    void logMarkerChangesReuseTheOtherMarkersAndNeverReadTheDormantEditorOrProvider() {
+        var plain = new CountingModel("needle");
+        var dormant = new CountingModel("needle");
+        var tabs = List.of(tab("other"), tab(plain), tab(dormant));
+        var ui = SearchController.SearchUiOptions.DEFAULT;
+        var disk = new ImmutableLineSource() {
+            public int lineCount() { return 1; }
+            public ImmutableText lineText(int line) { throw new AssertionError("Markers must not load disk pages"); }
+        };
+        try (var view = new OpeningPreviewView(); var search = new SearchPresentation()) {
+            view.adoptReady(new DocumentReadyRange(disk, 4, 4, "UTF-8", 1, 1, true));
+            java.util.function.IntFunction<TabContent> logAt = index -> index == 2 ? view.content() : null;
+            dormant.lineReads = 0;
+            var before = search.resolve(true, "needle", ui, tabs, 0, null, logAt);
+            assertArrayEquals(new boolean[] {false, true, false}, before.tabMatchFlags());
+            int plainReads = plain.lineReads;
+            view.adoptLive(new LogFrame(1, 2, 0, 10, 10, List.of("textneedle"),
+                false, true, false, LogFrame.Change.APPEND, List.of(0L), "UTF-8"));
+            var after = search.resolve(true, "needle", ui, tabs, 0, null, logAt);
+            assertArrayEquals(new boolean[] {false, true, true}, after.tabMatchFlags());
+            assertArrayEquals(new boolean[] {false, true, false}, before.tabMatchFlags());
+            assertSame(after.tabMatchFlags(), search.resolve(true, "needle", ui, tabs, 0, null, logAt).tabMatchFlags());
+            view.adoptLive(new LogFrame(2, 1, 900, 906, 906, List.of("needle"),
+                true, true, false, LogFrame.Change.ROTATED, List.of(900L), "UTF-8"));
+            var clipped = search.resolve(true, "needle", ui, tabs, 0, null, logAt);
+            assertArrayEquals(new boolean[] {false, true, false}, clipped.tabMatchFlags());
+            assertEquals(plainReads, plain.lineReads);
+            assertEquals(0, dormant.lineReads);
+            assertArrayEquals(new boolean[] {false, true, true},
+                search.resolve(true, "needle", ui, tabs, 0).tabMatchFlags(), "leaving Log restores the editor marker");
+        }
+    }
+
+    @Test
+    void aDetachedLocalCountKeepsResidentMarkersFreshWithoutReadingAnotherProviderOrRecounting() throws Exception {
+        var jobs = new ArrayDeque<Runnable>();
+        var activeReads = new AtomicInteger();
+        var inactiveReads = new AtomicInteger();
+        var active = providerTab(15, false, activeReads, Thread.currentThread());
+        var inactive = providerTab(15, true, inactiveReads, Thread.currentThread());
+        var dormant = new CountingModel("a");
+        var tabs = List.of(active, inactive, tab(dormant), tab("a"));
+        var ui = SearchController.SearchUiOptions.DEFAULT;
+        try (var view = new OpeningPreviewView(); var search = new SearchPresentation(
+                SearchPresentation.INTERACTIVE_SEARCH_WORK_LIMIT, () -> new DocumentIoController(jobs::add))) {
+            view.adoptLive(new LogFrame(1, 1, 0, 1, 1, List.of("a"), false, true, false, LogFrame.Change.INITIAL));
+            java.util.function.IntFunction<TabContent> logAt = index -> index == 2 ? view.content() : null;
+            dormant.lineReads = 0;
+            search.resolve(true, "a", ui, tabs, 0, null, logAt);
+            Thread worker = new Thread(jobs.remove());
+            worker.start(); worker.join(5000);
+            assertFalse(worker.isAlive());
+
+            var before = search.resolve(true, "a", ui, tabs, 0, null, logAt);
+            assertEquals(15, before.matchCount());
+            assertArrayEquals(new boolean[] {true, false, true, true}, before.tabMatchFlags());
+            assertSame(before, search.resolve(true, "a", ui, tabs, 0, null, logAt));
+            view.adoptLive(new LogFrame(2, 1, 0, 1, 1, List.of("b"), false, true, false, LogFrame.Change.ROTATED));
+            var after = search.resolve(true, "a", ui, tabs, 0, null, logAt);
+            assertArrayEquals(new boolean[] {true, false, false, true}, after.tabMatchFlags());
+            assertEquals(15, after.matchCount());
+            assertTrue(before.tabMatchFlags()[2]);
+            assertEquals(0, dormant.lineReads);
+            assertEquals(0, inactiveReads.get());
+            assertEquals(1, activeReads.get());
             assertTrue(jobs.isEmpty());
         }
     }

@@ -68,8 +68,13 @@ final class TabSearchScope {
     TabContent content(int tab) { return contents.get(tab); }
     List<DocumentSnapshot> snapshots() { return contents.stream().map(TabContent::snapshot).toList(); }
     boolean partial() { return coverage != Coverage.FIXED; }
-    String label() { return coverage.label; }
-    String compactLabel() { return coverage.compact; }
+    // A selected byte window and an unavailable live log can belong to different tabs.
+    private boolean unavailable() { return documents.size() < contents.size(); }
+    String label() { return unavailable() ? coverage.label + " · log unavailable" : coverage.label; }
+    String compactLabel() {
+        if (!unavailable()) return coverage.compact;
+        return coverage == Coverage.PARTIAL ? " · log unavailable" : coverage.compact + " · error";
+    }
 
     /** Growth preserves a fixed scope. Reopening, rotation and a new decoder retire it. */
     boolean matches(List<TerminalEditorApp.EditorTab> tabs, String query, SearchOptions options) {

@@ -20,6 +20,10 @@ public enum BomKind {
         return bytes.clone();
     }
 
+    public int byteLength() {
+        return bytes.length;
+    }
+
     public boolean isCompatibleWith(Charset charset) {
         if (charset == null) {
             return false;

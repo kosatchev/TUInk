@@ -1310,10 +1310,15 @@ Close a tab with `Ctrl+W` or Tab > Close Tab. Menu hints reflect the active key 
 With the search panel focused, use `Ctrl+F` for the next match, `Ctrl+G` for the previous
 match and `Ctrl+R` to replace. Activate the `Replace all` button to replace all matches
 in the active tab.
+During a local search, a `#` on a Log tab indicates a match in a small,
+complete copy already in memory. This includes UTF-8, UTF-16LE and UTF-16BE
+logs with a BOM. Use `All tabs` for logs that need disk reads or show only a fragment.
 The `All tabs` option extends matching and next/previous navigation to all open tabs.
 For a Log tab the query captures the same available ranges as Ctrl+F in that tab.
 The count is marked `partial` when a range is missing. A fixed search keeps
 its scope across appends. Change the query or toggle All tabs to refresh it.
+If a live log read fails, `partial · log unavailable` means its previous text
+is excluded from counts and navigation until reading succeeds again.
 After Ctrl+L or Ctrl+T, `partial · window` means the search covers only the
 displayed byte window. If the file rotates while that window is paused,
 `partial · old window` identifies the retained snapshot. In a narrow pane,

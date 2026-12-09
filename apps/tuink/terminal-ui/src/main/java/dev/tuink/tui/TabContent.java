@@ -6,6 +6,7 @@ import dev.tuink.editor.document.ImmutableLineSource;
 import dev.tuink.editor.document.ImmutableLineSources;
 import dev.tuink.editor.document.ImmutableText;
 import dev.tuink.editor.document.TextReadOperation;
+import dev.tuink.editor.storage.log.LogFrame;
 import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
@@ -18,10 +19,17 @@ record TabContent(DocumentSnapshot snapshot, AvailableText ranges, Window window
     /** A fully decoded byte window can still omit most of the file. */
     enum Window { NONE, CURRENT, PREVIOUS }
 
+    /** A failed live read contributes neither its last frame nor its dormant editor. */
+    static final TabContent UNAVAILABLE = new TabContent(null, AvailableText.capture(null, null, null), Window.NONE);
+
     static TabContent capture(TerminalEditorApp.EditorTab tab) {
+        var log = captureLog(tab);
+        return log != null ? log : new TabContent(tab.documentSession().document().snapshot(), null, Window.NONE);
+    }
+
+    static TabContent captureLog(TerminalEditorApp.EditorTab tab) {
         var log = tab.uiState().log;
-        return log == null ? new TabContent(tab.documentSession().document().snapshot(), null, Window.NONE)
-            : log.activeRanges().content(log.browser.window());
+        return log == null ? null : log.searchContent();
     }
 
     static TabContent capture(DocumentId id, long revision, AvailableText text) {
@@ -40,6 +48,16 @@ record TabContent(DocumentSnapshot snapshot, AvailableText ranges, Window window
     }
 
     boolean complete() { return window == Window.NONE && (ranges == null || ranges.complete); }
+
+    /** A local query may decorate another tab only from a complete, already resident copy. */
+    ImmutableLineSource residentLogText() {
+        if (window != Window.NONE || ranges == null || snapshot == null) return null;
+        if (ranges.complete && ImmutableLineSources.isInMemory(snapshot.source())) return snapshot.source();
+        // Even a small prepared log can be disk-backed. Its live frame may cover the same bytes.
+        if (ranges.tailIdentity instanceof LogFrame frame && frame.coversAllText()
+            && frame.endByteOffset() >= ranges.readyBytes) return ranges.tail;
+        return null;
+    }
 
     PartialSearchController.Hit hit(int line, int start, int end) {
         Objects.checkIndex(line, snapshot.lineCount());

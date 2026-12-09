@@ -9,6 +9,18 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class LogContractsTest {
+    @Test void onlyVerifiedTextFromTheFirstByteAfterTheBomCoversTheFile() {
+        var offsets = List.of(3L);
+        assertTrue(new LogFrame(1, 1, 3, 7, 7, List.of("tail"), false, true, false,
+            LogFrame.Change.INITIAL, offsets, "UTF-8", BomKind.UTF_8).coversAllText());
+        assertFalse(new LogFrame(1, 1, 3, 7, 7, List.of("tail"), false, true, false,
+            LogFrame.Change.INITIAL, offsets, "UTF-8").coversAllText());
+        assertFalse(new LogFrame(1, 1, 3, 7, 7, List.of("tail"), false, true, true,
+            LogFrame.Change.INITIAL, offsets, "UTF-8", BomKind.UTF_8).coversAllText());
+        assertThrows(IllegalArgumentException.class, () -> new LogFrame(1, 1, 2, 7, 7, List.of("tail"),
+            false, true, false, LogFrame.Change.INITIAL, offsets, "UTF-8", BomKind.UTF_8));
+    }
+
     @Test void framesAreDefensiveLogicalTextAndOptionsKeepExplicitBounds() {
         var text = new ArrayList<>(List.of("first", "partial😀"));
         var frame = new LogFrame(1, 1, 0, 20, 20, text, false, true, false, LogFrame.Change.INITIAL);

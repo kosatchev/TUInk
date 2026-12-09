@@ -2,6 +2,8 @@ package dev.tuink.storage.jvm;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.tuink.editor.format.DocumentEncoding;
+import dev.tuink.editor.storage.BomKind;
 import dev.tuink.editor.storage.DocumentOpenContext;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.DocumentSave;
@@ -23,9 +25,45 @@ import java.nio.file.StandardOpenOption;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class JvmLogTailReaderTest {
     @TempDir Path directory;
+
+    @ParameterizedTest
+    @EnumSource(value = DocumentEncoding.class, names = {"UTF8_BOM", "UTF16LE_BOM", "UTF16BE_BOM"})
+    void aCompleteFrameKeepsAbsoluteOffsetsPastTheBom(DocumentEncoding format) throws Exception {
+        Path file = Files.writeString(directory.resolve("marked.log"), "\ufeffЖ\r\nend", format.charset());
+        try (var reader = reader(file, small(DocumentOpenMode.DETECT))) {
+            var frame = reader.poll(operation());
+            assertEquals(format.bomKind(), frame.bomKind());
+            assertTrue(frame.coversAllText());
+            assertEquals(List.of("Ж", "end"), frame.lines());
+            assertEquals(format.bomKind().bytes().length, frame.startByteOffset());
+            assertEquals(List.of(frame.startByteOffset(), (long) "\ufeffЖ\r\n".getBytes(format.charset()).length),
+                frame.lineByteOffsets());
+            var plain = file("plain.log", "A\nend");
+            Files.move(plain, file, StandardCopyOption.REPLACE_EXISTING);
+            var rotated = reader.poll(operation());
+            assertEquals(BomKind.NONE, rotated.bomKind());
+            assertEquals(0, rotated.startByteOffset());
+            assertTrue(rotated.coversAllText());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"a\n", "ab\n"})
+    void aWindowStartingOnALineBoundaryCanStillOmitText(String prefix) throws Exception {
+        Path file = file("partial.log", prefix + "x".repeat(16));
+        try (var reader = reader(file, new LogReadOptions(DocumentOpenMode.DETECT, 5, 16, 32))) {
+            var frame = reader.poll(operation());
+            assertEquals(prefix.length(), frame.startByteOffset());
+            assertFalse(frame.leadingPartial());
+            assertFalse(frame.coversAllText());
+        }
+    }
 
     @Test
     void opensAtEofAndKeepsBoundedImmutableFramesWhenAppending() throws Exception {
@@ -66,12 +104,14 @@ class JvmLogTailReaderTest {
             var partial = reader.poll(operation());
             assertEquals(List.of("first", ""), partial.lines());
             assertTrue(partial.trailingPartial());
+            assertFalse(partial.coversAllText());
             assertEquals(Files.size(file) - 2, partial.endByteOffset());
             Files.write(file, new byte[] {smile[2], smile[3], '\r'}, StandardOpenOption.APPEND);
             assertEquals(List.of("first", "😀", ""), reader.poll(operation()).lines());
             append(file, "\nnext");
             var completed = reader.poll(operation());
             assertEquals(List.of("first", "😀", "next"), completed.lines());
+            assertTrue(completed.coversAllText());
             assertEquals(Files.size(file), completed.endByteOffset());
         }
     }

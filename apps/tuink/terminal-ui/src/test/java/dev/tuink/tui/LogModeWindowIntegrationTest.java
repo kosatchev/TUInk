@@ -455,6 +455,49 @@ class LogModeWindowIntegrationTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(value = KeyStroke.Key.class, names = {"L", "T"})
+    void aVerifiedRepairKeepsTheOldPageHistoricalUntilANewSeek(KeyStroke.Key key) throws Exception {
+        String header = "x".repeat(90);
+        var lines = List.of(header, "ORIGINAL", "y".repeat(90));
+        try (var window = new EditorWindowFixture(directory, "document.md", false, lines)) {
+            window.resize(24, 120);
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, key, key == KeyStroke.Key.L ? "0" : "ORIGINAL");
+            pump(window, log.browser::browsing);
+            assertTrue(log.searchContent().complete());
+            try (var file = java.nio.channels.FileChannel.open(window.document, StandardOpenOption.WRITE)) {
+                file.write(java.nio.ByteBuffer.wrap(new byte[] {(byte) 0xff}), header.length() + 1);
+                window.command(TuinkCommand.TAB_CLOSE);
+                pump(window, log::canRetry);
+                assertEquals(TabContent.Window.PREVIOUS, log.searchContent().window());
+                file.write(java.nio.ByteBuffer.wrap("REPAIRED".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                    header.length() + 1);
+            }
+            window.event(KeyStroke.of(KeyStroke.Key.F5));
+            pump(window, () -> !log.exiting() && log.failure() == null && log.view.latest().lines().contains("REPAIRED"));
+            var old = log.searchContent();
+            assertEquals(TabContent.Window.PREVIOUS, old.window());
+            assertNull(old.residentLogText());
+            assertTrue(screen(window).contains("снимок"), () -> screen(window));
+            assertTrue(screen(window).contains("ORIGINAL"));
+            openLastFile(window, Files.writeString(directory.resolve("z.txt"), "plain"));
+            findAcrossTabs(window, "ORIGINAL");
+            pump(window, () -> screen(window).contains("Find 1 in 2 tabs · partial · old window"));
+            window.command(TuinkCommand.SEARCH_NEXT);
+            pump(window, () -> log.searchOpen && screen(window).contains("ORIGINAL"));
+            window.command(TuinkCommand.UI_ESCAPE);
+            submit(window, key, key == KeyStroke.Key.L ? "0" : "REPAIRED");
+            pump(window, () -> !log.browser.promptingOrReading());
+            assertTrue(screen(window).contains("REPAIRED"), () -> screen(window));
+            assertFalse(screen(window).contains("ORIGINAL"));
+            assertTrue(log.searchContent().complete());
+        }
+    }
+
     @Test void livePreviewDisplaysAndCopiesCompleteLogRevisionsWhileTheEditorStaysUntouched() throws Exception {
         try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# original"))) {
             window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
@@ -560,6 +603,35 @@ class LogModeWindowIntegrationTest {
             window.command(TuinkCommand.TAB_CLOSE);
             pump(window, () -> window.context.presentations().size() == 1 && window.selected() instanceof PreviewTab
                 && screen(window).contains("still following"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void interruptedCloseOnlyRetiresThePageIfVerificationReplacedItsPrefix(boolean rewrite) throws Exception {
+        String header = "x".repeat(90);
+        var lines = List.of(header, "ORIGINAL", "y".repeat(90));
+        try (var window = new EditorWindowFixture(directory, "document.md", false, lines)) {
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, KeyStroke.Key.L, "0");
+            pump(window, log.browser::browsing);
+            if (rewrite) {
+                try (var file = java.nio.channels.FileChannel.open(window.document, StandardOpenOption.WRITE)) {
+                    file.write(java.nio.ByteBuffer.wrap("REPAIRED".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                        header.length() + 1);
+                }
+            }
+            append(window.document, "ADDED");
+            var owner = UiRecipient.presentation(window.selected(), UiRecipient.Flow.LOCAL);
+            window.controller.invokeCommand(CommandInvocation.of(TuinkCommand.TAB_CLOSE.id()), owner);
+            window.controller.invokeCommand(CommandInvocation.of(TuinkCommand.TAB_NEW.id()), owner);
+            pump(window, () -> !log.exiting() && log.view.latest().lines().contains("ADDED"));
+            assertSame(log, owner.state().log);
+            assertNull(log.failure());
+            assertEquals(rewrite ? TabContent.Window.PREVIOUS : TabContent.Window.CURRENT, log.searchContent().window());
         }
     }
 
@@ -805,6 +877,53 @@ class LogModeWindowIntegrationTest {
             window.event(KeyStroke.of(KeyStroke.Key.T, KeyStroke.Modifier.CTRL));
             assertTrue(screen(window).contains("с байта 70 "), () -> screen(window));
             assertFalse(log.browser.reading());
+        }
+    }
+
+    @Test void rewritingACharacterAsALineBreakKeepsSubsequentAppendsAndHistoryConsistent() throws Exception {
+        String suffix = "z".repeat(32);
+        try (var window = new EditorWindowFixture(directory, false, List.of("HEAD", "XЖ" + suffix))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            try (var file = java.nio.channels.FileChannel.open(window.document, StandardOpenOption.WRITE)) {
+                file.write(java.nio.ByteBuffer.wrap(new byte[] {'\n', 'a'}), 6);
+            }
+            Files.writeString(window.document, "1", StandardOpenOption.APPEND);
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("a" + suffix + "1"));
+            Files.writeString(window.document, "2\n", StandardOpenOption.APPEND);
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("a" + suffix + "12") && !log.previewBehind());
+            assertEquals(List.of("HEAD", "X", "a" + suffix + "12", ""), log.view.latest().lines());
+            assertEquals(log.view.latest().lines(), log.lastCompleteDraft().lines());
+            assertTrue(log.ranges.following());
+        }
+    }
+
+    @Test void aHistoryRewriteRetiresThePausedPageAndRefreshesLocalSearchMarkers() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "a.log", false, List.of("OLDER-LOG", "z".repeat(32)))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, KeyStroke.Key.L, "0");
+            pump(window, log.browser::browsing);
+            try (var file = java.nio.channels.FileChannel.open(window.document, StandardOpenOption.WRITE)) {
+                file.write(java.nio.ByteBuffer.wrap("NEWER-LOG".getBytes(java.nio.charset.StandardCharsets.UTF_8)), 0);
+            }
+            append(window.document, "ADDED");
+            log.refreshNow();
+            pump(window, () -> log.view.latest().lines().contains("ADDED") && !log.previewBehind());
+            assertEquals(TabContent.Window.PREVIOUS, log.browser.window());
+            assertTrue(screen(window).contains("OLDER-LOG"));
+            window.command(TuinkCommand.CURSOR_DOCUMENT_END);
+            pump(window, () -> screen(window).contains("NEWER-LOG"));
+            openLastFile(window, Files.writeString(directory.resolve("z.txt"), "plain"));
+            window.command(TuinkCommand.SEARCH_OPEN);
+            window.event(new TextInput("NEWER-LOG"));
+            pump(window, () -> screen(window).contains("[#a.log"));
+            window.event(KeyStroke.of(KeyStroke.Key.A, KeyStroke.Modifier.CTRL));
+            window.event(new TextInput("OLDER-LOG"));
+            pump(window, () -> screen(window).contains("[a.log"));
+            assertFalse(screen(window).contains("[#a.log"));
         }
     }
 

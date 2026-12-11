@@ -83,6 +83,13 @@ final class AvailableTextAssembly {
                 if (end > bytes) {
                     // One physical line retains its full matching context without reading or copying the prefix.
                     int from = utf16AtByteOffset(bottom.get(skip), bytes - offsets.get(skip), encoding);
+                    // A character cannot straddle a byte boundary, nor a line straddle a known line start.
+                    // Keep one coherent range until the other observation catches up.
+                    if (from < 0 || ready != null && ready.complete() && from < bottom.get(skip).length()) {
+                        if (live != null) return capture(null, null, live);
+                        skip = bottom.size();
+                        break;
+                    }
                     if (from < bottom.get(skip).length()) {
                         prefix = new ExtendedPreviewSource(prefix, bottom.get(skip), from);
                         extension = new AvailableText.HeadExtension(tail.identity(), skip, bytes);
@@ -115,8 +122,7 @@ final class AvailableTextAssembly {
             offset += units;
         }
         // A byte boundary may follow the text inside CR/LF, which logical lines omit.
-        if (position > bytes) throw new IllegalArgumentException("Preview byte boundary does not address complete text");
-        return offset;
+        return position > bytes ? -1 : offset;
     }
 
 }

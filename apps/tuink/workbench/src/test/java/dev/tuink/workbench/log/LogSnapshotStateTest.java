@@ -17,7 +17,7 @@ class LogSnapshotStateTest {
         state.verificationFailed(2, "invalid prefix");
         state.polled(first);
         state.polled(frame(2, 8));
-        state.verified(1);
+        state.verified(1, false);
         assertFalse(state.liveAvailable());
         assertTrue(state.needsVerification());
         assertEquals("invalid prefix", state.problem());
@@ -25,10 +25,29 @@ class LogSnapshotStateTest {
         assertFalse(state.canRecoverDraft(frame(2, 8), ready(2, 8)));
         state.polled(frame(2, 8));
         assertEquals("invalid prefix", state.problem());
-        state.verified(2);
+        state.verified(2, true);
         assertTrue(state.liveAvailable());
         assertNull(state.problem());
         assertTrue(state.canRecoverDraft(frame(2, 8), ready(2, 8)));
+    }
+
+    @Test void aRepairedPrefixCannotReviveAPageFromBeforeRejection() {
+        state.polled(frame(1, 4));
+        long original = state.prefixRevision();
+        state.pollFailed("absent", true);
+        state.polled(frame(1, 8));
+        state.verified(1, false);
+        assertEquals(original, state.prefixRevision());
+        state.verificationFailed(1, "invalid");
+        state.verificationFailed(1, "still invalid");
+        state.polled(frame(1, 8));
+        state.verified(1, true);
+        long repaired = state.prefixRevision();
+        assertNotEquals(original, repaired);
+        state.polled(frame(1, 12));
+        assertEquals(repaired, state.prefixRevision());
+        state.polled(frame(2, 12));
+        assertNotEquals(repaired, state.prefixRevision());
     }
 
     @Test void rotationAllowsNewTextButNeverThePreviousDraft() {

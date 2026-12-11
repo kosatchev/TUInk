@@ -300,38 +300,43 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
         };
     }
 
+    sealed interface LogExtension {}
+    record Extended(DocumentLoad load) implements LogExtension {}
+    enum Recapture implements LogExtension { REQUIRED, PREFIX_CHANGED }
+
     /** Appends a captured finite suffix, re-indexing only the old final page and the new bytes. */
-    static DocumentLoad extendLog(DocumentLoad previous, DocumentResource resource, Path original, long generation,
+    static LogExtension extendLog(DocumentLoad previous, DocumentResource resource, Path original, long generation,
         java.nio.file.attribute.BasicFileAttributes identity, FileChannel input, long bytes,
         Charset encoding, DocumentOpenContext context) throws IOException {
         if (!(previous.source() instanceof PagedFileText prior) || prior.logOrigin == null
-            || prior.logOrigin.fingerprint() == null || prior.logOrigin.generation() != generation
-            || !prior.logOrigin.original().equals(original) || !prior.charset.equals(encoding)
-            || !java.util.Objects.equals(prior.logOrigin.fileKey(), identity.fileKey())) return null;
+            || prior.logOrigin.generation() != generation || !prior.logOrigin.original().equals(original)
+            || !java.util.Objects.equals(prior.logOrigin.fileKey(), identity.fileKey())) return Recapture.REQUIRED;
         StorageOperation operation = context.operation();
         operation.checkCancelled();
         long before = prior.index.byteSize;
         // An empty UTF-8 source may acquire a BOM when its writer starts producing bytes.
-        if (before == 0 && bytes > 0) return null;
-        if (bytes < before) return null;
+        if (before == 0 && bytes > 0) return Recapture.REQUIRED;
+        if (bytes < before) return Recapture.PREFIX_CHANGED;
         if (bytes > MAXIMUM_BYTES) throw new DocumentSizeLimitException(MAXIMUM_BYTES, generation);
         synchronized (prior.backing) {
-            // Another successor already owns the appended extent. Capture afresh rather than overwrite it.
-            if (prior.backing.channel.size() != before) return null;
             byte[] first = readBytes(prior.backing.channel, 0, (int) Math.min(64, before), operation);
             byte[] last = readBytes(prior.backing.channel, Math.max(0, before - 64), (int) Math.min(64, before), operation);
             if (input.size() < before
                 || !java.util.Arrays.equals(first, readBytes(input, 0, first.length, operation))
-                || !java.util.Arrays.equals(last, readBytes(input, Math.max(0, before - 64), last.length, operation))) return null;
+                || !java.util.Arrays.equals(last, readBytes(input, Math.max(0, before - 64), last.length, operation)))
+                return Recapture.PREFIX_CHANGED;
+            // A different decoder or an extent owned by another successor requires a separate backing.
+            if (!prior.charset.equals(encoding) || prior.backing.channel.size() != before) return Recapture.REQUIRED;
             if (bytes == before) {
                 context.generation(generation);
                 long revision = context.beginDecoding(encoding.name());
                 context.publishReadyRange(new DocumentReadyRange(prior, bytes, bytes, encoding.name(), generation, revision, true,
                     prior.index.lastLineStartByteOffset));
-                return previous;
+                return new Extended(previous);
             }
+            if (prior.logOrigin.fingerprint() == null) return Recapture.REQUIRED;
             MessageDigest digest = copyDigest(prior.logOrigin.fingerprint());
-            if (digest == null) return null;
+            if (digest == null) return Recapture.REQUIRED;
             prior.backing.retain();
             PagedFileText prepared = null;
             boolean accepted = false;
@@ -405,7 +410,7 @@ final class PagedFileText implements CanonicalTextSource, ImmutableLineSeparator
                 context.publishReadyRange(new DocumentReadyRange(prepared, bytes, bytes, encoding.name(), generation, revision, true,
                     next.lastLineStartByteOffset));
                 accepted = true;
-                return loaded;
+                return new Extended(loaded);
             } catch (OutOfMemoryError exhausted) {
                 throw new IOException("Not enough memory to index appended log data", exhausted);
             } finally {

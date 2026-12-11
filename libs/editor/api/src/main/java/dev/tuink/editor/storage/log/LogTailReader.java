@@ -18,6 +18,13 @@ public interface LogTailReader extends AutoCloseable {
     /** Reads only bounded new/tail bytes. An unchanged file may return the identical previous frame. */
     LogFrame poll(StorageOperation operation) throws IOException;
 
+    /**
+     * Worker-side check after preparing an editable capture. A fresh capture can supersede an
+     * observed prefix even at the same generation and size. Return false to request a new poll
+     * and retire previously opened byte pages. Providers without this information are conservative.
+     */
+    default boolean retainsPrefix(LogFrame frame) { return false; }
+
     /** Optional bounded initial head/tail publication, before capturing the full history. */
     default void preview(DocumentOpenContext context) throws IOException { }
 

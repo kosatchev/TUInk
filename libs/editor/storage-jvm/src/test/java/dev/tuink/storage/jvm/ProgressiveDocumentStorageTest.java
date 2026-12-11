@@ -163,10 +163,12 @@ class ProgressiveDocumentStorageTest {
     @Test void anInitiallyEmptyHistoryCanAcquireABomWhenTheWriterStarts() throws Exception {
         Path file = Files.createFile(directory.resolve("empty.log"));
         try (var reader = reader(file)) {
+            var empty = reader.poll(operation());
             DocumentLoad old;
             try (var frozen = reader.freeze(operation())) { old = frozen.prepare(DocumentOpenMode.UTF_8, context(false)); }
             Files.writeString(file, "\ufeffstarted\n", StandardOpenOption.APPEND);
             var next = reader.extend(old, DocumentOpenMode.UTF_8, context(false));
+            assertEquals(empty.generation(), reader.poll(operation()).generation());
             assertEquals(BomKind.UTF_8, next.metadata().bomKind());
             assertEquals("started", next.source().readLine(0, operation()).toString());
             assertEquals("", old.source().readLine(0, operation()).toString());
@@ -232,6 +234,7 @@ class ProgressiveDocumentStorageTest {
     @Test void malformedSuffixRollsBackPrivateExtentAndRotationUsesANewBacking() throws Exception {
         Path file = Files.writeString(directory.resolve("changes.log"), "valid\n");
         try (var reader = reader(file)) {
+            var initial = reader.poll(operation());
             DocumentLoad old;
             try (var frozen = reader.freeze(operation())) { old = frozen.prepare(DocumentOpenMode.UTF_8, context(false)); }
             Files.write(file, new byte[] {(byte) 0xff}, StandardOpenOption.APPEND);
@@ -241,6 +244,7 @@ class ProgressiveDocumentStorageTest {
             Path replacement = Files.writeString(directory.resolve("replacement"), "rotated\n");
             Files.move(replacement, file, StandardCopyOption.REPLACE_EXISTING);
             var next = reader.extend(old, DocumentOpenMode.UTF_8, context(true));
+            assertEquals(initial.generation() + 1, reader.poll(operation()).generation());
             assertEquals(2, privateFiles());
             assertEquals("rotated", next.source().readLine(0, operation()).toString());
             assertEquals("valid", old.source().readLine(0, operation()).toString());
@@ -299,6 +303,86 @@ class ProgressiveDocumentStorageTest {
             assertSame(refreshed, reader.poll(operation()), "only the first poll needs to refresh the tail");
             ((PagedFileText) old.source()).discardUnpublished();
             ((PagedFileText) ready.source()).discardUnpublished();
+        }
+    }
+
+    @Test void aHistoryRecaptureRetiresTheOldTailAndNavigationBeforePublishingNewLines() throws Exception {
+        String header = "OLDER-LOG\n";
+        String text = header + "x".repeat(JvmLogByteAccess.BLOCK - header.length());
+        Path file = Files.writeString(directory.resolve("history-rewrite.log"), text);
+        try (var reader = reader(file)) {
+            var before = reader.poll(operation());
+            var access = reader.byteAccess().orElseThrow();
+            var oldPage = access.locate(before, 0, "", operation()).orElseThrow();
+            var initial = context(true);
+            DocumentLoad old;
+            try (var frozen = reader.freeze(operation())) { old = frozen.prepare(DocumentOpenMode.UTF_8, initial); }
+            try (var writer = FileChannel.open(file, StandardOpenOption.WRITE)) {
+                writer.write(ByteBuffer.wrap("NEWER-LOG".getBytes(StandardCharsets.UTF_8)), 0);
+            }
+            Files.writeString(file, "\nADDED", StandardOpenOption.APPEND);
+            var observed = reader.poll(operation());
+            var progress = context(true);
+            progress.generation(observed.generation());
+            progress.resumeDecoding(initial.readyRange());
+            var fresh = reader.extend(old, DocumentOpenMode.UTF_8, progress);
+            try {
+                assertFalse(reader.retainsPrefix(before));
+                assertThrows(IOException.class, () -> access.locate(before, 0, "", operation()));
+                var current = reader.poll(operation());
+                assertEquals(before.generation() + 1, current.generation());
+                assertEquals(current.generation(), progress.preview().sourceGeneration());
+                assertEquals(current.generation(), progress.readyRange().generation());
+                assertEquals("NEWER-LOG", current.lines().getFirst());
+                assertEquals("ADDED", current.lines().getLast());
+                assertEquals("OLDER-LOG", oldPage.lines().getFirst());
+                assertTrue(access.locate(current, 0, "OLDER-LOG", operation()).isEmpty());
+                assertEquals(0, access.locate(current, 0, "NEWER-LOG", operation()).orElseThrow().target());
+                assertSame(current, reader.poll(operation()));
+                Files.writeString(file, "-MORE", StandardOpenOption.APPEND);
+                var continued = reader.extend(fresh, DocumentOpenMode.UTF_8, context(true));
+                try {
+                    var appended = reader.poll(operation());
+                    assertEquals(current.generation(), appended.generation());
+                    assertTrue(reader.retainsPrefix(current));
+                    assertEquals("ADDED-MORE", appended.lines().getLast());
+                    assertEquals(appended.lines(), continued.lines());
+                } finally {
+                    ((PagedFileText) continued.source()).discardUnpublished();
+                }
+            } finally {
+                ((PagedFileText) old.source()).discardUnpublished();
+                ((PagedFileText) fresh.source()).discardUnpublished();
+            }
+        }
+    }
+
+    @Test void aFreshCaptureRetiresCachedBlocksAndLineNumbersEvenAtTheSameSize() throws Exception {
+        int block = JvmLogByteAccess.BLOCK;
+        String header = "x".repeat(90) + "\n";
+        String text = header + "ORIGINAL" + "y".repeat(2 * block) + "\nTARGET\n";
+        Path file = Files.writeString(directory.resolve("navigation.log"), text);
+        try (var reader = reader(file)) {
+            var before = reader.poll(operation());
+            var access = reader.byteAccess().orElseThrow();
+            var old = access.locate(before, 0, "TARGET", operation()).orElseThrow();
+            assertEquals(3, old.firstLine() + old.row());
+            try (var writer = FileChannel.open(file, StandardOpenOption.WRITE)) {
+                writer.write(ByteBuffer.wrap("NEW\nLINE".getBytes(StandardCharsets.UTF_8)), header.length());
+            }
+            var fresh = reader.prepareForEditing(null, DocumentOpenMode.UTF_8, context(false));
+            try {
+                assertFalse(reader.retainsPrefix(before));
+                var after = reader.poll(operation());
+                assertTrue(reader.retainsPrefix(after));
+                assertTrue(access.locate(after, 0, "ORIGINAL", operation()).isEmpty());
+                var page = access.locate(after, 0, "TARGET", operation()).orElseThrow();
+                assertEquals(4, page.firstLine() + page.row());
+                assertThrows(IOException.class, () -> access.locate(before, 0, "", operation()));
+                assertEquals(3, old.firstLine() + old.row());
+            } finally {
+                ((PagedFileText) fresh.source()).discardUnpublished();
+            }
         }
     }
 

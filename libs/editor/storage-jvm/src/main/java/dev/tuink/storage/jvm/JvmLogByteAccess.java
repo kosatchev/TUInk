@@ -20,7 +20,7 @@ final class JvmLogByteAccess implements LogByteAccess {
     private final JvmLogTailReader reader;
     private final LinkedHashMap<Long, byte[]> blocks = new LinkedHashMap<>(8, .75f, true);
     private final LogLineIndex index = new LogLineIndex();
-    private long generation, boundary;
+    private long cachedSequence, boundary;
     private Charset charset;
     private boolean utf8, wide, littleEndian;
     private int bom;
@@ -33,15 +33,15 @@ final class JvmLogByteAccess implements LogByteAccess {
         if (literal.length() > 4096) throw new IOException("Search text exceeds 4096 characters");
         try (FileChannel source = reader.openRange(frame, operation)) {
             var encoding = Charset.forName(frame.encodingName());
-            if (generation != frame.generation() || !encoding.equals(charset) || boundary > frame.endByteOffset()) {
+            if (!reader.currentPrefix(cachedSequence) || !encoding.equals(charset) || boundary > frame.endByteOffset()) {
                 blocks.clear();
                 index.clear();
-                generation = frame.generation();
                 charset = encoding;
                 utf8 = charset.equals(StandardCharsets.UTF_8);
                 littleEndian = charset.equals(StandardCharsets.UTF_16LE);
                 wide = littleEndian || charset.equals(StandardCharsets.UTF_16BE);
             }
+            cachedSequence = frame.sequence();
             boundary = frame.endByteOffset();
             byte[] head = block(source, 0, operation);
             bom = wide ? Math.min(head.length, 2) : utf8 && head.length >= 3 && head[0] == (byte) 0xef

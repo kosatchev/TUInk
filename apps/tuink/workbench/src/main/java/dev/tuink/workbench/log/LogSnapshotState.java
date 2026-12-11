@@ -11,6 +11,11 @@ public final class LogSnapshotState {
 
     private PollFailure pollFailure;
     private Rejection rejection;
+    private long generation, prefixRevision;
+    private String encoding;
+
+    /** A byte page can survive appends and temporary absence, but never a rejected prefix. */
+    public long prefixRevision() { return prefixRevision; }
 
     public void pollFailed(String message, boolean missing) {
         boolean missingOnly = missing && (pollFailure == null || pollFailure.missingOnly());
@@ -19,6 +24,11 @@ public final class LogSnapshotState {
 
     public void polled(LogFrame frame) {
         pollFailure = null;
+        if (generation != frame.generation() || !frame.encodingName().equals(encoding)) {
+            generation = frame.generation();
+            encoding = frame.encodingName();
+            prefixRevision++;
+        }
         if (rejection != null && frame.generation() > rejection.generation()) rejection = null;
     }
 
@@ -26,8 +36,10 @@ public final class LogSnapshotState {
         rejection = new Rejection(generation, Objects.requireNonNullElse(message, "Cannot verify log"));
     }
 
-    public void verified(long generation) {
-        if (rejection != null && generation >= rejection.generation()) rejection = null;
+    public void verified(long generation, boolean replacedPrefix) {
+        if (rejection != null && generation < rejection.generation()) return;
+        if (replacedPrefix || rejection != null) prefixRevision++;
+        rejection = null;
     }
 
     public boolean needsVerification() { return rejection != null; }

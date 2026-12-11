@@ -371,6 +371,27 @@ class AvailableTextTest {
         assertEquals(1, text.generation);
     }
 
+    @Test void aLineStartInsideATailLineCannotJoinTwoSnapshots() {
+        var ready = new DocumentReadyRange(ImmutableLineSources.fromStringBacked(List.of("HEAD", "X", "a")),
+            8, 8, "UTF-8", 1, 1, true, 7);
+        for (String line : List.of("XЖ2", "Xab2")) {
+            var live = new LogFrame(1, 2, 0, 9, 9, List.of("HEAD", line), false, true,
+                false, LogFrame.Change.APPEND, List.of(0L, 5L), "UTF-8");
+            var text = AvailableText.capture(null, ready, live);
+            assertEquals(live.lines(), strings(text));
+            assertEquals(0, text.headCount());
+            assertFalse(text.complete);
+        }
+    }
+
+    @Test void aPreviewWithIncompatibleTailKeepsItsHead() {
+        var preview = preview(List.of("HEAD", "X"), List.of("XЖ2"), 7, 9, List.of(5L));
+        var text = AvailableText.capture(preview, null, null);
+        assertEquals(List.of("HEAD", "X"), strings(text));
+        assertEquals(7, text.coveredBytes);
+        assertFalse(text.complete);
+    }
+
     @Test void appendReplacesTheOldEmptyEofRowInsteadOfDuplicatingIt() {
         var ready = new DocumentReadyRange(ImmutableLineSources.fromStringBacked(List.of("a", "")),
             2, 2, "UTF-8", 1, 1, true, 2);

@@ -23,6 +23,7 @@ final class LogBrowser implements AutoCloseable {
     private StorageOperation operation;
     private LogByteAccess access;
     private LogFrame latest;
+    private long prefixRevision;
     private LogByteAccess.Page page;
     private OpeningPreviewView viewport;
     private PageSource source;
@@ -30,28 +31,20 @@ final class LogBrowser implements AutoCloseable {
     private long previousHit = -1;
 
     /** Retain the identity and size of the paused page without pinning an entire tail frame. */
-    private record PageSource(long generation, String encoding, long bytes) {
-        PageSource(LogFrame frame) {
-            this(frame.generation(), frame.encodingName(), frame.endByteOffset());
-        }
-
-        boolean matches(LogFrame frame) {
-            return generation == frame.generation() && encoding.equals(frame.encodingName());
-        }
-    }
+    private record PageSource(long prefixRevision, long bytes) {}
 
     LogBrowser(Runnable wakeup) { this.wakeup = wakeup; }
 
     void attach(LogTailReader reader) { access = reader.byteAccess().orElse(null); }
 
-    void collect(LogFrame frame) {
+    void collect(LogFrame frame, long revision) {
         if (access == null) return;
-        if (latest != null && (frame == null || latest.generation() != frame.generation()
-                || !latest.encodingName().equals(frame.encodingName()))) {
+        if (latest != null && (frame == null || prefixRevision != revision)) {
             cancel();
             previousHit = -1;
         }
         latest = frame;
+        prefixRevision = revision;
         jobs.collect();
         if (viewport != null && viewport.collect()) wakeup.run();
     }
@@ -168,7 +161,7 @@ final class LogBrowser implements AutoCloseable {
     }
 
     private boolean current() {
-        return latest != null && source.matches(latest);
+        return latest != null && source.prefixRevision() == prefixRevision;
     }
 
     private void submit() {
@@ -205,6 +198,7 @@ final class LogBrowser implements AutoCloseable {
     private void request(long offset, String literal, boolean backwards) {
         cancel();
         LogFrame captured = latest;
+        var requested = new PageSource(prefixRevision, captured.endByteOffset());
         StorageOperation read = new StorageOperation(StorageOperation.Phase.STAGING);
         operation = read;
         var provider = access;
@@ -215,7 +209,7 @@ final class LogBrowser implements AutoCloseable {
             else {
                 if (viewport != null) viewport.close();
                 page = completion.value().get();
-                source = new PageSource(captured);
+                source = requested;
                 viewport = new OpeningPreviewView();
                 viewport.wakeup(wakeup);
                 viewport.showPage(page, captured, backwards);

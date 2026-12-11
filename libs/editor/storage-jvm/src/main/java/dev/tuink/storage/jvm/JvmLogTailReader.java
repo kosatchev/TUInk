@@ -38,6 +38,7 @@ final class JvmLogTailReader implements LogTailReader {
     private FileChannel input;
     private BasicFileAttributes identity;
     private long generation, sequence, offset, windowOffset;
+    private long invalidatedThrough;
     private int cachedBytes;
     private byte[] preceding = new byte[0], anchor = new byte[0];
     private DocumentOpenMode decoderMode;
@@ -81,12 +82,21 @@ final class JvmLogTailReader implements LogTailReader {
         }
     }
 
+    /** Sequences increase across the reader's lifetime, including replacements at the same size. */
+    synchronized boolean currentPrefix(long frameSequence) {
+        return frameSequence > invalidatedThrough;
+    }
+
+    @Override public synchronized boolean retainsPrefix(LogFrame frame) {
+        return generation == frame.generation() && currentPrefix(frame.sequence());
+    }
+
     synchronized void validateRange(LogFrame frame, FileChannel source, StorageOperation operation) throws IOException {
         requireOpen();
         operation.checkCancelled();
         // An interrupted search may close its channel. Never perform interruptible reads on the polling channel here.
         var current = Files.readAttributes(path, BasicFileAttributes.class);
-        if (generation != frame.generation() || decoderMode == null || !sameFile(identity, current)
+        if (!retainsPrefix(frame) || decoderMode == null || !sameFile(identity, current)
             || current.size() < offset || source.size() < frame.endByteOffset()
             || !charset(decoderMode).name().equals(frame.encodingName())
             || anchor.length > 0 && !Arrays.equals(anchor, read(source, offset - anchor.length, anchor.length, operation)))
@@ -200,17 +210,13 @@ final class JvmLogTailReader implements LogTailReader {
     @Override public DocumentLoad prepareForEditing(DocumentLoad previous, DocumentOpenMode mode,
         DocumentOpenContext context) throws IOException {
         DocumentLoad candidate = prepare(previous, mode, context, CaptureMode.EDITING);
-        if (verifiedPhysicalPrefix(candidate, context.operation())) {
-            if (candidate != previous) invalidateTail(context.generation());
-            return candidate;
-        }
+        if (verifiedPhysicalPrefix(candidate, context.operation())) return candidate;
         // Append-only anchors deliberately avoid re-reading old history during tailing. Before
         // editing, a full prefix hash catches an arbitrary old-middle rewrite followed by append.
         try {
             DocumentLoad fresh = prepare(null, mode, context, CaptureMode.EDITING);
             if (!verifiedPhysicalPrefix(fresh, context.operation()))
                 throw new IOException("Log changed while preparing its editable snapshot; retry after its writer settles");
-            invalidateTail(context.generation());
             return fresh;
         } finally {
             if (candidate != previous && !context.previewEnabled() && candidate.source() instanceof PagedFileText paged)
@@ -219,8 +225,10 @@ final class JvmLogTailReader implements LogTailReader {
     }
 
     /** A fresh snapshot may have corrected bytes before the tail anchor, even at the same size. */
-    private synchronized void invalidateTail(long capturedGeneration) {
+    private synchronized void invalidatePrefix(long capturedGeneration) {
         if (generation != capturedGeneration) return;
+        // Navigation checks the sequence on its own worker. Never acquire its lock from the reader.
+        invalidatedThrough = sequence;
         cachedBytes = 0;
         dirty = true;
     }
@@ -260,31 +268,38 @@ final class JvmLogTailReader implements LogTailReader {
 
     private DocumentLoad prepare(DocumentLoad previous, DocumentOpenMode mode, DocumentOpenContext context,
                                  CaptureMode purpose) throws IOException {
-        FrozenLogSnapshot frozen;
-        try (var captured = capture(context.operation(), purpose)) {
-            if (previous != null) {
+        if (previous != null) {
+            try (var captured = capture(context.operation(), purpose)) {
                 var extended = PagedFileText.extendLog(previous, resource, captured.target(), captured.generation(),
                     captured.attributes(), captured.input(), captured.bytes(), captured.encoding(), context);
-                if (extended != null) return extended;
+                if (extended instanceof PagedFileText.Extended ready) return ready.load();
+                if (purpose == CaptureMode.HISTORY && extended == PagedFileText.Recapture.PREFIX_CHANGED)
+                    restartHistory(captured.generation());
             }
-            frozen = freeze(captured, context.operation());
         }
-        try (frozen) {
+        try (var frozen = freeze(context.operation(), purpose)) {
             context.generation(frozen.generation());
-            return frozen.prepare(mode, context);
+            var loaded = frozen.prepare(mode, context);
+            if (purpose == CaptureMode.EDITING) invalidatePrefix(frozen.generation());
+            return loaded;
         }
+    }
+
+    /** A replacement history publishes progress alongside polling. Retire the old prefix first. */
+    private synchronized void restartHistory(long capturedGeneration) {
+        if (generation == capturedGeneration) reset(LogFrame.Change.TRUNCATED);
     }
 
     @Override public FrozenLogSnapshot freeze(StorageOperation operation) throws IOException {
-        try (var captured = capture(operation, CaptureMode.HISTORY)) {
-            return freeze(captured, operation);
-        }
+        return freeze(operation, CaptureMode.HISTORY);
     }
 
-    private FrozenLogSnapshot freeze(Capture captured, StorageOperation operation) throws IOException {
-        return JvmFrozenLogSnapshot.capture(resource, captured.target(), captured.generation(), captured.bytes(),
-            captured.input(), captured.attributes(), operation, cacheDirectory,
-            selected -> preparedDecoding(captured.generation(), selected));
+    private FrozenLogSnapshot freeze(StorageOperation operation, CaptureMode purpose) throws IOException {
+        try (var captured = capture(operation, purpose)) {
+            return JvmFrozenLogSnapshot.capture(resource, captured.target(), captured.generation(), captured.bytes(),
+                captured.input(), captured.attributes(), operation, cacheDirectory,
+                selected -> preparedDecoding(captured.generation(), selected));
+        }
     }
 
     private enum CaptureMode { HISTORY, EDITING }
@@ -342,6 +357,7 @@ final class JvmLogTailReader implements LogTailReader {
 
     private void reset(LogFrame.Change reason) {
         generation = Math.addExact(generation, 1);
+        invalidatedThrough = sequence;
         offset = windowOffset = 0;
         cachedBytes = 0;
         preceding = anchor = new byte[0];

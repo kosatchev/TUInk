@@ -18,7 +18,7 @@ final class LogModeController implements AutoCloseable {
     private record Opened(LogTailReader reader, LogFrame frame) {}
     private sealed interface PreparationResult {}
     private record Prepared(DocumentLoad loaded, long generation, long bytes) implements PreparationResult {}
-    private record Verified(Prepared prepared, LogFrame frame) implements PreparationResult {}
+    private record Verified(Prepared prepared, LogFrame frame, boolean replacedPrefix) implements PreparationResult {}
     record ExitFailure(String message, NoSuchFileException missingAtPoll, boolean incompleteCharacter) implements PreparationResult {
         static ExitFailure refusal(String message) { return new ExitFailure(message, null, false); }
         static ExitFailure read(Throwable cause) {
@@ -103,9 +103,8 @@ final class LogModeController implements AutoCloseable {
     void adoptOpening(dev.tuink.editor.session.document.PreparedDocumentOpen.LogOpening opening) {
         reader = opening.reader();
         browser.attach(reader);
-        view.adopt(opening.firstFrame());
-        ranges.adoptLive(opening.firstFrame());
         awaitingInitialPreparation = true;
+        adoptPoll(opening.firstFrame());
     }
 
     void preparedBase(DocumentLoad loaded, long generation, long bytes) {
@@ -115,6 +114,7 @@ final class LogModeController implements AutoCloseable {
     void preparedBase(DocumentLoad loaded, long generation, long bytes, DocumentReadyRange supplied) {
         awaitingInitialPreparation = false;
         if (stale(generation)) return;
+        if (view.latest() != null && generation > view.latest().generation()) refreshNow();
         base = new Prepared(loaded, generation, bytes);
         previewSource = null;
         if (blocked != null) clearBlock();
@@ -321,7 +321,7 @@ final class LogModeController implements AutoCloseable {
         tail.collect();
         if (closed) return;
         preparation.collect();
-        browser.collect(snapshot.liveAvailable() ? view.latest() : null);
+        browser.collect(snapshot.liveAvailable() ? view.latest() : null, snapshot.prefixRevision());
         if (ranges.collect() | search.collect() | projection.collect()) wakeup.run();
         if (searchOpen) search.update(activeRanges().searchAvailable(), query.text(), search.options());
         search.tick();
@@ -411,8 +411,8 @@ final class LogModeController implements AutoCloseable {
                 var prepared = new Prepared(loaded, context.readyRange() == null ? context.generation()
                     : context.readyRange().generation(), bytes);
                 if (!verify) return prepared;
-                // A repaired prefix can also have changed the cached tail without changing its size.
-                return new Verified(prepared, recapture ? detached.poll(operation) : latest);
+                boolean replaced = recapture || !detached.retainsPrefix(latest);
+                return new Verified(prepared, replaced ? detached.poll(operation) : latest, replaced);
             }
             detached.preview(context);
             try (FrozenLogSnapshot frozen = detached.freeze(operation)) {
@@ -424,7 +424,7 @@ final class LogModeController implements AutoCloseable {
             if (verify) prepareContext = null;
             if (completion.value() instanceof Verified checked) {
                 adoptPoll(checked.frame());
-                snapshot.verified(checked.prepared().generation());
+                snapshot.verified(checked.prepared().generation(), checked.replacedPrefix());
                 acceptPreparation(checked.prepared(), context.readyRange(), true);
             } else if (completion.value() instanceof Prepared prepared) {
                 acceptPreparation(prepared, context.readyRange(), false);

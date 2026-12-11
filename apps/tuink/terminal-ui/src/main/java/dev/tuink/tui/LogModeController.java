@@ -3,6 +3,7 @@ package dev.tuink.tui;
 import dev.tuiframe.text.UiSymbols;
 import dev.tuink.workbench.concurrent.DocumentIoController;
 import dev.tuink.workbench.jvm.files.FollowedFile;
+import dev.tuink.workbench.log.LogSnapshotState;
 import dev.tuiframe.widget.TextField;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.storage.*;
@@ -17,7 +18,14 @@ final class LogModeController implements AutoCloseable {
     private record Opened(LogTailReader reader, LogFrame frame) {}
     private sealed interface PreparationResult {}
     private record Prepared(DocumentLoad loaded, long generation, long bytes) implements PreparationResult {}
-    record ExitFailure(String message, NoSuchFileException missingAtPoll) implements PreparationResult {}
+    private record Verified(Prepared prepared, LogFrame frame) implements PreparationResult {}
+    record ExitFailure(String message, NoSuchFileException missingAtPoll, boolean incompleteCharacter) implements PreparationResult {
+        static ExitFailure refusal(String message) { return new ExitFailure(message, null, false); }
+        static ExitFailure read(Throwable cause) {
+            return new ExitFailure(cause.getMessage(), null, cause instanceof IncompleteLogCharacterException);
+        }
+        static ExitFailure missing(NoSuchFileException cause) { return new ExitFailure(pollMessage(cause), cause, false); }
+    }
 
     final LogTailView view = new LogTailView();
     final LogBrowser browser;
@@ -34,7 +42,7 @@ final class LogModeController implements AutoCloseable {
         boolean retryable() { return sizeLimit == 0; }
     }
     private HistoryBlock blocked;
-    private String admissionFailure;
+    private ExitFailure admissionFailure;
     final TextField query = new TextField();
     final DocumentResource resource;
     private final DocumentOpenMode mode;
@@ -47,13 +55,15 @@ final class LogModeController implements AutoCloseable {
     private StorageOperation prepareOperation;
     private Prepared base;
     private long nextPoll;
+    private int retryDelayMs;
+    private static final int MAX_RETRY_MS = 2000;
     private boolean awaitingInitialPreparation;
-    private boolean exiting;
+    private boolean verifying;
     private boolean admitting;
     private boolean closed;
     boolean searchOpen;
     boolean history;
-    private String readerFailure;
+    private final LogSnapshotState snapshot = new LogSnapshotState();
     private Consumer<DocumentLoad> publishEditor;
     private Consumer<ExitFailure> exitFailure;
     private Consumer<DocumentLoad> publishBase = ignored -> {};
@@ -86,7 +96,7 @@ final class LogModeController implements AutoCloseable {
 
     /** A deliberately opened byte window remains searchable as a labelled snapshot. */
     TabContent searchContent() {
-        if (readerFailure != null && !browser.browsing()) return TabContent.UNAVAILABLE;
+        if (!snapshot.liveAvailable() && !browser.browsing()) return TabContent.UNAVAILABLE;
         return activeRanges().content(browser.window());
     }
 
@@ -134,8 +144,8 @@ final class LogModeController implements AutoCloseable {
         }
         if (!stale(generation)) {
             blocked = new HistoryBlock(generation, cause.getMessage(), limit);
-            if (sizeLimited() && exiting) {
-                rejectExit(new ExitFailure(blocked.message(), null));
+            if (sizeLimited() && verifying) {
+                rejectExit(ExitFailure.refusal(blocked.message()));
                 cancelExit();
             }
             ranges.historyBlocked(generation);
@@ -144,12 +154,8 @@ final class LogModeController implements AutoCloseable {
     }
 
     void admissionFailed(String message) {
-        admissionFailed(new ExitFailure(message, null));
-    }
-
-    private void admissionFailed(ExitFailure failure) {
-        admissionFailure = failure.message();
-        rejectExit(failure);
+        admissionFailure = ExitFailure.refusal(message);
+        rejectExit(admissionFailure);
         wakeup.run();
     }
 
@@ -166,24 +172,36 @@ final class LogModeController implements AutoCloseable {
     }
 
     boolean sizeLimited() { return blocked != null && !blocked.retryable(); }
-    boolean canRetry() {
-        return blocked != null && blocked.retryable() && !searchOpen && !exiting()
-            && !browser.promptingOrReading();
+    private enum Retry {
+        NONE(""), TAIL("F5 — повтор чтения"), HISTORY("F5 — повтор подготовки"), VERIFY("F5 — повтор проверки");
+        final String label;
+        Retry(String label) { this.label = label; }
     }
 
+    private Retry retryAction() {
+        if (closed || searchOpen || exiting() || browser.promptingOrReading()) return Retry.NONE;
+        if (snapshot.needsVerification() && !sizeLimited()) return Retry.VERIFY;
+        if (retryDelayMs > 0) return Retry.TAIL;
+        return blocked != null && blocked.retryable() ? Retry.HISTORY : Retry.NONE;
+    }
+
+    boolean canRetry() { return retryAction() != Retry.NONE; }
+
     String status(String primary) {
+        if (exiting()) primary = UiSymbols.label(verifying && publishEditor == null
+            ? "Проверка лога · только чтение" : "Подготовка редактора · только чтение");
         primary = browser.status(primary, searchOpen);
         String separator = UiSymbols.label(" · ");
-        if (readerFailure != null) primary += separator + readerFailure;
-        if (admissionFailure != null) primary += separator + admissionFailure;
+        if (!snapshot.liveAvailable()) primary += separator + snapshot.problem();
+        if (admissionFailure != null && (snapshot.liveAvailable() || !admissionFailure.incompleteCharacter()))
+            primary += separator + admissionFailure.message();
+        var retry = retryAction();
+        if (retry != Retry.NONE) primary += separator + UiSymbols.label(retry.label);
         if (sizeLimited()) {
             if (browser.browsing() || browser.promptingOrReading()) return primary;
             return primary + separator + (searchOpen ? "поиск по доступной части" : "частичная история");
         }
-        if (blocked != null) {
-            if (canRetry()) primary += separator + UiSymbols.label("F5 — повтор подготовки");
-            primary += separator + blocked.message();
-        }
+        if (blocked != null) primary += separator + blocked.message();
         return primary;
     }
 
@@ -194,16 +212,39 @@ final class LogModeController implements AutoCloseable {
         return UiSymbols.label("Лог · только чтение" + keys + " · лимит редактирования ") + limit;
     }
 
-    private void trackGeneration(LogFrame frame) {
+    private static String pollMessage(Throwable failure) {
+        return failure instanceof NoSuchFileException missing ? "Log file missing: " + missing.getFile()
+            : failure.getMessage();
+    }
+
+    private void pollFailed(Throwable failure, long started, int intervalMs) {
+        boolean missing = failure instanceof NoSuchFileException;
+        snapshot.pollFailed(pollMessage(failure), missing);
+        // A missing path is cheap to check. A damaged window can require a full bounded reread.
+        retryDelayMs = missing ? intervalMs : Math.max(intervalMs, Math.min(MAX_RETRY_MS, retryDelayMs * 2));
+        if (nextPoll != 0) nextPoll = started + retryDelayMs * 1_000_000L;
+        wakeup.run();
+    }
+
+    private void adoptPoll(LogFrame frame) {
+        retryDelayMs = 0;
+        String problem = snapshot.problem();
+        snapshot.polled(frame);
         if (blocked != null && frame.generation() > blocked.generation()) clearBlock();
-        if (view.latest() != null && frame.generation() > view.latest().generation()) {
+        var previous = view.latest();
+        if (previous != null && frame.generation() > previous.generation()) {
             admissionFailure = null;
             nextHistory = 0;
+        } else if (admissionFailure != null && admissionFailure.incompleteCharacter() && previous != null
+                && frame.endByteOffset() > previous.endByteOffset() && frame.endByteOffset() == frame.observedBytes()) {
+            admissionFailure = null;
         }
+        boolean changed = view.adopt(frame) | ranges.adoptLive(frame);
+        if (changed || !Objects.equals(problem, snapshot.problem())) wakeup.run();
     }
 
     void cancelExit() {
-        exiting = false;
+        verifying = false;
         publishEditor = null;
         exitFailure = null;
         wakeup.run();
@@ -215,26 +256,26 @@ final class LogModeController implements AutoCloseable {
 
     void disable(Consumer<DocumentLoad> publish, Consumer<ExitFailure> failure) {
         if (closed || exiting() || sizeLimited()) return;
-        admissionFailure = null;
-        exiting = true;
-        searchOpen = false;
-        view.cancelDrag();
         publishEditor = Objects.requireNonNull(publish);
         exitFailure = failure;
+        requestVerification();
+    }
+
+    private void requestVerification() {
+        admissionFailure = null;
+        verifying = true;
+        searchOpen = false;
+        view.cancelDrag();
         nextPoll = 0;
         wakeup.run();
     }
 
-    boolean exiting() { return exiting || admitting; }
+    boolean exiting() { return verifying || admitting; }
     boolean baseReady() { return base != null; }
 
     /** A missing file can leave a complete draft, never a partial tail or a previous generation. */
     DocumentLoad lastCompleteDraft() {
-        var latest = view.latest();
-        if (base == null || latest == null || blocked != null || latest.generation() != base.generation()
-            || latest.observedBytes() > base.bytes() || latest.moreAvailable()
-            || AvailableText.incompatibleEncoding(baseRange.encodingName(), latest.encodingName())) return null;
-        return base.loaded();
+        return blocked == null && snapshot.canRecoverDraft(view.latest(), baseRange) ? base.loaded() : null;
     }
 
     /** Rendering never authorizes saving. Only the verified exit can publish an editable binding. */
@@ -251,7 +292,7 @@ final class LogModeController implements AutoCloseable {
     }
 
     String previewProblem() {
-        if (readerFailure != null) return readerFailure;
+        if (!snapshot.liveAvailable()) return snapshot.problem();
         if (sizeLimited()) return "Log exceeds the editing limit";
         return blocked == null ? null : Objects.requireNonNullElse(blocked.message(), "Cannot prepare log history");
     }
@@ -259,12 +300,13 @@ final class LogModeController implements AutoCloseable {
     boolean previewBehind() {
         var latest = view.latest();
         return base == null || latest != null && (latest.generation() != base.generation()
-            || latest.endByteOffset() > base.bytes());
+            || latest.observedBytes() > base.bytes());
     }
     void onPreparedBase(Consumer<DocumentLoad> publish) { publishBase = Objects.requireNonNull(publish); }
     String failure() {
-        if (readerFailure != null) return readerFailure;
-        return blocked != null && blocked.retryable() ? blocked.message() : admissionFailure;
+        if (!snapshot.liveAvailable()) return snapshot.problem();
+        if (blocked != null && blocked.retryable()) return blocked.message();
+        return admissionFailure == null ? null : admissionFailure.message();
     }
     boolean busy() { return tail.busy() || preparation.busy() || awaitingInitialPreparation; }
 
@@ -279,19 +321,21 @@ final class LogModeController implements AutoCloseable {
         tail.collect();
         if (closed) return;
         preparation.collect();
-        browser.collect(readerFailure == null ? view.latest() : null);
+        browser.collect(snapshot.liveAvailable() ? view.latest() : null);
         if (ranges.collect() | search.collect() | projection.collect()) wakeup.run();
         if (searchOpen) search.update(activeRanges().searchAvailable(), query.text(), search.options());
         search.tick();
-        if (prepareContext != null && adoptProgress(prepareContext.preview(), prepareContext.readyRange())) wakeup.run();
+        if (!verifying && prepareContext != null && adoptProgress(prepareContext.preview(), prepareContext.readyRange()))
+            wakeup.run();
         if (closed) return;
         if (admitting) return;
         if (reader == null && !tail.busy() && now >= nextPoll) {
             if (!(resource.storage() instanceof LogDocumentStorage logs)) {
-                readerFailure = "Это хранилище не поддерживает режим лога";
+                snapshot.pollFailed("Это хранилище не поддерживает режим лога", false);
                 nextPoll = now + 1_000_000_000L;
                 return;
             }
+            nextPoll = now + intervalMs * 1_000_000L;
             pollOperation = new StorageOperation(StorageOperation.Phase.STAGING);
             var operation = pollOperation;
             tail.submit(() -> {
@@ -305,21 +349,18 @@ final class LogModeController implements AutoCloseable {
                 if (completion.succeeded()) {
                     reader = completion.value().reader();
                     browser.attach(reader);
-                    view.adopt(completion.value().frame());
-                    ranges.adoptLive(completion.value().frame());
-                    readerFailure = null;
-                } else readerFailure = completion.failure().getMessage();
-                nextPoll = System.nanoTime() + intervalMs * 1_000_000L;
-                wakeup.run();
+                    adoptPoll(completion.value().frame());
+                } else pollFailed(completion.failure(), now, intervalMs);
             }, abandoned -> closeReader(abandoned.reader()));
             return;
         }
         if (reader == null) return;
-        if (exiting) {
+        if (verifying) {
             if (!tail.busy() && !preparation.busy() && !awaitingInitialPreparation) prepareEditor(true);
         } else {
             var latest = view.latest();
-            if (latest != null && blocked == null && !preparation.busy() && !awaitingInitialPreparation
+            if (latest != null && blocked == null && !snapshot.needsVerification()
+                && !preparation.busy() && !awaitingInitialPreparation
                 && (base == null || latest.generation() > base.generation()
                     || latest.generation() == base.generation() && latest.endByteOffset() > base.bytes() && now >= nextHistory)) {
                 if (base != null) nextHistory = now + 500_000_000L;
@@ -331,21 +372,17 @@ final class LogModeController implements AutoCloseable {
                 var operation = pollOperation;
                 LogTailReader detached = reader;
                 tail.submit(() -> detached.poll(operation), completion -> {
-                    if (completion.succeeded()) {
-                        trackGeneration(completion.value());
-                        boolean changed = view.adopt(completion.value()) | ranges.adoptLive(completion.value());
-                        changed |= readerFailure != null;
-                        readerFailure = null;
-                        if (changed) wakeup.run();
-                    } else { readerFailure = completion.failure().getMessage(); wakeup.run(); }
+                    if (completion.succeeded()) adoptPoll(completion.value());
+                    else pollFailed(completion.failure(), now, intervalMs);
                 });
             }
         }
     }
 
-    private void prepareEditor(boolean forExit) {
+    private void prepareEditor(boolean verify) {
         LogTailReader detached = reader;
-        Prepared previous = base;
+        boolean recapture = snapshot.needsVerification();
+        Prepared previous = recapture ? null : base;
         prepareOperation = new StorageOperation(StorageOperation.Phase.STAGING);
         var operation = prepareOperation;
         prepareContext = new DocumentOpenContext(resourceMode, operation, true);
@@ -356,20 +393,26 @@ final class LogModeController implements AutoCloseable {
         DocumentReadyRange previousRange = baseRange;
         preparation.<PreparationResult>submit(() -> {
             LogFrame latest = observed;
-            if (forExit) {
+            if (verify) {
                 // Only absence at the first poll allows recovery. A later failure can follow
                 // a new observation that the previous snapshot no longer covers.
                 try { latest = detached.poll(operation); }
-                catch (NoSuchFileException missing) { return new ExitFailure(missing.getMessage(), missing); }
+                catch (NoSuchFileException missing) { return ExitFailure.missing(missing); }
+                catch (IOException failed) { return ExitFailure.read(failed); }
             }
             context.generation(latest.generation());
-            if (previous != null && latest.generation() == previous.generation()) {
-                if (previousRange != null) context.resumeDecoding(previousRange);
-                DocumentLoad loaded = forExit ? detached.prepareForEditing(previous.loaded(), mode, context)
-                    : detached.extend(previous.loaded(), mode, context);
+            boolean resume = previous != null && latest.generation() == previous.generation();
+            if (verify || resume) {
+                if (resume && previousRange != null) context.resumeDecoding(previousRange);
+                DocumentLoad prior = resume ? previous.loaded() : null;
+                DocumentLoad loaded = verify ? detached.prepareForEditing(prior, mode, context)
+                    : detached.extend(prior, mode, context);
                 long bytes = context.readyRange() == null ? latest.endByteOffset() : context.readyRange().readyBytes();
-                return new Prepared(loaded, context.readyRange() == null ? previous.generation()
+                var prepared = new Prepared(loaded, context.readyRange() == null ? context.generation()
                     : context.readyRange().generation(), bytes);
+                if (!verify) return prepared;
+                // A repaired prefix can also have changed the cached tail without changing its size.
+                return new Verified(prepared, recapture ? detached.poll(operation) : latest);
             }
             detached.preview(context);
             try (FrozenLogSnapshot frozen = detached.freeze(operation)) {
@@ -378,29 +421,51 @@ final class LogModeController implements AutoCloseable {
                 return new Prepared(loaded, frozen.generation(), frozen.byteCount());
             }
         }, completion -> {
-            if (completion.value() instanceof Prepared result) {
-                boolean first = base == null;
-                if (stale(result.generation())) {
-                    prepareContext = null;
-                    wakeup.run();
-                    return;
-                }
-                preparedBase(result.loaded(), result.generation(), result.bytes());
-                if (forExit && !closed && exiting) {
-                    exiting = false;
-                    Consumer<DocumentLoad> publish = publishEditor;
-                    publishEditor = null;
-                    publish.accept(base.loaded());
-                } else if (!forExit && first) publishBase.accept(base.loaded());
+            if (verify) prepareContext = null;
+            if (completion.value() instanceof Verified checked) {
+                adoptPoll(checked.frame());
+                snapshot.verified(checked.prepared().generation());
+                acceptPreparation(checked.prepared(), context.readyRange(), true);
+            } else if (completion.value() instanceof Prepared prepared) {
+                acceptPreparation(prepared, context.readyRange(), false);
+            } else if (completion.value() instanceof ExitFailure poll) {
+                // Only the poll owns this warning. The same frame can confirm that the path is back.
+                snapshot.pollFailed(poll.message(), poll.missingAtPoll() != null);
+                rejectExit(poll);
+                cancelExit();
+            } else if (verify && !(completion.failure() instanceof DocumentSizeLimitException)) {
+                var failure = ExitFailure.read(completion.failure());
+                if (failure.incompleteCharacter()) {
+                    snapshot.pollFailed(failure.message(), false);
+                    admissionFailure = failure;
+                } else snapshot.verificationFailed(context.generation(), failure.message());
+                rejectExit(failure);
+                cancelExit();
             } else {
-                if (completion.value() instanceof ExitFailure failure) admissionFailed(failure);
-                else if (forExit && !(completion.failure() instanceof DocumentSizeLimitException))
-                    admissionFailed(completion.failure().getMessage());
-                else preparationFailed(context.generation(), completion.failure());
-                if (forExit && exiting) cancelExit();
+                preparationFailed(context.generation(), completion.failure());
+                if (verify && verifying) cancelExit();
             }
             wakeup.run();
         });
+    }
+
+    private void acceptPreparation(Prepared result, DocumentReadyRange ready, boolean verified) {
+        if (stale(result.generation())) {
+            prepareContext = null;
+            return;
+        }
+        boolean first = base == null;
+        preparedBase(result.loaded(), result.generation(), result.bytes(), ready);
+        if (verified) {
+            verifying = false;
+            Consumer<DocumentLoad> publish = publishEditor;
+            publishEditor = null;
+            if (publish != null) {
+                publish.accept(base.loaded());
+                return;
+            }
+        }
+        if (first) publishBase.accept(base.loaded());
     }
 
     StorageOperation.Progress progress() {
@@ -421,15 +486,19 @@ final class LogModeController implements AutoCloseable {
     }
 
     void refreshNow() { nextPoll = 0; }
-    void retryHistory() {
-        if (!canRetry()) return;
-        clearBlock();
+    void retry() {
+        switch (retryAction()) {
+            case NONE -> { return; }
+            case VERIFY -> { requestVerification(); return; }
+            case TAIL -> refreshNow();
+            case HISTORY -> clearBlock();
+        }
         wakeup.run();
     }
 
     long nanosUntilWakeup(long now) {
         if (closed) return -1;
-        if (tail.busy() || preparation.busy() || awaitingInitialPreparation || exiting) return 20_000_000L;
+        if (tail.busy() || preparation.busy() || awaitingInitialPreparation || verifying) return 20_000_000L;
         long deadline = Math.max(0, nextPoll - now);
         deadline = TerminalEditorApp.earlierDeadline(deadline, search.nanosUntilWakeup(now));
         if (browser.busy() || ranges.busy() || ranges.pendingSearchWork() || projection.busy())

@@ -44,7 +44,7 @@ class LogModeControllerTest {
             assertTrue(log.status("live").contains("F5"));
             log.searchOpen = true;
             assertFalse(log.status("search").contains("F5"));
-            log.retryHistory();
+            log.retry();
             log.tick(0, 250);
             assertTrue(f.preparation.isEmpty());
             reader.next = frame(2, 1, 24);
@@ -71,7 +71,7 @@ class LogModeControllerTest {
             assertTrue(log.previewProblem().contains("editing limit"));
             assertFalse(log.canRetry());
             assertFalse(log.status("live").contains("F5"));
-            log.retryHistory();
+            log.retry();
             log.disable(ignored -> fail("must not publish an incomplete file"));
             log.tick(LATER, 250);
             assertTrue(f.preparation.isEmpty());
@@ -136,7 +136,130 @@ class LogModeControllerTest {
                 log.tick(LATER, 250);
                 assertSame(next, log.view.latest());
                 assertNull(log.lastCompleteDraft());
+                assertTrue(log.previewBehind());
             }
+        }
+    }
+
+    @Test void repeatedPollFailuresBackOffUntilManualRetryOrSuccessfulRead() throws Exception {
+        try (var fixture = new Fixture()) {
+            var base = fixture.openAndPrepare();
+            var log = fixture.controller;
+            var reader = fixture.storage.reader;
+            reader.pollFailure = new IOException("invalid text");
+            log.refreshNow();
+            long now = 0;
+            for (int delay : new int[] {250, 500, 1000, 2000, 2000}) {
+                log.tick(now, 250);
+                fixture.runTail();
+                log.tick(now, 250);
+                assertTrue(log.canRetry());
+                assertEquals(delay * 1_000_000L, log.nanosUntilWakeup(now));
+                now += delay * 1_000_000L;
+                log.tick(now - 1, 250);
+                assertTrue(fixture.tail.isEmpty());
+            }
+            now--;
+            log.searchOpen = true;
+            assertFalse(log.canRetry());
+            log.retry();
+            log.tick(now, 250);
+            assertTrue(fixture.tail.isEmpty());
+            log.searchOpen = false;
+            reader.pollFailure = null;
+            log.retry();
+            log.tick(now, 250);
+            fixture.runTail();
+            log.tick(now, 250);
+            assertNull(log.failure());
+            assertFalse(log.canRetry());
+            assertEquals(250_000_000L, log.nanosUntilWakeup(now));
+            assertSame(base, log.lastCompleteDraft());
+            assertEquals(1, reader.freezes);
+            assertEquals(0, reader.editingChecks);
+        }
+    }
+
+    @Test void aMissingFileCanOnlyRecoverAfterAnUnbrokenSequenceOfSuccessfulReads() throws Exception {
+        try (var fixture = new Fixture()) {
+            var original = fixture.openAndPrepare();
+            var reader = fixture.storage.reader;
+            var log = fixture.controller;
+            reader.pollFailure = new java.nio.file.NoSuchFileException("log");
+            fixture.poll();
+            fixture.poll();
+            assertSame(original, log.lastCompleteDraft(), "simple removal keeps the last full draft");
+            reader.pollFailure = new IOException("invalid text");
+            fixture.poll();
+            assertNull(log.lastCompleteDraft());
+            reader.pollFailure = new java.nio.file.NoSuchFileException("log");
+            fixture.poll();
+            assertNull(log.lastCompleteDraft(), "absence cannot make a rejected read safe");
+
+            reader.pollFailure = null;
+            fixture.poll();
+            assertSame(original, log.lastCompleteDraft(), "a successful poll confirms the same frame again");
+            assertNull(log.previewProblem());
+        }
+    }
+
+    @Test void aFailedExitPollInvalidatesTheDraftEvenBeforeTheNextBackgroundPoll() throws Exception {
+        try (var fixture = new Fixture()) {
+            fixture.openAndPrepare();
+            var log = fixture.controller;
+            fixture.storage.reader.pollFailure = new IOException("invalid text");
+            log.disable(ignored -> fail("the last poll failed"));
+            log.tick(0, 250);
+            fixture.runPreparation();
+            log.tick(0, 250);
+            assertNull(log.lastCompleteDraft());
+            assertFalse(log.exiting());
+        }
+    }
+
+    @Test void theSameFrameClearsAMissingPathWarningWithoutRebuildingTheDraft() throws Exception {
+        try (var fixture = new Fixture()) {
+            var original = fixture.openAndPrepare();
+            var log = fixture.controller;
+            var before = log.view.latest();
+            var missing = new java.nio.file.NoSuchFileException("missing.log");
+            fixture.storage.reader.pollFailure = missing;
+            var refusal = new AtomicReference<LogModeController.ExitFailure>();
+            log.disable(ignored -> fail("file missing"), refusal::set);
+            log.tick(0, 250);
+            fixture.runPreparation();
+            log.tick(0, 250);
+            assertSame(missing, refusal.get().missingAtPoll());
+            assertTrue(log.status("live").contains("missing.log"));
+            fixture.runTail();
+            log.tick(0, 250);
+            assertNotNull(log.failure());
+            fixture.storage.reader.pollFailure = null;
+            fixture.poll();
+            assertSame(before, log.view.latest());
+            assertNull(log.failure());
+            assertEquals("live", log.status("live"));
+            assertSame(original, log.lastCompleteDraft());
+            assertTrue(fixture.preparation.isEmpty());
+        }
+    }
+
+    @Test void aCompletedCharacterDoesNotDismissAnUnrelatedAdmissionWarning() throws Exception {
+        try (var fixture = new Fixture()) {
+            fixture.openAndPrepare();
+            var log = fixture.controller;
+            fixture.storage.reader.next = new LogFrame(1, 2, 0, 100, 101, List.of("tail"),
+                false, true, false, LogFrame.Change.APPEND);
+            fixture.poll();
+            log.admissionFailed("already open");
+            fixture.storage.reader.pollFailure = new java.nio.file.NoSuchFileException("log");
+            fixture.poll();
+            fixture.storage.reader.pollFailure = null;
+            fixture.poll();
+            assertEquals("already open", log.failure());
+            fixture.storage.reader.next = frame(1, 3, 102);
+            fixture.poll();
+            assertEquals("already open", log.failure());
         }
     }
 
@@ -153,7 +276,53 @@ class LogModeControllerTest {
             log.tick(0, 250);
             assertNotNull(failure.get());
             assertNull(failure.get().missingAtPoll());
+            assertNull(log.lastCompleteDraft(), "retrying after a failed verification must not recover older text");
             assertFalse(log.exiting());
+        }
+    }
+
+    @Test void aRejectedSnapshotCannotBeExtendedOrRecoveredUntilExplicitlyVerified() throws Exception {
+        try (var fixture = new Fixture()) {
+            var original = fixture.openAndPrepare();
+            var log = fixture.controller;
+            var reader = fixture.storage.reader;
+            reader.missingDuringVerification = true;
+            log.disable(ignored -> fail("verification failed"));
+            log.tick(0, 250);
+            fixture.runPreparation();
+            log.tick(0, 250);
+            fixture.runTail();
+            log.tick(0, 250);
+            assertNull(log.previewSource());
+            assertSame(TabContent.UNAVAILABLE, log.searchContent());
+            assertNull(log.lastCompleteDraft());
+            assertTrue(log.canRetry());
+            log.searchOpen = true;
+            assertFalse(log.canRetry());
+            log.searchOpen = false;
+
+            reader.next = frame(1, 2, 200);
+            fixture.poll();
+            reader.pollFailure = new java.nio.file.NoSuchFileException("log");
+            fixture.poll();
+            assertNull(log.lastCompleteDraft());
+            assertTrue(fixture.preparation.isEmpty(), "no automatic retries or extensions of rejected text");
+            assertEquals(1, reader.editingChecks);
+
+            reader.pollFailure = null;
+            reader.missingDuringVerification = false;
+            log.retry();
+            log.tick(0, 250);
+            assertTrue(log.status("live").contains("Проверка лога"));
+            fixture.runPreparation();
+            log.tick(0, 250);
+            assertEquals(2, reader.editingChecks);
+            assertNotSame(original, reader.lastPrepared);
+            assertSame(reader.lastPrepared, log.lastCompleteDraft());
+            assertNotNull(log.previewSource());
+            assertNotSame(TabContent.UNAVAILABLE, log.searchContent());
+            assertNull(log.failure());
+            assertFalse(log.canRetry());
         }
     }
 
@@ -188,6 +357,7 @@ class LogModeControllerTest {
                 fixture.runPreparation();
                 assertEquals(2, fixture.storage.reader.freezes);
                 assertEquals(2, fixture.storage.reader.prepares);
+                assertEquals(1, fixture.storage.reader.editingChecks, "rotations also require an editable capture");
                 assertNull(published.get());
                 fixture.controller.tick(0, 250);
                 assertNotNull(published.get());
@@ -336,6 +506,13 @@ class LogModeControllerTest {
             return storage.reader.lastPrepared;
         }
 
+        void poll() throws Exception {
+            controller.refreshNow();
+            controller.tick(0, 250);
+            runTail();
+            controller.tick(0, 250);
+        }
+
         void runTail() throws Exception { run(tail); }
         void runPreparation() throws Exception { run(preparation); }
         void drainTail() throws Exception { while (!tail.isEmpty()) runTail(); }
@@ -394,6 +571,7 @@ class LogModeControllerTest {
 
         private final class Reader implements LogTailReader {
             LogFrame next = frame(1, 1, 100);
+            IOException pollFailure;
             int polls, freezes, prepares, captureCloses, closes, editingChecks;
             long lastBytes, lastGeneration;
             boolean failNextPrepare, missingDuringVerification;
@@ -408,6 +586,7 @@ class LogModeControllerTest {
                 workerOnly(); operation.checkCancelled();
                 assertEquals(0, closes);
                 polls++;
+                if (pollFailure != null) throw pollFailure;
                 return next;
             }
             @Override public FrozenLogSnapshot freeze(StorageOperation operation) throws IOException {
@@ -438,7 +617,8 @@ class LogModeControllerTest {
                 DocumentOpenContext context) throws IOException {
                 workerOnly(); context.operation().checkCancelled(); editingChecks++;
                 if (missingDuringVerification) throw new java.nio.file.NoSuchFileException("log");
-                if (previous == lastPrepared && lastBytes == next.observedBytes() && lastGeneration == next.generation()) return previous;
+                if (previous != null && previous == lastPrepared && lastBytes == next.observedBytes()
+                    && lastGeneration == next.generation()) return previous;
                 return LogTailReader.super.prepareForEditing(previous, mode, context);
             }
             @Override public DocumentLoad extend(DocumentLoad previous, DocumentOpenMode mode,

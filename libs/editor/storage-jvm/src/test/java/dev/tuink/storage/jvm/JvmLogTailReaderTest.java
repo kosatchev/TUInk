@@ -93,6 +93,58 @@ class JvmLogTailReaderTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {31, 32, 86})
+    void aRepairedTailIsReadAgainEvenWhenItsLastBytesNeverChanged(int trailingBytes) throws Exception {
+        Path file = file("repaired.log", "base\n");
+        try (var reader = reader(file, small(DocumentOpenMode.UTF_8))) {
+            var before = reader.poll(operation());
+            Files.write(file, new byte[] {(byte) 0xff}, StandardOpenOption.APPEND);
+            String suffix = "x".repeat(trailingBytes);
+            append(file, suffix);
+            assertThrows(IOException.class, () -> reader.poll(operation()));
+            assertThrows(IOException.class, () -> reader.poll(operation()));
+            try (var channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.WRITE)) {
+                channel.write(java.nio.ByteBuffer.wrap(new byte[] {'Z'}), before.observedBytes());
+            }
+            var repaired = reader.poll(operation());
+            assertEquals(List.of("base", "Z" + suffix), repaired.lines());
+            assertEquals(before.generation(), repaired.generation());
+            assertEquals(List.of("base", ""), before.lines());
+            assertSame(repaired, reader.poll(operation()));
+            append(file, "\nfooter");
+            assertEquals(List.of("base", "Z" + suffix, "footer"), reader.poll(operation()).lines());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aFailedSlidingWindowCanRecoverAfterRepairOrRollbackOfTheAppend(boolean rollback) throws Exception {
+        Path file = file("sliding.log", "boundary\n" + "Ж🙂\n".repeat(20));
+        var options = new LogReadOptions(DocumentOpenMode.UTF_8, 24, 64, 128);
+        try (var reader = reader(file, options)) {
+            var before = reader.poll(operation());
+            Files.write(file, new byte[] {(byte) 0xff}, StandardOpenOption.APPEND);
+            append(file, "x".repeat(33));
+            assertThrows(IOException.class, () -> reader.poll(operation()));
+            append(file, "\nnext");
+            assertThrows(IOException.class, () -> reader.poll(operation()));
+            try (var channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.WRITE)) {
+                if (rollback) channel.truncate(before.observedBytes());
+                else channel.write(java.nio.ByteBuffer.wrap(new byte[] {'Z'}), before.observedBytes());
+            }
+            var recovered = reader.poll(operation());
+            try (var fresh = reader(file, options)) {
+                var reference = fresh.poll(operation());
+                assertEquals(reference.lines(), recovered.lines());
+                assertEquals(reference.lineByteOffsets(), recovered.lineByteOffsets());
+                assertEquals(reference.leadingPartial(), recovered.leadingPartial());
+            }
+            assertEquals(before.generation(), recovered.generation());
+            assertSame(recovered, reader.poll(operation()));
+        }
+    }
+
     @Test
     void fragmentedUtf8AndCrLfNeverPublishBrokenSurrogatesOrDuplicateLines() throws Exception {
         Path file = file("fragmented.log", "first\r");

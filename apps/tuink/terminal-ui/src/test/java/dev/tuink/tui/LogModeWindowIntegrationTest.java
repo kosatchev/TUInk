@@ -362,6 +362,99 @@ class LogModeWindowIntegrationTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(value = TuinkCommand.class, names = {"TAB_CLOSE", "DOCUMENT_SAVE", "DOCUMENT_SAVE_AS", "VIEW_TOGGLE_LOG"})
+    void leavingLogWaitsForTheLastCharacterAndAllowsRetry(TuinkCommand action) throws Exception {
+        try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# original"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            if (action == TuinkCommand.DOCUMENT_SAVE || action == TuinkCommand.DOCUMENT_SAVE_AS)
+                window.command(TuinkCommand.TAB_NEXT);
+            Files.write(window.document, new byte[] {(byte) 0xe2, (byte) 0x82}, StandardOpenOption.APPEND);
+            window.command(action);
+            pump(window, () -> !log.exiting() && log.failure() != null);
+            assertTrue(log.failure().contains("incomplete character"));
+            assertSame(log, window.active().uiState().log);
+            assertEquals(2, window.context.presentations().size());
+            assertTrue(window.selected().uiState().modalState.isNone());
+
+            Files.write(window.document, new byte[] {(byte) 0xac}, StandardOpenOption.APPEND);
+            log.refreshNow();
+            pump(window, () -> log.view.latest().lines().contains("# original€"));
+            assertNull(log.failure(), "The completed character should clear its warning before retry");
+            assertFalse(log.status("live").contains("incomplete character"));
+            window.command(action);
+            pump(window, () -> window.active().uiState().log == null);
+            assertEquals(List.of("# original€"), window.active().tabSession().model().snapshotLines());
+            assertEquals("# original€", Files.readString(window.document));
+            assertEquals(action == TuinkCommand.DOCUMENT_SAVE_AS, window.selected().uiState().modalState.isSaveAs());
+        }
+    }
+
+    @Test void f5RetriesTheTailWithoutLeavingLogOrOpeningTheMenu() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# original"))) {
+            window.ui.logRefreshIntervalMsSetting = 2000;
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            long originalSize = Files.size(window.document);
+            Files.write(window.document, new byte[] {'\n', (byte) 0xff}, StandardOpenOption.APPEND);
+            Files.writeString(window.document, "x".repeat(80), StandardOpenOption.APPEND);
+            log.refreshNow();
+            pump(window, () -> log.failure() != null);
+            assertTrue(log.canRetry());
+            try (var file = java.nio.channels.FileChannel.open(window.document, StandardOpenOption.WRITE)) {
+                file.write(java.nio.ByteBuffer.wrap(new byte[] {'Z'}), originalSize + 1);
+            }
+            window.event(KeyStroke.of(KeyStroke.Key.F5));
+            assertFalse(window.menu.isOpen());
+            pump(window, () -> log.failure() == null && log.lastCompleteDraft() != null);
+            assertEquals("Z" + "x".repeat(80), log.view.latest().lines().getLast());
+            assertSame(log, window.active().uiState().log);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            pump(window, () -> window.active().uiState().log == null);
+            assertEquals(Files.readAllLines(window.document), window.active().tabSession().model().snapshotLines());
+        }
+    }
+
+    @Test void retryAfterAnInvalidMiddleRewriteRefreshesBothHistoryAndTheResidentSearchText() throws Exception {
+        String header = "x".repeat(90);
+        String footer = "y".repeat(90);
+        var lines = List.of(header, "ORIGINAL", footer);
+        try (var window = new EditorWindowFixture(directory, "document.md", false, lines)) {
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            try (var file = java.nio.channels.FileChannel.open(window.document, StandardOpenOption.WRITE)) {
+                file.write(java.nio.ByteBuffer.wrap(new byte[] {(byte) 0xff}), header.length() + 1);
+                window.command(TuinkCommand.TAB_CLOSE);
+                pump(window, log::canRetry);
+                append(window.document, "ADDED");
+                log.refreshNow();
+                pump(window, () -> log.view.latest().lines().contains("ADDED"));
+                assertSame(TabContent.UNAVAILABLE, log.searchContent());
+                assertNull(log.lastCompleteDraft());
+                assertNull(log.previewSource());
+                window.event(KeyStroke.of(KeyStroke.Key.F5));
+                pump(window, log::canRetry);
+                assertNull(log.lastCompleteDraft());
+                file.write(java.nio.ByteBuffer.wrap("REPAIRED".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                    header.length() + 1);
+            }
+            window.event(KeyStroke.of(KeyStroke.Key.F5));
+            pump(window, () -> !log.exiting() && log.failure() == null);
+            assertSame(log, window.active().uiState().log);
+            assertEquals(lines, window.active().tabSession().model().snapshotLines());
+            assertEquals("REPAIRED", log.searchContent().residentLogText().lineText(1).toString());
+            assertNotNull(log.lastCompleteDraft());
+            window.command(TuinkCommand.TAB_NEXT);
+            pump(window, () -> screen(window).contains("REPAIRED") && screen(window).contains("ADDED"));
+            assertFalse(screen(window).contains("ORIGINAL"));
+        }
+    }
+
     @Test void livePreviewDisplaysAndCopiesCompleteLogRevisionsWhileTheEditorStaysUntouched() throws Exception {
         try (var window = new EditorWindowFixture(directory, "document.md", false, List.of("# original"))) {
             window.command(TuinkCommand.VIEW_TOGGLE_MARKDOWN_PREVIEW);

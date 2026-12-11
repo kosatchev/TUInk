@@ -2457,8 +2457,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             Math.max(0, bounds.height() - search.height()));
         var content = log.view.prepare(contentBounds, prepared.textLayout().notification().bounds(),
             !notice().requiresAttention());
-        String status = log.exiting() ? UiSymbols.label("Подготовка редактора · только чтение") : log.view.status();
-        status = log.status(status);
+        String status = log.status(log.view.status());
         var chrome = prepared.finish(new WindowChrome.Content(activeSurface(), content.body(), status,
             new boolean[sessionContext.presentations().size()]));
         adoptChrome(chrome.layers());
@@ -3641,7 +3640,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (inputEvent instanceof KeyStroke key) {
             if (target.log != null && target.log.canRetry() && key.key() == KeyStroke.Key.F5) {
-                target.log.retryHistory(); eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE;
+                target.log.retry(); eventLoop.invalidate(); return WindowInput.Consumed.INSTANCE;
             }
             if (target.searchOpen() && (key.key() == KeyStroke.Key.F5 || key.key() == KeyStroke.Key.F6
                 || key.key() == KeyStroke.Key.F7 || key.key() == KeyStroke.Key.F8 || key.key() == KeyStroke.Key.F9)) {

@@ -250,9 +250,40 @@ class ProgressiveDocumentStorageTest {
         }
     }
 
+    @Test void editingRequiresACompleteCharacterAtCaptureEvenAfterASuccessfulPoll() throws Exception {
+        for (var charset : List.of(StandardCharsets.UTF_8, StandardCharsets.UTF_16LE, StandardCharsets.UTF_16BE)) {
+            var mode = charset == StandardCharsets.UTF_8 ? DocumentOpenMode.UTF_8
+                : charset == StandardCharsets.UTF_16LE ? DocumentOpenMode.UTF_16LE : DocumentOpenMode.UTF_16BE;
+            Path file = Files.writeString(directory.resolve("partial.log"), "\ufeffhead\n", charset);
+            try (var reader = new JvmLogTailReader(JvmDocumentStorage.resource(file), file,
+                LogReadOptions.DEFAULT.withOpenMode(mode), operation(), directory.resolve("cache"))) {
+                var previous = reader.prepareForEditing(null, mode, context(false));
+                var before = reader.poll(operation());
+                byte[] suffix = "last🙂".getBytes(charset);
+                Files.write(file, java.util.Arrays.copyOf(suffix, suffix.length - 1), StandardOpenOption.APPEND);
+                for (var base : new DocumentLoad[] {null, previous}) {
+                    var error = assertThrows(IncompleteLogCharacterException.class,
+                        () -> reader.prepareForEditing(base, mode, context(true)));
+                    assertTrue(error.getMessage().contains("incomplete character"));
+                }
+                assertEquals(1, privateFiles(), "Refusal must precede copying or extending the backing");
+                try (var frozen = reader.freeze(operation())) {
+                    assertEquals(before.observedBytes() + "last".getBytes(charset).length, frozen.byteCount());
+                }
+                Files.write(file, new byte[] {suffix[suffix.length - 1]}, StandardOpenOption.APPEND);
+                var next = reader.prepareForEditing(previous, mode, context(false));
+                assertEquals("last🙂", next.source().readLine(1, operation()).toString());
+                assertEquals(Files.size(file), ((FileBaseline) next.baseline()).byteSize());
+                ((PagedFileText) previous.source()).discardUnpublished();
+                ((PagedFileText) next.source()).discardUnpublished();
+            }
+        }
+    }
+
     @Test void editingAdmissionHashesTheWholePrefixAndRecapturesAnUnobservedMiddleRewrite() throws Exception {
         Path file = Files.writeString(directory.resolve("rewritten-middle.log"), "old-line\n".repeat(2000));
         try (var reader = reader(file)) {
+            reader.poll(operation());
             DocumentLoad old;
             try (var frozen = reader.freeze(operation())) { old = frozen.prepare(DocumentOpenMode.UTF_8, context(false)); }
             try (var writer = FileChannel.open(file, StandardOpenOption.WRITE)) {
@@ -263,6 +294,9 @@ class ProgressiveDocumentStorageTest {
             assertEquals("NEW-line", ready.source().readLine(1000, operation()).toString());
             assertEquals("old-line", old.source().readLine(1000, operation()).toString());
             assertEquals("appended", ready.source().readLine(2000, operation()).toString());
+            var refreshed = reader.poll(operation());
+            assertTrue(refreshed.lines().contains("NEW-line"));
+            assertSame(refreshed, reader.poll(operation()), "only the first poll needs to refresh the tail");
             ((PagedFileText) old.source()).discardUnpublished();
             ((PagedFileText) ready.source()).discardUnpublished();
         }

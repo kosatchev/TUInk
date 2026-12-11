@@ -266,6 +266,8 @@ If the log exceeds the editing limit, a complete preview is unavailable.
 Closing Source while keeping Preview verifies the log in the background.
 If the file disappeared, Preview keeps the last complete text as an unsaved
 draft. If the latest observed data is incomplete, Source stays open.
+If the writer stopped midway through a character, retry closing Source or
+saving from Preview once the remaining bytes arrive.
 Pressing a key during verification cancels the pending close and keeps Source
 in Log mode. The same applies to Save and Save As from Preview.
 

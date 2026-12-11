@@ -36,7 +36,13 @@ public interface LogTailReader extends AutoCloseable {
         }
     }
 
-    /** Explicit transition to editing may validate the entire physical prefix before reusing history. */
+    /**
+     * Prepares an editable capture with or without a reusable previous version. Providers that
+     * trim incomplete characters for display must reject such a boundary here with
+     * {@link IncompleteLogCharacterException}. After a fresh capture the next poll must
+     * reflect any corrected bytes in the cached tail. Bytes appended after the capture
+     * are ordinary external changes.
+     */
     default DocumentLoad prepareForEditing(DocumentLoad previous, DocumentOpenMode mode, DocumentOpenContext context)
         throws IOException {
         try (FrozenLogSnapshot snapshot = freeze(context.operation())) {

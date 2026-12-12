@@ -159,7 +159,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private final DocumentIoController documentIo;
     private final PagedTextController pagedText;
     private final DetachedSearchNavigation searchNavigation;
-    private final DocumentIoController partialClipboard = new DocumentIoController();
     private final dev.tuink.workbench.git.GitWriteWorkflow gitWrites;
     private final dev.tuink.workbench.git.RepositoryOperationSession gitOperation;
     private final GitDocumentWorkflow<WindowTab> gitDocuments;
@@ -184,7 +183,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private long gitOperationProject;
     private WindowTab gitOperationPresentation;
     private boolean gitOperationFolderOwned;
-    private StorageOperation partialClipboardOperation;
     private final dev.tuink.core.TabSearch.Navigator searchNavigator = new dev.tuink.core.TabSearch.Navigator();
     private final SystemClipboardController systemClipboard;
     private final DocumentFormatWorkflow formatWorkflow;
@@ -1447,6 +1445,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         OpeningPreviewView view() { return log == null ? partial.view : log.activeRanges(); }
         PartialSearchController search() { return log == null ? partial.search : log.search; }
         TextField query() { return log == null ? partial.query : log.query; }
+        TextField focusedField() {
+            if (log != null && log.browser.prompting()) return log.browser.field;
+            return searchOpen() ? query() : null;
+        }
         SearchHitProjection projection() { return log == null ? partial.projection : log.projection; }
         boolean searchOpen() { return log == null ? partial.searchOpen : log.searchOpen; }
         void searchOpen(boolean value) { if (log == null) partial.searchOpen = value; else log.searchOpen = value; }
@@ -2045,7 +2047,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         updateOpeningUi();
         synchronizeActiveLanguage();
         settleLanguageAnchor();
-        if (searchNavigation.collect() | partialClipboard.collect()) eventLoop.invalidate();
+        if (searchNavigation.collect()) eventLoop.invalidate();
         updateLogs();
         var searchRevisions = new java.util.HashMap<dev.tuink.editor.document.DocumentId, Long>();
         var searchNames = new java.util.HashMap<dev.tuink.editor.document.DocumentId, dev.tuink.editor.storage.ResourceId>();
@@ -2516,7 +2518,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 ? ActiveSurface.Focus.EDITABLE_TEXT : ActiveSurface.Focus.CONTROL;
         var readOnly = readOnlyView();
         if (modal.isNone() && !ui().openFileMode && !uiSessionState.sidebar.focused
-            && readOnly != null && readOnly.searchOpen()) focus = ActiveSurface.Focus.EDITABLE_TEXT;
+            && readOnly != null && readOnly.focusedField() != null) focus = ActiveSurface.Focus.EDITABLE_TEXT;
         boolean locked = readOnly != null || presentation instanceof TerminalEditorApp.EditorTab source
             && (source.documentSession().document().io().busy() || formatWorkflow.affects(source.documentSession()));
         var language = presentationLanguage(presentation);
@@ -4288,7 +4290,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (modalState().isSaveAs()) return ui().saveAsInput;
         if (ui().openFileMode) return ui().openFileFocusState.location();
         var readOnly = readOnlyView();
-        if (readOnly != null && readOnly.searchOpen()) return readOnly.query();
+        if (readOnly != null) return readOnly.focusedField();
         if (surface.preview()) return ui().preview.searchField;
         return host.currentSearchFocus() == SearchFocus.REPLACE ? ui().searchReplaceInput : ui().searchQueryInput;
     }
@@ -7323,7 +7325,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var readOnly = readOnlyView();
         if (readOnly != null && modalState().isNone() && !topMenu.isOpen() && !ui().openFileMode
             && !uiSessionState.sidebar.focused) {
-            if (readSystemClipboard && availability == TuinkCommand.EDIT_PASTE && readOnly.searchOpen()) {
+            if (readSystemClipboard && availability == TuinkCommand.EDIT_PASTE && readOnly.focusedField() != null) {
                 systemClipboard.paste(clipboardTarget(key, activeSurface()), () -> executeResolvedCommand(key, false)); return;
             }
             if (handleReadOnlyCommand(readOnly, availability)) return;
@@ -8466,8 +8468,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         pagedText.close();
         searchNavigation.dispose(searchNavigator::clear);
         searchNavigation.close();
-        if (partialClipboardOperation != null) partialClipboardOperation.requestCancellation();
-        partialClipboard.close(0);
         gutterPreparation.close();
         if (documentIo.pendingOperation() != null && documentIo.pendingOperation().kind() == DocumentIoController.Kind.MUTATION)
             documentIo.close();
@@ -8639,22 +8639,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var selection = view.selection();
         var hit = search.selected(); var scope = search.selectedScope();
         if (selection == null && (hit == null || scope == null)) return;
-        if (partialClipboardOperation != null) partialClipboardOperation.requestCancellation();
-        if (partialClipboard.busy()) partialClipboard.cancelRead();
         var operation = new StorageOperation(StorageOperation.Phase.STAGING);
-        partialClipboardOperation = operation;
-        partialClipboard.submit(() -> {
-            try {
-                if (selection != null) return selection.selectedText(operation, 8 * 1024 * 1024);
-                int row = hit.tail() ? scope.tailFirst() + hit.line() - scope.tailSkip : hit.line();
-                return new OpeningPreviewView.Selection(scope, row, hit.start(), row, hit.end())
-                    .selectedText(operation, 8 * 1024 * 1024);
-            } finally { eventLoop.invalidate(); }
-        }, result -> {
-            if (result.succeeded()) { host.clipboard.setText(result.value()); systemClipboard.synchronize(); }
-            else notice().warning(result.failure().getMessage());
-            eventLoop.invalidate();
-        });
+        systemClipboard.copy(() -> {
+            if (selection != null) return selection.selectedText(operation, 8 * 1024 * 1024);
+            int row = hit.tail() ? scope.tailFirst() + hit.line() - scope.tailSkip : hit.line();
+            return new OpeningPreviewView.Selection(scope, row, hit.start(), row, hit.end())
+                .selectedText(operation, 8 * 1024 * 1024);
+        }, operation::requestCancellation);
     }
 
     private boolean handleApplicationCommand(TuinkCommand command) {

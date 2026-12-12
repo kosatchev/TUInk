@@ -23,6 +23,25 @@ import org.junit.jupiter.api.io.TempDir;
 class SystemClipboardIntegrationTest {
     @TempDir Path directory;
 
+    @Test void logByteAndFindPromptsPasteIntoTheFocusedField() throws Exception {
+        var port = new Port();
+        try (var window = new EditorWindowFixture(directory, "events.log", List.of("start", "end"), port)) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            await(window, () -> window.selected().uiState().log != null && window.selected().uiState().log.baseReady());
+            var log = window.selected().uiState().log;
+            for (var key : List.of(KeyStroke.Key.L, KeyStroke.Key.T)) {
+                window.event(ctrl(key));
+                assertTrue(log.browser.prompting());
+                port.text = key == KeyStroke.Key.L ? "10%" : "start";
+                window.event(ctrl(KeyStroke.Key.V));
+                await(window, () -> log.browser.field.text().equals(port.text));
+                window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            }
+            assertEquals(2, port.reads);
+            assertFalse(window.active().state().isDirty());
+        }
+    }
+
     @Test
     void successfulCopiesExportAgainButEmptyLineNoopsLeaveTheSystemClipboardAlone() throws Exception {
         Port port = new Port();
@@ -302,6 +321,22 @@ class SystemClipboardIntegrationTest {
         }
     }
 
+    @Test void cutThenPasteKeepsTheCutLineWhenOnlyTheSystemWriteFails() throws Exception {
+        var port = new Port();
+        port.text = "stale\n";
+        port.rejectWrites = true;
+        try (var window = new EditorWindowFixture(directory, "document.txt", List.of("unique", "tail"), port)) {
+            window.event(ctrl(KeyStroke.Key.X));
+            assertEquals(List.of("tail"), window.active().tabSession().model().snapshotLines());
+            window.event(ctrl(KeyStroke.Key.V));
+            await(window, () -> window.active().tabSession().model().lineCount() == 2);
+            assertEquals(List.of("unique", "tail"), window.active().tabSession().model().snapshotLines());
+            assertEquals("unique\n", window.host.clipboard.text());
+            assertEquals(0, port.reads);
+            assertTrue(window.notification.message.contains("internal clipboard"));
+        }
+    }
+
     @Test
     void unavailableSystemClipboardUsesLocalTextAndKeepsTheFallbackNoticeVisible() throws Exception {
         Port port = new Port();
@@ -346,6 +381,7 @@ class SystemClipboardIntegrationTest {
         volatile String text = "";
         volatile int reads;
         volatile boolean unavailable;
+        volatile boolean rejectWrites;
         volatile CountDownLatch holdRead;
         final CountDownLatch readStarted = new CountDownLatch(1);
         final List<String> writes = new CopyOnWriteArrayList<>();
@@ -361,6 +397,7 @@ class SystemClipboardIntegrationTest {
             return unavailable ? Optional.empty() : Optional.of(text);
         }
         @Override public boolean writeText(String text) {
+            if (rejectWrites) return false;
             this.text = text;
             writes.add(text);
             return true;

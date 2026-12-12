@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.tuink.core.EditorClipboard;
 import dev.tuink.editor.clipboard.ClipboardPort;
+import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,6 +19,114 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class SystemClipboardControllerTest {
+    @Test void onlyPasteWaitsForTheBackgroundCopyAndInputAfterPasteKeepsItsOrder() throws Exception {
+        var executor = new ManualExecutor();
+        var clipboard = clipboard("previous");
+        var order = new ArrayList<String>();
+        try (var controller = new SystemClipboardController(clipboard, null, () -> {}, message -> fail(message), executor)) {
+            controller.copy(() -> "selection", () -> fail("copy cancelled"));
+            assertTrue(controller.busy());
+            assertFalse(controller.deferInput(() -> fail("tab switch must not wait")));
+            controller.paste(() -> true, () -> order.add(clipboard.text()));
+            assertTrue(controller.deferInput(() -> order.add("typed")));
+            controller.collect();
+            assertTrue(order.isEmpty());
+            executor.runNextOnWorker();
+            assertEquals("previous", clipboard.text());
+            controller.collect();
+            assertEquals(List.of("selection", "typed"), order);
+            assertFalse(controller.busy());
+        }
+    }
+
+    @Test void aNewerPublicationRevokesEvenACompletedCopyBeforeItCanExport() {
+        try (var f = new Fixture()) {
+            var cancelled = new AtomicInteger();
+            f.controller.copy(() -> "old selection", cancelled::incrementAndGet);
+            f.executor.runNext();
+            f.clipboard.setText("local"); // Same text, new copy or cut.
+            f.controller.collect();
+            assertEquals(1, cancelled.get());
+            assertEquals("local", f.clipboard.text());
+            f.executor.runNext();
+            f.controller.collect();
+            assertEquals(List.of("write:local"), f.port.operations);
+            assertFalse(f.controller.busy());
+        }
+    }
+
+    @Test void aDependentPasteUsesTheNewCopyEvenIfTheSystemHelperCannotWriteIt() {
+        try (var f = new Fixture()) {
+            var pasted = new ArrayList<String>();
+            f.port.writeAllowed = false;
+            f.controller.copy(() -> "new", () -> fail("copy cancelled"));
+            f.controller.paste(() -> true, () -> pasted.add(f.clipboard.text()));
+            f.controller.collect();
+            assertEquals(1, f.executor.size());
+            f.executor.runNext();
+            f.controller.collect();
+            f.executor.runNext();
+            f.controller.collect();
+            assertEquals(List.of("new"), pasted);
+            assertEquals(List.of("write:new"), f.port.operations);
+            assertEquals(1, f.warnings.size());
+            assertFalse(f.controller.busy());
+        }
+    }
+
+    @Test void aFailedCopyDropsItsDependentPasteAndReleasesInputWithoutUsingStaleText() {
+        try (var f = new Fixture()) {
+            var order = new ArrayList<String>();
+            f.controller.copy(() -> { throw new IOException("unavailable range"); }, () -> {});
+            f.controller.paste(() -> true, () -> fail("stale paste"));
+            assertTrue(f.controller.deferInput(() -> order.add("typed")));
+            f.executor.runNext();
+            f.controller.collect();
+            assertEquals(List.of("typed"), order);
+            assertEquals(List.of("unavailable range"), f.warnings);
+            assertEquals("local", f.clipboard.text());
+            assertTrue(f.port.operations.isEmpty());
+            assertFalse(f.controller.busy());
+        }
+    }
+
+    @Test void aNewSelectionReplacesAnUnfinishedCopyAndAClosedWindowCancelsItsReplacement() {
+        try (var f = new Fixture()) {
+            var cancelled = new ArrayList<String>();
+            f.controller.copy(() -> fail("obsolete"), () -> cancelled.add("first"));
+            f.controller.copy(() -> fail("closed"), () -> cancelled.add("second"));
+            f.controller.paste(() -> true, () -> fail("closed"));
+            f.controller.close(0);
+            f.executor.runNext();
+            f.executor.runNext();
+            f.controller.collect();
+            assertEquals(List.of("first", "second"), cancelled);
+            assertEquals("local", f.clipboard.text());
+            assertFalse(f.controller.busy());
+        }
+    }
+
+    @Test void overflowWhileWaitingForACopyNeverPastesThePreviousClipboard() {
+        try (var f = new Fixture()) {
+            var replayed = new AtomicInteger();
+            f.controller.copy(() -> "new", () -> {});
+            f.controller.paste(() -> true, () -> fail("stale paste"));
+            for (int i = 0; i < 257; i++) assertTrue(f.controller.deferInput(replayed::incrementAndGet));
+            assertEquals(1, replayed.get());
+            assertEquals(1, f.warnings.size());
+            f.executor.runNext();
+            f.controller.collect();
+            assertEquals("new", f.clipboard.text());
+            f.executor.runNext();
+            for (int i = 0; i < 256; i++) {
+                f.controller.frameEnded();
+                f.controller.collect();
+            }
+            assertEquals(257, replayed.get());
+            assertFalse(f.controller.busy());
+        }
+    }
+
     @Test void localOnlyPasteIsSynchronousAndDoesNotStartAnExecutorOrWarn() {
         var clipboard = clipboard("local");
         var warnings = new ArrayList<String>();
@@ -125,20 +234,59 @@ class SystemClipboardControllerTest {
         fixture.close();
     }
 
-    @Test void failedWritesRetainLocalTextAndDoNotBlockTheFollowingRead() {
-        var fixture = new Fixture();
-        fixture.port.writeAllowed = false;
-        fixture.clipboard.setText("copied"); fixture.controller.synchronize();
-        fixture.port.external = Optional.empty();
-        var pasted = new ArrayList<String>();
-        fixture.controller.paste(() -> true, () -> pasted.add(fixture.clipboard.text()));
-        fixture.executor.runNext(); fixture.controller.collect();
-        assertEquals("copied", fixture.clipboard.text());
-        fixture.executor.runNext(); fixture.controller.collect();
-        assertEquals(List.of("copied"), pasted);
-        assertEquals(2, fixture.warnings.size());
-        assertFalse(fixture.controller.busy());
-        fixture.close();
+    @Test void failedExportProtectsTheLocalPublicationUntilANewExportSucceeds() {
+        for (boolean throwing : List.of(false, true)) {
+            try (var f = new Fixture()) {
+                var pasted = new ArrayList<String>();
+                Runnable paste = () -> f.controller.paste(() -> true, () -> pasted.add(f.clipboard.text()));
+                f.port.writeAllowed = false;
+                f.port.failWrite = throwing;
+                f.clipboard.setText("cut");
+                f.controller.synchronize();
+                paste.run();
+                f.executor.runNext();
+                f.controller.collect();
+                assertEquals(List.of("cut"), pasted);
+                assertEquals(1, f.warnings.size());
+                paste.run();
+                assertEquals(List.of("cut", "cut"), pasted);
+                assertEquals(List.of("write:cut"), f.port.operations);
+                assertFalse(f.controller.busy());
+
+                f.port.failWrite = false;
+                f.port.writeAllowed = true;
+                f.clipboard.setText("cut"); // Same text, new publication.
+                paste.run();
+                f.executor.runNext();
+                f.controller.collect();
+                f.port.external = Optional.of("other application");
+                f.executor.runNext();
+                f.controller.collect();
+                assertEquals(List.of("cut", "cut", "other application"), pasted);
+                assertFalse(f.controller.busy());
+            }
+        }
+    }
+
+    @Test void anObsoleteFailureCannotResolveAPasteAheadOfANewerWrite() {
+        try (var f = new Fixture()) {
+            var pasted = new ArrayList<String>();
+            f.port.writeAllowed = false;
+            f.clipboard.setText("old");
+            f.controller.synchronize();
+            f.executor.runNext();
+            f.clipboard.setText("latest");
+            f.controller.paste(() -> true, () -> pasted.add(f.clipboard.text()));
+            f.controller.collect();
+            assertTrue(pasted.isEmpty());
+            f.port.writeAllowed = true;
+            f.executor.runNext();
+            f.controller.collect();
+            f.executor.runNext();
+            f.controller.collect();
+            assertEquals(List.of("write:old", "write:latest", "read"), f.port.operations);
+            assertEquals(List.of("latest"), pasted);
+        }
     }
 
     @Test void aRetiredTargetDiscardsTheReadWithoutChangingTheInternalClipboard() {

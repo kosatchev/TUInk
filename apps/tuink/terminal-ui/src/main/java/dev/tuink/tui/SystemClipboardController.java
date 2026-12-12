@@ -2,6 +2,7 @@ package dev.tuink.tui;
 
 import dev.tuink.core.EditorClipboard;
 import dev.tuink.editor.clipboard.ClipboardPort;
+import dev.tuink.workbench.concurrent.DocumentIoController;
 import java.util.ArrayDeque;
 import java.util.Objects;
 import java.util.Optional;
@@ -19,9 +20,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
-/** Owner-thread clipboard publications and an ordered input barrier around asynchronous paste reads. */
+/** Orders background copies, local publications and system transfers on the UI thread. */
 final class SystemClipboardController implements AutoCloseable {
     private static final int MAX_DEFERRED_INPUTS = 256;
+    private static final String WRITE_FAILED = "System clipboard write failed. Using the internal clipboard";
     private static final long CLOSE_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(2);
     private final Thread owner = Thread.currentThread();
     private final EditorClipboard clipboard;
@@ -30,9 +32,12 @@ final class SystemClipboardController implements AutoCloseable {
     private final Consumer<String> warning;
     private final Executor executor;
     private final ExecutorService worker;
+    private final DocumentIoController copies;
     private final ArrayDeque<Runnable> inputs = new ArrayDeque<>();
     private long observedRevision;
+    private Runnable cancelCopy;
     private String latestWrite;
+    private boolean exportFailed;
     private Operation active;
     private Paste paste;
     private boolean collecting;
@@ -64,7 +69,40 @@ final class SystemClipboardController implements AutoCloseable {
         this.warning = Objects.requireNonNull(warning, "warning");
         this.executor = Objects.requireNonNull(executor, "executor");
         worker = owned ? (ExecutorService) executor : null;
+        copies = owned ? new DocumentIoController() : new DocumentIoController(executor);
         observedRevision = clipboard.revision();
+    }
+
+    /** A slow selection read holds only a dependent Paste. Other commands can supersede the copy. */
+    void copy(Callable<String> read, Runnable cancel) {
+        requireOwner();
+        if (closed) return;
+        observePublication();
+        cancelPendingCopy();
+        cancelCopy = Objects.requireNonNull(cancel, "cancel");
+        copies.submit(() -> {
+            try { return read.call(); }
+            finally { wakeup.run(); }
+        }, result -> {
+            cancelCopy = null;
+            if (!result.succeeded()) {
+                paste = null;
+                warning.accept(result.failure().getMessage());
+                return;
+            }
+            clipboard.setText(result.value());
+            observePublication();
+            // A paste issued during this copy belongs to its exact text, even if export fails.
+            if (paste != null) finishPaste(paste, Optional.empty(), null);
+        });
+    }
+
+    private void cancelPendingCopy() {
+        if (cancelCopy == null) return;
+        cancelCopy.run();
+        cancelCopy = null;
+        copies.cancelRead();
+        paste = null;
     }
 
     /** True means the caller must not execute this input again. Replay itself bypasses this gate. */
@@ -73,7 +111,10 @@ final class SystemClipboardController implements AutoCloseable {
         Objects.requireNonNull(input, "input");
         if (closed || replaying || applying || paste == null && inputs.isEmpty()) return false;
         if (inputs.size() == MAX_DEFERRED_INPUTS) {
-            if (paste != null) {
+            if (paste != null && copies.busy()) {
+                paste = null;
+                warning.accept("Copy is still in progress. Paste cancelled");
+            } else if (paste != null) {
                 finishPaste(paste, Optional.empty(),
                     "System clipboard is slow; pasting from the internal clipboard");
             }
@@ -95,12 +136,11 @@ final class SystemClipboardController implements AutoCloseable {
             deferInput(() -> paste(stillCurrent, apply));
             return;
         }
+        observePublication();
         paste = new Paste(new Object(), stillCurrent, apply);
+        if (copies.busy()) return;
         if (port == null) finishPaste(paste, Optional.empty(), null);
-        else {
-            observePublication();
-            startNext();
-        }
+        else startNext();
     }
 
     /** Coalesces accepted local publications; identical text with a new revision is still a publication. */
@@ -111,13 +151,14 @@ final class SystemClipboardController implements AutoCloseable {
         startNext();
     }
 
-    /** Publishes at most one receipt and replays at most one event, allowing a frame between input owners. */
+    /** Replay at most one event, allowing a frame between input owners. */
     void collect() {
         requireOwner();
         if (closed || collecting || replaying || applying) return;
         collecting = true;
         try {
             observePublication();
+            copies.collect();
             if (active != null && active.isDone()) {
                 var ready = active;
                 active = null;
@@ -139,12 +180,13 @@ final class SystemClipboardController implements AutoCloseable {
 
     boolean busy() {
         requireOwner();
-        return active != null || latestWrite != null || paste != null || !inputs.isEmpty();
+        return copies.busy() || active != null || latestWrite != null || paste != null || !inputs.isEmpty();
     }
 
     private void observePublication() {
         long revision = clipboard.revision();
         if (revision == observedRevision) return;
+        cancelPendingCopy();
         observedRevision = revision;
         if (port != null) latestWrite = clipboard.text();
     }
@@ -158,7 +200,11 @@ final class SystemClipboardController implements AutoCloseable {
             String text = latestWrite;
             latestWrite = null;
             task = () -> new Receipt(Optional.empty(), backend.writeText(text));
-        } else if (paste != null && !closing) {
+        } else if (paste != null && !copies.busy() && !closing) {
+            if (exportFailed) {
+                finishPaste(paste, Optional.empty(), WRITE_FAILED);
+                return;
+            }
             reading = paste.token;
             task = () -> new Receipt(Objects.requireNonNull(backend.readText(), "Clipboard read result"), true);
         } else return;
@@ -176,7 +222,7 @@ final class SystemClipboardController implements AutoCloseable {
         try {
             Receipt result = operation.get();
             if (operation.reading == null) {
-                if (!result.written) warning.accept("System clipboard write failed; the internal clipboard is retained");
+                finishWrite(result.written);
             } else {
                 finishPaste(paste, result.text, result.text.isEmpty()
                     ? "System clipboard is unavailable; pasting from the internal clipboard" : null);
@@ -189,9 +235,15 @@ final class SystemClipboardController implements AutoCloseable {
         }
     }
 
+    private void finishWrite(boolean written) {
+        // Writes are serialized. Only the last publication can restore access to external text.
+        if (latestWrite != null) return;
+        exportFailed = !written;
+        if (exportFailed && (paste == null || copies.busy())) warning.accept(WRITE_FAILED);
+    }
+
     private void failed(Operation operation) {
-        if (operation.reading == null)
-            warning.accept("System clipboard write failed; the internal clipboard is retained");
+        if (operation.reading == null) finishWrite(false);
         else {
             finishPaste(paste, Optional.empty(),
                 "System clipboard read failed; pasting from the internal clipboard");
@@ -249,6 +301,9 @@ final class SystemClipboardController implements AutoCloseable {
         closing = true;
         paste = null;
         inputs.clear();
+        copies.collect();
+        cancelPendingCopy();
+        copies.close(0);
         long started = System.nanoTime();
         long budget = Math.min(timeoutNanos, CLOSE_TIMEOUT_NANOS);
         try {

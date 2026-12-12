@@ -1293,10 +1293,12 @@ execution time and a 16 MiB UTF-8 transfer limit. Input typed after Ctrl+V keeps
 its order while the clipboard is being read. Clipboard text is sent through
 standard input, never shell commands or command-line arguments.
 
-Without a supported helper or desktop session, TUInk retains its shared internal
-clipboard. A failed system transfer reports a status warning and uses that
-internal clipboard. SSH sessions use the internal clipboard; use the terminal's
-own copy and paste shortcuts to exchange text with the local desktop.
+Without a supported helper or desktop session, TUInk uses its shared internal
+clipboard. If a system read fails, TUInk warns and pastes the internal text.
+If a system write fails, Ctrl+V keeps using the internal copy until a later
+copy or cut succeeds in writing to the system clipboard. During that time,
+use the terminal's paste shortcut to insert text from other applications.
+SSH sessions also use the internal clipboard.
 
 **Settings > Right-click: copy/paste** enables an optional mouse shortcut;
 it is off by default and remembered between launches. In a text area or field,

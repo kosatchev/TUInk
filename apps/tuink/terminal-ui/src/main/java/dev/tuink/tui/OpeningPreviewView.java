@@ -130,7 +130,6 @@ final class OpeningPreviewView implements AutoCloseable {
     private AvailableText searchProjection;
     private AvailableText heldProjection;
     private final PausedLogPrefix pausedPrefix = new PausedLogPrefix();
-    private boolean latestHistory;
 
     private TabContent content;
     private DocumentId readId;
@@ -259,7 +258,7 @@ final class OpeningPreviewView implements AutoCloseable {
         clearSelection();
         cancelDrag();
         searchProjection = heldProjection = null;
-        latestHistory = false; pausedPrefix.clear(); left = 0;
+        left = 0;
         following = true; displayedLive = latestLive;
         refreshAvailable(); followEnd();
     }
@@ -294,19 +293,9 @@ final class OpeningPreviewView implements AutoCloseable {
 
     private void refreshAvailable() {
         refreshSearchable();
-        boolean incompatiblePausedLog = log && !following && displayedLive != null && ready != null
-            && (ready.generation() != displayedLive.generation()
-                || AvailableText.incompatibleEncoding(ready.encodingName(), displayedLive.encodingName()));
-        boolean frozenTail = log && !following && !latestHistory && displayedLive != null && ready != null
-            && ready.generation() == displayedLive.generation() && ready.readyBytes() > displayedLive.endByteOffset();
-        if (incompatiblePausedLog) {
-            // Keep the paused prefix as well as its tail in the old immutable
-            // snapshot. Explicit Home/End adopts the latest live identity.
-            pausedPrefix.clear();
-        } else if (frozenTail) {
-            var capped = pausedPrefix.resolve(ready, displayedLive);
-            // Retain the previous immutable range while the byte anchor is resolved (or cannot be resolved).
-            if (capped != null) baseAvailable = AvailableText.capture(preview, capped, displayedLive);
+        // Ctrl+Home selects a new frame once. Subsequent history updates can only fill its missing ranges.
+        if (log && !following && displayedLive != null && baseAvailable.tailIdentity == displayedLive) {
+            baseAvailable = pausedPrefix.extend(baseAvailable, displayedLive, preview, ready);
         } else {
             pausedPrefix.clear();
             baseAvailable = AvailableText.capture(preview, ready, displayedLive);
@@ -505,7 +494,7 @@ final class OpeningPreviewView implements AutoCloseable {
             case CURSOR_PAGE_DOWN -> scrollTo(first + height());
             case CURSOR_DOCUMENT_START -> {
                 searchProjection = heldProjection = null;
-                latestHistory = true; pausedPrefix.clear(); displayedLive = latestLive;
+                displayedLive = latestLive;
                 refreshAvailable(); scrollTo(0); left = 0;
             }
             case CURSOR_DOCUMENT_END -> {

@@ -78,7 +78,8 @@ final class LogModeController implements AutoCloseable {
         this.mode = Objects.requireNonNull(mode);
         this.resourceMode = Objects.requireNonNull(resourceMode);
         this.wakeup = Objects.requireNonNull(wakeup);
-        browser = new LogBrowser(wakeup);
+        // A prompt or a pending read leaves the current view intact until a page is displayed.
+        browser = new LogBrowser(wakeup, () -> { ranges.pause(); view.pause(); });
         this.tail = tail; this.preparation = preparation;
         ranges.logMode(); ranges.wakeup(wakeup); search.wakeup(wakeup); projection.wakeup(wakeup);
     }

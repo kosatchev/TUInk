@@ -3634,7 +3634,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (uiSessionState.sidebar.focused) return null;
         if (target.log != null && !target.searchOpen() && target.log.browser.input(inputEvent)) {
-            target.pause();
             eventLoop.invalidate();
             return WindowInput.Consumed.INSTANCE;
         }
@@ -8568,10 +8567,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 FieldInputDispatcher.command(command, target.log.browser.field, host.clipboard, 4096);
             return true;
         }
-        if (target.log != null && !target.searchOpen() && target.log.browser.navigate(command, target.log.sizeLimited())) {
-            target.pause();
+        if (target.log != null && !target.searchOpen() && target.log.browser.navigate(command, target.log.sizeLimited()))
             return true;
-        }
         if (command == TuinkCommand.SEARCH_OPEN) {
             if (target.log != null && target.log.browser.reading()) return true;
             target.searchOpen(true); target.pause(); target.query().selectAll(); return true;

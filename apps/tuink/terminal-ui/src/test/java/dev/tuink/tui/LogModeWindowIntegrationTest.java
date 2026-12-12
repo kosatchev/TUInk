@@ -715,6 +715,59 @@ class LogModeWindowIntegrationTest {
         window.await(() -> !window.documentIo.busy());
     }
 
+    @ParameterizedTest
+    @EnumSource(value = KeyStroke.Key.class, names = {"L", "T"})
+    void cancellingBytePromptsPreservesBothFollowingAndManualPause(KeyStroke.Key key) throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, lines(80))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            var open = KeyStroke.of(key, KeyStroke.Modifier.CTRL);
+            var escape = KeyStroke.of(KeyStroke.Key.ESCAPE);
+            window.event(open);
+            window.event(new TextInput("50"));
+            assertTrue(log.browser.prompting());
+            append(window.document, "WHILE-OPEN");
+            log.refreshNow();
+            pump(window, () -> log.view.latest().lines().contains("WHILE-OPEN"));
+            window.event(escape);
+            assertFalse(log.browser.promptingOrReading());
+            assertTrue(log.view.following());
+            assertTrue(log.ranges.following());
+            pump(window, () -> screen(window).contains("WHILE-OPEN"));
+
+            window.command(TuinkCommand.CURSOR_PAGE_UP);
+            var pinned = log.view.snapshot();
+            int first = log.ranges.first();
+            window.event(open);
+            window.event(escape);
+            append(window.document, "STILL-PAUSED");
+            log.refreshNow();
+            pump(window, () -> log.view.latest().lines().contains("STILL-PAUSED"));
+            assertFalse(log.view.following());
+            assertFalse(log.ranges.following());
+            assertSame(pinned, log.view.snapshot());
+            assertEquals(first, log.ranges.first());
+            assertFalse(screen(window).contains("STILL-PAUSED"));
+        }
+    }
+
+    @Test void byteSearchOnlyPausesWhenAPageIsOpened() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, lines(80))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, KeyStroke.Key.T, "ABSENT");
+            pump(window, () -> screen(window).contains("совпадений нет"));
+            assertTrue(log.ranges.following());
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertTrue(log.view.following());
+            submit(window, KeyStroke.Key.T, "ROW0001");
+            pump(window, log.browser::browsing);
+            assertFalse(log.view.following());
+            assertFalse(log.ranges.following());
+            assertTrue(screen(window).contains("ROW0001"));
+        }
+    }
+
     @Test void navigateSearchAndReturnToLiveTailWithoutAnEditableSnapshot() throws Exception {
         Path path = directory.resolve("navigation.log");
         long middle = 50L << 30;
@@ -738,10 +791,14 @@ class LogModeWindowIntegrationTest {
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             assertTrue(log.browser.prompting());
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertTrue(log.view.following());
+            assertTrue(log.ranges.following());
             window.event(jump);
             window.event(new TextInput("50%"));
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             pump(window, () -> screen(window).contains("MIDDLE"));
+            assertFalse(log.view.following());
+            assertFalse(log.ranges.following());
             assertTrue(screen(window).contains(Long.toString(middle)));
             window.event(find);
             window.event(new TextInput("FOUND-"));
@@ -765,6 +822,13 @@ class LogModeWindowIntegrationTest {
             window.command(TuinkCommand.CURSOR_DOCUMENT_END);
             pump(window, () -> screen(window).contains("NEWEST") && log.ranges.following());
             assertFalse(log.browser.browsing());
+            submit(window, KeyStroke.Key.T, "ABSENT");
+            assertTrue(log.browser.reading());
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertFalse(log.browser.reading());
+            append(path, "STILL-FOLLOWING");
+            log.refreshNow();
+            pump(window, () -> screen(window).contains("STILL-FOLLOWING"));
             assertFalse(log.baseReady());
             assertFalse(window.active().state().isDirty());
         }
@@ -830,6 +894,29 @@ class LogModeWindowIntegrationTest {
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             pump(window, () -> !log.browser.reading());
             assertTrue(screen(window).contains("байт 14 / 22"), () -> screen(window));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DocumentEncoding.class, names = {"UTF8", "UTF8_BOM", "UTF16LE_BOM", "UTF16BE_BOM"})
+    void scrollingPastTheFirstTextBytePreservesTheNextSearchPosition(DocumentEncoding format) throws Exception {
+        try (var window = new EditorWindowFixture(directory, "0.txt", false, List.of("plain"))) {
+            var log = openEncodedLog(window, format, "FIRST ABCD\nSECOND ABCD\nLAST\n");
+            int first = format.bomKind().byteLength() + "FIRST ".getBytes(format.charset()).length;
+            int second = format.bomKind().byteLength() + "FIRST ABCD\nSECOND ".getBytes(format.charset()).length;
+            submit(window, KeyStroke.Key.T, "ABCD");
+            pump(window, () -> log.browser.browsing());
+            assertTrue(screen(window).contains("байт " + first + " /"), () -> screen(window));
+            for (var command : List.of(TuinkCommand.CURSOR_UP, TuinkCommand.CURSOR_PAGE_UP)) {
+                window.command(command);
+                pump(window, () -> !log.browser.reading());
+                assertTrue(screen(window).contains("байт " + first + " /"), () -> command + "\n" + screen(window));
+            }
+            window.event(KeyStroke.of(KeyStroke.Key.T, KeyStroke.Modifier.CTRL));
+            assertTrue(screen(window).contains("с байта " + (first + 1) + " "), () -> screen(window));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            pump(window, () -> !log.browser.reading());
+            assertTrue(screen(window).contains("байт " + second + " /"), () -> screen(window));
         }
     }
 
@@ -1191,6 +1278,37 @@ class LogModeWindowIntegrationTest {
             window.command(TuinkCommand.UI_ESCAPE);
             assertFalse(log.searchOpen);
             assertFalse(window.active().state().isDirty());
+        }
+    }
+
+    private LogModeController openEncodedLog(EditorWindowFixture window, DocumentEncoding format, String text)
+            throws Exception {
+        window.resize(24, 120);
+        String bom = format.bomKind() == BomKind.NONE ? "" : "\ufeff";
+        openLastFile(window, Files.writeString(directory.resolve("a.log"), bom + text, format.charset()));
+        window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+        var log = awaitLog(window);
+        assertEquals(format.bomKind(), log.view.latest().bomKind());
+        return log;
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DocumentEncoding.class, names = {"UTF8", "UTF8_BOM", "UTF16LE_BOM", "UTF16BE_BOM"})
+    void allTabsTreatsTheFirstByteWindowAsCompleteOnlyUntilTheLogGrows(DocumentEncoding format) throws Exception {
+        try (var window = new EditorWindowFixture(directory, "0.txt", false, List.of("plain"))) {
+            var log = openEncodedLog(window, format, "FIRST ABCD\nSECOND ABCD\nLAST\n");
+            submit(window, KeyStroke.Key.L, "0");
+            pump(window, () -> log.browser.browsing());
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            findAcrossTabs(window, "ABCD");
+            pump(window, () -> screen(window).contains("Find 2 in 2 tabs"));
+            assertFalse(screen(window).contains("partial"), () -> screen(window));
+            assertEquals(TabContent.Window.NONE, log.browser.window());
+
+            Files.writeString(directory.resolve("a.log"), "ABCD\n", format.charset(), StandardOpenOption.APPEND);
+            log.refreshNow();
+            pump(window, () -> log.browser.window() == TabContent.Window.CURRENT);
+            pump(window, () -> screen(window).contains("Find 2 in 2 tabs · partial · window"));
         }
     }
 

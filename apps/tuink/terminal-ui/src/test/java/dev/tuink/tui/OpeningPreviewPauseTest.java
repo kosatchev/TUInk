@@ -30,10 +30,112 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class OpeningPreviewPauseTest {
     @TempDir Path directory;
     private static final Rect BODY = new Rect(0, 0, 60, 2);
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2})
+    void aCompletePausedSnapshotKeepsItsRowsAndCopyWhenTheTailStartsInsideALine(int headerLines) throws Exception {
+        String initial = rows(0, headerLines) + "original-" + "x".repeat(75) + (headerLines == 0 ? "" : "\nlast");
+        Path file = Files.writeString(directory.resolve("complete.log"), initial);
+        var resource = JvmDocumentStorage.resource(file);
+        try (var reader = ((LogDocumentStorage) resource.storage()).openLog(resource,
+                 new LogReadOptions(DocumentOpenMode.UTF_8, 6, 64, 64), operation());
+             var view = new OpeningPreviewView()) {
+            var tail = reader.poll(operation());
+            assertTrue(tail.leadingPartial());
+            view.logMode();
+            view.adoptLive(tail);
+            view.adoptReady(prepared(reader));
+            frame(view);
+            view.navigate(TuinkCommand.CURSOR_UP);
+            var frozen = view.available();
+            assertTrue(frozen.complete);
+            String shown = visible(frame(view));
+            Files.writeString(file, "-more\nnew", StandardOpenOption.APPEND);
+            var mappings = new AtomicInteger();
+            view.adoptReady(guarded(prepared(reader), mappings));
+            view.adoptLive(reader.poll(operation()));
+            awaitIdle(view);
+            assertEquals(shown, visible(frame(view)));
+            assertSame(frozen, view.available());
+            assertEquals(0, mappings.get(), "a complete snapshot needs no new byte lookup");
+            view.selectAll();
+            assertEquals(initial, view.selection().selectedText(operation(), 1024));
+            assertEquals(Files.size(file), view.searchAvailable().observedBytes);
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_END);
+            assertTrue(view.following());
+            assertTrue(visible(frame(view)).contains("new"));
+        }
+    }
+
+    @Test void pausedHistoryCanFillAGapWithoutLosingRowsOrShowingNewBytes() throws Exception {
+        var tail = new LogFrame(1, 1, 8, 12, 12, List.of("tail"), false, true, false,
+            LogFrame.Change.INITIAL, List.of(8L), "UTF-8");
+        try (var view = new OpeningPreviewView()) {
+            view.logMode();
+            view.adoptLive(tail);
+            view.adopt(AvailableTextTest.preview(List.of("a", "b"), List.of("tail"), 4, 12, List.of(8L)));
+            view.pause();
+            var pinned = view.available();
+            assertTrue(pinned.gap);
+            view.adopt(AvailableTextTest.preview(List.of("a", "b", "ccc", "tail", "new"),
+                List.of("new"), 16, 16, List.of(13L)));
+            assertSame(pinned, view.available());
+            view.adoptReady(AvailableTextTest.ready(List.of("a"), 2, 12, false, 1));
+            assertSame(pinned, view.available());
+            view.adoptReady(memory(List.of("a", "b", "ccc", "tail"), 12));
+            assertTrue(view.available().complete);
+            view.selectAll();
+            assertEquals("a\nb\nccc\ntail", view.selection().selectedText(operation(), 128));
+        }
+    }
+
+    @Test void documentStartAdoptsTheLatestSnapshotOnceAndThenStaysPaused() throws Exception {
+        Path file = Files.writeString(directory.resolve("home.log"), "first\nsecond");
+        var resource = JvmDocumentStorage.resource(file);
+        try (var reader = ((LogDocumentStorage) resource.storage()).openLog(resource, LogReadOptions.DEFAULT, operation());
+             var view = new OpeningPreviewView()) {
+            view.logMode();
+            view.adoptLive(reader.poll(operation()));
+            view.adoptReady(prepared(reader));
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_START);
+            for (String line : List.of("third", "fourth")) {
+                var previous = view.available();
+                String original = Files.readString(file);
+                Files.writeString(file, "\n" + line, StandardOpenOption.APPEND);
+                view.adoptLive(reader.poll(operation()));
+                view.adoptReady(prepared(reader));
+                awaitIdle(view);
+                assertFalse(view.following());
+                assertSame(previous, view.available());
+                view.selectAll();
+                assertEquals(original, view.selection().selectedText(operation(), 1024));
+                view.clearSelection();
+                assertEquals(Files.size(file), view.searchAvailable().observedBytes);
+                view.navigate(TuinkCommand.CURSOR_DOCUMENT_START);
+                assertEquals(0, view.first());
+                assertEquals(Files.size(file), view.available().observedBytes);
+                assertTrue(view.available().complete);
+            }
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_END);
+            assertTrue(view.following());
+            assertTrue(visible(frame(view)).contains("fourth"));
+        }
+    }
+
+    private static void awaitIdle(OpeningPreviewView view) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (view.busy()) {
+            view.collect();
+            assertTrue(System.nanoTime() < deadline, "preview work must finish");
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+        }
+    }
 
     @Test void pausedTailRemainsAtItsOriginalBytesWhenHistoryCatchesUpBeyondIt() throws Exception {
         String initial = rows(0, 30);

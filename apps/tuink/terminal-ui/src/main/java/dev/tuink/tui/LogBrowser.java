@@ -18,6 +18,7 @@ final class LogBrowser implements AutoCloseable {
     enum Prompt { OFFSET, FIND }
     private final DocumentIoController jobs = new DocumentIoController();
     private final Runnable wakeup;
+    private final Runnable pageOpened;
     final TextField field = new TextField();
     private Prompt prompt;
     private StorageOperation operation;
@@ -30,10 +31,13 @@ final class LogBrowser implements AutoCloseable {
     private String message, previous = "";
     private long previousHit = -1;
 
-    /** Retain the identity and size of the paused page without pinning an entire tail frame. */
-    private record PageSource(long prefixRevision, long bytes) {}
+    /** Retain the text boundaries of the captured file without pinning an entire tail frame. */
+    private record PageSource(long prefixRevision, int firstTextByte, long bytes) {}
 
-    LogBrowser(Runnable wakeup) { this.wakeup = wakeup; }
+    LogBrowser(Runnable wakeup, Runnable pageOpened) {
+        this.wakeup = wakeup;
+        this.pageOpened = pageOpened;
+    }
 
     void attach(LogTailReader reader) { access = reader.byteAccess().orElse(null); }
 
@@ -57,9 +61,11 @@ final class LogBrowser implements AutoCloseable {
     TabContent.Window window() {
         if (!browsing()) return TabContent.Window.NONE;
         if (!current()) return TabContent.Window.PREVIOUS;
-        return page.start() == 0 && page.end() == latest.endByteOffset()
+        return atTextStart() && page.end() == latest.endByteOffset()
             ? TabContent.Window.NONE : TabContent.Window.CURRENT;
     }
+
+    private boolean atTextStart() { return page.start() == source.firstTextByte(); }
 
     OpeningPreviewView viewOr(OpeningPreviewView live) { return viewport == null ? live : viewport; }
     boolean available() { return access != null; }
@@ -184,7 +190,7 @@ final class LogBrowser implements AutoCloseable {
         boolean down = command == TuinkCommand.CURSOR_DOWN || command == TuinkCommand.CURSOR_PAGE_DOWN;
         if (!up && !down) return false;
         if (!current() || jobs.busy()) return false;
-        if (up && viewport.first() == 0 && page.start() > 0) {
+        if (up && viewport.first() == 0 && !atTextStart()) {
             request(page.start() - 1, "", true);
             return true;
         }
@@ -198,7 +204,7 @@ final class LogBrowser implements AutoCloseable {
     private void request(long offset, String literal, boolean backwards) {
         cancel();
         LogFrame captured = latest;
-        var requested = new PageSource(prefixRevision, captured.endByteOffset());
+        var requested = new PageSource(prefixRevision, captured.bomKind().byteLength(), captured.endByteOffset());
         StorageOperation read = new StorageOperation(StorageOperation.Phase.STAGING);
         operation = read;
         var provider = access;
@@ -214,6 +220,7 @@ final class LogBrowser implements AutoCloseable {
                 viewport.wakeup(wakeup);
                 viewport.showPage(page, captured, backwards);
                 previousHit = literal.isEmpty() ? -1 : page.target();
+                pageOpened.run();
             }
             wakeup.run();
         });

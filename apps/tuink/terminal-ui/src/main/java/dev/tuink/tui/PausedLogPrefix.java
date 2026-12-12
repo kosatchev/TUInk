@@ -3,6 +3,7 @@ package dev.tuink.tui;
 import dev.tuink.workbench.concurrent.DocumentIoController;
 import dev.tuink.editor.document.ImmutableLineSources;
 import dev.tuink.editor.storage.ByteIndexedLineSource;
+import dev.tuink.editor.storage.DocumentOpenPreview;
 import dev.tuink.editor.storage.DocumentReadyRange;
 import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.editor.storage.log.LogFrame;
@@ -20,9 +21,31 @@ final class PausedLogPrefix implements AutoCloseable {
     boolean busy() { return worker.busy(); }
     boolean collect() { return worker.collect(); }
 
+    /** A complete snapshot already owns every line, including the part outside a clipped tail. */
+    AvailableText extend(AvailableText shown, LogFrame frozen, DocumentOpenPreview preview, DocumentReadyRange ready) {
+        if (shown.complete) return shown;
+        if (ready != null && !compatible(ready, frozen)) {
+            clear();
+            return shown;
+        }
+        var prefix = ready;
+        if (ready != null && ready.readyBytes() > frozen.endByteOffset()) {
+            if (!shown.gap) return shown;
+            prefix = resolve(ready, frozen);
+            if (prefix == null) return shown;
+        } else clear();
+        var next = AvailableText.capture(preview, prefix, frozen);
+        if (next.readyBytes > frozen.endByteOffset() || next.coveredBytes < shown.coveredBytes) return shown;
+        return next;
+    }
+
+    private static boolean compatible(DocumentReadyRange ready, LogFrame frozen) {
+        return ready.generation() == frozen.generation()
+            && !AvailableText.incompatibleEncoding(ready.encodingName(), frozen.encodingName());
+    }
+
     DocumentReadyRange resolve(DocumentReadyRange ready, LogFrame frozen) {
-        if (ready.generation() != frozen.generation()
-            || AvailableText.incompatibleEncoding(ready.encodingName(), frozen.encodingName())) {
+        if (!compatible(ready, frozen)) {
             clear(); return null;
         }
         var next = new Key(frozen, ready.generation(), ready.decoderRevision(), ready.encodingName());

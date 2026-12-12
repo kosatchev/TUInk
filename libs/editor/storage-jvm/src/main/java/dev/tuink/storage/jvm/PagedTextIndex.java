@@ -128,8 +128,7 @@ final class PagedTextIndex {
             }
             operation.progress(StorageOperation.Phase.VERIFYING, offset, totalBytes);
         }
-        if (carriageReturn) builder.endLine(1, offset);
-        builder.page(offset, builder.endedLines - builder.pageFirstLine + 1, false);
+        builder.finish(offset, carriageReturn);
         operation.progress(StorageOperation.Phase.VERIFYING, offset, offset);
         return new PagedTextIndex(builder, offset);
     }
@@ -183,17 +182,28 @@ final class PagedTextIndex {
         }
 
         void endLine(int separator, long offset) throws IOException {
+            recordLineEnd(separator, offset);
+            int lines = endedLines - pageFirstLine;
+            if (offset - pageStart >= PAGE_BYTES || lines >= PAGE_LINES) page(offset, lines, true);
+        }
+
+        void finish(long offset, boolean pendingCr) throws IOException {
+            // Count a trailing CR now, but keep it with the EOF row even at a page boundary.
+            // An append rescans only this last page and may complete the separator with LF.
+            if (pendingCr) recordLineEnd(1, offset);
+            page(offset, endedLines - pageFirstLine + 1, false);
+        }
+
+        private void recordLineEnd(int separator, long offset) throws IOException {
             if (endedLines >= Integer.MAX_VALUE - 9) throw new IOException("Too many logical lines in the document");
             if (separatorCounts[separator]++ == 0) separatorFirstLines[separator] = endedLines;
             endedLines++;
             lineUnits = 0;
             lastEndedLineStart = currentLineStart;
             currentLineStart = offset;
-            int lines = endedLines - pageFirstLine;
-            if (offset - pageStart >= PAGE_BYTES || lines >= PAGE_LINES) page(offset, lines, true);
         }
 
-        void page(long end, int lines, boolean ready) throws IOException {
+        private void page(long end, int lines, boolean ready) throws IOException {
             if (pages == offsets.length) {
                 int capacity = Math.addExact(pages, Math.max(128, pages / 2));
                 offsets = Arrays.copyOf(offsets, capacity);

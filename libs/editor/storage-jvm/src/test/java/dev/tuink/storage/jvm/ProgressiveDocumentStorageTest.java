@@ -2,8 +2,10 @@ package dev.tuink.storage.jvm;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.tuink.core.DocumentCodec;
 import dev.tuink.editor.storage.*;
 import dev.tuink.editor.storage.log.*;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -16,6 +18,8 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class ProgressiveDocumentStorageTest {
     @TempDir Path directory;
@@ -229,6 +233,46 @@ class ProgressiveDocumentStorageTest {
                 ((PagedFileText) next.source()).discardUnpublished();
             }
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DocumentOpenMode.class, names = {"UTF_8", "UTF_16LE", "UTF_16BE"})
+    void aTrailingCrAtAPageBoundaryCanStillBecomeCrlfOnAppend(DocumentOpenMode mode) throws Exception {
+        var charset = mode == DocumentOpenMode.UTF_8 ? StandardCharsets.UTF_8
+            : mode == DocumentOpenMode.UTF_16LE ? StandardCharsets.UTF_16LE : StandardCharsets.UTF_16BE;
+        int width = mode == DocumentOpenMode.UTF_8 ? 1 : 2;
+        String bom = width == 1 ? "" : "\ufeff";
+        for (String page : List.of("x\r\n".repeat(PagedTextIndex.PAGE_LINES - 1) + "last\r",
+                "x".repeat(PagedTextIndex.PAGE_BYTES / width - 1) + "\r")) {
+            for (String suffix : List.of("\ntail", "tail")) {
+                String prefix = bom + page;
+                Path file = Files.writeString(directory.resolve("split.log"), prefix, charset);
+                try (var reader = new JvmLogTailReader(JvmDocumentStorage.resource(file), file,
+                        LogReadOptions.DEFAULT.withOpenMode(mode), operation(), directory.resolve("cache"))) {
+                    var old = reader.extend(null, mode, context(false));
+                    Files.writeString(file, suffix, charset, StandardOpenOption.APPEND);
+                    var progress = context(true);
+                    var next = reader.extend(old, mode, progress);
+                    try {
+                        assertEquals(old.source().lineCount(), next.source().lineCount());
+                        assertEquals("tail", next.source().readLine(next.source().lineCount() - 1, operation()).toString());
+                        assertEquals(suffix.startsWith("\n") ? "\r\n" : "\r", next.metadata().lineSeparators().getLast());
+                        assertEquals(Files.size(file) - 4L * width, progress.readyRange().lastLineStartByteOffset());
+                        assertArrayEquals(Files.readAllBytes(file), encoded(reader.prepareForEditing(next, mode, context(false))));
+                        assertArrayEquals(prefix.getBytes(charset), encoded(old));
+                    } finally {
+                        ((PagedFileText) old.source()).discardUnpublished();
+                        ((PagedFileText) next.source()).discardUnpublished();
+                    }
+                }
+            }
+        }
+    }
+
+    private static byte[] encoded(DocumentLoad load) throws IOException {
+        var output = new ByteArrayOutputStream();
+        DocumentCodec.write(output, load.lines(), load.metadata());
+        return output.toByteArray();
     }
 
     @Test void malformedSuffixRollsBackPrivateExtentAndRotationUsesANewBacking() throws Exception {

@@ -6,6 +6,7 @@ import dev.tuiframe.input.TextInput;
 import dev.tuiframe.input.TuiInputEvent;
 import dev.tuiframe.text.UiSymbols;
 import dev.tuiframe.widget.TextField;
+import dev.tuink.core.EditorClipboard;
 import dev.tuink.editor.storage.StorageOperation;
 import dev.tuink.editor.storage.log.LogByteAccess;
 import dev.tuink.editor.storage.log.LogFrame;
@@ -15,11 +16,13 @@ import dev.tuink.workbench.concurrent.DocumentIoController;
 
 /** An independent bounded viewport. Polling and the paused display retain their own lifetimes. */
 final class LogBrowser implements AutoCloseable {
+    static final int INPUT_MAX_UTF16 = 4096;
+    private static final String INPUT_LIMIT = "Лимит поля — " + INPUT_MAX_UTF16 + " единиц UTF-16. Текст не изменён";
     enum Prompt { OFFSET, FIND }
     private final DocumentIoController jobs = new DocumentIoController();
     private final Runnable wakeup;
     private final Runnable pageOpened;
-    final TextField field = new TextField();
+    final TextField field = new TextField(TextField.PastePolicy.PRESERVE_TABS);
     private Prompt prompt;
     private StorageOperation operation;
     private LogByteAccess access;
@@ -29,6 +32,7 @@ final class LogBrowser implements AutoCloseable {
     private OpeningPreviewView viewport;
     private PageSource source;
     private String message, previous = "";
+    private String rejectedInput;
     private long previousHit = -1;
 
     /** Retain the text boundaries of the captured file without pinning an entire tail frame. */
@@ -80,6 +84,7 @@ final class LogBrowser implements AutoCloseable {
     String hint() { return prompt == Prompt.OFFSET ? "Байт или % · Enter" : "Точный текст · Enter"; }
 
     String status(String primary, boolean searching) {
+        if (prompt != null && rejectedInput != null) return rejectedInput;
         if (prompt != null) return message != null ? message : prompt == Prompt.OFFSET
             ? "Байт от 0 до " + latest.endByteOffset() + " или 0–100% · Esc отмена"
             : "Поиск вперёд с байта " + start(field.text()) + " · с учётом регистра · Esc отмена";
@@ -117,9 +122,12 @@ final class LogBrowser implements AutoCloseable {
                 return true;
             }
             if (prompt == null) return false;
-            message = null;
             switch (key.key()) {
-                case ENTER -> submit();
+                case ENTER -> {
+                    // Enter can already be queued behind a clipboard read. Keep the old value for editing.
+                    if (rejectedInput == null) submit();
+                    return true;
+                }
                 case ESCAPE -> cancel();
                 case BACKSPACE -> field.backspace();
                 case DELETE -> field.deleteForward();
@@ -128,22 +136,40 @@ final class LogBrowser implements AutoCloseable {
                 case A -> { if (key.has(KeyStroke.Modifier.CTRL)) field.selectAll(); }
                 default -> { return false; }
             }
+            clearFeedback();
             return true;
         }
         if (prompt == null) return false;
         if (event instanceof TextInput text) insert(text.text());
         else if (event instanceof PasteEvent paste) {
-            if (paste.truncated()) message = "Слишком длинный запрос";
+            if (paste.truncated()) rejectedInput = "Терминал передал неполный текст. Поле не изменено";
             else insert(paste.text());
         } else return false;
         return true;
     }
 
     private void insert(String value) {
+        clearFeedback();
+        if (FieldInputDispatcher.exceeds(field, value, INPUT_MAX_UTF16)) rejectedInput = INPUT_LIMIT;
+        else if (value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0) rejectedInput = "Нужна одна строка";
+        else if (!field.paste(value)) rejectedInput = "Не удалось вставить текст";
+    }
+
+    void clipboard(TuinkCommand command, EditorClipboard clipboard) {
+        if (command == TuinkCommand.EDIT_PASTE) {
+            insert(clipboard.text());
+            return;
+        }
+        if (FieldInputDispatcher.command(command, field, clipboard, INPUT_MAX_UTF16)
+            instanceof FieldInputDispatcher.Applied applied) {
+            if (applied.inputRejected()) rejectedInput = "Не удалось выполнить операцию с буфером обмена";
+            else if (applied.valueChanged()) clearFeedback();
+        }
+    }
+
+    private void clearFeedback() {
+        rejectedInput = null;
         message = null;
-        if (value.length() + field.length() - (field.selectionEnd() - field.selectionStart()) > 4096
-            || value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0) message = "Нужна одна строка до 4096 символов";
-        else field.insert(value);
     }
 
     static long offset(String text, long limit) {
@@ -235,7 +261,7 @@ final class LogBrowser implements AutoCloseable {
         jobs.cancelRead();
         operation = null;
         prompt = null;
-        message = null;
+        clearFeedback();
     }
 
     void follow() {

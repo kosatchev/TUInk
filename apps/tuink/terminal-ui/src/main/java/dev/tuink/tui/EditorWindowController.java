@@ -3415,7 +3415,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             return;
         }
         String query = source.searchQueryInput.text();
-        if (query.length() > 4096 || !log.query.set(query)) {
+        if (query.length() > PartialSearchController.QUERY_MAX_UTF16 || !log.query.set(query)) {
             notice().error("Cannot open this query in Log search");
             return;
         }
@@ -3651,14 +3651,15 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (inputEvent instanceof TextInput || inputEvent instanceof PasteEvent) {
             if (target.searchOpen()) {
+                var query = target.query();
                 String value = inputEvent instanceof TextInput text ? text.text() : ((PasteEvent) inputEvent).text();
-                if (value.length() + target.query().length() <= 4096
-                    && (!(inputEvent instanceof PasteEvent paste) || !paste.truncated())) {
-                    if (inputEvent instanceof PasteEvent) target.query().paste(value); else target.query().insert(value);
-                    target.pause(); target.view().enableSearchReveal();
-                    target.search().update(target.view().searchAvailable(), target.query().text(),
-                        SearchController.toSearchOptions(ui().searchUi));
-                }
+                if (inputEvent instanceof PasteEvent paste && paste.truncated()) {
+                    notice().warning("Search input was truncated. Query unchanged");
+                } else if (FieldInputDispatcher.exceeds(query, value, PartialSearchController.QUERY_MAX_UTF16)) {
+                    notice().warning("Search input is limited to " + PartialSearchController.QUERY_MAX_UTF16 + " UTF-16 units");
+                } else if (inputEvent instanceof PasteEvent ? query.paste(value) : query.insert(value)) {
+                    updateRangeSearch(target);
+                } else notice().warning("Cannot insert search text");
                 eventLoop.invalidate();
             }
             return WindowInput.Consumed.INSTANCE;
@@ -8564,7 +8565,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (target.log != null && target.log.browser.prompting()) {
             if (command == TuinkCommand.EDIT_COPY || command == TuinkCommand.EDIT_CUT || command == TuinkCommand.EDIT_PASTE)
-                FieldInputDispatcher.command(command, target.log.browser.field, host.clipboard, 4096);
+                target.log.browser.clipboard(command, host.clipboard);
             return true;
         }
         if (target.log != null && !target.searchOpen() && target.log.browser.navigate(command, target.log.sizeLimited()))
@@ -8590,16 +8591,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (target.searchOpen() && (command == TuinkCommand.EDIT_COPY || command == TuinkCommand.EDIT_CUT
             || command == TuinkCommand.EDIT_PASTE)) {
-            if (FieldInputDispatcher.command(command, target.query(), host.clipboard, 4096)
-                instanceof FieldInputDispatcher.Applied applied && applied.valueChanged()) {
-                target.pause(); target.view().enableSearchReveal();
-                target.search().update(target.view().searchAvailable(), target.query().text(),
-                    SearchController.toSearchOptions(ui().searchUi));
+            if (FieldInputDispatcher.command(command, target.query(), host.clipboard, PartialSearchController.QUERY_MAX_UTF16)
+                instanceof FieldInputDispatcher.Applied applied) {
+                if (applied.inputRejected()) notice().warning("Cannot insert search text");
+                else if (applied.valueChanged()) updateRangeSearch(target);
             }
             return true;
         }
-        if (handleRangeSearchCommand(command, target.view(), target.search(), target.query(), target.searchOpen()))
-            return true;
+        if (handleRangeSearchCommand(command, target)) return true;
         if (command == TuinkCommand.EDIT_COPY) {
             copyRangeSelection(target.view(), target.search()); return true;
         }
@@ -8610,27 +8609,31 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         return true;
     }
 
-    private boolean handleRangeSearchCommand(TuinkCommand command, OpeningPreviewView view,
-        PartialSearchController search, TextField query, boolean open) {
+    private void updateRangeSearch(ReadOnlyView target) {
+        target.pause();
+        target.view().enableSearchReveal();
+        target.search().update(target.view().searchAvailable(), target.query().text(),
+            SearchController.toSearchOptions(ui().searchUi));
+    }
+
+    private boolean handleRangeSearchCommand(TuinkCommand command, ReadOnlyView target) {
         if (command == TuinkCommand.SEARCH_NEXT || command == TuinkCommand.SEARCH_PREVIOUS
-            || open && command == TuinkCommand.EDIT_INSERT_NEWLINE) {
-            view.enableSearchReveal(); search.navigate(command == TuinkCommand.SEARCH_PREVIOUS); return true;
+            || target.searchOpen() && command == TuinkCommand.EDIT_INSERT_NEWLINE) {
+            target.view().enableSearchReveal();
+            target.search().navigate(command == TuinkCommand.SEARCH_PREVIOUS);
+            return true;
         }
-        if (!open) return false;
-        boolean changed = false;
+        if (!target.searchOpen()) return false;
+        var query = target.query();
         switch (command) {
-            case EDIT_BACKSPACE, SEARCH_FIELD_BACKSPACE -> { query.backspace(); changed = true; }
-            case EDIT_DELETE_FORWARD, SEARCH_FIELD_DELETE -> { query.deleteForward(); changed = true; }
+            case EDIT_BACKSPACE, SEARCH_FIELD_BACKSPACE -> { query.backspace(); updateRangeSearch(target); }
+            case EDIT_DELETE_FORWARD, SEARCH_FIELD_DELETE -> { query.deleteForward(); updateRangeSearch(target); }
             case CURSOR_LEFT, SEARCH_NAVIGATE_LEFT -> query.moveLeft();
             case CURSOR_RIGHT, SEARCH_NAVIGATE_RIGHT -> query.moveRight();
             case CURSOR_HOME, SEARCH_FIELD_HOME -> query.moveHome();
             case CURSOR_END, SEARCH_FIELD_END -> query.moveEnd();
             case EDIT_SELECT_ALL -> query.selectAll();
             default -> { return false; }
-        }
-        if (changed) {
-            view.enableSearchReveal();
-            search.update(view.searchAvailable(), query.text(), SearchController.toSearchOptions(ui().searchUi));
         }
         return true;
     }

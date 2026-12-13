@@ -23,6 +23,32 @@ import org.junit.jupiter.api.io.TempDir;
 class SystemClipboardIntegrationTest {
     @TempDir Path directory;
 
+    @Test void enterQueuedBehindARejectedLogPasteKeepsThePromptOpenForCorrection() throws Exception {
+        var port = new Port();
+        port.text = "x".repeat(LogBrowser.INPUT_MAX_UTF16 + 1);
+        port.holdRead = new CountDownLatch(1);
+        try (var window = new EditorWindowFixture(directory, "events.log", List.of("start", "end"), port)) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            await(window, () -> window.selected().uiState().log != null && window.selected().uiState().log.baseReady());
+            var log = window.selected().uiState().log;
+            window.event(ctrl(KeyStroke.Key.T));
+            window.event(new TextInput("start"));
+            window.event(ctrl(KeyStroke.Key.A));
+            window.event(ctrl(KeyStroke.Key.V));
+            assertTrue(port.readStarted.await(2, TimeUnit.SECONDS));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            window.event(new TextInput("end"));
+            port.holdRead.countDown();
+            await(window, () -> log.browser.field.text().equals("end"));
+            assertTrue(log.browser.prompting());
+            assertFalse(log.browser.reading());
+            assertFalse(log.browser.browsing());
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            await(window, log.browser::browsing);
+            assertEquals(1, log.activeRanges().selection().firstRow());
+        }
+    }
+
     @Test void logByteAndFindPromptsPasteIntoTheFocusedField() throws Exception {
         var port = new Port();
         try (var window = new EditorWindowFixture(directory, "events.log", List.of("start", "end"), port)) {

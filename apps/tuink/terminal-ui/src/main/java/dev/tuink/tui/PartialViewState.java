@@ -8,7 +8,7 @@ final class PartialViewState implements AutoCloseable {
     final OpeningPreviewView view = new OpeningPreviewView();
     final PartialSearchController search = new PartialSearchController();
     final SearchHitProjection projection = new SearchHitProjection();
-    final TextField query = new TextField();
+    final TextField query = new TextField(TextField.PastePolicy.PRESERVE_TABS);
     boolean searchOpen;
     private ReadyDocument readyDocument;
     private boolean closed;

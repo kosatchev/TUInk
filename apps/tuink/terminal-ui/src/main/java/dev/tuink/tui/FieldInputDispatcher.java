@@ -78,7 +78,8 @@ final class FieldInputDispatcher {
         return result;
     }
 
-    private static boolean exceeds(TextField field, String insertion, int maxUtf16) {
+    /** Check the resulting field length without allocating a replacement string. */
+    static boolean exceeds(TextField field, String insertion, int maxUtf16) {
         if (maxUtf16 < 0) throw new IllegalArgumentException("Negative field admission limit");
         return (long) field.length() - (field.selectionEnd() - field.selectionStart()) + insertion.length() > maxUtf16;
     }

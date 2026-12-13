@@ -3,6 +3,7 @@ package dev.tuink.tui;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.tuiframe.input.KeyStroke;
+import dev.tuiframe.input.PasteEvent;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
 import dev.tuiframe.runtime.TuiEventLoop;
@@ -35,6 +36,115 @@ import org.junit.jupiter.params.provider.ValueSource;
 /** Real window routing and file-backed workers; no log controller shortcuts replace user input. */
 class LogModeWindowIntegrationTest {
     @TempDir Path directory;
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void exactSearchAndFindKeepPastedTabs(boolean clipboard) throws Exception {
+        String query = "foo\tbar";
+        try (var window = new EditorWindowFixture(directory, "events.log", false, List.of("foo bar", query))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            window.host.clipboard.setText(query);
+            window.event(KeyStroke.of(KeyStroke.Key.T, KeyStroke.Modifier.CTRL));
+            if (clipboard) window.command(TuinkCommand.EDIT_PASTE);
+            else window.event(new PasteEvent(query, false));
+            assertEquals(query, log.browser.field.text());
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            pump(window, () -> log.browser.browsing() && !log.browser.reading());
+            assertTrue(screen(window).contains("байт 8 / 15"), () -> screen(window));
+
+            window.command(TuinkCommand.SEARCH_OPEN);
+            if (clipboard) window.command(TuinkCommand.EDIT_PASTE);
+            else window.event(new PasteEvent(query, false));
+            assertEquals(query, log.query.text());
+            assertEquals(query, log.search.query());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = KeyStroke.Key.class, names = {"L", "T"})
+    void logPromptRejectsInvalidPasteWithoutSubmittingItsPreviousValue(KeyStroke.Key key) throws Exception {
+        try (var window = new EditorWindowFixture(directory, "events.log", false, List.of("first", "last"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            String original = key == KeyStroke.Key.L ? "1" : "first";
+            window.event(KeyStroke.of(key, KeyStroke.Modifier.CTRL));
+            window.event(new TextInput(original));
+            window.event(KeyStroke.of(KeyStroke.Key.A, KeyStroke.Modifier.CTRL));
+            window.host.clipboard.setText("x".repeat(4095) + "😀");
+            window.event(KeyStroke.of(KeyStroke.Key.V, KeyStroke.Modifier.CTRL));
+            assertTrue(screen(window).contains("4096"), () -> screen(window));
+            assertEquals(original, log.browser.field.selectedText());
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            assertTrue(log.browser.prompting());
+            assertFalse(log.browser.reading());
+            assertFalse(log.browser.browsing());
+            assertEquals(original, log.browser.field.selectedText());
+
+            window.event(new PasteEvent("x".repeat(4097), false));
+            assertTrue(screen(window).contains("4096"));
+            window.event(new PasteEvent("partial", true));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            assertTrue(log.browser.prompting());
+            assertEquals(original, log.browser.field.selectedText());
+            window.host.clipboard.setText("a\r\nb");
+            window.command(TuinkCommand.EDIT_PASTE);
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            assertTrue(screen(window).contains("Нужна одна строка"));
+            assertEquals(original, log.browser.field.selectedText());
+            String limit = "😀".repeat(2048);
+            window.host.clipboard.setText(limit);
+            window.event(KeyStroke.of(KeyStroke.Key.V, KeyStroke.Modifier.CTRL));
+            assertEquals(limit, log.browser.field.text());
+            assertFalse(log.browser.field.hasSelection());
+            assertFalse(screen(window).contains("4096"));
+            window.event(KeyStroke.of(KeyStroke.Key.A, KeyStroke.Modifier.CTRL));
+            window.event(new TextInput(key == KeyStroke.Key.L ? "6" : "last"));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            pump(window, () -> log.browser.browsing() && !log.browser.reading());
+            assertTrue(screen(window).contains("байт 6 / 10"), () -> screen(window));
+        }
+    }
+
+    @Test void findAdmitsTheResultOfReplacingASelectionForTypingAndTerminalPaste() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "events.log", false, List.of("first", "last"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            window.command(TuinkCommand.SEARCH_OPEN);
+            window.event(new PasteEvent("x".repeat(4096), false));
+            window.command(TuinkCommand.EDIT_SELECT_ALL);
+            window.event(new TextInput("F"));
+            assertEquals("F", log.query.text());
+            assertEquals("F", log.search.query());
+
+            window.command(TuinkCommand.EDIT_SELECT_ALL);
+            window.event(new TextInput("y".repeat(3000)));
+            window.command(TuinkCommand.EDIT_SELECT_ALL);
+            String next = "😀".repeat(2048);
+            window.event(new PasteEvent(next, false));
+            assertEquals(next, log.query.text());
+            assertEquals(next, log.search.query());
+            assertFalse(log.query.hasSelection());
+        }
+    }
+
+    @Test void findRejectsOversizeOrTruncatedInputWithoutLosingTheSelection() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "events.log", false, List.of("text"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            window.command(TuinkCommand.SEARCH_OPEN);
+            window.event(new TextInput("original"));
+            window.command(TuinkCommand.EDIT_SELECT_ALL);
+            window.event(new PasteEvent("x".repeat(4095) + "😀", false));
+            assertEquals("original", log.query.selectedText());
+            window.event(new PasteEvent("partial", true));
+            assertEquals("original", log.query.selectedText());
+            assertEquals("original", log.search.query());
+            window.host.clipboard.setText("z".repeat(4096));
+            window.command(TuinkCommand.EDIT_PASTE);
+            assertEquals("z".repeat(4096), log.search.query());
+        }
+    }
 
     @Test void openingAnOrdinaryDocumentFromALogPreservesTheFollowingTab() throws Exception {
         try (var window = new EditorWindowFixture(directory, false, List.of("first"))) {

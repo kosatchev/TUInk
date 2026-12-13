@@ -10,6 +10,7 @@ import java.util.Objects;
 
 /** Search owns a captured range set independently of the growing available document. */
 final class PartialSearchController implements AutoCloseable {
+    static final int QUERY_MAX_UTF16 = 4096;
     enum Policy { FIXED, EXPANDING }
     record Hit(boolean tail, int line, int start, int end) {}
     private record Result(long count, long prefixCount, long lastPrefixCount, int prefixLines,

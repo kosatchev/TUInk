@@ -43,7 +43,7 @@ final class LogModeController implements AutoCloseable {
     }
     private HistoryBlock blocked;
     private ExitFailure admissionFailure;
-    final TextField query = new TextField();
+    final TextField query = new TextField(TextField.PastePolicy.PRESERVE_TABS);
     final DocumentResource resource;
     private final DocumentOpenMode mode;
     private final ResourceMode resourceMode;

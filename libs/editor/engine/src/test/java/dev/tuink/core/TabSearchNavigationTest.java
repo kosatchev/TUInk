@@ -11,6 +11,19 @@ import org.junit.jupiter.api.Test;
 
 class TabSearchNavigationTest {
     @Test
+    void nextAfterReplacingAnEmptyMatchSkipsThatBoundaryBeforeCrossingTabs() {
+        var regex = new SearchOptions(false, SearchOptions.MatchMode.REGEX);
+        var active = tab("first");
+        var tabs = List.of(active, tab("second"));
+        assertTrue(active.engine().replaceCurrentOrNext("$", "!", regex));
+        assertEquals(1, TabSearch.findNextAcrossTabs(tabs, 0, "$", regex));
+        assertEquals(new Position(0, 6), tabs.get(1).state().getCursor());
+        assertEquals(new Position(0, 5), active.state().getSelectionAnchor());
+        assertEquals(0, TabSearch.findNextAcrossTabs(tabs, 1, "$", regex));
+        assertEquals(new Position(0, 6), active.state().getSelectionAnchor());
+    }
+
+    @Test
     void emptyAndUnsuccessfulSearchesDoNotMutateAnyTab() {
         TabSession first = tab("alpha");
         TabSession second = tab("beta");

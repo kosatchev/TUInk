@@ -39,6 +39,44 @@ class EditorEngineRegexTest {
         assertEquals(revision, model.revision()); assertEquals(cursor, state.getCursor());
     }
 
+    @Test void repeatedEndOfLineReplacementAdvancesThroughEmptyLinesAndWraps() {
+        text("first\n\nlast");
+        assertTrue(engine.findNext("$", REGEX));
+        for (int i = 0; i < 3; i++) assertTrue(engine.replaceCurrentOrNext("$", "!", REGEX));
+        assertEquals(List.of("first!", "!", "last!"), model.snapshotLines());
+        assertTrue(engine.findNext("$", REGEX));
+        assertEquals(new Position(0, 6), state.getCursor());
+        for (int i = 0; i < 3; i++) assertTrue(engine.undo());
+        assertEquals(List.of("first", "", "last"), model.snapshotLines());
+    }
+
+    @Test void replacingWordBoundariesMatchesOnePassOverTheOriginalText() {
+        text("x1\nx2");
+        for (int i = 0; i < 4; i++) assertTrue(engine.replaceCurrentOrNext("\\b", "!", REGEX));
+        assertEquals(List.of("!x1!", "!x2!"), model.snapshotLines());
+    }
+
+    @Test void aSecondAlternativeMatchingTheInsertedTextDoesNotReselectIt() {
+        text("xx");
+        for (int i = 0; i < 2; i++) assertTrue(engine.replaceCurrentOrNext("(?=x)|!", "!", REGEX));
+        assertEquals("!x!x", model.getLine(0));
+    }
+
+    @Test void lookaheadAdvancesToTheNextSupplementaryCharacter() {
+        text("😀😀");
+        for (int i = 0; i < 2; i++) assertTrue(engine.replaceCurrentOrNext("(?=😀)", "!", REGEX));
+        assertEquals("!😀!😀", model.getLine(0));
+    }
+
+    @Test void explicitNavigationOrAnotherPatternMayUseTheSameBoundary() {
+        text("a\nb");
+        assertTrue(engine.replaceCurrentOrNext("$", "!", REGEX));
+        engine.moveCursorTo(state.getCursor());
+        assertTrue(engine.replaceCurrentOrNext("$", "?", REGEX));
+        assertTrue(engine.replaceCurrentOrNext("(?=$)", "#", REGEX));
+        assertEquals(List.of("a!?#", "b"), model.snapshotLines());
+    }
+
     @Test void evictingZeroWidthResultsRetainsBackwardNavigation() {
         text("a".repeat(700));
         for (int i = 0; i < 600; i++) assertTrue(engine.findNext("(?=a)", REGEX));

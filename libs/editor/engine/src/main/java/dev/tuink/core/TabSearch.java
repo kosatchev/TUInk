@@ -345,7 +345,7 @@ public final class TabSearch {
         SearchOptions safe = options == null ? SearchOptions.DEFAULT : options;
         TabSession active = tabs.get(safeActive);
         SearchNavigation navigation = active.engine().searchNavigation(query, safe, context);
-        Position from = forwardOrigin(active, navigation, context);
+        Position from = active.engine().searchOrigin(query, safe, true, navigation, context);
         MatchPosition activeTail = firstAtOrAfter(active, navigation, from, context);
         if (activeTail != null) {
             select(selection, active, activeTail);
@@ -393,7 +393,7 @@ public final class TabSearch {
         SearchOptions safe = options == null ? SearchOptions.DEFAULT : options;
         TabSession active = tabs.get(safeActive);
         SearchNavigation navigation = active.engine().searchNavigation(query, safe, context);
-        Position from = backwardOrigin(active, navigation, context);
+        Position from = active.engine().searchOrigin(query, safe, false, navigation, context);
         MatchPosition activeHead = lastBefore(active, navigation, from, context);
         if (activeHead != null) {
             select(selection, active, activeHead);
@@ -414,47 +414,6 @@ public final class TabSearch {
             return safeActive;
         }
         return -1;
-    }
-
-    private static Position forwardOrigin(TabSession tab, SearchNavigation navigation, SearchOperationContext context) {
-        Selection selection = selection(tab.state());
-        if (selection != null && matches(navigation, selection, context)) {
-            return selection.start().equals(selection.end())
-                ? new Position(selection.end().line(), selection.end().col() + 1) : selection.end();
-        }
-        return tab.model().clamp(tab.state().getCursor());
-    }
-
-    private static Position backwardOrigin(TabSession tab, SearchNavigation navigation, SearchOperationContext context) {
-        Selection selection = selection(tab.state());
-        if (selection != null && matches(navigation, selection, context)) {
-            return selection.start();
-        }
-        return tab.model().clamp(tab.state().getCursor());
-    }
-
-    private static Selection selection(EditorState state) {
-        Position anchor = state.getSelectionAnchor();
-        if (anchor == null) {
-            return null;
-        }
-        Position cursor = state.getCursor();
-        return compare(anchor, cursor) <= 0
-            ? new Selection(anchor, cursor)
-            : new Selection(cursor, anchor);
-    }
-
-    private static boolean matches(
-        SearchNavigation navigation,
-        Selection selection,
-        SearchOperationContext context
-    ) {
-        return selection.start().line() == selection.end().line()
-            && navigation.matchesRange(
-                selection.start().line(),
-                selection.start().col(),
-                selection.end().col(), context
-            );
     }
 
     private static MatchPosition firstMatch(TabSession tab, SearchNavigation query, SearchOperationContext context) {
@@ -555,12 +514,6 @@ public final class TabSearch {
         return null;
     }
 
-    private static int compare(Position left, Position right) {
-        return left.line() == right.line()
-            ? Integer.compare(left.col(), right.col())
-            : Integer.compare(left.line(), right.line());
-    }
-
     private static void select(SelectionSink selection, TabSession tab, MatchPosition match) {
         selection.select(tab,
             new Position(match.line(), match.endUtf16()),
@@ -569,8 +522,5 @@ public final class TabSearch {
     }
 
     private record MatchPosition(int line, int startUtf16, int endUtf16) {
-    }
-
-    private record Selection(Position start, Position end) {
     }
 }

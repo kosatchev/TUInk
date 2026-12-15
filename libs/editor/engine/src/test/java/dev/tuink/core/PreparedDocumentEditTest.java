@@ -34,6 +34,24 @@ import org.junit.jupiter.api.Test;
 
 class PreparedDocumentEditTest {
     @Test
+    void detachedAndImmediateReplacementsShareTheLastProcessedBoundary() throws Exception {
+        Fixture fixture = fixture(false);
+        SearchOptions regex = new SearchOptions(false, SearchOptions.MatchMode.REGEX);
+        DocumentCommand.Search command = new DocumentCommand.Search(DocumentCommand.SearchAction.REPLACE, "$", "!", regex);
+        assertTrue(ownerRetry(() -> fixture.engine.replaceCurrentOrNext("$", "!", regex)));
+        for (int i = 0; i < 2; i++) {
+            PreparedDocumentEdit work = fixture.backend.prepareDocumentEdit(target(fixture), command);
+            PreparedDocumentEdit.Completion done = worker(() -> work.perform(StorageOperation.untracked()));
+            assertTrue(fixture.backend.acceptDocumentEdit(work, done).textChanged());
+        }
+        assertTrue(ownerRetry(() -> fixture.engine.replaceCurrentOrNext("$", "!", regex)));
+        for (int i = 0; i < 4; i++) {
+            int line = i;
+            assertEquals("row " + i + "!", ownerRetry(() -> fixture.model.getLine(line)));
+        }
+    }
+
+    @Test
     void formatValidationReadsColdSourceOnWorkerAndPublishesMetadataWithoutOwnerPageReads() throws Exception {
         Fixture fixture = fixture(false);
         PreparedFormatChange work = fixture.engine.prepareFormatChange(new DocumentFormatSpec(null, LineEndingPolicy.CRLF));

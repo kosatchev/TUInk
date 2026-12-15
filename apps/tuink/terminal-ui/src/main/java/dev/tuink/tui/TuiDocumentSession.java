@@ -11,6 +11,8 @@ import dev.tuink.core.SimpleLineBuffer;
 import dev.tuink.core.TextModel;
 import dev.tuink.editor.document.ViewId;
 import dev.tuink.editor.document.TextPosition;
+import dev.tuink.editor.document.ViewSnapshot;
+import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.editor.command.DocumentCommand;
 import dev.tuink.editor.command.DocumentCommandResult;
 import dev.tuink.core.Position;
@@ -80,6 +82,10 @@ final class TuiDocumentSession {
 
     EditorDocumentSession document() {
         return document;
+    }
+
+    ViewSnapshot searchView(String query, SearchOptions options, boolean next) {
+        return backend.searchView(viewId, query, options, next);
     }
 
     RenderPlanBuilder newRenderPlanBuilder(LineHighlighter highlighter) {

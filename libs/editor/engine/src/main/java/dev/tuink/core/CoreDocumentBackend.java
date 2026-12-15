@@ -14,6 +14,7 @@ import dev.tuink.editor.document.TextPosition;
 import dev.tuink.editor.document.ViewId;
 import dev.tuink.editor.document.ViewSnapshot;
 import dev.tuink.editor.document.WorkspaceEdit;
+import dev.tuink.editor.search.SearchOptions;
 import dev.tuink.editor.storage.DocumentLoad;
 import dev.tuink.editor.storage.ResourceBinding;
 import dev.tuink.editor.storage.DocumentResource;
@@ -140,9 +141,21 @@ public final class CoreDocumentBackend implements DocumentBackend {
     @Override
     public ViewSnapshot view(ViewId viewId) {
         TabSession view = requireView(viewId);
-        EditorState state = view.state();
+        return snapshotView(viewId, view, view.state().getSelectionAnchor());
+    }
+
+    /** A replaced empty match is a candidate at the caret. Only the worker reads
+     * the line to decide whether that empty match still exists. */
+    public ViewSnapshot searchView(ViewId viewId, String query, SearchOptions options, boolean next) {
+        TabSession view = requireView(viewId);
+        Position anchor = next && view.engine().resumesReplacement(query, options)
+            ? view.state().getCursor() : view.state().getSelectionAnchor();
+        return snapshotView(viewId, view, anchor);
+    }
+
+    private ViewSnapshot snapshotView(ViewId viewId, TabSession view, Position anchor) {
         return new ViewSnapshot(documentId, viewId, document.model().revision(),
-            view.engine().navigationRevision(), position(state.getCursor()), position(state.getSelectionAnchor()));
+            view.engine().navigationRevision(), position(view.state().getCursor()), position(anchor));
     }
 
     @Override

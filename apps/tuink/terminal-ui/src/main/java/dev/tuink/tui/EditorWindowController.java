@@ -3360,11 +3360,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private void executeDetachedTabSearch(TuinkCommand command, SearchCommandHandler.Context context, TabUiState source) {
         var targets = context.documents().stream().map(tab -> tab.document().commandTarget(tab.viewId())).toList();
         TuiDocumentSession active = context.documents().get(context.activeTabIndex());
-        var activeView = active.document().view(active.viewId());
         boolean next = command == TuinkCommand.SEARCH_NEXT;
         int originatingIndex = context.activeTabIndex();
         String query = context.query();
         SearchOptions options = SearchController.toSearchOptions(context.options());
+        var activeView = active.searchView(query, options, next);
         var scope = context.options().allTabs() ? tabSearchScope(source, query, options) : null;
         var local = scope == null ? active.document().snapshot() : null;
         var countedLines = source.searchPresentation.navigationIndex(query, options, context.options().allTabs(),

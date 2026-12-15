@@ -83,6 +83,10 @@ public class EditorEngine {
     private final MarkdownBlockContext markdownContext;
     private final IndentationContext indentationContext;
     private final SearchNavigation searchNavigation;
+    private record ReplacedBoundary(String query, SearchOptions options) {}
+    private ReplacedBoundary replacedBoundary;
+    private long boundaryRevision;
+    private long boundaryNavigation;
     private GraphemeText cachedGraphemes;
     private int tabWidth = 4;
     private TabInsertMode tabInsertMode = TabInsertMode.AUTO;
@@ -227,7 +231,7 @@ public class EditorEngine {
         return new SearchInput(model.captureLineSource(), model.fileMetadata(), state.viewMemento(),
             state.navigationRevision(), Objects.requireNonNull(command, "command"), tabWidth,
             history.lastEditKind, history.lastEditAtNanos, history.lastEditCursorAfter, history.lastEditViewId,
-            document.captureViewPositions());
+            document.captureViewPositions(), currentBoundary());
     }
 
     static SearchResult performSearch(SearchInput input, StorageOperation operation) throws IOException {
@@ -238,6 +242,7 @@ public class EditorEngine {
         worker.setGutterDiffMode(GutterDiffMode.DISABLED);
         worker.setTabWidth(input.tabWidth);
         state.restoreEditState(input.view, input.navigation);
+        worker.rememberBoundary(input.boundary);
         worker.history.lastEditKind = input.kind;
         worker.history.lastEditAtNanos = input.atNanos;
         worker.history.lastEditCursorAfter = input.cursorAfter;
@@ -284,7 +289,7 @@ public class EditorEngine {
             return new SearchResult(input.source, input.metadata, resultSource, model.fileMetadata(),
                 remapView(state.viewMemento(), input.view.viewId()), remapView(undoView, input.view.viewId()),
                 textChanged, performed, count, state.navigationRevision() - input.navigation,
-                breakCoalescing, input.views, projected);
+                breakCoalescing, input.views, projected, worker.currentBoundary());
         } catch (UncheckedIOException failed) {
             throw failed.getCause();
         }
@@ -309,7 +314,7 @@ public class EditorEngine {
             if (prepared.breakCoalescing) breakCoalescing();
             return result;
         }
-        return prepareAndCommitDocumentEdit(() -> {
+        DocumentCommandResult.Applied applied = prepareAndCommitDocumentEdit(() -> {
             Snapshot before = new Snapshot(dev.tuink.editor.document.ImmutableLineSources.strings(prepared.original),
                 prepared.originalMetadata, prepared.undoView);
             model.replaceLineSource(prepared.source, prepared.metadata);
@@ -328,6 +333,8 @@ public class EditorEngine {
             publishPreparedOperation(operation);
             return result;
         }, () -> document.prepareProjectedChange(prepared.originalViews, prepared.projectedViews, state));
+        rememberBoundary(prepared.boundary);
+        return applied;
     }
 
     private static void publishPreparedOperation(StorageOperation operation) {
@@ -345,13 +352,13 @@ public class EditorEngine {
 
     record SearchInput(ImmutableLineSource source, DocumentFileMetadata metadata, EditorViewMemento view,
         long navigation, DocumentCommand.Search command, int tabWidth, EditKind kind, long atNanos,
-        Position cursorAfter, long editView, List<EditorDocument.ViewPosition> views) {}
+        Position cursorAfter, long editView, List<EditorDocument.ViewPosition> views, ReplacedBoundary boundary) {}
 
     record SearchResult(ImmutableLineSource original, DocumentFileMetadata originalMetadata,
         ImmutableLineSource source, DocumentFileMetadata metadata, EditorViewMemento view,
         EditorViewMemento undoView, boolean textChanged, boolean performed, int count, long navigationDelta,
         boolean breakCoalescing, List<EditorDocument.ViewPosition> originalViews,
-        List<EditorDocument.ViewPosition> projectedViews) {}
+        List<EditorDocument.ViewPosition> projectedViews, ReplacedBoundary boundary) {}
 
     public int tabWidth() {
         return tabWidth;
@@ -2236,13 +2243,7 @@ public class EditorEngine {
         SearchNavigation navigation = searchNavigation(needle, options, context);
         breakCoalescing();
 
-        Position from = model.clamp(state.getCursor());
-        SelectionRange selected = currentSearchSelection(navigation, context);
-        if (selected != null && matchesSelectedText(navigation, selected, context)) {
-            from = selected.end();
-            if (selected.start().equals(selected.end())) from = new Position(from.line(), from.col() + 1);
-        }
-
+        Position from = searchOrigin(needle, options, true, navigation, context);
         SearchMatch found = findForward(from, navigation, true, context);
         if (found == null) {
             return false;
@@ -2268,12 +2269,7 @@ public class EditorEngine {
         SearchNavigation navigation = searchNavigation(needle, options, context);
         breakCoalescing();
 
-        Position from = model.clamp(state.getCursor());
-        SelectionRange selected = currentSearchSelection(navigation, context);
-        if (selected != null && matchesSelectedText(navigation, selected, context)) {
-            from = selected.start();
-        }
-
+        Position from = searchOrigin(needle, options, false, navigation, context);
         SearchMatch found = findBackward(from, navigation, true, context);
         if (found == null) {
             return false;
@@ -2300,12 +2296,14 @@ public class EditorEngine {
         SearchNavigation navigation = searchNavigation(needle, options, context);
         ReplacementText replacementText = new ReplacementText(replacement);
 
-        SelectionRange selected = currentSearchSelection(navigation, context);
+        Position from = afterReplacedBoundary(needle, options, navigation, context);
+        SelectionRange selected = from == null ? currentSearchSelection(navigation, context) : null;
         ViewState before = captureViewState();
         if (selected == null || !matchesSelectedText(navigation, selected, context)) {
             // Locate the match without publishing a selection: a refused replacement
             // must preserve even the view and coalescing state from before the command.
-            SearchMatch found = findForward(model.clamp(state.getCursor()), navigation, true, context);
+            SearchMatch found = findForward(from == null ? model.clamp(state.getCursor()) : from,
+                navigation, true, context);
             if (found == null) return false;
             selected = new SelectionRange(found.start(),
                 new Position(found.start().line(), found.start().col() + found.length()));
@@ -2331,8 +2329,54 @@ public class EditorEngine {
             selectMatch(next.start(), next.length());
             return true;
         }
+        ReplacedBoundary boundary = rangeStart.equals(rangeEnd) ? new ReplacedBoundary(needle, options) : null;
         commitPreparedReplacement(rangeStart, rangeEnd, replacementText, rangeStart, before);
+        rememberBoundary(boundary);
         return true;
+    }
+
+    // A worker has its own revision numbers. Stamp the boundary only after the receiving
+    // view has published the corresponding edit, without allocating during publication.
+    private void rememberBoundary(ReplacedBoundary boundary) {
+        replacedBoundary = boundary;
+        boundaryRevision = model.revision();
+        boundaryNavigation = state.navigationRevision();
+    }
+
+    private ReplacedBoundary currentBoundary() {
+        return model.revision() == boundaryRevision && state.navigationRevision() == boundaryNavigation
+            ? replacedBoundary : null;
+    }
+
+    boolean resumesReplacement(String query, SearchOptions options) {
+        ReplacedBoundary previous = currentBoundary();
+        return previous != null && previous.query.equals(query) && Objects.equals(previous.options, options);
+    }
+
+    Position searchOrigin(String query, SearchOptions options, boolean next, SearchNavigation navigation,
+                          SearchOperationContext context) {
+        if (next) {
+            Position resumed = afterReplacedBoundary(query, options, navigation, context);
+            if (resumed != null) return resumed;
+        }
+        SelectionRange selected = currentSearchSelection(navigation, context);
+        if (selected == null || !matchesSelectedText(navigation, selected, context)) return model.clamp(state.getCursor());
+        if (!next) return selected.start();
+        Position end = selected.end();
+        return selected.start().equals(end) ? new Position(end.line(), end.col() + 1) : end;
+    }
+
+    private Position afterReplacedBoundary(String query, SearchOptions options, SearchNavigation navigation,
+                                           SearchOperationContext context) {
+        if (!resumesReplacement(query, options)) return null;
+        Position from = model.clamp(state.getCursor());
+        // An insertion at $ or a lookahead can move that same empty match to the new caret.
+        // Raise the match-start threshold only for that boundary. The scanner still chooses
+        // valid text positions and can wrap normally, including on an empty final line.
+        if (navigation.matchesRange(from.line(), from.col(), from.col(), context)) {
+            return new Position(from.line(), from.col() + 1);
+        }
+        return from;
     }
 
     public int replaceAll(String query, String replacement) {

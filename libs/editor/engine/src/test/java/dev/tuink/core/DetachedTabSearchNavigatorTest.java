@@ -14,6 +14,28 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class DetachedTabSearchNavigatorTest {
+    @Test void nextAfterALookaheadReplacementAdvancesWithoutChangingTheLiveSelection() {
+        var tab = TabSession.createEmpty(LogicalEditorTextLayout::new, new EditorClipboard());
+        tab.engine().insertInput("a-\nb-");
+        tab.engine().moveCursorTo(new Position(0, 0));
+        var backend = CoreDocumentBackend.adopt(new DocumentId("search"), tab);
+        var regex = new SearchOptions(false, SearchOptions.MatchMode.REGEX);
+        assertTrue(tab.engine().replaceCurrentOrNext("(?=-)", "!", regex));
+        var view = backend.view(backend.defaultViewId());
+        var origin = backend.searchView(backend.defaultViewId(), "(?=-)", regex, true);
+        assertEquals(view, backend.searchView(backend.defaultViewId(), "(?=-)", regex, false));
+        assertEquals(view, backend.searchView(backend.defaultViewId(), "$", regex, true));
+        assertEquals(view, backend.searchView(backend.defaultViewId(), "(?=-)", SearchOptions.DEFAULT, true));
+        var found = new TabSearch.Navigator().findAcrossSnapshots(List.of(backend.snapshot()), 0, origin,
+            "(?=-)", regex, true, StorageOperation.untracked(), SearchOperationContext.unlimited());
+        assertEquals(new TextPosition(1, 1), found.cursor());
+        assertEquals(view, backend.view(backend.defaultViewId()));
+        assertEquals(new TextPosition(0, 1), view.selectionAnchor());
+        tab.engine().moveCursorTo(tab.state().getCursor());
+        assertEquals(backend.view(backend.defaultViewId()),
+            backend.searchView(backend.defaultViewId(), "(?=-)", regex, true));
+    }
+
     @Test void repeatedDetachedNextPreservesCanonicalLineProgressAcrossSnapshotWrappers() {
         var source = ImmutableLineSources.fromStrings(List.of("x".repeat(100_000) + "a ".repeat(1000)));
         var id = new DocumentId("detached-cache");

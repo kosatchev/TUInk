@@ -1313,7 +1313,8 @@ Close a tab with `Ctrl+W` or Tab > Close Tab. Menu hints reflect the active key 
 
 With the search panel focused, use `Ctrl+F` for the next match, `Ctrl+G` for the previous
 match and `Ctrl+R` to replace. Activate the `Replace all` button to replace all matches
-in the active tab.
+in the active tab. After inserting text at a zero-width regex match such as
+`$`, the next Replace or Find Next skips the boundary just processed.
 During a local search, a `#` on a Log tab indicates a match in a small,
 complete copy already in memory. This includes UTF-8, UTF-16LE and UTF-16BE
 logs with a BOM. Use `All tabs` for logs that need disk reads or show only a fragment.

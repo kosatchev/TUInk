@@ -8644,6 +8644,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     private void copyRangeSelection(OpeningPreviewView view, PartialSearchController search) {
         var operation = new StorageOperation(StorageOperation.Phase.STAGING);
+        if (view.selectionPending()) {
+            var copy = systemClipboard.beginCopy(operation::requestCancellation);
+            copy.prepare(view.captureSelection(range -> {
+                if (range == null) copy.cancel();
+                else copy.read(() -> range.selectedText(operation, 8 * 1024 * 1024));
+            }));
+            return;
+        }
         var selection = view.selection();
         if (selection == null) {
             var hit = search.selected(); var scope = search.selectedScope();

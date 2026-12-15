@@ -88,6 +88,30 @@ class PreviewReadCacheNavigationTest {
     }
 
     @Test
+    void navigationReusesPreparedTextWhileTheCopyOwnsThePendingRead() throws Exception {
+        var source = new BlockingRows(List.of("a".repeat(1_500_000)));
+        var text = PreviewReadCacheTest.ready(source);
+        try (var original = new PreviewReadCache()) {
+            original.prepare(text, 0, 1, 0, 80, -1, -1);
+            PreviewReadCacheTest.await(original, () -> original.geometry(text, 0, 0, 80) != null);
+            original.prepare(text, 0, 1, 0, 80, 0, Integer.MAX_VALUE);
+            assertTrue(source.entered.await(2, TimeUnit.SECONDS));
+            try (var viewport = original.fork()) {
+                viewport.prepare(text, 0, 1, 0, 80, -1, -1);
+                assertFalse(viewport.busy());
+                assertSame(original.line(text, 0), viewport.line(text, 0));
+                assertEquals(original.retainedUtf16Units(), viewport.retainedUtf16Units());
+                source.release.countDown();
+                PreviewReadCacheTest.await(original, () -> original.endKnown(text, 0));
+                assertFalse(viewport.endKnown(text, 0));
+                assertNotNull(viewport.geometry(text, 0, 0, 80));
+                assertEquals(1, source.opened.get());
+                assertFalse(source.cancelled);
+            }
+        } finally { source.release.countDown(); }
+    }
+
+    @Test
     void homeCancelsOnlyTheObsoleteWorkWithoutInterruptingTheSharedSource() throws Exception {
         var source = new BlockingRows(List.of("ab\t界é ".repeat(300_000)));
         var text = PreviewReadCacheTest.ready(source);

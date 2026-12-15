@@ -2,9 +2,10 @@ package dev.tuink.tui;
 
 import dev.tuiframe.text.TerminalText;
 import dev.tuink.tui.command.TuinkCommand;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
-/** Selection and its reader normally advance with the viewport. */
+/** Selection and its reader normally advance with the viewport. An accepted copy can take ownership. */
 final class PreviewCursor {
     record Point(int row, int offset) implements Comparable<Point> {
         @Override public int compareTo(Point other) {
@@ -13,12 +14,16 @@ final class PreviewCursor {
         }
     }
 
-    final PreviewReadCache cache = new PreviewReadCache();
+    final PreviewReadCache cache;
     private final SelectionMoves moves = new SelectionMoves();
     Point caret = new Point(0, 0), anchor;
     int left;
     private int seekRow = -1, seekOffset = -1;
     private int preferredColumn = -1, pendingVerticalRow = -1;
+    private Capture capture;
+
+    PreviewCursor() { this(new PreviewReadCache()); }
+    private PreviewCursor(PreviewReadCache cache) { this.cache = cache; }
 
     boolean pending() { return moves.pending(); }
     boolean acceptsInput() { return moves.acceptsInput(); }
@@ -53,7 +58,28 @@ final class PreviewCursor {
         return new PreviewRange(available, start.row(), start.offset(), end.row(), end.offset());
     }
 
-    void clearPending() {
+    SystemClipboardController.Preparation capture(AvailableText text, int width, Consumer<PreviewRange> result) {
+        if (!moves.pending()) throw new IllegalStateException("No pending movement");
+        if (capture != null) capture.finish(null);
+        capture = new Capture(text, width, result);
+        return capture;
+    }
+
+    /** Navigation may discard later moves, but the copy still needs the in-flight reader and original points. */
+    PreviewCursor stopMovement() {
+        if (capture == null) {
+            clearPending();
+            return this;
+        }
+        capture.detached = true;
+        var next = new PreviewCursor(cache.fork());
+        next.left = left;
+        next.caret = caret;
+        next.anchor = anchor;
+        return next;
+    }
+
+    private void clearPending() {
         clearSeek();
         preferredColumn = pendingVerticalRow = -1;
         moves.clear();
@@ -70,16 +96,52 @@ final class PreviewCursor {
         boolean changed = cache.collect();
         if (changed && cache.failure() != null) {
             clearPending();
+            if (capture != null) capture.finish(null);
             return true;
         }
         changed |= adoptSeek(text, width);
         if (!moves.pending() || cache.busy()) return changed;
-        int count = moves.drain(moves.size(), command -> {
+        int limit = capture == null ? moves.size() : capture.remaining;
+        int count = moves.drain(limit, command -> {
             if (!move(text, width, command)) return false;
             reveal.accept(caret.row());
             return true;
         });
+        if (capture != null) {
+            capture.remaining -= count;
+            if (capture.remaining == 0) capture.finish(selection(capture.text));
+        }
         return changed || count > 0;
+    }
+
+    /** Only the clipboard drives a detached cursor. Its snapshot and remaining moves end at Ctrl+C. */
+    private final class Capture implements SystemClipboardController.Preparation {
+        private final AvailableText text;
+        private final int width;
+        private final Consumer<PreviewRange> result;
+        private int remaining = moves.size();
+        private boolean detached;
+
+        Capture(AvailableText text, int width, Consumer<PreviewRange> result) {
+            this.text = text;
+            this.width = width;
+            this.result = result;
+        }
+
+        @Override public void collect() {
+            if (detached && capture == this) PreviewCursor.this.collect(text, width, row -> {});
+        }
+
+        @Override public void cancel() {
+            if (capture != this) return;
+            capture = null;
+            if (detached) cache.close();
+        }
+
+        void finish(PreviewRange selection) {
+            cancel();
+            result.accept(selection);
+        }
     }
 
     static int dataRow(AvailableText available, int row, boolean forward) {

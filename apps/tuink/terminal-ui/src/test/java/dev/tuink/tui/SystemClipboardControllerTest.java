@@ -19,6 +19,69 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class SystemClipboardControllerTest {
+    @Test void newCopiesLocalCutsAndShutdownReleasePendingPreparations() {
+        var polls = new AtomicInteger();
+        var cancelled = new AtomicInteger();
+        var preparation = new SystemClipboardController.Preparation() {
+            public void collect() { polls.incrementAndGet(); }
+            public void cancel() { cancelled.incrementAndGet(); }
+        };
+        try (var f = new Fixture()) {
+            f.controller.beginCopy(() -> {}).prepare(preparation);
+            f.controller.collect();
+            assertEquals(1, polls.get());
+            f.controller.beginCopy(() -> {}).prepare(preparation);
+            assertEquals(1, cancelled.get());
+            f.clipboard.setText("cut");
+            f.controller.collect();
+            assertEquals(2, cancelled.get());
+            assertEquals(1, polls.get(), "a superseded copy must not advance");
+            f.executor.runNext();
+            f.controller.collect();
+            assertEquals(List.of("write:cut"), f.port.operations);
+            f.controller.beginCopy(() -> {}).prepare(preparation);
+        }
+        assertEquals(3, cancelled.get());
+    }
+
+    @Test void anUnresolvedRangeHoldsOnlyItsOwnPasteAndALateCaptureCannotReplaceANewerCopy() {
+        try (var f = new Fixture()) {
+            var cancelled = new AtomicInteger();
+            var first = f.controller.beginCopy(cancelled::incrementAndGet);
+            assertFalse(f.controller.deferInput(() -> fail("tab switch must not wait")));
+            var second = f.controller.beginCopy(cancelled::incrementAndGet);
+            assertEquals(1, cancelled.get());
+            f.controller.paste(() -> true, () -> fail("must not paste a cancelled selection"));
+            first.read(() -> fail("late range"));
+            first.cancel();
+            f.controller.collect();
+            assertTrue(f.controller.busy());
+            assertEquals(0, f.executor.size());
+            second.cancel();
+            assertEquals(2, cancelled.get());
+            assertFalse(f.controller.busy());
+            assertEquals("local", f.clipboard.text());
+        }
+    }
+
+    @Test void aDependentPasteWaitsForBothTheSelectionAndItsBackgroundRead() {
+        try (var f = new Fixture()) {
+            var pasted = new ArrayList<String>();
+            var copy = f.controller.beginCopy(() -> fail("copy cancelled"));
+            f.controller.paste(() -> true, () -> pasted.add(f.clipboard.text()));
+            f.controller.collect();
+            assertEquals(0, f.executor.size());
+            assertTrue(pasted.isEmpty());
+            copy.read(() -> "range");
+            f.executor.runNext();
+            f.controller.collect();
+            assertEquals(List.of("range"), pasted);
+            f.executor.runNext();
+            f.controller.collect();
+            assertEquals(List.of("write:range"), f.port.operations);
+        }
+    }
+
     @Test void onlyPasteWaitsForTheBackgroundCopyAndInputAfterPasteKeepsItsOrder() throws Exception {
         var executor = new ManualExecutor();
         var clipboard = clipboard("previous");
@@ -71,6 +134,21 @@ class SystemClipboardControllerTest {
             assertEquals(List.of("write:new"), f.port.operations);
             assertEquals(1, f.warnings.size());
             assertFalse(f.controller.busy());
+        }
+    }
+
+    @Test void aRangeThatResolvesToEmptyDoesNotPublishOrPasteStaleText() {
+        try (var f = new Fixture()) {
+            long revision = f.clipboard.revision();
+            f.controller.copy(() -> "", () -> {});
+            f.controller.paste(() -> true, () -> fail("no text was captured"));
+            f.executor.runNext();
+            f.controller.collect();
+            assertFalse(f.controller.busy());
+            assertEquals(revision, f.clipboard.revision());
+            assertEquals("local", f.clipboard.text());
+            assertEquals(0, f.executor.size());
+            assertTrue(f.warnings.isEmpty());
         }
     }
 

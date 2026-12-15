@@ -1707,6 +1707,83 @@ class LogModeWindowIntegrationTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(value = KeyStroke.Key.class, names = {"END", "HOME", "ARROW_UP"})
+    void navigationLeavesAnAcceptedCopyAndItsDependentPasteIntact(KeyStroke.Key key) throws Exception {
+        String tail = "x".repeat(100_000) + "TAIL-😀";
+        try (var window = new EditorWindowFixture(directory, "copy.log", false, List.of("start", tail))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var view = awaitLog(window).activeRanges();
+            window.host.clipboard.setText("stale");
+            var left = KeyStroke.of(KeyStroke.Key.ARROW_LEFT, KeyStroke.Modifier.SHIFT);
+            var jump = key == KeyStroke.Key.ARROW_UP ? KeyStroke.of(key) : KeyStroke.of(key, KeyStroke.Modifier.CTRL);
+            for (var event : List.of(left, KeyStroke.of(KeyStroke.Key.C, KeyStroke.Modifier.CTRL), left, jump))
+                window.controller.handlePoll(new TuiEventLoop.Poll<>(event, false, false));
+            assertFalse(view.selectionPending());
+            assertEquals(key == KeyStroke.Key.END, view.following());
+            window.command(TuinkCommand.TAB_NEW);
+            window.command(TuinkCommand.EDIT_PASTE);
+            pump(window, () -> !window.active().tabSession().model().snapshotLines().equals(List.of("")));
+            assertEquals(List.of("😀"), window.active().tabSession().model().snapshotLines());
+        }
+    }
+
+    @Test void aNewCopyAfterNavigationSupersedesTheDetachedSelection() throws Exception {
+        try (var window = new EditorWindowFixture(directory, "copy.log", false, List.of("first", "x".repeat(100_000)))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var view = awaitLog(window).activeRanges();
+            var copy = KeyStroke.of(KeyStroke.Key.C, KeyStroke.Modifier.CTRL);
+            for (var key : List.of(KeyStroke.of(KeyStroke.Key.ARROW_LEFT, KeyStroke.Modifier.SHIFT), copy,
+                    KeyStroke.of(KeyStroke.Key.HOME, KeyStroke.Modifier.CTRL),
+                    KeyStroke.of(KeyStroke.Key.ARROW_RIGHT, KeyStroke.Modifier.SHIFT), copy))
+                window.controller.handlePoll(new TuiEventLoop.Poll<>(key, false, false));
+            pump(window, () -> !view.busy() && !window.host.clipboard.text().isEmpty());
+            assertEquals("f", window.host.clipboard.text());
+        }
+    }
+
+    @Test void copyOutlivesTheSearchPageClosedByFollow() throws Exception {
+        String line = "MARK" + "x".repeat(12_000) + "END";
+        try (var window = new EditorWindowFixture(directory, "copy.log", false, List.of(line, "last"))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, KeyStroke.Key.T, "MARK");
+            pump(window, () -> log.browser.browsing() && !log.browser.reading() && !log.activeRanges().busy());
+            window.host.clipboard.setText("stale");
+            for (var key : List.of(KeyStroke.of(KeyStroke.Key.END, KeyStroke.Modifier.SHIFT),
+                    KeyStroke.of(KeyStroke.Key.ARROW_LEFT, KeyStroke.Modifier.SHIFT),
+                    KeyStroke.of(KeyStroke.Key.C, KeyStroke.Modifier.CTRL)))
+                window.controller.handlePoll(new TuiEventLoop.Poll<>(key, false, false));
+            assertTrue(log.activeRanges().selectionPending());
+            window.controller.handlePoll(new TuiEventLoop.Poll<>(
+                KeyStroke.of(KeyStroke.Key.END, KeyStroke.Modifier.CTRL), false, false));
+            assertFalse(log.browser.browsing());
+            assertTrue(log.activeRanges().following());
+            pump(window, () -> !window.host.clipboard.text().equals("stale"));
+            assertEquals(line.substring(0, line.length() - 1), window.host.clipboard.text());
+        }
+    }
+
+    @Test void copyCapturesOnlyEarlierShiftMovesEvenWhenTheLogTabIsLeftBeforeTheNextFrame() throws Exception {
+        String tail = "x".repeat(100_000) + "TAIL-END";
+        try (var window = new EditorWindowFixture(directory, "selection.log", false, List.of("start", tail))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var view = awaitLog(window).activeRanges();
+            window.host.clipboard.setText("stale");
+            var left = KeyStroke.of(KeyStroke.Key.ARROW_LEFT, KeyStroke.Modifier.SHIFT);
+            for (int i = 0; i < 4; i++) window.controller.handlePoll(new TuiEventLoop.Poll<>(left, false, false));
+            assertNull(view.selection());
+            window.controller.handlePoll(new TuiEventLoop.Poll<>(
+                KeyStroke.of(KeyStroke.Key.C, KeyStroke.Modifier.CTRL), false, false));
+            window.controller.handlePoll(new TuiEventLoop.Poll<>(left, false, false));
+            window.command(TuinkCommand.TAB_NEW);
+            window.command(TuinkCommand.EDIT_PASTE);
+            pump(window, () -> !window.active().tabSession().model().snapshotLines().equals(List.of("")));
+            assertEquals(List.of("-END"), window.active().tabSession().model().snapshotLines());
+            assertEquals(tail.length() - 5, view.selection().firstOffset());
+        }
+    }
+
     @Test void backgroundLogKeepsFollowingWhileAnotherTabEditsAndClosingItPreservesThatTab() throws Exception {
         try (var window = new EditorWindowFixture(directory, "background.log", false, lines(60))) {
             window.command(TuinkCommand.VIEW_TOGGLE_LOG);

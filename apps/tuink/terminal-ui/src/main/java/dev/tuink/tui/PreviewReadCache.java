@@ -60,6 +60,15 @@ final class PreviewReadCache implements AutoCloseable {
     boolean busy() { return worker.busy(); }
     boolean collect() { return worker.collect(); }
 
+    /** Both cursors use the same UI owner. Share prepared entries, but keep the pending read with its copy. */
+    PreviewReadCache fork() {
+        var next = new PreviewReadCache();
+        next.lines.putAll(lines);
+        next.units = units;
+        next.wakeup = wakeup;
+        return next;
+    }
+
     int retainedSourceCount() {
         Set<Object> sources = Collections.newSetFromMap(new IdentityHashMap<>());
         for (Key key : lines.keySet()) sources.add(key.source());

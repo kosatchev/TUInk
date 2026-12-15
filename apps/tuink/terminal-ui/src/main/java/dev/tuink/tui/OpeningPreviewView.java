@@ -121,7 +121,7 @@ final class OpeningPreviewView implements AutoCloseable {
         return next;
     }
 
-    private final PreviewCursor cursor = new PreviewCursor();
+    private PreviewCursor cursor = new PreviewCursor();
     private long pageFirstLine = -1;
     // A seek near EOF can be below the first visible row, even more so after a resize.
     private Point pageTarget;
@@ -162,7 +162,7 @@ final class OpeningPreviewView implements AutoCloseable {
     }
 
     private void cancelSeek() {
-        cursor.clearPending();
+        cursor = cursor.stopMovement();
     }
     private void stopSearchReveal() { allowSearchReveal = false; cancelSeek(); }
     private void moveToEnd() {
@@ -179,6 +179,10 @@ final class OpeningPreviewView implements AutoCloseable {
     }
     boolean busy() { return cursor.pending() || cursor.cache.busy() || pausedPrefix.busy(); }
     boolean acceptsInput() { return cursor.acceptsInput(); }
+    boolean selectionPending() { return cursor.pending(); }
+    SystemClipboardController.Preparation captureSelection(java.util.function.Consumer<PreviewRange> copy) {
+        return cursor.capture(available, contentWidth(), copy);
+    }
     void logMode() { log = true; following = true; }
     boolean following() { return following; }
     AvailableText available() { return available; }

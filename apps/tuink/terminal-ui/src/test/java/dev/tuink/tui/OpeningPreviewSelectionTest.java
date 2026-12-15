@@ -112,6 +112,28 @@ class OpeningPreviewSelectionTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(value = TuinkCommand.class, names = {"CURSOR_SELECT_END", "CURSOR_SELECT_DOCUMENT_END"})
+    void selectingToTheCurrentEndDoesNotCreateAnEmptyRange(TuinkCommand end) throws Exception {
+        try (var view = following()) {
+            view.navigate(end);
+            assertNull(view.selection());
+            view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            assertEquals("E", copy(view.selection(), 100));
+            view.navigate(end);
+            assertNull(view.selection());
+            assertNull(view.prepare(BODY).selection());
+        }
+    }
+
+    @Test void selectingOnlyTheBreakBetweenEmptyLinesStillCopiesIt() throws Exception {
+        try (var view = view(List.of("", ""), List.of(), false)) {
+            view.prepare(BODY);
+            view.navigate(TuinkCommand.CURSOR_SELECT_RIGHT);
+            assertEquals("\n", copy(view.selection(), 100));
+        }
+    }
+
     @Test void previewJumpsSelectFromTheRequestedEndOfTheDocument() throws Exception {
         try (var view = view(List.of("head", "tail😀"), List.of(), false)) {
             view.prepare(BODY);
@@ -362,6 +384,89 @@ class OpeningPreviewSelectionTest {
         }
     }
 
+    @Test void aFullQueueResumesInBatchesAndCapturesTheExactBoundaryWithoutMoreFrames() throws Exception {
+        String text = "x".repeat(100_000) + "-END";
+        try (var view = new OpeningPreviewView()) {
+            view.logMode();
+            view.adoptReady(ready(List.of(text), text.length(), text.length()));
+            view.prepare(BODY);
+            for (int i = 0; i < 4; i++) view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            var captures = new java.util.ArrayList<PreviewRange>();
+            view.captureSelection(captures::add);
+            int count = 4;
+            while (view.acceptsInput()) {
+                assertTrue(++count < 1000);
+                view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            }
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (view.selectionPending()) {
+                view.collect();
+                if (!captures.isEmpty()) assertTrue(view.acceptsInput());
+                assertTrue(System.nanoTime() < deadline);
+                java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
+            }
+            assertEquals(1, captures.size());
+            assertEquals("-END", copy(captures.getFirst(), 100));
+            assertEquals(text.length() - count, view.selection().firstOffset());
+        }
+    }
+
+    @Test void returningToLiveTextDetachesTheCopyWithoutRetainingTheVisibleSelection() throws Exception {
+        String text = "x".repeat(100_000) + "é";
+        try (var view = new OpeningPreviewView()) {
+            view.logMode();
+            view.adoptReady(ready(List.of(text), text.length(), text.length()));
+            view.prepare(BODY);
+            view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            var captures = new java.util.ArrayList<PreviewRange>();
+            var capture = view.captureSelection(captures::add);
+            view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            view.resumeFollowing();
+            assertFalse(view.selectionPending());
+            assertTrue(view.following());
+            view.adoptReady(ready(List.of("other"), 5, 5));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (captures.isEmpty()) {
+                capture.collect();
+                assertTrue(System.nanoTime() < deadline);
+                java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
+            }
+            assertEquals(1, captures.size());
+            assertEquals("é", copy(captures.getFirst(), 100));
+            assertNull(view.selection());
+        }
+    }
+
+    @Test void resizingBetweenSelectionReadsDoesNotReplayOldHorizontalPositions() throws Exception {
+        String text = "x".repeat(100_000) + "-END";
+        try (var view = new OpeningPreviewView()) {
+            view.logMode();
+            view.adoptReady(ready(List.of(text), text.length(), text.length()));
+            await(view, frame -> !view.busy());
+            view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            view.navigate(TuinkCommand.CURSOR_SELECT_DOWN);
+            view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            var captures = new java.util.ArrayList<PreviewRange>();
+            view.captureSelection(captures::add);
+
+            view.prepare(new Rect(0, 0, 45, 8));
+            var narrow = new Rect(0, 0, 20, 8);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            int completions = 0;
+            while (view.selectionPending()) {
+                if (view.collect()) {
+                    assertTrue(++completions < 16, "the same offsets keep being prepared");
+                    view.prepare(narrow);
+                }
+                assertTrue(System.nanoTime() < deadline);
+                java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
+            }
+            assertEquals(1, captures.size());
+            assertEquals("ND", copy(captures.getFirst(), 100));
+            assertTrue(view.acceptsInput());
+        }
+    }
+
     @Test void verticalSelectionRemembersTheVisualColumnAcrossShortRowsAndDirectionChanges() throws Exception {
         try (var view = view(List.of("0123456789", "x", "\t😀Z"), List.of(), false)) {
             view.prepare(BODY);
@@ -419,6 +524,35 @@ class OpeningPreviewSelectionTest {
             view.navigate(TuinkCommand.CURSOR_SELECT_DOWN);
             await(view, next -> !view.busy());
             assertNull(view.selection());
+        }
+    }
+
+    @Test void verticalMoveWaitsForTheDestinationRowBeforeApplyingTheNextMove() throws Exception {
+        String text = "x".repeat(100_000);
+        try (var view = new OpeningPreviewView()) {
+            view.logMode();
+            view.adoptReady(ready(List.of(text, "short"), text.length() + 6, text.length() + 6));
+            view.prepare(BODY);
+            view.navigate(TuinkCommand.CURSOR_SELECT_UP);
+            view.navigate(TuinkCommand.CURSOR_SELECT_RIGHT);
+            await(view, frame -> frame.selection() != null && !view.busy());
+            assertEquals(0, view.selection().firstRow());
+            assertEquals(6, view.selection().firstOffset());
+        }
+    }
+
+    @Test void rapidSelectionKeepsRepeatedAndMixedMovesWhileTheEndOfALineLoads() throws Exception {
+        String text = "x".repeat(100_000) + "😀-END";
+        try (var view = new OpeningPreviewView()) {
+            view.logMode();
+            view.adoptReady(ready(List.of(text), text.length(), text.length()));
+            view.prepare(BODY);
+            for (int i = 0; i < 5; i++) view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            view.navigate(TuinkCommand.CURSOR_SELECT_RIGHT);
+            await(view, frame -> frame.selection() != null && !view.busy());
+            assertEquals("-END", copy(view.selection(), 100));
+            view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            assertEquals("😀-END", copy(view.selection(), 100));
         }
     }
 

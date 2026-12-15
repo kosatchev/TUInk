@@ -35,7 +35,7 @@ final class SystemClipboardController implements AutoCloseable {
     private final DocumentIoController copies;
     private final ArrayDeque<Runnable> inputs = new ArrayDeque<>();
     private long observedRevision;
-    private Runnable cancelCopy;
+    private Copy pendingCopy;
     private String latestWrite;
     private boolean exportFailed;
     private Operation active;
@@ -75,19 +75,63 @@ final class SystemClipboardController implements AutoCloseable {
 
     /** A slow selection read holds only a dependent Paste. Other commands can supersede the copy. */
     void copy(Callable<String> read, Runnable cancel) {
+        beginCopy(cancel).read(read);
+    }
+
+    /** Reserve the copy in input order, even if its immutable range is still being prepared. */
+    Copy beginCopy(Runnable cancel) {
         requireOwner();
-        if (closed) return;
-        observePublication();
-        cancelPendingCopy();
-        cancelCopy = Objects.requireNonNull(cancel, "cancel");
+        var copy = new Copy(Objects.requireNonNull(cancel, "cancel"));
+        if (!closed) {
+            observePublication();
+            cancelPendingCopy();
+            pendingCopy = copy;
+        }
+        return copy;
+    }
+
+    /** Owner-thread work needed before a background read can start. */
+    interface Preparation {
+        void collect();
+        void cancel();
+    }
+
+    final class Copy {
+        private final Runnable cancelRead;
+        private Preparation preparation;
+
+        private Copy(Runnable cancelRead) { this.cancelRead = cancelRead; }
+
+        void prepare(Preparation source) {
+            requireOwner();
+            if (pendingCopy == this) preparation = source;
+            else source.cancel();
+        }
+
+        void read(Callable<String> read) {
+            requireOwner();
+            if (pendingCopy == this && !copies.busy()) {
+                preparation = null;
+                startCopy(read);
+            }
+        }
+
+        void cancel() {
+            requireOwner();
+            if (pendingCopy == this) cancelPendingCopy();
+        }
+    }
+
+    private void startCopy(Callable<String> read) {
         copies.submit(() -> {
             try { return read.call(); }
             finally { wakeup.run(); }
         }, result -> {
-            cancelCopy = null;
-            if (!result.succeeded()) {
+            pendingCopy = null;
+            // Some ranges only resolve their last boundary on the reader. Never publish an empty copy.
+            if (!result.succeeded() || result.value().isEmpty()) {
                 paste = null;
-                warning.accept(result.failure().getMessage());
+                if (!result.succeeded()) warning.accept(result.failure().getMessage());
                 return;
             }
             clipboard.setText(result.value());
@@ -98,9 +142,11 @@ final class SystemClipboardController implements AutoCloseable {
     }
 
     private void cancelPendingCopy() {
-        if (cancelCopy == null) return;
-        cancelCopy.run();
-        cancelCopy = null;
+        if (pendingCopy == null) return;
+        var copy = pendingCopy;
+        pendingCopy = null;
+        if (copy.preparation != null) copy.preparation.cancel();
+        copy.cancelRead.run();
         copies.cancelRead();
         paste = null;
     }
@@ -111,7 +157,7 @@ final class SystemClipboardController implements AutoCloseable {
         Objects.requireNonNull(input, "input");
         if (closed || replaying || applying || paste == null && inputs.isEmpty()) return false;
         if (inputs.size() == MAX_DEFERRED_INPUTS) {
-            if (paste != null && copies.busy()) {
+            if (paste != null && pendingCopy != null) {
                 paste = null;
                 warning.accept("Copy is still in progress. Paste cancelled");
             } else if (paste != null) {
@@ -138,7 +184,7 @@ final class SystemClipboardController implements AutoCloseable {
         }
         observePublication();
         paste = new Paste(new Object(), stillCurrent, apply);
-        if (copies.busy()) return;
+        if (pendingCopy != null) return;
         if (port == null) finishPaste(paste, Optional.empty(), null);
         else startNext();
     }
@@ -158,6 +204,7 @@ final class SystemClipboardController implements AutoCloseable {
         collecting = true;
         try {
             observePublication();
+            if (pendingCopy != null && pendingCopy.preparation != null) pendingCopy.preparation.collect();
             copies.collect();
             if (active != null && active.isDone()) {
                 var ready = active;
@@ -180,7 +227,7 @@ final class SystemClipboardController implements AutoCloseable {
 
     boolean busy() {
         requireOwner();
-        return copies.busy() || active != null || latestWrite != null || paste != null || !inputs.isEmpty();
+        return pendingCopy != null || active != null || latestWrite != null || paste != null || !inputs.isEmpty();
     }
 
     private void observePublication() {
@@ -200,7 +247,7 @@ final class SystemClipboardController implements AutoCloseable {
             String text = latestWrite;
             latestWrite = null;
             task = () -> new Receipt(Optional.empty(), backend.writeText(text));
-        } else if (paste != null && !copies.busy() && !closing) {
+        } else if (paste != null && pendingCopy == null && !closing) {
             if (exportFailed) {
                 finishPaste(paste, Optional.empty(), WRITE_FAILED);
                 return;
@@ -239,7 +286,7 @@ final class SystemClipboardController implements AutoCloseable {
         // Writes are serialized. Only the last publication can restore access to external text.
         if (latestWrite != null) return;
         exportFailed = !written;
-        if (exportFailed && (paste == null || copies.busy())) warning.accept(WRITE_FAILED);
+        if (exportFailed && (paste == null || pendingCopy != null)) warning.accept(WRITE_FAILED);
     }
 
     private void failed(Operation operation) {

@@ -75,7 +75,7 @@ final class LogBrowser implements AutoCloseable {
     boolean available() { return access != null; }
 
     void highlight() {
-        int row = previousHit >= 0 && viewport.atPageTarget() ? page.row() : -1;
+        int row = previousHit >= 0 && viewport.canHighlightPageTarget() ? page.row() : -1;
         viewport.searchHighlight("", dev.tuink.editor.search.SearchOptions.DEFAULT,
             row, page.column(), page.column() + previous.length());
     }

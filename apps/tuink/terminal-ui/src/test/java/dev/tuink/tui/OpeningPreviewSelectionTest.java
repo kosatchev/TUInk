@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellBuffer;
 import dev.tuiframe.geometry.Rect;
+import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuink.editor.document.ImmutableLineSource;
 import dev.tuink.editor.document.ImmutableLineSources;
@@ -12,6 +13,7 @@ import dev.tuink.editor.document.ImmutableText;
 import dev.tuink.editor.storage.DocumentOpenPreview;
 import dev.tuink.editor.storage.DocumentReadyRange;
 import dev.tuink.editor.storage.StorageOperation;
+import dev.tuink.editor.storage.log.LogFrame;
 import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.tui.render.EditorStyleAdapter;
 import dev.tuink.tui.style.UiStyles;
@@ -22,9 +24,208 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class OpeningPreviewSelectionTest {
     private static final Rect BODY = new Rect(0, 0, 70, 8);
+
+    private static final LogFrame ORIGINAL = new LogFrame(1, 1, 0, 21, 21,
+        List.of("FIRST", "middle", "LASTLINE"), false, true, false, LogFrame.Change.INITIAL,
+        List.of(0L, 6L, 13L), "UTF-8");
+
+    private static DocumentReadyRange history(LogFrame frame) {
+        return new DocumentReadyRange(ImmutableLineSources.fromStringBacked(frame.lines()), frame.endByteOffset(),
+            frame.observedBytes(), frame.encodingName(), frame.generation(), 1, true);
+    }
+
+    private static OpeningPreviewView following() {
+        var view = new OpeningPreviewView();
+        view.logMode();
+        view.adoptLive(ORIGINAL);
+        view.adoptReady(history(ORIGINAL));
+        view.prepare(BODY);
+        return view;
+    }
+
+    @Test void newSelectionStartsOnTheSameVisibleRowFromEitherScrollDirection() throws Exception {
+        var lines = java.util.stream.IntStream.range(0, 24).mapToObj(i -> "row-" + i).toList();
+        try (var view = new OpeningPreviewView()) {
+            view.logMode();
+            view.adoptReady(ready(lines, 200, 200));
+            view.prepare(BODY);
+            view.navigate(TuinkCommand.CURSOR_PAGE_UP);
+            assertEquals(8, view.first());
+            view.navigate(TuinkCommand.CURSOR_SELECT_END);
+            assertEquals(8, view.first());
+            assertEquals("row-8", copy(view.selection(), 100));
+
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_START);
+            view.navigate(TuinkCommand.CURSOR_PAGE_DOWN);
+            view.navigate(TuinkCommand.CURSOR_SELECT_END);
+            assertEquals(8, view.first());
+            assertEquals("row-8", copy(view.selection(), 100));
+        }
+    }
+
+    @Test void scrollingAwayFromACollapsedSelectionDoesNotReuseItsHiddenColumn() throws Exception {
+        try (var view = following()) {
+            var small = new Rect(0, 0, 70, 2);
+            view.prepare(small);
+            view.navigate(TuinkCommand.CURSOR_SELECT_END);
+            assertNull(view.selection());
+            assertTrue(view.pointer(pointer(0, 8, PointerEvent.Kind.SCROLL_UP)));
+            view.navigate(TuinkCommand.CURSOR_SELECT_RIGHT);
+            assertNotNull(view.selection());
+            assertEquals("F", copy(view.selection(), 100));
+            assertEquals(0, view.first());
+        }
+    }
+
+    @Test void scrollingAwayFromAnActiveSelectionKeepsItsAnchor() throws Exception {
+        try (var view = following()) {
+            view.prepare(new Rect(0, 0, 70, 2));
+            view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            view.navigate(TuinkCommand.CURSOR_UP);
+            assertEquals(0, view.first());
+            view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            assertEquals("NE", copy(view.selection(), 100));
+            assertEquals(1, view.first());
+        }
+    }
+
+    @Test void homeOnAnUnchangedLogStartsANewSelectionAtTheFirstCharacter() throws Exception {
+        try (var view = following()) {
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_START);
+            assertFalse(view.following());
+            view.navigate(TuinkCommand.CURSOR_SELECT_RIGHT);
+            await(view, frame -> frame.selection() != null);
+            assertEquals("F", copy(view.selection(), 100));
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_START);
+            assertNull(view.selection());
+            view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            assertNull(view.selection());
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_END);
+            view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            await(view, frame -> frame.selection() != null);
+            assertEquals("E", copy(view.selection(), 100));
+        }
+    }
+
+    @Test void previewJumpsSelectFromTheRequestedEndOfTheDocument() throws Exception {
+        try (var view = view(List.of("head", "tail😀"), List.of(), false)) {
+            view.prepare(BODY);
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_END);
+            view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            await(view, frame -> frame.selection() != null);
+            assertEquals("😀", copy(view.selection(), 100));
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_START);
+            assertNull(view.selection());
+            view.navigate(TuinkCommand.CURSOR_SELECT_RIGHT);
+            await(view, frame -> frame.selection() != null);
+            assertEquals("h", copy(view.selection(), 100));
+        }
+    }
+
+    @Test void homeCancelsAPendingShiftMoveAndLeavesAnAlreadyCapturedSelectionIntact() throws Exception {
+        try (var view = following()) {
+            view.selectAll();
+            var captured = view.selection();
+            view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_START);
+            await(view, frame -> visible(frame).contains("FIRST"));
+            assertNull(view.selection());
+            assertEquals("FIRST\nmiddle\nLASTLINE", copy(captured, 100));
+            view.navigate(TuinkCommand.CURSOR_SELECT_RIGHT);
+            await(view, frame -> frame.selection() != null);
+            assertEquals("F", copy(view.selection(), 100));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = LogFrame.Change.class, names = {"TRUNCATED", "ROTATED"})
+    void homeOnAShorterLogStartsANewSelectionAtTheFirstCharacter(LogFrame.Change change) throws Exception {
+        try (var view = following()) {
+            view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            await(view, frame -> frame.selection() != null);
+            var old = view.selection();
+            var next = new LogFrame(2, 2, 0, 13, 13, List.of("FRESH", "NEWLINE"), false, true, false,
+                change, List.of(0L, 6L), "UTF-8");
+            view.adoptLive(next);
+            view.adoptReady(history(next));
+            assertEquals("E", copy(view.selection(), 100));
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_START);
+            var shown = await(view, frame -> visible(frame).contains("FRESH"));
+            assertNull(shown.selection());
+            assertTrue(shown.available().complete, "the deferred history is available immediately");
+            assertEquals("E", copy(old, 100), "an earlier clipboard operation still owns its snapshot");
+            view.navigate(TuinkCommand.CURSOR_SELECT_RIGHT);
+            await(view, frame -> frame.selection() != null);
+            assertEquals("F", copy(view.selection(), 100));
+        }
+    }
+
+    @Test void selectingAllDoesNotPaintOrCopyAnEqualSizeReplacementUsingOldCoordinates() throws Exception {
+        try (var view = following()) {
+            view.selectAll();
+            var next = new LogFrame(2, 2, 0, 21, 21, List.of("FRESH", "second", "NEWLINE!"), false, true,
+                false, LogFrame.Change.ROTATED, List.of(0L, 6L, 13L), "UTF-8");
+            view.adoptReady(history(next));
+            view.adoptLive(next);
+            assertEquals("FIRST\nmiddle\nLASTLINE", copy(view.selection(), 100));
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_START);
+            assertNull(view.prepare(BODY).selection());
+            assertNull(view.selection());
+            view.selectAll();
+            assertEquals("FRESH\nsecond\nNEWLINE!", copy(view.selection(), 100));
+        }
+    }
+
+    @Test void searchInAnotherDecodeReleasesTheOldMouseAnchorAndCopiesOnlyTheHit() throws Exception {
+        try (var view = following()) {
+            int x = view.prepare(BODY).gutterWidth();
+            view.pointer(pointer(2, x + 1, PointerEvent.Kind.PRESS));
+            view.pointer(pointer(2, x + 4, PointerEvent.Kind.RELEASE));
+            assertEquals("AST", copy(view.selection(), 100));
+            var next = new LogFrame(1, 2, 0, 28, 28, List.of("FIRST", "middle", "LASTLINE", "FRESHя"), false, true,
+                false, LogFrame.Change.APPEND, List.of(0L, 6L, 13L, 22L), "windows-1251");
+            view.adoptLive(next);
+            view.adoptReady(history(next));
+            view.enableSearchReveal();
+            view.displaySearchProjection(view.searchAvailable());
+            view.searchHighlight("RE", dev.tuink.editor.search.SearchOptions.DEFAULT, 3, 1, 3);
+            var hit = await(view, frame -> visible(frame).contains("FRESH"));
+            assertNull(hit.selection());
+            assertEquals("RE", copy(view.selection(), 100));
+            x = hit.gutterWidth();
+            view.pointer(new PointerEvent(3, x + 2, PointerEvent.Kind.PRESS, PointerEvent.Button.LEFT,
+                Set.of(KeyStroke.Modifier.SHIFT)));
+            view.pointer(pointer(3, x + 4, PointerEvent.Kind.RELEASE));
+            assertEquals("ES", copy(view.selection(), 100));
+        }
+    }
+
+    @Test void searchCanRevealNewlyIndexedRowsWhileATailSelectionPinsTheDisplay() throws Exception {
+        try (var view = new OpeningPreviewView()) {
+            var tail = new LogFrame(1, 1, 8, 12, 12, List.of("tail"), false, true, false,
+                LogFrame.Change.INITIAL, List.of(8L), "UTF-8");
+            view.logMode();
+            view.adoptLive(tail);
+            view.adoptReady(ready(List.of("a"), 2, 12));
+            int x = view.prepare(BODY).gutterWidth();
+            view.pointer(pointer(2, x, PointerEvent.Kind.PRESS));
+            view.adoptReady(AvailableTextTest.ready(List.of("a", "b", "ccc", "tail"), 12, 12, true, 1));
+            view.pointer(pointer(2, x + 4, PointerEvent.Kind.RELEASE));
+            assertEquals("tail", copy(view.selection(), 100));
+            assertTrue(view.available().gap);
+            assertTrue(view.searchAvailable().complete);
+            view.enableSearchReveal();
+            view.displaySearchProjection(view.searchAvailable());
+            view.searchHighlight("ccc", dev.tuink.editor.search.SearchOptions.DEFAULT, 2, 0, 3);
+            assertTrue(view.available().complete);
+            assertEquals("ccc", copy(view.selection(), 100));
+        }
+    }
 
     @Test void mouseAndShiftSelectionCopyWholeUnicodeGraphemes() throws Exception {
         try (var view = view(List.of("a😀éz"), List.of(), false)) {
@@ -161,6 +362,66 @@ class OpeningPreviewSelectionTest {
         }
     }
 
+    @Test void verticalSelectionRemembersTheVisualColumnAcrossShortRowsAndDirectionChanges() throws Exception {
+        try (var view = view(List.of("0123456789", "x", "\t😀Z"), List.of(), false)) {
+            view.prepare(BODY);
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_END);
+            view.navigate(TuinkCommand.CURSOR_SELECT_UP);
+            view.navigate(TuinkCommand.CURSOR_SELECT_UP);
+            assertEquals("789\nx\n\t😀Z", copy(view.selection(), 100));
+            view.navigate(TuinkCommand.CURSOR_SELECT_DOWN);
+            view.navigate(TuinkCommand.CURSOR_SELECT_DOWN);
+            assertNull(view.selection());
+        }
+    }
+
+    @Test void horizontalMovementAndPointerPlacementStartANewVerticalColumn() throws Exception {
+        try (var view = view(List.of("abcde", "x", "0123456789"), List.of(), false)) {
+            int x = view.prepare(BODY).gutterWidth();
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_END);
+            view.navigate(TuinkCommand.CURSOR_SELECT_UP);
+            view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+            view.navigate(TuinkCommand.CURSOR_SELECT_DOWN);
+            assertEquals("0123456789", copy(view.selection(), 100));
+
+            view.pointer(pointer(0, x + 3, PointerEvent.Kind.PRESS));
+            view.pointer(pointer(0, x + 3, PointerEvent.Kind.RELEASE));
+            view.navigate(TuinkCommand.CURSOR_SELECT_DOWN);
+            view.navigate(TuinkCommand.CURSOR_SELECT_DOWN);
+            assertEquals("de\nx\n012", copy(view.selection(), 100));
+        }
+    }
+
+    @Test void thePreferredColumnDoesNotScrollShortRowsOutOfSight() {
+        try (var view = view(List.of("second", "x", "z".repeat(150)), List.of(), false)) {
+            view.prepare(BODY);
+            view.navigate(TuinkCommand.CURSOR_DOCUMENT_END);
+            view.navigate(TuinkCommand.CURSOR_SELECT_UP);
+            assertEquals(0, await(view, next -> !view.busy()).left());
+            view.navigate(TuinkCommand.CURSOR_SELECT_UP);
+            assertTrue(visible(await(view, next -> !view.busy())).startsWith("second"));
+        }
+    }
+
+    @Test void queuedVerticalMovesPrepareThePreferredColumnBeyondTheDestinationPrefix() {
+        String text = "a".repeat(1_100_000);
+        try (var view = new OpeningPreviewView()) {
+            view.logMode();
+            view.adoptReady(ready(List.of(text + "more", "x", text), 2_200_007, 2_200_007));
+            view.prepare(BODY);
+            view.navigate(TuinkCommand.CURSOR_SELECT_UP);
+            view.navigate(TuinkCommand.CURSOR_SELECT_UP);
+            var frame = await(view, next -> !view.busy());
+            assertEquals(0, frame.selection().firstRow());
+            assertEquals(text.length(), frame.selection().firstOffset());
+            assertTrue(frame.left() > 1_000_000);
+            view.navigate(TuinkCommand.CURSOR_SELECT_DOWN);
+            view.navigate(TuinkCommand.CURSOR_SELECT_DOWN);
+            await(view, next -> !view.busy());
+            assertNull(view.selection());
+        }
+    }
+
     @Test void followingLogSelectionStartsAtEofWithoutAnInitialMouseClick() throws Exception {
         try (var view = view(List.of("head", "middle", "tail😀"), List.of(), false)) {
             view.logMode();
@@ -254,7 +515,7 @@ class OpeningPreviewSelectionTest {
     private static PointerEvent pointer(int row, int column, PointerEvent.Kind kind) {
         return new PointerEvent(row, column, kind, PointerEvent.Button.LEFT, Set.of());
     }
-    private static String copy(OpeningPreviewView.Selection selection, int limit) throws Exception {
+    private static String copy(PreviewRange selection, int limit) throws Exception {
         var work = new FutureTask<>(() -> selection.selectedText(new StorageOperation(StorageOperation.Phase.STAGING), limit));
         Thread thread = new Thread(work, "preview-clipboard-test");
         thread.start(); thread.join(5000);

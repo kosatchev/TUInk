@@ -111,12 +111,12 @@ class PreviewReadCacheTest {
             await(cache, () -> cache.geometry(text, 0, 0, 80) != null);
             assertFalse(cache.complete(text, 0));
             cache.prepare(text, 0, 1, 0, 80, 0, Integer.MAX_VALUE);
-            await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE) >= 0);
+            await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE, 0, 80) >= 0);
             assertEquals(1, source.fullReads.get());
             assertTrue(cache.endKnown(text, 0));
             assertEquals(line.length(), cache.sourceLength(text, 0));
             assertTrue(cache.line(text, 0).length() < 32_768);
-            assertEquals(line.length() - 80 + 1, cache.suggestedLeft(text, 0, Integer.MAX_VALUE));
+            assertEquals(line.length() - 80 + 1, cache.suggestedLeft(text, 0, Integer.MAX_VALUE, 0, 80));
         }
     }
 
@@ -132,8 +132,8 @@ class PreviewReadCacheTest {
             assertFalse(geometry.preparedOffset(40), "following clipped grapheme must stay on the worker");
 
             cache.prepare(text, 0, 1, 0, 40, 0, 40);
-            await(cache, () -> cache.suggestedLeft(text, 0, 40) >= 0);
-            int left = cache.suggestedLeft(text, 0, 40);
+            await(cache, () -> cache.suggestedLeft(text, 0, 40, 0, 40) >= 0);
+            int left = cache.suggestedLeft(text, 0, 40, 0, 40);
             geometry = cache.geometry(text, 0, left, 40);
             assertTrue(geometry.preparedOffset(40));
             assertEquals(40 + cluster.length(), geometry.nextBoundary(40));

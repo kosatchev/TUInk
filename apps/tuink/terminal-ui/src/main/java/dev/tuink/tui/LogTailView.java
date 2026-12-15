@@ -176,7 +176,13 @@ final class LogTailView {
             case CURSOR_DOWN -> first++;
             case CURSOR_PAGE_UP -> first -= height();
             case CURSOR_PAGE_DOWN -> first += height();
-            case CURSOR_DOCUMENT_START -> first = 0;
+            case CURSOR_DOCUMENT_START -> {
+                clearSelection();
+                cancelDrag();
+                first = 0;
+                left = 0;
+                caret = new TextPosition(0, 0);
+            }
             case CURSOR_HOME -> left = 0;
             case CURSOR_END -> {
                 if (count() > 0) left = Math.max(0, metrics(Math.min(count() - 1, first)).visualWidth() - contentWidth());

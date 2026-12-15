@@ -79,6 +79,21 @@ class LogTailViewTest {
         assertEquals("", view.selectedText());
     }
 
+    @Test void homeClearsTheTailSelectionAndResetsBothAxesAndTheCaret() {
+        var view = new LogTailView();
+        view.adopt(snapshot(1, 1, lines("line-", 20), LogFrame.Change.INITIAL));
+        view.prepare(BOUNDS, NOTIFICATION, true);
+        view.navigate(TuinkCommand.CURSOR_SELECT_LEFT);
+        view.navigate(TuinkCommand.CURSOR_RIGHT);
+        view.navigate(TuinkCommand.CURSOR_DOCUMENT_START);
+        var atStart = view.prepare(BOUNDS, NOTIFICATION, true);
+        assertEquals(0, atStart.first());
+        assertEquals(0, atStart.left());
+        assertEquals("", view.selectedText());
+        view.navigate(TuinkCommand.CURSOR_SELECT_RIGHT);
+        assertEquals("l", view.selectedText());
+    }
+
     @Test void pagingAndWheelClampWithinTheLoadedWindowAndNeverAcceptMutationCommands() {
         var view = new LogTailView();
         view.adopt(snapshot(1, 1, lines("line-", 20), LogFrame.Change.INITIAL));

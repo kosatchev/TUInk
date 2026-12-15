@@ -13,12 +13,11 @@ import dev.tuiframe.style.CellStyle;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.storage.DocumentOpenPreview;
 import dev.tuink.editor.storage.StorageOperation;
+import dev.tuink.tui.PreviewCursor.Point;
 import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.tui.style.UiStyles;
 import dev.tuink.tui.ui.NotificationPresentation;
-import java.io.IOException;
 import java.util.List;
-import java.util.Objects;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -29,60 +28,9 @@ final class OpeningPreviewView implements AutoCloseable {
     }
 
     record Frame(DocumentOpenPreview preview, Rect body, Rect scrollbar,
-                 int first, int left, int thumbRow, Scrollbar bar, int gutterWidth, AvailableText available, List<DisplayRow> rows, Selection selection, boolean historyBlocked, long pageFirstLine) {}
+                 int first, int left, int thumbRow, Scrollbar bar, int gutterWidth, AvailableText available, List<DisplayRow> rows, PreviewRange selection, boolean historyBlocked, long pageFirstLine) {}
     record DisplayRow(int index, CharSequence text, LogTailView.VisibleLine visible,
                       List<dev.tuink.core.SearchMatcher.Match> matches, int currentStart, int currentEnd, boolean clipped) {}
-    /** Captured immutable range; read it only on a detached clipboard worker. */
-    record Selection(AvailableText text, int firstRow, int firstOffset, int lastRow, int lastOffset) {
-        Selection {
-            Objects.requireNonNull(text, "text");
-            if (firstRow < 0 || lastRow < firstRow || lastRow >= text.count()
-                || firstOffset < 0 || lastOffset < 0 || firstRow == lastRow && firstOffset > lastOffset)
-                throw new IllegalArgumentException("Invalid preview selection");
-        }
-
-        String selectedText(StorageOperation operation, int maximumCodeUnits) throws IOException {
-            Objects.requireNonNull(operation, "operation").checkCancelled();
-            if (maximumCodeUnits < 0) throw new IOException("Invalid clipboard size limit");
-            if (text.gap && firstRow <= text.headCount() && lastRow >= text.headCount())
-                throw new IOException("Selection crosses a file range which is still being prepared");
-            StringBuilder result = new StringBuilder(Math.min(maximumCodeUnits, 4096));
-            for (int row = firstRow; row <= lastRow; row++) {
-                operation.checkCancelled();
-                if (text.isGap(row)) throw new IOException("Selection includes an unavailable file range");
-                var line = text.source(row).readLine(text.sourceLine(row), operation);
-                int from = row == firstRow ? Math.min(firstOffset, line.length()) : 0;
-                int to = row == lastRow ? Math.min(lastOffset, line.length()) : line.length();
-                if (to < from) throw new IOException("Selection no longer matches its captured range");
-                long addition = (long) to - from + (row == firstRow ? 0 : 1);
-                if (addition > maximumCodeUnits - result.length())
-                    throw new IOException("Selection exceeds the clipboard size limit");
-                if (from != to && (from > 0 || to < line.length())) {
-                    var cursor = TerminalText.graphemeCursor(line);
-                    int checked = 0, floor = 0, ceil = line.length();
-                    while (cursor.advance()) {
-                        if ((checked++ & 1023) == 0) operation.checkCancelled();
-                        if (cursor.end() <= from) floor = cursor.end();
-                        else if (cursor.start() <= from) floor = cursor.start();
-                        if (cursor.end() >= to) { ceil = cursor.end(); break; }
-                    }
-                    from = floor; to = ceil;
-                    if ((long) to - from + (row == firstRow ? 0 : 1) > maximumCodeUnits - result.length())
-                        throw new IOException("Selection exceeds the clipboard size limit");
-                }
-                if (row > firstRow) result.append('\n');
-                result.append(line, from, to);
-            }
-            operation.checkCancelled();
-            return result.toString();
-        }
-    }
-    private record Point(int row, int offset) implements Comparable<Point> {
-        @Override public int compareTo(Point other) {
-            int line = Integer.compare(row, other.row);
-            return line == 0 ? Integer.compare(offset, other.offset) : line;
-        }
-    }
     private record DecorationKey(Object source, int line) {}
     private static final class Decoration {
         final CharSequence text;
@@ -103,7 +51,7 @@ final class OpeningPreviewView implements AutoCloseable {
 
     void enableSearchReveal() {
         allowSearchReveal = true;
-        if (selectedRow >= 0) { reveal(selectedRow); requestSeek(selectedRow, selectedStart, null); }
+        if (selectedRow >= 0) { reveal(selectedRow); cursor.requestSeek(selectedRow, selectedStart); }
     }
     void searchHighlight(String query, dev.tuink.editor.search.SearchOptions options, int row, int start, int end) {
         if (!highlightQuery.equals(query) || !highlightOptions.equals(options)) {
@@ -113,7 +61,7 @@ final class OpeningPreviewView implements AutoCloseable {
         }
         if (row != selectedRow || start != selectedStart || end != selectedEnd) {
             selectedRow = row; selectedStart = start; selectedEnd = end;
-            if (row >= 0 && allowSearchReveal) { reveal(row); requestSeek(row, start, null); }
+            if (row >= 0 && allowSearchReveal) { reveal(row); cursor.requestSeek(row, start); }
         }
     }
     boolean pendingSearchWork() { return pendingSearchWork; }
@@ -127,8 +75,8 @@ final class OpeningPreviewView implements AutoCloseable {
     private AvailableText available = AvailableText.capture(null, null, null);
     private AvailableText searchable = available;
     private AvailableText baseAvailable = available;
-    private AvailableText searchProjection;
-    private AvailableText heldProjection;
+    private enum Projection { BASE, SEARCH, HELD }
+    private Projection projection = Projection.BASE;
     private final PausedLogPrefix pausedPrefix = new PausedLogPrefix();
 
     private TabContent content;
@@ -148,35 +96,41 @@ final class OpeningPreviewView implements AutoCloseable {
     }
 
     void displaySearchProjection(AvailableText projected) {
-        AvailableText desired = projected == null || projected.sameContent(baseAvailable) ? null : projected;
-        if (desired == searchProjection && !(projected != null && heldProjection != null)) return;
-        if (projected != null) heldProjection = null;
-        Anchor before = anchor(); searchProjection = desired; refreshAvailable(); restore(before); selectedRow = -1;
+        if (projected == null && projection != Projection.SEARCH) return;
+        projection = projected == null || projected.sameContent(baseAvailable) ? Projection.BASE : Projection.SEARCH;
+        var next = projection == Projection.BASE ? baseAvailable : projected;
+        if (next == available) return;
+        Anchor before = anchor();
+        if (!next.sameContent(available)) resetSelection();
+        available = next;
+        restore(before);
+        selectedRow = -1;
     }
     /** Closing Find leaves the displayed immutable result in place until explicit Home/End navigation. */
     void finishSearch() {
         stopSearchReveal();
-        if (searchProjection != null) heldProjection = available;
-        searchProjection = null;
+        if (projection == Projection.SEARCH) projection = Projection.HELD;
         selectedRow = -1;
     }
-    private void refreshSearchable() {
-        var next = AvailableText.capture(previewPending ? pendingPreview : preview,
-            pendingReady == null ? ready : pendingReady, latestLive == null ? displayedLive : latestLive);
+    private AvailableText refreshSearchable() {
+        var next = AvailableText.capture(preview, ready, latestLive);
         if (!next.sameContent(searchable)) {
             searchable = next;
             content = null;
         }
+        return next;
     }
 
-    private final PreviewReadCache cache = new PreviewReadCache();
+    private final PreviewCursor cursor = new PreviewCursor();
     private long pageFirstLine = -1;
     // A seek near EOF can be below the first visible row, even more so after a resize.
-    private int pageTargetRow = -1;
+    private Point pageTarget;
     private int requestedBottom = -1;
 
     boolean atEnd() { return first >= maximum(); }
-    boolean atPageTarget() { return pageTargetRow >= 0; }
+    boolean atPageTarget() { return pageTarget != null; }
+    // A manual selection owns copying even when collapsed. Keep the byte target for repeat searches.
+    boolean canHighlightPageTarget() { return atPageTarget() && cursor.anchor == null; }
 
     void showPage(dev.tuink.editor.storage.log.LogByteAccess.Page page,
                   dev.tuink.editor.storage.log.LogFrame source, boolean backwards) {
@@ -187,8 +141,8 @@ final class OpeningPreviewView implements AutoCloseable {
             source.encodingName(), source.generation(), 1, true));
         reveal(page.row());
         if (backwards) requestedBottom = page.row();
-        else pageTargetRow = page.row();
-        if (page.column() > 0) requestSeek(page.row(), page.column(), null);
+        else pageTarget = new Point(page.row(), page.column());
+        if (page.column() > 0) cursor.requestSeek(page.row(), page.column());
     }
 
     private boolean log;
@@ -196,160 +150,146 @@ final class OpeningPreviewView implements AutoCloseable {
     void historyBlocked(long generation) { blockedGeneration = generation; }
     private boolean following;
     private int first;
-    private int left;
     private Scrollbar.Drag scrollbarDrag;
     private boolean selecting;
-    private Point caret = new Point(0, 0), anchor;
-    private AvailableText selectionText;
-    private DocumentOpenPreview pendingPreview;
-    private boolean previewPending;
-    private dev.tuink.editor.storage.DocumentReadyRange pendingReady;
     private Frame frame;
-    private int seekRow = -1, seekOffset = -1;
-    private TuinkCommand pendingSelectionCommand;
 
-    private void requestSeek(int row, int offset, TuinkCommand after) {
-        seekRow = row; seekOffset = offset; pendingSelectionCommand = after;
-    }
-    private boolean adoptSeek() {
-        if (seekRow < 0) return false;
-        int prepared = cache.suggestedLeft(available, seekRow, seekOffset);
-        if (prepared < 0) return false;
-        left = prepared;
-        seekRow = -1; seekOffset = -1;
-        TuinkCommand command = pendingSelectionCommand; pendingSelectionCommand = null;
-        if (command != null) extendSelection(command);
-        return true;
-    }
     /** A clamped move can leave the exact byte target well below the top of the page. */
     private void scrollTo(int row) {
         int next = Math.max(0, Math.min(row, maximum()));
-        if (next != first) pageTargetRow = -1;
+        if (next != first) pageTarget = null;
         first = next;
     }
 
-    private void stopSearchReveal() {
-        allowSearchReveal = false; seekRow = -1; seekOffset = -1; pendingSelectionCommand = null;
+    private void cancelSeek() {
+        cursor.clearPending();
     }
-    private void followEnd() {
-        first = maximum(); caret = new Point(Math.max(0, total() - 1), Integer.MAX_VALUE);
+    private void stopSearchReveal() { allowSearchReveal = false; cancelSeek(); }
+    private void moveToEnd() {
+        first = maximum(); cursor.caret = new Point(Math.max(0, total() - 1), Integer.MAX_VALUE);
     }
 
-    void wakeup(Runnable signal) { cache.wakeup(signal); pausedPrefix.wakeup(signal); }
+    void wakeup(Runnable signal) { cursor.cache.wakeup(signal); pausedPrefix.wakeup(signal); }
     boolean collect() {
-        boolean changed = cache.collect();
+        boolean changed = cursor.collect(available, contentWidth(), this::revealCaret);
         if (pausedPrefix.collect()) {
-            Anchor before = anchor(); refreshAvailable(); restore(before); changed = true;
+            refreshAvailable(); changed = true;
         }
-        return adoptSeek() || changed;
+        return changed;
     }
-    boolean busy() { return cache.busy() || pausedPrefix.busy(); }
+    boolean busy() { return cursor.pending() || cursor.cache.busy() || pausedPrefix.busy(); }
+    boolean acceptsInput() { return cursor.acceptsInput(); }
     void logMode() { log = true; following = true; }
     boolean following() { return following; }
     AvailableText available() { return available; }
     int first() { return first; }
     void reveal(int row) {
-        if (row != pageTargetRow) pageTargetRow = -1;
+        if (pageTarget != null && row != pageTarget.row()) pageTarget = null;
         following = false;
         first = Math.max(0, Math.min(row, maximum()));
     }
     void pause() { following = false; }
     void resumeFollowing() {
-        clearSelection();
-        cancelDrag();
-        searchProjection = heldProjection = null;
-        left = 0;
         following = true; displayedLive = latestLive;
-        refreshAvailable(); followEnd();
+        refreshBase();
+        returnToBase();
+        cursor.left = 0;
+        moveToEnd();
     }
 
     boolean adopt(DocumentOpenPreview next) {
         if (preview == next) return false;
-        if (dragging() || this.anchor != null) {
-            pendingPreview = next; previewPending = true; refreshSearchable(); return true;
-        }
-        Anchor anchor = anchor(); boolean had = preview != null;
         preview = next; refreshAvailable();
-        if (had) restore(anchor);
-        if (following) followEnd();
         return true;
     }
 
     boolean adoptReady(dev.tuink.editor.storage.DocumentReadyRange next) {
         if (next == null || ready == next) return false;
-        if (dragging() || selectionPinsRanges(next)) { pendingReady = next; refreshSearchable(); return true; }
-        Anchor anchor = anchor();
-        ready = next; refreshAvailable(); restore(anchor);
-        if (following) followEnd();
+        ready = next; refreshAvailable();
         return true;
     }
 
     boolean adoptLive(dev.tuink.editor.storage.log.LogFrame next) {
         if (latestLive == next) return false;
-        latestLive = next; refreshSearchable();
-        if (!dragging() && (following || displayedLive == null)) { displayedLive = next; refreshAvailable(); followEnd(); }
+        latestLive = next;
+        if (!dragging() && (following || displayedLive == null)) {
+            displayedLive = next;
+            refreshAvailable();
+        } else refreshSearchable();
         return true;
     }
 
     private void refreshAvailable() {
-        refreshSearchable();
+        refreshBase();
+        applyProgress();
+    }
+
+    private void refreshBase() {
+        var latest = refreshSearchable();
         // Ctrl+Home selects a new frame once. Subsequent history updates can only fill its missing ranges.
         if (log && !following && displayedLive != null && baseAvailable.tailIdentity == displayedLive) {
             baseAvailable = pausedPrefix.extend(baseAvailable, displayedLive, preview, ready);
         } else {
             pausedPrefix.clear();
-            baseAvailable = AvailableText.capture(preview, ready, displayedLive);
+            baseAvailable = displayedLive == latestLive ? latest : AvailableText.capture(preview, ready, displayedLive);
         }
-        available = searchProjection != null ? searchProjection : heldProjection != null ? heldProjection : baseAvailable;
+    }
+
+    /** A document jump starts a new selection even when the displayed snapshot has not changed. */
+    private void returnToBase() {
+        resetSelection();
+        projection = Projection.BASE;
+        available = baseAvailable;
+    }
+
+    /** Only the already indexed head keeps its row coordinates while a gap is filled. */
+    private boolean stableHeadSelection() {
+        return !available.complete && available.sameDecoding(baseAvailable) && available.sameTail(baseAvailable)
+            && available.observedBytes == baseAvailable.observedBytes && available.readyBytes <= baseAvailable.readyBytes
+            && available.headCount() <= baseAvailable.headCount()
+            && cursor.anchor.row() < available.headCount() && cursor.caret.row() < available.headCount()
+            && cursor.anchor.offset() != Integer.MAX_VALUE && cursor.caret.offset() != Integer.MAX_VALUE;
+    }
+
+    private void applyProgress() {
+        if (dragging() || cursor.pending() || projection != Projection.BASE || available == baseAvailable) return;
+        if (cursor.anchor != null && !stableHeadSelection()) return;
+        Anchor before = following ? null : anchor();
+        available = baseAvailable;
+        if (before == null) moveToEnd();
+        else restore(before);
     }
     private void restore(Anchor anchor) {
         first = anchor.tail() ? Math.max(0, available.count() + anchor.offset()) : anchor.offset();
     }
     DocumentOpenPreview preview() { return preview; }
     boolean dragging() { return scrollbarDrag != null || selecting; }
-    void cancelDrag() { scrollbarDrag = null; selecting = false; applyDeferred(); }
+    void cancelDrag() { scrollbarDrag = null; selecting = false; applyProgress(); }
 
-    private boolean selectionPinsRanges(dev.tuink.editor.storage.DocumentReadyRange next) {
-        if (anchor == null || selectionText == null) return false;
-        return next.generation() != selectionText.generation || next.decoderRevision() != selectionText.decoderRevision
-            || AvailableText.incompatibleEncoding(next.encodingName(), selectionText.encoding)
-            || anchor.offset() == Integer.MAX_VALUE || caret.offset() == Integer.MAX_VALUE
-            || selectionText.isTail(anchor.row()) || selectionText.isTail(caret.row());
+    PreviewRange selection() {
+        if (cursor.anchor != null) return cursor.selection(available);
+        if (selectedRow < 0 || selectedRow >= total() || available.isGap(selectedRow) || selectedStart < 0) return null;
+        return new PreviewRange(available, selectedRow, selectedStart, selectedRow, selectedEnd);
     }
 
-    private void applyDeferred() {
-        if (dragging()) return;
-        if (previewPending && anchor == null) {
-            var next = pendingPreview; pendingPreview = null; previewPending = false; adopt(next);
-        }
-        if (pendingReady != null && !selectionPinsRanges(pendingReady)) {
-            var next = pendingReady; pendingReady = null; adoptReady(next);
-        }
-    }
-
-    Selection selection() {
-        if (anchor != null && anchor.equals(caret)) return null;
-        if (anchor == null) {
-            if (selectedRow < 0 || selectedRow >= total() || available.isGap(selectedRow) || selectedStart < 0) return null;
-            return new Selection(available, selectedRow, selectedStart, selectedRow, selectedEnd);
-        }
-        Point start = anchor.compareTo(caret) <= 0 ? anchor : caret;
-        Point end = anchor.compareTo(caret) <= 0 ? caret : anchor;
-        return new Selection(selectionText, start.row(), start.offset(), end.row(), end.offset());
+    private void resetSelection() {
+        cancelSeek();
+        cursor.anchor = null; selecting = false; scrollbarDrag = null;
+        selectedRow = -1;
+        cursor.caret = new Point(0, 0);
     }
 
     void clearSelection() {
-        anchor = null; selectionText = null; selecting = false;
-        applyDeferred();
-        caret = new Point(Math.min(Math.max(0, first), Math.max(0, total() - 1)), 0);
+        resetSelection();
+        applyProgress();
+        cursor.caret = new Point(Math.min(Math.max(0, first), Math.max(0, total() - 1)), 0);
     }
 
     void selectAll() {
         if (total() == 0) { clearSelection(); return; }
         pause(); stopSearchReveal();
-        selectionText = available;
         int start = headCount() > 0 ? 0 : available.tailFirst();
-        anchor = new Point(start, 0); caret = new Point(total() - 1, Integer.MAX_VALUE);
+        cursor.anchor = new Point(start, 0); cursor.caret = new Point(total() - 1, Integer.MAX_VALUE);
     }
     private int headCount() { return available.headCount(); }
     private int tailCount() { return available.tailCount(); }
@@ -363,7 +303,7 @@ final class OpeningPreviewView implements AutoCloseable {
     }
 
     String status() {
-        String limitation = cache.failure() == null ? "" : UiSymbols.drawing(" · ошибка подготовки страницы");
+        String limitation = cursor.cache.failure() == null ? "" : UiSymbols.drawing(" · ошибка подготовки страницы");
         if (displayedLive != null && (displayedLive.trailingPartial()
             || available.tailCount() > 0 && available.tailSkip == 0 && displayedLive.leadingPartial()))
             limitation += UiSymbols.drawing(" · неполная строка");
@@ -408,7 +348,7 @@ final class OpeningPreviewView implements AutoCloseable {
             : new Rect(bounds.rightExclusive() - 1, bounds.y(), 1, bounds.height());
         Rect body = new Rect(bounds.x(), bounds.y(), Math.max(0, bounds.width() - scrollbar.width()), bounds.height());
         int maximumFirst = Math.max(0, total() - Math.max(1, body.height()));
-        if (atPageTarget()) first = pageTargetRow;
+        if (atPageTarget()) first = pageTarget.row();
         else if (requestedBottom >= 0) {
             first = requestedBottom - body.height() + 1;
             requestedBottom = -1;
@@ -420,19 +360,17 @@ final class OpeningPreviewView implements AutoCloseable {
             first = Math.min(selectedRow, maximumFirst);
         int digits = pageFirstLine > 0 ? Long.toString(pageFirstLine + headCount() - 1).length()
             : Integer.toString(Math.max(headCount(), tailCount())).length() + (pageFirstLine == 0 ? 1 : 0);
-        adoptSeek();
         int contentWidth = Math.max(0, body.width() - Math.min(body.width(), digits + 3));
         int horizon = highlightMatcher == null ? 0 : highlightMatcher.prefixLookAheadUtf16();
         boolean fullHighlight = horizon < 0;
         int lookAhead = Math.max(0, horizon);
-        cache.prepare(available, first, Math.max(1, body.height()), left, contentWidth, seekRow, seekOffset,
-            fullHighlight, lookAhead);
+        cursor.prepare(available, first, Math.max(1, body.height()), contentWidth, fullHighlight, lookAhead);
         var rows = new java.util.ArrayList<DisplayRow>();
         var visibleDecorations = new java.util.HashSet<DecorationKey>();
         pendingSearchWork = false; highlightLimited = false;
         for (int row = first; row < Math.min(total(), first + body.height()); row++) {
-            CharSequence text = available.isGap(row) ? null : cache.line(available, row);
-            var geometry = text == null ? null : cache.geometry(available, row, left, contentWidth);
+            CharSequence text = available.isGap(row) ? null : cursor.cache.line(available, row);
+            var geometry = text == null ? null : cursor.cache.geometry(available, row, cursor.left, contentWidth);
             if (geometry == null) text = null;
             LogTailView.VisibleLine visible = new LogTailView.VisibleLine(List.of(), -1);
             List<dev.tuink.core.SearchMatcher.Match> matches = List.of();
@@ -444,10 +382,10 @@ final class OpeningPreviewView implements AutoCloseable {
                     while (decorations.size() >= 64) { var it = decorations.entrySet().iterator(); it.next(); it.remove(); }
                     value = new Decoration(text, highlightMatcher); decorations.put(key, value);
                 }
-                visible = geometry.visible(left, contentWidth);
+                visible = geometry.visible(cursor.left, contentWidth);
                 if (value.scanner != null && !visible.glyphs().isEmpty()) {
                     int from = visible.glyphs().getFirst().from(), to = visible.glyphs().getLast().to();
-                    if (cache.highlightSafe(available, row, to, lookAhead, fullHighlight)) {
+                    if (cursor.cache.highlightSafe(available, row, to, lookAhead, fullHighlight)) {
                         try { matches = value.scanner.findIntersecting(text, from, to, 8192,
                             dev.tuink.core.SearchOperationContext.bounded(200_000)); }
                         catch (dev.tuink.core.SearchException refused) { matches = List.of(); }
@@ -455,10 +393,10 @@ final class OpeningPreviewView implements AutoCloseable {
                         highlightLimited |= value.scanner.refused();
                     } else pendingSearchWork = true;
                 }
-                if (!cache.endKnown(available, row)) visible = new LogTailView.VisibleLine(visible.glyphs(), -1);
+                if (!cursor.cache.endKnown(available, row)) visible = new LogTailView.VisibleLine(visible.glyphs(), -1);
             }
             rows.add(new DisplayRow(row, text, visible, matches, row == selectedRow ? selectedStart : -1,
-                row == selectedRow ? selectedEnd : -1, text != null && !cache.endKnown(available, row)));
+                row == selectedRow ? selectedEnd : -1, text != null && !cursor.cache.endKnown(available, row)));
         }
         // Decoration scanners retain their source sequence. Keep only this
         // viewport, so paging cannot pin a second cache of old long lines.
@@ -466,8 +404,8 @@ final class OpeningPreviewView implements AutoCloseable {
         Scrollbar bar = RangeScrollbar.bar(scrollbar.isEmpty() ? new Rect(bounds.x(), bounds.y(), 1, 0) : scrollbar,
             first, headCount(), tailCount(), body.height(), available);
         int thumb = scrollbar.isEmpty() ? bounds.y() : scrollbar.y() + bar.thumbOffset();
-        return frame = new Frame(preview, body, scrollbar, first, left, thumb, bar,
-            Math.min(body.width(), digits + 3), available, List.copyOf(rows), anchor == null ? null : selection(),
+        return frame = new Frame(preview, body, scrollbar, first, cursor.left, thumb, bar,
+            Math.min(body.width(), digits + 3), available, List.copyOf(rows), cursor.anchor == null ? null : selection(),
             log && (available.generation == blockedGeneration || displayedLive != null && latestLive != null
                 && displayedLive.generation() < latestLive.generation()), pageFirstLine);
     }
@@ -482,6 +420,7 @@ final class OpeningPreviewView implements AutoCloseable {
         switch (command) {
             case CURSOR_SELECT_UP, CURSOR_SELECT_DOWN, CURSOR_SELECT_LEFT, CURSOR_SELECT_RIGHT,
                 CURSOR_SELECT_HOME, CURSOR_SELECT_END, CURSOR_SELECT_DOCUMENT_START, CURSOR_SELECT_DOCUMENT_END -> {
+                if (!cursor.acceptsInput()) return false;
                 extendSelection(command); return true;
             }
             default -> { }
@@ -493,19 +432,22 @@ final class OpeningPreviewView implements AutoCloseable {
             case CURSOR_PAGE_UP -> scrollTo(first - height());
             case CURSOR_PAGE_DOWN -> scrollTo(first + height());
             case CURSOR_DOCUMENT_START -> {
-                searchProjection = heldProjection = null;
                 displayedLive = latestLive;
-                refreshAvailable(); scrollTo(0); left = 0;
+                refreshBase();
+                returnToBase();
+                scrollTo(0); cursor.left = 0;
             }
             case CURSOR_DOCUMENT_END -> {
-                searchProjection = heldProjection = null; refreshAvailable(); scrollTo(maximum());
+                returnToBase();
+                moveToEnd();
             }
-            case CURSOR_HOME -> left = 0;
+            case CURSOR_HOME -> cursor.left = 0;
             case CURSOR_END -> {
-                if (total() > 0) requestSeek(dataRow(first, true), Integer.MAX_VALUE, null);
+                cancelSeek();
+                if (total() > 0) cursor.requestSeek(PreviewCursor.dataRow(available, first, true), Integer.MAX_VALUE);
             }
-            case CURSOR_LEFT, CURSOR_WORD_LEFT -> left = Math.max(0, left - 4);
-            case CURSOR_RIGHT, CURSOR_WORD_RIGHT -> left = Math.min(256 * 1024, left + 4);
+            case CURSOR_LEFT, CURSOR_WORD_LEFT -> cursor.left = Math.max(0, cursor.left - 4);
+            case CURSOR_RIGHT, CURSOR_WORD_RIGHT -> cursor.left = Math.min(256 * 1024, cursor.left + 4);
             default -> { return false; }
         }
         following = false;
@@ -515,73 +457,49 @@ final class OpeningPreviewView implements AutoCloseable {
 
     private int contentWidth() { return frame == null ? 1 : Math.max(1, frame.body().width() - frame.gutterWidth()); }
 
-    private int dataRow(int row, boolean forward) {
-        int result = Math.max(0, Math.min(row, total() - 1));
-        if (available.isGap(result)) result += forward ? 1 : -1;
-        return Math.max(0, Math.min(result, total() - 1));
-    }
-
     private void extendSelection(TuinkCommand command) {
         if (total() == 0) return;
-        pause(); stopSearchReveal();
-        boolean starting = anchor == null;
-        if (starting) {
-            caret = new Point(dataRow(Math.max(first, caret.row()), true), caret.offset());
-            selectionText = available; anchor = caret;
-        } else if (selectionText != available) selectionText = available; // Head positions survive prefix growth.
-        int at = dataRow(caret.row(), true), offset = caret.offset();
-        CharSequence value = cache.line(available, at);
-        var geometry = value == null ? null : cache.geometry(available, at, left, contentWidth());
-        if (value == null || geometry == null || !cache.hasOffset(available, at, offset)
-            || !geometry.preparedOffset(Math.min(offset, cache.sourceLength(available, at)))) {
-            requestSeek(at, offset, command); return;
+        if (!cursor.pending()) {
+            pause(); allowSearchReveal = false;
+            prepareSelectionOrigin();
         }
-        offset = Math.min(offset, cache.sourceLength(available, at));
-        if (starting) anchor = new Point(at, offset);
-        switch (command) {
-            case CURSOR_SELECT_LEFT -> {
-                if (offset > 0) offset = geometry.previousBoundary(offset);
-                else if (at > 0) { at = dataRow(at - 1, false); offset = Integer.MAX_VALUE; }
+        cursor.extend(available, contentWidth(), command, this::revealCaret);
+    }
+
+    private void prepareSelectionOrigin() {
+        if (cursor.anchor == null) {
+            var match = selection();
+            if (match != null) {
+                cursor.anchor = new Point(match.firstRow(), match.firstOffset());
+                cursor.caret = new Point(match.lastRow(), match.lastOffset());
+                return;
             }
-            case CURSOR_SELECT_RIGHT -> {
-                if (offset < cache.sourceLength(available, at)) offset = geometry.nextBoundary(offset);
-                else if (at + 1 < total()) { at = dataRow(at + 1, true); offset = 0; }
+            if (atPageTarget()) {
+                cursor.caret = pageTarget;
+                return;
             }
-            case CURSOR_SELECT_UP, CURSOR_SELECT_DOWN -> {
-                int column = geometry.visualColumnAt(offset);
-                at = dataRow(at + (command == TuinkCommand.CURSOR_SELECT_UP ? -1 : 1),
-                    command == TuinkCommand.CURSOR_SELECT_DOWN);
-                var target = cache.geometry(available, at, left, contentWidth());
-                if (target == null) { cache.prepare(available, at, 1, left, contentWidth(), -1, -1); offset = 0; }
-                else offset = target.offsetForVisualColumn(column, TerminalText.Bias.NEAREST);
-            }
-            case CURSOR_SELECT_HOME -> offset = 0;
-            case CURSOR_SELECT_END -> offset = Integer.MAX_VALUE;
-            case CURSOR_SELECT_DOCUMENT_START -> { at = dataRow(0, true); offset = 0; }
-            case CURSOR_SELECT_DOCUMENT_END -> { at = total() - 1; offset = Integer.MAX_VALUE; }
-            default -> { }
         }
-        caret = new Point(at, offset);
+        // Scrolling can hide either end of the document. Only an existing range pins a hidden caret.
+        int row = cursor.caret.row();
+        if ((row < first || row - first >= height()) && cursor.selection(available) == null) {
+            cursor.anchor = null;
+            cursor.caret = new Point(PreviewCursor.dataRow(available, first, true), 0);
+        }
+    }
+
+    private void revealCaret(int at) {
         if (at < first) scrollTo(at);
         else if (at >= first + height()) scrollTo(at - height() + 1);
-        var target = cache.geometry(available, at, left, contentWidth());
-        CharSequence targetText = cache.line(available, at);
-        if (target != null && targetText != null && cache.hasOffset(available, at, offset)
-            && target.preparedOffset(Math.min(offset, cache.sourceLength(available, at)))) {
-            int column = target.visualColumnAt(Math.min(offset, cache.sourceLength(available, at)));
-            if (column < left) left = column;
-            else if (column >= left + contentWidth()) left = Math.max(0, column - contentWidth() + 1);
-        } else requestSeek(at, offset, null);
     }
 
     private Point point(PointerEvent event) {
         if (total() == 0 || frame.body().height() == 0) return null;
         int row = Math.max(frame.first(), Math.min(frame.first() + frame.body().height() - 1,
             frame.first() + event.row() - frame.body().y()));
-        row = dataRow(Math.min(total() - 1, row), row >= caret.row());
-        var geometry = cache.geometry(available, row, left, contentWidth());
-        if (geometry == null) { cache.prepare(available, row, 1, left, contentWidth(), -1, -1); return null; }
-        int column = Math.max(0, event.column() - frame.body().x() - frame.gutterWidth()) + left;
+        row = PreviewCursor.dataRow(available, Math.min(total() - 1, row), row >= cursor.caret.row());
+        var geometry = cursor.cache.geometry(available, row, cursor.left, contentWidth());
+        if (geometry == null) { cursor.cache.prepare(available, row, 1, cursor.left, contentWidth(), -1, -1); return null; }
+        int column = Math.max(0, event.column() - frame.body().x() - frame.gutterWidth()) + cursor.left;
         return new Point(row, geometry.offsetForVisualColumn(column, TerminalText.Bias.NEAREST));
     }
 
@@ -589,7 +507,7 @@ final class OpeningPreviewView implements AutoCloseable {
     boolean pointer(PointerEvent event) {
         if (frame == null) return false;
         if (event.kind() == PointerEvent.Kind.RELEASE && dragging()) {
-            if (selecting) { Point next = point(event); if (next != null) caret = next; }
+            if (selecting) { Point next = point(event); if (next != null) cursor.caret = next; }
             cancelDrag(); return true;
         }
         var point = new dev.tuiframe.geometry.Point(event.column(), event.row());
@@ -607,26 +525,26 @@ final class OpeningPreviewView implements AutoCloseable {
             }
         }
         if (selecting && (event.kind() == PointerEvent.Kind.DRAG || event.kind() == PointerEvent.Kind.MOVE)) {
-            Point next = point(event); if (next != null) caret = next;
+            Point next = point(event); if (next != null) cursor.caret = next;
             return true;
         }
         if (!frame.body().contains(event.column(), event.row())) return false;
         if (event.kind() == PointerEvent.Kind.PRESS && event.button() == PointerEvent.Button.LEFT) {
-            boolean extend = event.modifiers().contains(KeyStroke.Modifier.SHIFT) && anchor != null;
+            boolean extend = event.modifiers().contains(KeyStroke.Modifier.SHIFT) && cursor.anchor != null;
             Point next = point(event);
             if (next != null) {
                 // Defer adoption until release: next was resolved against this exact frame.
-                if (!extend) { anchor = next; selectionText = available; }
-                else if (selectionText != available) selectionText = available;
-                caret = next; selecting = true; following = false; stopSearchReveal();
+                stopSearchReveal();
+                if (!extend) cursor.anchor = next;
+                cursor.caret = next; selecting = true; following = false;
             }
             return true;
         }
         switch (event.kind()) {
             case SCROLL_DOWN -> scrollTo(first + 3);
             case SCROLL_UP -> scrollTo(first - 3);
-            case SCROLL_LEFT -> left = Math.max(0, left - 4);
-            case SCROLL_RIGHT -> left = Math.min(256 * 1024, left + 4);
+            case SCROLL_LEFT -> cursor.left = Math.max(0, cursor.left - 4);
+            case SCROLL_RIGHT -> cursor.left = Math.min(256 * 1024, cursor.left + 4);
             default -> { return false; }
         }
         following = false; stopSearchReveal();
@@ -702,10 +620,10 @@ final class OpeningPreviewView implements AutoCloseable {
         }
     }
     @Override public void close() {
-        cache.close(); pausedPrefix.close(); decorations.clear(); preview = pendingPreview = null; ready = pendingReady = null;
-        latestLive = displayedLive = null; searchProjection = heldProjection = null;
+        resetSelection(); cursor.cache.close(); pausedPrefix.close(); decorations.clear(); preview = null; ready = null;
+        latestLive = displayedLive = null; projection = Projection.BASE;
         available = AvailableText.capture(null, null, null); searchable = available; content = null;
         baseAvailable = available;
-        selectionText = null; anchor = null; frame = null;
+        frame = null;
     }
 }

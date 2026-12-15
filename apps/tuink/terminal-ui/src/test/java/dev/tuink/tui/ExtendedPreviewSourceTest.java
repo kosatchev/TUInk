@@ -63,12 +63,12 @@ class ExtendedPreviewSourceTest {
             assertEquals(0, base.chunksClosed.get(), "Home uses the provider's bounded prefix reader");
 
             cache.prepare(text, 0, 1, 0, 80, 0, Integer.MAX_VALUE);
-            PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE) >= 0);
+            PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE, 0, 80) >= 0);
             assertEquals(head.length() + suffix.length(), cache.sourceLength(text, 0));
             assertTrue(cache.line(text, 0).length() < 32_768);
             assertTrue(cache.line(text, 0).toString().endsWith("🙂"));
             assertEquals(1, base.chunksClosed.get(), "The base cursor closes exactly once before the tail is consumed");
-            int left = cache.suggestedLeft(text, 0, Integer.MAX_VALUE);
+            int left = cache.suggestedLeft(text, 0, Integer.MAX_VALUE, 0, 80);
             cache.prepare(text, 0, 1, left - 1, 80, -1, -1);
             PreviewReadCacheTest.await(cache, () -> cache.geometry(text, 0, left - 1, 80) != null);
             assertEquals(1, base.chunksClosed.get(), "Left after End must retain the prepared suffix");

@@ -60,9 +60,29 @@ class PreviewReadCacheNavigationTest {
                 cache.geometry(text, row, left + 4, width).visible(left + 4, width));
 
             cache.prepare(text, 0, rows.size(), left + 4, width, 0, Integer.MAX_VALUE);
-            PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE) >= 0);
+            PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE, left + 4, width) >= 0);
             assertEquals(rows.getFirst().length(), cache.sourceLength(text, 0), "End still establishes the complete source length");
             assertTrue(cache.hasOffset(text, 0, Integer.MAX_VALUE));
+            assertEquals(0, source.fullReads.get());
+        }
+    }
+
+    @Test
+    void aNarrowerEndSeekReusesTextButComputesItsOwnPosition() throws Exception {
+        String line = "x".repeat(100_000);
+        var source = new Rows(List.of(line), false, 8192);
+        var text = PreviewReadCacheTest.ready(source);
+        try (var cache = new PreviewReadCache()) {
+            int end = Integer.MAX_VALUE;
+            cache.prepare(text, 0, 1, 0, 80, 0, end);
+            PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, end, 0, 80) >= 0);
+            int left = cache.suggestedLeft(text, 0, end, 0, 80);
+            assertEquals(-1, cache.suggestedLeft(text, 0, end, left - 1, 80));
+            assertEquals(-1, cache.suggestedLeft(text, 0, end, left, 40));
+            cache.prepare(text, 0, 1, left, 40, 0, end);
+            PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, end, left, 40) >= 0);
+            assertEquals(line.length() - 39, cache.suggestedLeft(text, 0, end, left, 40));
+            assertEquals(1, source.opened.get());
             assertEquals(0, source.fullReads.get());
         }
     }

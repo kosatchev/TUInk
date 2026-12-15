@@ -1453,11 +1453,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         boolean searchOpen() { return log == null ? partial.searchOpen : log.searchOpen; }
         void searchOpen(boolean value) { if (log == null) partial.searchOpen = value; else log.searchOpen = value; }
         void pause() { view().pause(); if (log != null) log.view.pause(); }
-        void navigated(TuinkCommand command) {
+        void navigated() {
             if (log != null) {
-                if (log.browser.browsing()) { log.view.pause(); log.history = true; return; }
-                log.view.navigate(command);
-                log.history = !log.ranges.available().isTail(log.ranges.first());
+                // Only the displayed range owns selection and geometry. Pin the live snapshot once.
+                log.view.pause();
+                log.history = log.browser.browsing() || !log.ranges.available().isTail(log.ranges.first());
             }
         }
     }
@@ -1998,7 +1998,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         return saves.running();
     }
 
-    @Override public boolean acceptsInput() { return pagedText.acceptsInput(); }
+    @Override public boolean acceptsInput() {
+        if (!pagedText.acceptsInput()) return false;
+        var target = readOnlyView();
+        return target == null || target.view().acceptsInput();
+    }
 
     @Override public boolean hasImmediateWork() { return pagedText.hasImmediateWork() || documentIo.ready() || notes.ready() || repository.ready() || fileHistoryRepository.ready() || historyComparisons.ready() || gitSelection.ready() || gitWrites.ready() || gitWorkflow.ready() || gitNetwork.ready() || gitMerge.ready() || gitStash.ready() || gitRewrite.ready() || gitRecovery.ready() || gitLocalTools.ready() || gitAdvanced.ready() || gitGutter.ready() || gitBlameReads.ready() || gitDocuments.ready(); }
 
@@ -8604,7 +8608,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         }
         if (target.view().navigate(command)) {
             if (command == TuinkCommand.EDIT_SELECT_ALL) target.pause();
-            else target.navigated(command);
+            else target.navigated();
         }
         return true;
     }
@@ -8639,16 +8643,16 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     }
 
     private void copyRangeSelection(OpeningPreviewView view, PartialSearchController search) {
-        var selection = view.selection();
-        var hit = search.selected(); var scope = search.selectedScope();
-        if (selection == null && (hit == null || scope == null)) return;
         var operation = new StorageOperation(StorageOperation.Phase.STAGING);
-        systemClipboard.copy(() -> {
-            if (selection != null) return selection.selectedText(operation, 8 * 1024 * 1024);
+        var selection = view.selection();
+        if (selection == null) {
+            var hit = search.selected(); var scope = search.selectedScope();
+            if (hit == null || scope == null) return;
             int row = hit.tail() ? scope.tailFirst() + hit.line() - scope.tailSkip : hit.line();
-            return new OpeningPreviewView.Selection(scope, row, hit.start(), row, hit.end())
-                .selectedText(operation, 8 * 1024 * 1024);
-        }, operation::requestCancellation);
+            selection = new PreviewRange(scope, row, hit.start(), row, hit.end());
+        }
+        var range = selection;
+        systemClipboard.copy(() -> range.selectedText(operation, 8 * 1024 * 1024), operation::requestCancellation);
     }
 
     private boolean handleApplicationCommand(TuinkCommand command) {

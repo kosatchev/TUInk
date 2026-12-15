@@ -24,9 +24,9 @@ class EndLineWindowTest {
             var text = PreviewReadCacheTest.ready(source);
             try (var cache = new PreviewReadCache()) {
                 cache.prepare(text, 0, 1, 0, 80, 0, Integer.MAX_VALUE);
-                PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE) >= 0);
+                PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE, 0, 80) >= 0);
                 var expected = new LogTailView.LineGeometry(line);
-                int left = cache.suggestedLeft(text, 0, Integer.MAX_VALUE);
+                int left = cache.suggestedLeft(text, 0, Integer.MAX_VALUE, 0, 80);
                 assertEquals(expected.visualWidth() - 80 + 1, left);
                 assertEquals(expected.visible(left, 80), cache.geometry(text, 0, left, 80).visible(left, 80));
                 assertEquals(0, source.fullReads.get());
@@ -41,8 +41,8 @@ class EndLineWindowTest {
             var text = PreviewReadCacheTest.ready(source);
             try (var cache = new PreviewReadCache()) {
                 cache.prepare(text, 0, 1, 0, 80, 0, Integer.MAX_VALUE);
-                PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE) >= 0);
-                int left = cache.suggestedLeft(text, 0, Integer.MAX_VALUE);
+                PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE, 0, 80) >= 0);
+                int left = cache.suggestedLeft(text, 0, Integer.MAX_VALUE, 0, 80);
                 var expected = new LogTailView.LineGeometry(line);
                 assertEquals(expected.visualWidth() - 80 + 1, left);
                 var actual = cache.geometry(text, 0, left, 80);
@@ -71,16 +71,35 @@ class EndLineWindowTest {
         }
     }
 
+    @Test void verticalSelectionBeyondAShorterRowCanSeekItsKnownEndWithoutReadingTheWholeLine() throws Exception {
+        String line = "x".repeat(1_100_000) + "😀";
+        var source = new Chunks(line, false, 8192);
+        var text = PreviewReadCacheTest.ready(source);
+        int farColumn = 2_200_000;
+        try (var cache = new PreviewReadCache()) {
+            // The preferred column is past the line end. The first read finds the length but has no visible text.
+            cache.prepare(text, 0, 1, farColumn, 80, -1, -1);
+            PreviewReadCacheTest.await(cache, () -> cache.endKnown(text, 0));
+            int end = cache.sourceLength(text, 0);
+            assertEquals(line.length(), end);
+            cache.prepare(text, 0, 1, farColumn, 80, 0, end);
+            PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, end, farColumn, 80) >= 0);
+            int left = cache.suggestedLeft(text, 0, end, farColumn, 80);
+            assertEquals(end - 2, cache.geometry(text, 0, left, 80).previousBoundary(end));
+            assertEquals(0, source.fullReads.get());
+        }
+    }
+
     @Test void anOversizedUnfinishedClusterUsesTheExactFullLineFallback() throws Exception {
         String line = "a".repeat(20_000) + "e" + "́".repeat(70_000) + "z";
         var source = new Chunks(line, true, 8192);
         var text = PreviewReadCacheTest.ready(source);
         try (var cache = new PreviewReadCache()) {
             cache.prepare(text, 0, 1, 0, 80, 0, Integer.MAX_VALUE);
-            PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE) >= 0);
+            PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE, 0, 80) >= 0);
             assertEquals(1, source.fullReads.get());
             assertTrue(cache.complete(text, 0));
-            int left = cache.suggestedLeft(text, 0, Integer.MAX_VALUE);
+            int left = cache.suggestedLeft(text, 0, Integer.MAX_VALUE, 0, 80);
             assertEquals(new LogTailView.LineGeometry(line).visible(left, 80),
                 cache.geometry(text, 0, left, 80).visible(left, 80));
         }
@@ -92,8 +111,8 @@ class EndLineWindowTest {
         var text = PreviewReadCacheTest.ready(source);
         try (var cache = new PreviewReadCache()) {
             cache.prepare(text, 0, 1, 0, 80, 0, Integer.MAX_VALUE);
-            PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE) >= 0);
-            int left = cache.suggestedLeft(text, 0, Integer.MAX_VALUE);
+            PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE, 0, 80) >= 0);
+            int left = cache.suggestedLeft(text, 0, Integer.MAX_VALUE, 0, 80);
             assertFalse(cache.highlightSafe(text, 0, line.length(), 4, false));
             cache.prepare(text, 0, 1, left, 80, -1, -1, false, 4);
             PreviewReadCacheTest.await(cache, () -> cache.complete(text, 0));

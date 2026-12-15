@@ -35,7 +35,7 @@ class PreviewReadCacheRootsTest {
                 boolean end = generation % 2 == 0;
                 cache.prepare(text, 0, 1, 0, 80, end ? 0 : -1, end ? Integer.MAX_VALUE : -1);
                 if (end) {
-                    PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE) >= 0);
+                    PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, Integer.MAX_VALUE, 0, 80) >= 0);
                     assertTrue(cache.line(text, 0).toString().endsWith("|end-" + marker));
                     assertTrue(cache.endKnown(text, 0));
                 } else {
@@ -82,10 +82,10 @@ class PreviewReadCacheRootsTest {
         var text = PreviewReadCacheTest.ready(source);
         try (var cache = new PreviewReadCache()) {
             cache.prepare(text, 0, 1, 0, 80, 0, target);
-            PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, target) >= 0);
+            PreviewReadCacheTest.await(cache, () -> cache.suggestedLeft(text, 0, target, 0, 80) >= 0);
             assertEquals(1, source.fullReads.get());
             assertTrue(cache.complete(text, 0));
-            assertEquals(target - 80 / 3, cache.suggestedLeft(text, 0, target));
+            assertEquals(target - 80 / 3, cache.suggestedLeft(text, 0, target, 0, 80));
             assertEquals(target + 129, cache.sourceLength(text, 0));
         }
     }

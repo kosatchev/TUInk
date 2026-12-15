@@ -21,17 +21,26 @@ final class PreviewReadCache implements AutoCloseable {
     private static final int MAX_PREFIX_UNITS = 1 << 20;
     private record Key(Object source, int line) {}
     private record Entry(ImmutableText text, boolean complete, LogTailView.LineGeometry geometry, int left, int width,
-                         int targetOffset, int suggestedLeft, int sourceLength) {
+                         int targetOffset, int originLeft, int sourceLength) {
         Entry(ImmutableText text, boolean complete, LogTailView.LineGeometry geometry, int left, int width,
-              int targetOffset, int suggestedLeft) {
-            this(text, complete, geometry, left, width, targetOffset, suggestedLeft, complete ? text.length() : -1);
+              int targetOffset, int originLeft) {
+            this(text, complete, geometry, left, width, targetOffset, originLeft, complete ? text.length() : -1);
         }
         boolean covers(int requestedLeft, int requestedWidth) {
             return left == requestedLeft && width >= requestedWidth;
         }
+        // A wider rendering can cover a smaller viewport, but its chosen horizontal position cannot.
+        boolean positions(int offset, int requestedLeft, int requestedWidth) {
+            return offset >= 0 && targetOffset == offset && width == requestedWidth
+                && (originLeft == requestedLeft || left == requestedLeft);
+        }
     }
     private record Request(Key key, ImmutableLineSource source, int line, ImmutableText text, boolean complete,
-                           LogTailView.LineGeometry geometry, int targetOffset, int sourceLength) {}
+                           LogTailView.LineGeometry geometry, int targetOffset, int sourceLength) {
+        boolean targetsEnd() {
+            return targetOffset == Integer.MAX_VALUE || sourceLength >= 0 && targetOffset == sourceLength;
+        }
+    }
     private record RequestPlan(int first, int count, int left, int width, int targetRow, int targetOffset,
         boolean fullLines, int lookAhead, long generation, long decoderRevision) {}
     private final Map<Key, Entry> lines = new LinkedHashMap<>(64, .75f, true);
@@ -174,10 +183,10 @@ final class PreviewReadCache implements AutoCloseable {
                 && (long) entry.text().length() - lastVisibleOffset >= lookAhead);
     }
 
-    int suggestedLeft(AvailableText text, int row, int offset) {
+    int suggestedLeft(AvailableText text, int row, int offset, int left, int width) {
         if (row < 0 || row >= text.count() || text.isGap(row)) return -1;
         Entry entry = lines.get(key(text, row));
-        return entry != null && entry.targetOffset() == offset ? entry.suggestedLeft() : -1;
+        return entry != null && entry.positions(offset, left, width) ? entry.left() : -1;
     }
 
     void prepare(AvailableText text, int first, int count) {
@@ -221,7 +230,7 @@ final class PreviewReadCache implements AutoCloseable {
             if (old != null && old.covers(left, width) && (!fullLines || old.complete())
                 && (old.complete() || lookAhead == 0 && (old.sourceLength() >= 0 || old.geometry().sourceOffset() > 0)
                     || old.geometry().sourceOffset() == 0 && old.text().length() - lastVisibleOffset(old) >= lookAhead)
-                && (target < 0 || old.targetOffset() == target)) continue;
+                && (target < 0 || old.positions(target, left, width))) continue;
             var geometry = old == null ? null : old.geometry().copy(check);
             requests.add(new Request(key, text.source(row), text.sourceLine(row), old == null ? null : old.text(),
                 old != null && old.complete(),
@@ -237,18 +246,15 @@ final class PreviewReadCache implements AutoCloseable {
                 for (Request request : requests) {
                     work.checkCancelled();
                     boolean plain = !fullLines && lookAhead == 0;
-                    if (plain && request.targetOffset() == Integer.MAX_VALUE && !request.complete()) {
-                        EndLineWindow.Window window;
-                        try (var chunks = request.source().openLineChunks(request.line(), BOOTSTRAP_UNITS, work)) {
-                            window = EndLineWindow.read(chunks, width, 4, work);
-                        }
+                    if (plain && request.targetsEnd() && !request.complete()) {
+                        var window = endWindow(request, width, work);
                         if (window != null) {
                             int preparedLeft = Math.max(0, window.visualWidth() - Math.max(1, width) + 1);
                             var geometry = new LogTailView.LineGeometry(window.text(), window.sourceOffset(),
                                 window.sourceColumn()).copy(check);
                             geometry.visible(preparedLeft, width); geometry.prepared();
                             result.put(request.key(), new Entry(window.text(), window.sourceOffset() == 0, geometry,
-                                preparedLeft, width, request.targetOffset(), preparedLeft, window.sourceLength()));
+                                preparedLeft, width, request.targetOffset(), left, window.sourceLength()));
                             remaining -= window.text().length();
                             if (remaining <= 0) break;
                             continue;
@@ -269,7 +275,7 @@ final class PreviewReadCache implements AutoCloseable {
                         }
                         geometry.visible(preparedLeft, width); geometry.prepared();
                         result.put(request.key(), new Entry(request.text(), false, geometry, preparedLeft, width,
-                            request.targetOffset(), request.targetOffset() < 0 ? -1 : preparedLeft, request.sourceLength()));
+                            request.targetOffset(), left, request.sourceLength()));
                         remaining -= request.text().length();
                         if (remaining <= 0) break;
                         continue;
@@ -334,7 +340,7 @@ final class PreviewReadCache implements AutoCloseable {
                     }
                     geometry.prepared();
                     result.put(request.key(), new Entry(value, prefix.complete(), geometry, preparedLeft, width,
-                        request.targetOffset(), request.targetOffset() < 0 ? -1 : preparedLeft));
+                        request.targetOffset(), left));
                     remaining -= value.length();
                     if (remaining <= 0) break;
                 }
@@ -351,6 +357,20 @@ final class PreviewReadCache implements AutoCloseable {
             else failure = result.failure().getMessage();
             wakeup.run();
         });
+    }
+
+    private static EndLineWindow.Window endWindow(Request request, int width, StorageOperation work)
+        throws java.io.IOException {
+        var geometry = request.geometry();
+        if (geometry != null && request.sourceLength() >= 0 && !request.text().isEmpty()) {
+            int end = geometry.visualWidth();
+            if (end - Math.max(1, width) + 1 >= geometry.sourceColumn())
+                return new EndLineWindow.Window(request.text(), geometry.sourceOffset(), geometry.sourceColumn(),
+                    request.sourceLength(), end);
+        }
+        try (var chunks = request.source().openLineChunks(request.line(), BOOTSTRAP_UNITS, work)) {
+            return EndLineWindow.read(chunks, width, 4, work);
+        }
     }
 
     private static int prefixLimit(int left, int width, int target, int lookAhead) {

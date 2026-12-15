@@ -968,6 +968,74 @@ class LogModeWindowIntegrationTest {
         }
     }
 
+    @Test void shiftAfterAByteJumpSelectsAtTheExactColumnEvenAfterResizingNearEof() throws Exception {
+        var lines = new java.util.ArrayList<>(lines(55));
+        String prefix = String.join("\n", lines) + "\nbefore ";
+        lines.add("before 😀 after");
+        lines.add("LAST");
+        try (var window = new EditorWindowFixture(directory, false, lines)) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, KeyStroke.Key.L, Integer.toString(prefix.length() + 1));
+            pump(window, () -> log.browser.browsing() && !log.browser.reading());
+            window.resize(31, 120);
+            window.command(TuinkCommand.CURSOR_SELECT_RIGHT);
+            window.command(TuinkCommand.EDIT_COPY);
+            pump(window, () -> !window.host.clipboard.text().isEmpty());
+            assertEquals("😀", window.host.clipboard.text());
+        }
+    }
+
+    @Test void collapsingAByteSearchSelectionClearsItsHighlightButKeepsTheNextMatch() throws Exception {
+        String line = "before MATCH after MATCH";
+        try (var window = new EditorWindowFixture(directory, false, List.of(line))) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, KeyStroke.Key.T, "MATCH");
+            pump(window, () -> log.browser.browsing() && !log.browser.reading());
+            int row = rowContaining(window, line);
+            int first = window.screenRow(row).indexOf("MATCH");
+            var body = window.screenStyle(row, first - 1);
+            var hit = window.screenStyle(row, first);
+            assertNotEquals(body, hit);
+
+            window.command(TuinkCommand.CURSOR_SELECT_LEFT);
+            assertEquals(body, window.screenStyle(row, first + 4));
+            assertNotEquals(body, window.screenStyle(row, first));
+            for (int i = 0; i < 4; i++) window.command(TuinkCommand.CURSOR_SELECT_LEFT);
+            assertNull(log.activeRanges().selection());
+            assertEquals(body, window.screenStyle(row, first));
+
+            window.event(KeyStroke.of(KeyStroke.Key.T, KeyStroke.Modifier.CTRL));
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            pump(window, () -> screen(window).contains("байт " + line.lastIndexOf("MATCH") + " /"));
+            assertEquals(hit, window.screenStyle(row, window.screenRow(row).lastIndexOf("MATCH")));
+        }
+    }
+
+    @Test void shiftExtendsTheByteSearchHitAndSubsequentMovesKeepItsAnchor() throws Exception {
+        var lines = new java.util.ArrayList<>(lines(55));
+        lines.add("before MATCH after");
+        lines.add("LAST");
+        try (var window = new EditorWindowFixture(directory, false, lines)) {
+            window.command(TuinkCommand.VIEW_TOGGLE_LOG);
+            var log = awaitLog(window);
+            submit(window, KeyStroke.Key.T, "MATCH");
+            pump(window, () -> log.browser.browsing() && !log.browser.reading());
+            window.command(TuinkCommand.EDIT_COPY);
+            pump(window, () -> !window.host.clipboard.text().isEmpty());
+            assertEquals("MATCH", window.host.clipboard.text());
+            window.command(TuinkCommand.CURSOR_SELECT_END);
+            window.command(TuinkCommand.EDIT_COPY);
+            pump(window, () -> !window.host.clipboard.text().equals("MATCH"));
+            assertEquals("MATCH after", window.host.clipboard.text());
+            window.command(TuinkCommand.CURSOR_SELECT_LEFT);
+            window.command(TuinkCommand.EDIT_COPY);
+            pump(window, () -> !window.host.clipboard.text().equals("MATCH after"));
+            assertEquals("MATCH afte", window.host.clipboard.text());
+        }
+    }
+
     @Test void navigationWithoutVerticalMovementKeepsTheExactSeekPosition() throws Exception {
         try (var window = new EditorWindowFixture(directory, false, List.of("BEGIN", "UNIQUE", "MIDDLE", "LAST", ""))) {
             window.resize(24, 120);

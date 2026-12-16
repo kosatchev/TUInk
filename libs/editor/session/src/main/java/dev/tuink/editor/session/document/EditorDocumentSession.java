@@ -173,7 +173,7 @@ public final class EditorDocumentSession implements DocumentSaveSubject {
         if (backend.revision() != target.revision()) return rejected(target, DocumentCommandResult.RejectionReason.STALE_DOCUMENT);
         if (backend.stateRevision() != target.stateRevision()) return rejected(target, DocumentCommandResult.RejectionReason.STALE_DOCUMENT_STATE);
         if (backend.viewRevision(target.viewId()) != target.viewRevision()) return rejected(target, DocumentCommandResult.RejectionReason.STALE_VIEW);
-        if (io.busy() && mutatesDocument(command)) return rejected(target, DocumentCommandResult.RejectionReason.DOCUMENT_BUSY);
+        if (blockedBySave(command)) return rejected(target, DocumentCommandResult.RejectionReason.DOCUMENT_BUSY);
         return backend.execute(target, command);
     }
 
@@ -183,7 +183,7 @@ public final class EditorDocumentSession implements DocumentSaveSubject {
         Objects.requireNonNull(command, "command");
         DocumentCommandResult.RejectionReason reason = rejectPreparedTarget(target);
         if (reason != null) throw new IllegalStateException("Cannot prepare document command: " + reason);
-        if (io.busy() && mutatesDocument(command)) throw new IllegalStateException("Document is busy");
+        if (blockedBySave(command)) throw new IllegalStateException("Document is busy");
         return backend.prepareDocumentEdit(target, command);
     }
 
@@ -196,7 +196,7 @@ public final class EditorDocumentSession implements DocumentSaveSubject {
         DocumentCommandResult.RejectionReason reason = rejectPreparedTarget(target);
         if (reason != null) return rejected(target, reason);
         if (completion.cancelled()) return rejected(target, DocumentCommandResult.RejectionReason.CANCELLED);
-        if (io.busy() && completion.textChanged()) return rejected(target, DocumentCommandResult.RejectionReason.DOCUMENT_BUSY);
+        if (io.editsLocked() && completion.textChanged()) return rejected(target, DocumentCommandResult.RejectionReason.DOCUMENT_BUSY);
         if (!target.equals(completion.target())) throw new IllegalArgumentException("Prepared completion targets another command");
         return backend.acceptDocumentEdit(prepared, completion);
     }
@@ -211,9 +211,10 @@ public final class EditorDocumentSession implements DocumentSaveSubject {
         return null;
     }
 
-    private static boolean mutatesDocument(DocumentCommand command) {
-        if (command instanceof DocumentCommand.Input || command instanceof DocumentCommand.Paste
-            || command instanceof DocumentCommand.SetDocumentFormat) return true;
+    private boolean blockedBySave(DocumentCommand command) {
+        if (command instanceof DocumentCommand.SetDocumentFormat) return io.busy();
+        if (!io.editsLocked()) return false;
+        if (command instanceof DocumentCommand.Input || command instanceof DocumentCommand.Paste) return true;
         if (command instanceof DocumentCommand.Edit edit) {
             return edit.action() != DocumentCommand.EditAction.COPY && edit.action() != DocumentCommand.EditAction.SELECT_ALL;
         }
@@ -512,6 +513,7 @@ public final class EditorDocumentSession implements DocumentSaveSubject {
             this.prepared = prepared;
         }
 
+        @Override public boolean enableConcurrentEdits() { return prepared.enableConcurrentEdits(); }
         public SavedDocument write() throws IOException { return prepared.write(); }
         public SavedDocument writeWithOperation(StorageOperation operation) throws IOException {
             return prepared.writeWithOperation(operation);

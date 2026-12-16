@@ -11,8 +11,10 @@ import dev.tuink.editor.document.ImmutableLineSource;
 import dev.tuink.editor.document.ImmutableText;
 import dev.tuink.editor.document.TextReadPendingException;
 import dev.tuink.editor.storage.DocumentFileMetadata;
+import dev.tuink.tui.command.TuinkCommand;
 import java.io.InterruptedIOException;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -90,6 +92,33 @@ class PagedWindowInputIntegrationTest {
         } finally { source.release.countDown(); }
     }
 
+    @Test void finishingABackgroundSaveDoesNotDropInputWaitingForAPage() throws Exception {
+        var source = new DelayedSource();
+        var writes = new ArrayDeque<Runnable>();
+        try (var window = new EditorWindowFixture(directory, false, List.of("initial"), writes::add)) {
+            window.ui.gutterDiffModeSetting = GutterDiffMode.DISABLED;
+            var tab = window.active().tabSession();
+            tab.model().replaceLineSource(source, DocumentFileMetadata.newDocument(source.lineCount()));
+            window.event(new TextInput("edit "));
+            window.command(TuinkCommand.DOCUMENT_SAVE);
+            assertTrue(window.documentIo.busy());
+            tab.engine().moveCursorTo(new Position(49, 0));
+            window.event(KeyStroke.of(KeyStroke.Key.ARROW_DOWN));
+            assertTrue(source.started.await(2, TimeUnit.SECONDS));
+            window.event(new TextInput("X"));
+            Thread writer = new Thread(writes.removeFirst(), "test-save-worker");
+            writer.start();
+            writer.join(5000);
+            assertFalse(writer.isAlive());
+            window.frame();
+            source.release.countDown();
+            window.await(() -> !window.documentIo.busy() && tab.state().isDirty());
+            assertEquals("Xrow50", tab.model().getLine(50));
+            assertEquals("row49", tab.model().getLine(49));
+            assertEquals("row50", java.nio.file.Files.readAllLines(window.document).get(50));
+        } finally { source.release.countDown(); }
+    }
+
     private static final class DelayedSource implements ImmutableLineSource {
         private final Thread owner = Thread.currentThread();
         private final AtomicBoolean resident = new AtomicBoolean();
@@ -97,7 +126,7 @@ class PagedWindowInputIntegrationTest {
         private final CountDownLatch release = new CountDownLatch(1);
         @Override public int lineCount() { return 100; }
         @Override public ImmutableText lineText(int line) {
-            if (line == 50 && !resident.get()) throw new TextReadPendingException(operation -> {
+            if (line == 50 && Thread.currentThread() == owner && !resident.get()) throw new TextReadPendingException(operation -> {
                 assertNotSame(owner, Thread.currentThread(), "Page I/O must never run on the owner");
                 started.countDown();
                 try {

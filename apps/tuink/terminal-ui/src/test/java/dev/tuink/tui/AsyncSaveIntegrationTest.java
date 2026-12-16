@@ -34,7 +34,7 @@ class AsyncSaveIntegrationTest {
     @TempDir Path directory;
 
     @Test
-    void aQueuedSaveLocksOnlyItsDocumentAndPublishesTheResultOnTheOwnerTurn() throws Exception {
+    void aQueuedSaveKeepsLaterInputOnItsOwnTabAndWritesOnlyTheCapturedVersion() throws Exception {
         try (Scenario scenario = scenario()) {
             EditorWindowFixture window = scenario.window;
             window.event(new TextInput("draft "));
@@ -42,10 +42,9 @@ class AsyncSaveIntegrationTest {
             window.command(TuinkCommand.DOCUMENT_SAVE);
             assertTrue(window.documentIo.busy());
             assertEquals("original", Files.readString(window.document));
-            window.event(new TextInput("ignored"));
-            window.event(new PasteEvent("ignored", false));
-            window.command(TuinkCommand.EDIT_UNDO);
-            assertEquals(List.of("draft original"), saved.model().snapshotLines());
+            window.event(new TextInput("typed "));
+            window.event(new PasteEvent("pasted ", false));
+            assertEquals(List.of("draft typed pasted original"), saved.model().snapshotLines());
             var cursor = saved.state().getCursor();
             window.event(KeyStroke.of(KeyStroke.Key.ARROW_RIGHT));
             assertFalse(cursor.equals(saved.state().getCursor()));
@@ -57,10 +56,75 @@ class AsyncSaveIntegrationTest {
             assertTrue(saved.state().isDirty(), "worker completion cannot mutate the live document");
             window.frame();
             assertFalse(window.documentIo.busy());
-            assertFalse(saved.state().isDirty());
+            assertTrue(saved.state().isDirty());
+            assertEquals(List.of("draft typed pasted original"), saved.model().snapshotLines());
             assertTrue(other.state().isDirty());
             assertSame(other, window.active().tabSession());
             assertEquals(List.of("other draft"), other.model().snapshotLines());
+        }
+    }
+
+    @Test
+    void typingAfterSaveStartsANewUndoGroupAndTheNextSaveWritesIt() throws Exception {
+        try (Scenario scenario = scenario()) {
+            var window = scenario.window;
+            window.event(new TextInput("Q"));
+            window.command(TuinkCommand.DOCUMENT_SAVE);
+            window.event(new TextInput("BRAVO"));
+            scenario.finishOperation();
+            assertEquals("Qoriginal", Files.readString(window.document));
+            assertTrue(window.active().state().isDirty());
+            assertTrue(window.notification.message.contains("unsaved"), window.notification.message);
+            assertEquals("QBRAVOoriginal", window.active().tabSession().model().getLine(0));
+            window.command(TuinkCommand.EDIT_UNDO);
+            assertEquals("Qoriginal", window.active().tabSession().model().getLine(0));
+            assertFalse(window.active().state().isDirty());
+            window.command(TuinkCommand.EDIT_REDO);
+            assertTrue(window.active().state().isDirty());
+            window.command(TuinkCommand.DOCUMENT_SAVE);
+            scenario.finishOperation();
+            assertEquals("QBRAVOoriginal", Files.readString(window.document));
+            assertFalse(window.active().state().isDirty());
+        }
+    }
+
+    @Test
+    void quitAfterPublicationStillAsksAboutEditsMadeDuringTheWrite() throws Exception {
+        try (Scenario scenario = scenario()) {
+            var window = scenario.window;
+            window.ui.confirmOnCloseSetting = true;
+            window.event(new TextInput("draft "));
+            window.command(TuinkCommand.DOCUMENT_SAVE);
+            window.event(new TextInput("later "));
+            scenario.executor.runNextOnWorker();
+            window.command(TuinkCommand.APP_QUIT);
+            assertTrue(window.controller.running());
+            assertTrue(window.screenRow(window.rowStartingWith("Unsaved (1)")).contains("Discard"));
+            assertEquals("draft original", Files.readString(window.document));
+            window.event(new TextInput("y"));
+            scenario.finishOperation();
+            assertEquals("draft later original", Files.readString(window.document));
+            assertFalse(window.controller.running());
+        }
+    }
+
+    @Test
+    void saveAsRemainsExclusiveAcrossInspectionAndWriting() throws Exception {
+        try (Scenario scenario = scenario()) {
+            var window = scenario.window;
+            Path target = directory.resolve("copy.txt");
+            window.event(new TextInput("draft "));
+            SaveWorkflowIntegrationTest.submitFilename(window, target);
+            var io = window.active().documentSession().document().io();
+            assertTrue(io.editsLocked());
+            scenario.executor.runNextOnWorker();
+            window.frame();
+            assertTrue(io.editsLocked());
+            window.event(new TextInput("ignored"));
+            scenario.finishOperation();
+            assertFalse(io.editsLocked());
+            assertEquals("draft original", Files.readString(target));
+            assertEquals("draft original", window.active().tabSession().model().getLine(0));
         }
     }
 

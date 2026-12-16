@@ -20,6 +20,7 @@ import dev.tuink.editor.format.DocumentFormatSpec;
 import dev.tuink.editor.format.IndentationPolicy;
 import dev.tuink.editor.format.PreparedFormatChange;
 import dev.tuink.editor.storage.DocumentResource;
+import dev.tuink.editor.storage.DocumentCheckpoints;
 import dev.tuink.editor.storage.ResourceBinding;
 import dev.tuink.editor.storage.ResourceVersion;
 import dev.tuink.editor.storage.DocumentLoad;
@@ -1152,7 +1153,8 @@ public class EditorEngine {
         history.savedDocumentStateId = history.currentDocumentStateId;
         document.publishChange(views);
         history.checkpoints.restart();
-        captureCheckpoint(dev.tuink.editor.storage.DocumentCheckpoints.Kind.OPENED, null);
+        captureCheckpoint(DocumentCheckpoints.Kind.OPENED, null,
+            model.fileMetadata(), history.currentDocumentStateId, null);
     }
 
     private void setDocumentState(long id, boolean restored) {
@@ -1160,12 +1162,15 @@ public class EditorEngine {
         history.currentDocumentStateId = id;
     }
 
-    private void captureCheckpoint(dev.tuink.editor.storage.DocumentCheckpoints.Kind kind, dev.tuink.editor.document.ImmutableLineSource source) {
+    private void captureCheckpoint(DocumentCheckpoints.Kind kind, ImmutableLineSource source,
+                                   DocumentFileMetadata metadata, long stateId, DocumentCheckpoints.PendingSave pending) {
         if (!history.checkpoints.enabled()) return;
         try {
-            history.checkpoints.observeState(history.checkpointNamespace, history.currentDocumentStateId);
+            history.checkpoints.observeState(history.checkpointNamespace, stateId);
             history.checkpoints.capture(source == null ? model.captureLineSource() : source,
-                model.fileMetadata(), resourceBinding(), kind);
+                metadata, resourceBinding(), kind, pending);
+            if (stateId != history.currentDocumentStateId)
+                history.checkpoints.observeState(history.checkpointNamespace, history.currentDocumentStateId);
         } catch (OutOfMemoryError unavailable) { history.checkpoints.allocationFailure(); }
     }
 
@@ -1260,15 +1265,18 @@ public class EditorEngine {
         return new PreparedSave(preparation, new SaveAuthorization.Approved(inspection.target, replaceExternalChanges));
     }
 
-    /** Caller keeps document edits locked until the detached write completes. */
+    /** Publish the exact version written. An editable current-file save may finish behind the live history. */
     public void completeSaved(PreparedSave prepared, SavedDocument saved) {
         Objects.requireNonNull(prepared, "prepared");
         Objects.requireNonNull(saved, "saved");
         SavePreparation plan = prepared.preparation;
-        if (prepared.completed || !prepared.write.produced(saved) || !plan.belongsToUnchanged(this)) {
-            throw new IllegalStateException("Saved result does not belong to the unchanged document and write");
+        boolean valid = prepared.concurrentEdits ? plan.sameBinding(this) : plan.belongsToUnchanged(this);
+        if (prepared.completed || !prepared.write.produced(saved) || !valid) {
+            throw new IllegalStateException("Saved result does not belong to this document version and write");
         }
-        model.completeSave(saved);
+        boolean advanced = history.currentDocumentStateId != plan.stateId;
+        if (advanced) model.acceptSavedBaseline(saved);
+        else model.completeSave(saved);
         if (plan.convertedHistory != null) {
             history.undoStack = plan.convertedHistory;
             history.redoStack.clear();
@@ -1278,13 +1286,14 @@ public class EditorEngine {
         prepared.completed = true;
         state.setCurrentResource(saved.resource());
         state.setSaveDisposition(SaveDisposition.REPLACE_EXISTING);
-        state.setDirty(false);
-        breakCoalescing();
+        state.setDirty(advanced);
+        if (!advanced) breakCoalescing();
         document.baselines.savedLines = plan.request.lines();
         document.baselines.generation++;
         invalidateGutterDiff();
-        history.savedDocumentStateId = history.currentDocumentStateId;
-        captureCheckpoint(dev.tuink.editor.storage.DocumentCheckpoints.Kind.SAVED, plan.request.source());
+        history.savedDocumentStateId = plan.convertedHistory == null ? plan.stateId : plan.convertedStateId;
+        captureCheckpoint(DocumentCheckpoints.Kind.SAVED, plan.request.source(),
+            saved.metadata(), history.savedDocumentStateId, prepared.pendingCheckpoint);
         gutterDiff.gutterDiffLastRebuildAtNanos = 0L;
         document.recoveryGeneration++;
         document.reflectFileMetadata();
@@ -1497,8 +1506,11 @@ public class EditorEngine {
         public SaveDisposition disposition() { return request.disposition(); }
 
         private boolean belongsToUnchanged(EditorEngine engine) {
-            return owner == engine && Thread.currentThread() == ownerThread && engine.model.revision() == revision
-                && engine.history.currentDocumentStateId == stateId
+            return sameBinding(engine) && engine.model.revision() == revision && engine.history.currentDocumentStateId == stateId;
+        }
+
+        private boolean sameBinding(EditorEngine engine) {
+            return owner == engine && Thread.currentThread() == ownerThread
                 && Objects.equals(engine.state.getCurrentResource(), originalBinding.resource())
                 && engine.state.getSaveDisposition() == originalBinding.disposition()
                 && Objects.equals(engine.model.fileBaseline(), originalBaseline);
@@ -1524,11 +1536,26 @@ public class EditorEngine {
     public static final class PreparedSave {
         private final SavePreparation preparation;
         private final DocumentSavePlan.PreparedWrite write;
+        private final boolean currentFile;
+        private DocumentCheckpoints.PendingSave pendingCheckpoint;
+        private boolean concurrentEdits;
         private boolean completed;
 
         private PreparedSave(SavePreparation preparation, SaveAuthorization authorization) {
             this.preparation = preparation;
             this.write = preparation.plan.prepare(authorization);
+            this.currentFile = authorization instanceof SaveAuthorization.Current;
+        }
+
+        boolean enableConcurrentEdits() {
+            if (!currentFile || preparation.convertedHistory != null || completed
+                || !preparation.belongsToUnchanged(preparation.owner)) return false;
+            // Undo must be able to return to the exact snapshot even when typing continues immediately.
+            preparation.owner.breakCoalescing();
+            var history = preparation.owner.history;
+            pendingCheckpoint = history.checkpoints.beginSave(history.checkpointNamespace, preparation.stateId);
+            concurrentEdits = true;
+            return true;
         }
 
         /** Executes one detached write; its receipt is accepted only by this operation. */

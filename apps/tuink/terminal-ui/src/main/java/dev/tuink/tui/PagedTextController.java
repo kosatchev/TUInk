@@ -63,6 +63,12 @@ final class PagedTextController implements AutoCloseable {
     /** Includes a suspended input, even after its page has finished and awaits owner replay. */
     boolean busy() { requireOwner(); return pending != null || !inputs.isEmpty(); }
 
+    /** A command or its queued input still depends on the state captured before a worker read. */
+    boolean inputSuspended() {
+        requireOwner();
+        return pending != null && (pending.command || !inputs.isEmpty());
+    }
+
     /** Ready local input needs another owner turn without a physical-read retry delay. */
     boolean readyToReplay() { requireOwner(); return pending == null && !inputs.isEmpty(); }
 

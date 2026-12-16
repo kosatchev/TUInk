@@ -1594,9 +1594,13 @@ explorer state lasts for the current run. Loading uses the same background scann
 and bounded tree model as the file picker. File actions refresh affected directories
 immediately.
 
-Document reads and writes run in the background. During a save, the document
-being written allows navigation and copying; text edits and closing that tab
-wait until saving finishes or is cancelled. Other tabs remain usable. Esc cancels
+Document reads and writes run in the background. A regular `Ctrl+S` writes the
+version at the time of the command. You can keep editing. Later edits remain
+marked as unsaved, and Undo can take you back to the version on disk.
+Save again after the write finishes to include those edits.
+Save As, encoding conversion, overwrite confirmation and saves during close
+or quit keep the document locked for editing. Navigation, copying and other
+tabs remain available. Esc cancels
 file verification and preparation of the saved copy. Quit also cancels those
 steps and abandons a pending open before checking unsaved work. Once the final
 file update starts, quit waits up to five seconds for its outcome. A timeout

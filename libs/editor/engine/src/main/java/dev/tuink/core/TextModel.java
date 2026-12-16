@@ -939,8 +939,13 @@ public class TextModel {
     public void completeSave(SavedDocument saved) {
         Objects.requireNonNull(saved, "saved");
         DocumentFileMetadata metadata = requireCompatibleMetadata(saved.metadata(), lineCount());
-        DocumentOpenMode decoder = DocumentOpenMode.forMetadata(metadata);
+        acceptSavedBaseline(saved);
         fileMetadata = metadata;
+    }
+
+    /** New edits can have different line separators and even a different line count. */
+    void acceptSavedBaseline(SavedDocument saved) {
+        DocumentOpenMode decoder = DocumentOpenMode.forMetadata(saved.metadata());
         fileBaseline = saved.baseline();
         reopenMode = decoder;
     }

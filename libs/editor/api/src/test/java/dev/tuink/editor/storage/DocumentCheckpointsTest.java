@@ -8,6 +8,44 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class DocumentCheckpointsTest {
+    @Test void pendingSaveTracksItsDescendantsEvenAfterTheSourceStateLeavesTheCache() {
+        var history = new DocumentCheckpoints();
+        Object namespace = new Object();
+        history.enabled(true);
+        history.observeState(namespace, 1);
+        capture(history, ImmutableLineSources.fromStrings(List.of("opened")));
+        history.transition(namespace, 1, 2, false);
+        var save = history.beginSave(namespace, 2);
+        for (long id = 2; id < 4096; id++) history.transition(namespace, id, id + 1, false);
+
+        history.observeState(namespace, 2);
+        history.capture(ImmutableLineSources.fromStrings(List.of("saved")), DocumentFileMetadata.newDocument(1),
+            ResourceBinding.unbound(), DocumentCheckpoints.Kind.SAVED, save);
+        history.observeState(namespace, 4096);
+        capture(history, ImmutableLineSources.fromStrings(List.of("later")));
+        assertEquals(1, history.entries().get(1).derivedFromId());
+        assertEquals(2, history.entries().get(2).derivedFromId());
+    }
+
+    @Test void clearingHistoryDuringAWriteDisconnectsThePendingSource() {
+        var history = new DocumentCheckpoints();
+        Object namespace = new Object();
+        history.enabled(true);
+        history.observeState(namespace, 1);
+        var text = ImmutableLineSources.fromStrings(List.of("base"));
+        capture(history, text);
+        var save = history.beginSave(namespace, 1);
+        history.transition(namespace, 1, 2, false);
+        history.restart();
+        history.observeState(namespace, 1);
+        history.capture(text, DocumentFileMetadata.newDocument(1), ResourceBinding.unbound(),
+            DocumentCheckpoints.Kind.SAVED, save);
+        assertEquals(0, history.entries().getFirst().derivedFromId());
+        history.observeState(namespace, 2);
+        capture(history, ImmutableLineSources.fromStrings(List.of("later")));
+        assertEquals(0, history.entries().getLast().derivedFromId());
+    }
+
     @Test void sequentialEventsWithoutEditorStateDoNotInventCausalParents() {
         var history = new DocumentCheckpoints(); history.enabled(true);
         capture(history, ImmutableLineSources.fromStrings(List.of("first")));

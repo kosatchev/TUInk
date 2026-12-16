@@ -26,22 +26,54 @@ public final class DocumentCheckpoints {
         public String label() { return "L" + id; }
     }
     private record Part(Object identity, long bytes) {}
-    private record Retained(Entry entry, List<Part> parts, Object namespace, long stateId) {}
+    // States on the same branch share a source. A background save starts a new
+    // source with the old ID until its own checkpoint is successfully published.
+    private static final class Origin {
+        long id;
+        Origin(long id) { this.id = id; }
+    }
+    private static final Origin UNKNOWN = new Origin(0);
+    private record Retained(Entry entry, List<Part> parts, Object namespace, long stateId, Origin origin) {}
+    /** Owner-side identity for a single background write, without text or document references. */
+    public static final class PendingSave {
+        private final long stateId;
+        private final Origin origin;
+
+        private PendingSave(long stateId, long parent) {
+            this.stateId = stateId;
+            this.origin = new Origin(parent);
+        }
+    }
     private Thread owner;
     private List<Retained> retained = List.of();
     private List<Entry> entries = List.of();
     private boolean enabled, limited;
     private long nextId, lastAttemptId, revision;
     private Object stateNamespace;
-    private long stateId = -1, originId;
-    private final LinkedHashMap<Long, Long> origins = new LinkedHashMap<>();
+    private long stateId = -1;
+    private Origin origin = UNKNOWN;
+    private PendingSave pending;
+    private final LinkedHashMap<Long, Origin> origins = new LinkedHashMap<>();
     private static final int MAX_STATES = 1024;
 
     /** Captures only opaque state identity; no document, view or text is retained here. */
     public void observeState(Object namespace, long id) {
         requireOwner();
-        if (stateNamespace != namespace) { origins.clear(); originId = 0; stateId = -1; stateNamespace = namespace; }
-        if (stateId != id) { stateId = id; originId = enabled ? originFor(id) : 0; }
+        if (stateNamespace != namespace) { clearOrigins(); stateId = -1; stateNamespace = namespace; }
+        if (stateId != id) { stateId = id; origin = enabled ? originFor(id) : UNKNOWN; }
+    }
+    /** Fork only future edits from this exact state. An abandoned save keeps its previous source. */
+    public PendingSave beginSave(Object namespace, long id) {
+        if (!enabled) return null;
+        requireOwner();
+        try {
+            observeState(namespace, id);
+            var save = new PendingSave(id, origin.id);
+            remember(id, save.origin);
+            origin = save.origin;
+            pending = save;
+            return save;
+        } catch (OutOfMemoryError unavailable) { failed(); return null; }
     }
     /** New edits inherit their source; Undo/Redo resolves the restored state's source independently. */
     public void transition(Object namespace, long before, long after, boolean restored) {
@@ -49,31 +81,37 @@ public final class DocumentCheckpoints {
         requireOwner();
         try {
             if (stateNamespace != namespace) observeState(namespace, before);
-            long origin = restored ? originFor(after) : stateId == before ? originId : originFor(before);
-            stateId = after; originId = origin;
+            if (restored) origin = originFor(after);
+            else if (stateId != before) origin = originFor(before);
+            stateId = after;
             remember(after, origin);
-        } catch (OutOfMemoryError unavailable) { originId = 0; origins.clear(); failed(); }
+        } catch (OutOfMemoryError unavailable) { clearOrigins(); failed(); }
     }
-    private long originFor(long id) {
-        Long known = origins.get(id); if (known != null) return known;
+    private void clearOrigins() {
+        origins.clear();
+        pending = null;
+        origin = UNKNOWN;
+    }
+    private Origin originFor(long id) {
+        Origin known = origins.get(id); if (known != null) return known;
         for (int i = retained.size() - 1; i >= 0; i--) {
             var value = retained.get(i);
-            if (value.namespace() == stateNamespace && value.stateId() == id) return value.entry().id();
+            if (value.namespace() == stateNamespace && value.stateId() == id) return value.origin();
         }
-        return 0;
+        return UNKNOWN;
     }
-    private void remember(long id, long origin) {
+    private void remember(long id, Origin origin) {
         if (id < 0 || stateNamespace == null) return;
         origins.put(id, origin);
         if (origins.size() > MAX_STATES) origins.remove(origins.keySet().iterator().next());
     }
     /** Retained Preview can prove a shared captured state; unknown provenance stays unknown. */
     public void observeDetached(ImmutableLineSource text, DocumentFileMetadata metadata) {
-        requireOwner(); stateNamespace = null; stateId = -1; originId = 0; origins.clear();
+        requireOwner(); stateNamespace = null; stateId = -1; clearOrigins();
         for (int i = entries.size() - 1; i >= 0; i--) {
             var entry = entries.get(i);
             if (entry.text().contentIdentity() == text.contentIdentity() && sameFormat(entry.metadata(), metadata)) {
-                originId = entry.id(); break;
+                origin = retained.get(i).origin(); break;
             }
         }
     }
@@ -98,12 +136,16 @@ public final class DocumentCheckpoints {
         if (enabled == value) return;
         if (value && owner == null) owner = Thread.currentThread();
         enabled = value;
-        if (!value) { retained = List.of(); entries = List.of(); limited = false; failure = ""; lastAttemptId = originId = 0; origins.clear(); }
+        if (!value) clearHistory();
         revision++;
     }
     public void restart() {
         if (!enabled) return;
-        requireOwner(); retained = List.of(); entries = List.of(); limited = false; failure = ""; lastAttemptId = originId = 0; origins.clear(); revision++;
+        requireOwner(); clearHistory(); revision++;
+    }
+    private void clearHistory() {
+        retained = List.of(); entries = List.of(); limited = false; failure = "";
+        lastAttemptId = 0; clearOrigins();
     }
     public void allocationFailure() {
         requireOwner();
@@ -111,10 +153,15 @@ public final class DocumentCheckpoints {
         failed();
     }
     private void failed() {
+        pending = null;
         failure = "Local history could not retain this version: memory limit"; revision++;
     }
     /** Best-effort publication: optional history must never turn an already successful Save into failure. */
     public void capture(ImmutableLineSource text, DocumentFileMetadata metadata, ResourceBinding binding, Kind kind) {
+        capture(text, metadata, binding, kind, null);
+    }
+    public void capture(ImmutableLineSource text, DocumentFileMetadata metadata, ResourceBinding binding, Kind kind,
+                        PendingSave save) {
         requireOwner(); if (!enabled) return;
         long previous = lastAttemptId;
         if (nextId == Long.MAX_VALUE) { failed(); return; }
@@ -139,15 +186,24 @@ public final class DocumentCheckpoints {
                 if (seen.put(identity, Boolean.TRUE) == null)
                     parts.add(new Part(identity, span.source().retainedContentBytes()));
             }
-            var entry = new Entry(id, text, metadata, binding, kind, Instant.now(), previous, originId, fingerprint);
-            var next = new ArrayList<>(retained); next.add(new Retained(entry, List.copyOf(parts), stateNamespace, stateId));
+            boolean publish = save != null && save == pending && save.stateId == stateId && kind == Kind.SAVED;
+            Origin source = publish ? save.origin : origin;
+            var entry = new Entry(id, text, metadata, binding, kind, Instant.now(), previous, source.id, fingerprint);
+            Origin checkpoint = publish ? save.origin : new Origin(id);
+            var next = new ArrayList<>(retained);
+            next.add(new Retained(entry, List.copyOf(parts), stateNamespace, stateId, checkpoint));
             boolean pruned = limited;
             while (next.size() > MAX_ENTRIES || next.size() > 1 && additionalBytes(next) > MAX_ADDITIONAL_BYTES) {
                 next.remove(0); pruned = true;
             }
             var kept = List.copyOf(next); var values = kept.stream().map(Retained::entry).toList();
-            remember(stateId, id);
-            retained = kept; entries = values; originId = stateNamespace == null ? 0 : id; limited = pruned; failure = ""; revision++;
+            remember(stateId, checkpoint);
+            // No allocation from here on. Only descendants that inherited this
+            // save's origin see the new ID, including states restored by Redo.
+            checkpoint.id = id;
+            pending = null;
+            retained = kept; entries = values; origin = stateNamespace == null ? UNKNOWN : checkpoint;
+            limited = pruned; failure = ""; revision++;
         } catch (OutOfMemoryError | ArithmeticException unavailable) {
             failed();
         }
@@ -159,7 +215,7 @@ public final class DocumentCheckpoints {
         if (owner == null) owner = Thread.currentThread();
         enabled = true; retained = previous.retained; entries = previous.entries;
         nextId = previous.nextId; lastAttemptId = previous.lastAttemptId;
-        stateNamespace = null; stateId = -1; originId = 0; origins.clear();
+        stateNamespace = null; stateId = -1; clearOrigins();
         limited = previous.limited; failure = previous.failure; revision++;
     }
     private static long additionalBytes(List<Retained> versions) {

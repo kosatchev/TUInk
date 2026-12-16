@@ -513,6 +513,7 @@ public final class CoreDocumentBackend implements DocumentBackend {
             this.engine = engine;
             this.prepared = prepared;
         }
+        @Override public boolean enableConcurrentEdits() { return prepared.enableConcurrentEdits(); }
         @Override public SavedDocument write() throws IOException { return prepared.write(); }
         @Override public SavedDocument writeWithOperation(StorageOperation operation) throws IOException {
             return prepared.writeWithOperation(operation);

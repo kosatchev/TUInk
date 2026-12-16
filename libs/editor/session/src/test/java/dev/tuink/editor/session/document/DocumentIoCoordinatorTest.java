@@ -29,6 +29,131 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class DocumentIoCoordinatorTest {
     @Test
+    void editsBeforeTheWriteOrBeforeReceiptPublicationContinueTheSavedVersion() throws Exception {
+        for (boolean written : List.of(false, true)) {
+            var session = loadedWithHistory(new MemoryDocumentStorage());
+            input(session, "first ");
+            var io = session.io();
+            var work = io.beginBackgroundSave();
+            var receipt = written ? worker(work::perform) : null;
+            input(session, "second ");
+            assertInstanceOf(DocumentIoCoordinator.Saved.class, io.accept(work,
+                written ? receipt : worker(work::perform)));
+            saveCurrent(session);
+            var versions = session.localHistory().entries();
+            assertEquals(3, versions.size());
+            assertEquals(versions.get(1).id(), versions.get(2).previousId());
+            assertEquals(versions.get(1).id(), versions.get(2).derivedFromId());
+            assertEquals("first second original", versions.get(2).text().lineText(0).toString());
+        }
+    }
+
+    @Test
+    void undoingTheSaveSourceBeforePublicationKeepsARealBranch() throws Exception {
+        var session = loadedWithHistory(new MemoryDocumentStorage());
+        input(session, "first ");
+        var io = session.io();
+        var work = io.beginBackgroundSave();
+        assertInstanceOf(DocumentCommandResult.Applied.class, session.execute(session.defaultViewId(),
+            new DocumentCommand.Edit(DocumentCommand.EditAction.UNDO)));
+        input(session, "branch ");
+        assertInstanceOf(DocumentIoCoordinator.Saved.class, io.accept(work, worker(work::perform)));
+        saveCurrent(session);
+        var versions = session.localHistory().entries();
+        assertEquals(versions.get(1).id(), versions.get(2).previousId());
+        assertEquals(versions.get(0).id(), versions.get(2).derivedFromId());
+        assertEquals("branch original", versions.get(2).text().lineText(0).toString());
+    }
+
+    @Test
+    void aFailedOrCancelledSaveDoesNotCreateAnAncestor() throws Exception {
+        for (boolean cancel : List.of(false, true)) {
+            var storage = new MemoryDocumentStorage();
+            var session = loadedWithHistory(storage);
+            input(session, "first ");
+            var io = session.io();
+            var work = io.beginBackgroundSave();
+            input(session, "second ");
+            if (cancel) assertEquals(DocumentIoCoordinator.CancelResult.CANCELLED, io.cancel(work));
+            else {
+                storage.failNextWrite(MemoryDocumentStorage.WriteFailure.BEFORE_ENCODING);
+                assertInstanceOf(DocumentIoCoordinator.Failed.class, io.accept(work, worker(work::perform)));
+            }
+            saveCurrent(session);
+            var versions = session.localHistory().entries();
+            assertEquals(2, versions.size());
+            assertEquals(versions.get(0).id(), versions.get(1).derivedFromId());
+        }
+    }
+
+    private static EditorDocumentSession loadedWithHistory(MemoryDocumentStorage storage) throws Exception {
+        storage.put("source", "original".getBytes(StandardCharsets.UTF_8));
+        var session = EditorDocumentSession.create(new DocumentId("source"), List.of(""));
+        session.localHistory().enabled(true);
+        session.openPrepared(worker(() -> storage.load(storage.resource("source"), DocumentOpenMode.DETECT, false)));
+        return session;
+    }
+
+    private static void saveCurrent(EditorDocumentSession session) throws Exception {
+        var work = session.io().beginBackgroundSave();
+        assertInstanceOf(DocumentIoCoordinator.Saved.class, session.io().accept(work, worker(work::perform)));
+    }
+
+    @Test
+    void backgroundSaveTracksCapturedTextAndSeparatorsWhileLaterEditsStayDirty() throws Exception {
+        var storage = new MemoryDocumentStorage();
+        var session = loaded(storage, "source", "original\r\nend");
+        var history = session.localHistory();
+        history.enabled(true);
+        input(session, "first ");
+        var io = session.io();
+        var work = io.beginBackgroundSave();
+        assertTrue(io.busy());
+        assertFalse(io.editsLocked());
+        assertThrows(IllegalStateException.class, io::beginSave);
+        assertInstanceOf(DocumentCommandResult.Applied.class, session.execute(session.defaultViewId(),
+            new DocumentCommand.Paste("second\nthird ")));
+        var afterPaste = session.metadata();
+        var completion = worker(work::perform);
+        input(session, "last ");
+        assertInstanceOf(DocumentIoCoordinator.Saved.class, io.accept(work, completion));
+        assertEquals("first original\r\nend", text(storage, "source"));
+        assertEquals(List.of("first second", "third last original", "end"), session.snapshot().lines());
+        assertEquals(afterPaste, session.metadata());
+        assertTrue(session.status().dirty());
+        var saved = history.entries().get(0);
+        assertEquals(2, saved.text().lineCount());
+        assertEquals("first original", saved.text().lineText(0).toString());
+        assertEquals(List.of("\r\n"), saved.metadata().lineSeparators());
+        assertTrue(session.undo());
+        assertTrue(session.undo());
+        assertFalse(session.status().dirty());
+        assertTrue(session.redo());
+        assertTrue(session.status().dirty());
+        var next = io.beginBackgroundSave();
+        assertInstanceOf(DocumentIoCoordinator.Saved.class, io.accept(next, worker(next::perform)));
+        assertFalse(session.status().dirty());
+        assertEquals(3, history.entries().get(1).text().lineCount());
+        assertEquals(saved.id(), history.entries().get(1).derivedFromId());
+    }
+
+    @Test
+    void undoWhileWritingCannotMarkTheOlderTextCleanWhenTheReceiptArrives() throws Exception {
+        var storage = new MemoryDocumentStorage();
+        var session = loaded(storage, "source", "original");
+        input(session, "saving ");
+        var work = session.io().beginBackgroundSave();
+        assertInstanceOf(DocumentCommandResult.Applied.class, session.execute(session.defaultViewId(),
+            new DocumentCommand.Edit(DocumentCommand.EditAction.UNDO)));
+        assertInstanceOf(DocumentIoCoordinator.Saved.class, session.io().accept(work, worker(work::perform)));
+        assertEquals("saving original", text(storage, "source"));
+        assertEquals(List.of("original"), session.snapshot().lines());
+        assertTrue(session.status().dirty());
+        assertTrue(session.redo());
+        assertFalse(session.status().dirty());
+    }
+
+    @Test
     void currentSaveUsesOnlyDetachedIoAndPublishesTheOriginalSessionOnce() throws Exception {
         var storage = new MemoryDocumentStorage();
         var session = loaded(storage, "source", "original");

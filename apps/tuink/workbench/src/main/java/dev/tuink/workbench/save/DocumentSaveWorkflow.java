@@ -116,7 +116,7 @@ public final class DocumentSaveWorkflow {
         Document tab = context.activeDocument();
         try {
             context.services().prepare(tab);
-            return pending(new SaveRequest(tab, tab.subject().io().beginSave(), SaveQuestion.none(), SavePurpose.CURRENT));
+            return pending(new SaveRequest(tab, tab.subject().io().beginBackgroundSave(), SaveQuestion.none(), SavePurpose.CURRENT));
         } catch (IOException error) {
             if (error instanceof DocumentEncodingException) {
                 return offerUtf8(context, context.activeIndex(), SaveQuestion.targetName(), error, true);

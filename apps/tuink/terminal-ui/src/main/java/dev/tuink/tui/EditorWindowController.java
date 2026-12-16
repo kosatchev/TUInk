@@ -2004,7 +2004,16 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         return target == null || target.view().acceptsInput();
     }
 
-    @Override public boolean hasImmediateWork() { return pagedText.hasImmediateWork() || documentIo.ready() || notes.ready() || repository.ready() || fileHistoryRepository.ready() || historyComparisons.ready() || gitSelection.ready() || gitWrites.ready() || gitWorkflow.ready() || gitNetwork.ready() || gitMerge.ready() || gitStash.ready() || gitRewrite.ready() || gitRecovery.ready() || gitLocalTools.ready() || gitAdvanced.ready() || gitGutter.ready() || gitBlameReads.ready() || gitDocuments.ready(); }
+    @Override public boolean hasImmediateWork() { return pagedText.hasImmediateWork() || documentIoReady() || notes.ready() || repository.ready() || fileHistoryRepository.ready() || historyComparisons.ready() || gitSelection.ready() || gitWrites.ready() || gitWorkflow.ready() || gitNetwork.ready() || gitMerge.ready() || gitStash.ready() || gitRewrite.ready() || gitRecovery.ready() || gitLocalTools.ready() || gitAdvanced.ready() || gitGutter.ready() || gitBlameReads.ready() || gitDocuments.ready(); }
+
+    private boolean documentIoReady() {
+        if (!documentIo.ready()) return false;
+        if (!pagedText.inputSuspended()) return true;
+        // Publishing a savepoint changes the document state revision. Let this document's
+        // suspended command finish first so its stale-input guard does not drop the queue.
+        var subject = currentDocumentSubject();
+        return subject == null || !subject.io().writing() || subject.io().editsLocked();
+    }
 
     @Override
     public void prepareTurn() {
@@ -2043,7 +2052,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             }
         }
         synchronizeModalTarget();
-        while (documentIo.collect()) {
+        while (documentIoReady() && documentIo.collect()) {
             eventLoop.invalidate();
         }
         gitDocuments.settle();
@@ -2524,7 +2533,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (modal.isNone() && !ui().openFileMode && !uiSessionState.sidebar.focused
             && readOnly != null && readOnly.focusedField() != null) focus = ActiveSurface.Focus.EDITABLE_TEXT;
         boolean locked = readOnly != null || presentation instanceof TerminalEditorApp.EditorTab source
-            && (source.documentSession().document().io().busy() || formatWorkflow.affects(source.documentSession()));
+            && (source.documentSession().document().io().editsLocked() || formatWorkflow.affects(source.documentSession()));
         var language = presentationLanguage(presentation);
         return new ActiveSurface(presentation.presentationId(), kind, focus, scope,
             uiSessionState.readingModeSetting || kind != ActiveSurface.Kind.SOURCE, locked, documentIo.busy(),
@@ -8428,7 +8437,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             notice().info("A format operation is in progress; cancel it to resume editing");
             return true;
         }
-        if (!activeDocument().document().io().busy()) {
+        if (!activeDocument().document().io().editsLocked()) {
             return false;
         }
         notice().info("Saving this document; editing will resume when the write finishes");

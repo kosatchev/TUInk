@@ -181,9 +181,13 @@ requires a wider window before accepting the action.
 
 Interactive saves capture immutable text and file state on the owner thread,
 perform filesystem work in a background worker, and apply a matching successful
-result on the owner thread. The affected document cannot be edited or closed
-while its save is pending; navigation and other tabs remain usable. Only one
-document file operation is in flight, with no growing queue of captured drafts.
+result on the owner thread. A standalone save to the current file lets editing
+continue. The saved version forms an Undo boundary. Its receipt updates the
+on-disk baseline and the savepoint even if the buffer now has different text or
+line endings. Later edits remain unsaved. Save As, format conversion, overwrite
+approval and saves for close or quit keep their exclusive edit lock.
+Navigation and other tabs remain usable. Only one document file operation is
+in flight, with no growing queue of captured drafts.
 Path, saved-file baseline and savepoint change only after a successful write.
 The Format panel changes output metadata in memory as an undoable edit;
 it does not write the file. The separate Save as UTF-8 error flow publishes its

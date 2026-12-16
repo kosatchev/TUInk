@@ -48,14 +48,26 @@ public final class DocumentIoCoordinator {
     }
 
     public boolean busy() { requireOwner(); return active != null; }
+    /** File operations stay serialized even when ordinary editing can continue. */
+    public boolean editsLocked() { requireOwner(); return active != null && !active.concurrentEdits; }
     public boolean writing() { requireOwner(); return active != null && active.state == State.WRITING; }
 
     /** Captures current content and version; no provider call occurs here. */
     public Work beginSave() throws IOException {
+        return beginSave(false);
+    }
+
+    /** A standalone Save may keep accepting edits. Closing and retargeting require an exclusive write. */
+    public Work beginBackgroundSave() throws IOException {
+        return beginSave(true);
+    }
+
+    private Work beginSave(boolean allowEdits) throws IOException {
         requireAvailable();
         var prepared = operations.prepareSave();
         Operation operation = new Operation(nextId(), null);
         Work work = new Work(this, operation, prepared, subject.binding().resource());
+        operation.concurrentEdits = allowEdits && prepared.enableConcurrentEdits();
         operation.work = work;
         operation.state = State.WRITING;
         active = operation;
@@ -231,6 +243,7 @@ public final class DocumentIoCoordinator {
     private static final class Operation {
         private final long id;
         private final SaveDisposition disposition;
+        private boolean concurrentEdits;
         private State state;
         private Work work;
         private Confirmation confirmation;

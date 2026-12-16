@@ -19,6 +19,12 @@ public interface DocumentSaveOperations {
     void completeSaved(PreparedSave prepared, SavedDocument saved);
 
     interface PreparedSave {
+        /**
+         * Called on the owner before dispatching a standalone current-file write.
+         * Opt in only if the captured text is immutable and completion can advance
+         * its savepoint without replacing subsequent edits. Other writes stay exclusive.
+         */
+        default boolean enableConcurrentEdits() { return false; }
         SavedDocument write() throws IOException;
         default SavedDocument writeWithOperation(StorageOperation operation) throws IOException {
             operation.beginPublication();

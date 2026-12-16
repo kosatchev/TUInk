@@ -34,7 +34,8 @@ final class SaveTargetPolicy {
 
     static String savedMessage(EditorState state) {
         return "Saved " + dev.tuink.tui.ui.NotificationPresentation.path(JvmDocumentStorage.pathOf(state.getCurrentResource()))
-            + " [" + state.getFileEncoding().displayName() + "]";
+            + " [" + state.getFileEncoding().displayName() + "]"
+            + (state.isDirty() ? " · Newer edits are unsaved" : "");
     }
 
     static String saveErrorMessage(IOException e) {

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.geometry.Rect;
+import dev.tuiframe.input.PasteEvent;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.editor.format.DocumentEncoding;
@@ -128,6 +129,26 @@ class DocumentFormatIntegrationTest {
             assertTrue(window.controller.notificationState().message.contains(window.document.getFileName().toString()));
             assertTrue(window.controller.notificationState().message.contains("U+1F600"));
             assertNull(owner.uiState().formatDialog.error, "the hidden dialog must not receive a second copy");
+        }
+    }
+
+    @Test
+    void truncatedPasteCannotDismissOrConfirmDiscardWhenReopening() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
+            window.event(new TextInput("draft "));
+            window.command(TuinkCommand.DOCUMENT_REOPEN_ENCODING);
+            window.command(TuinkCommand.DOCUMENT_FORMAT_APPLY);
+            var draft = window.active().uiState().formatDialog;
+            assertTrue(draft.confirmDiscard);
+            window.event(new PasteEvent("partial", true));
+            assertSame(draft, window.active().uiState().formatDialog);
+            window.event(KeyStroke.of(KeyStroke.Key.TAB, KeyStroke.Modifier.SHIFT));
+            assertEquals(DocumentFormatDialogView.Target.APPLY, draft.focus.focused().orElseThrow());
+            window.event(new PasteEvent("partial", true));
+            assertSame(draft, window.active().uiState().formatDialog);
+            assertFalse(window.documentIo.busy());
+            assertTrue(window.active().state().isDirty());
+            assertEquals(List.of("draft original"), window.active().tabSession().model().snapshotLines());
         }
     }
 

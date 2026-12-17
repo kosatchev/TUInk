@@ -7,6 +7,7 @@ import dev.tuiframe.explorer.file.ExplorerFileService;
 import dev.tuiframe.explorer.file.PathLabels;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.input.KeyStroke;
+import dev.tuiframe.input.PasteEvent;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.tui.command.TuinkCommand;
@@ -21,6 +22,30 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class ExplorerDestinationViewTest {
     @TempDir Path directory;
+
+    @ParameterizedTest
+    @EnumSource(value = ExplorerFileService.Action.class, names = {"RENAME", "CREATE_FILE", "CREATE_DIRECTORY"})
+    void rejectedNameBlocksEnterAndTheButtonUntilEdited(ExplorerFileService.Action action) throws Exception {
+        var viewport = new Rect(0, 0, 100, 30);
+        var capture = new WindowPointerCapture();
+        Path file = Files.writeString(directory.resolve("source"), "text");
+        try (var state = new ExplorerFileDialogView.State(action, file, directory)) {
+            var before = ExplorerFileDialogView.place(state, viewport);
+            before.handle(new TextInput("old-name"), capture, this);
+            state.field.selectAll();
+            before.handle(new PasteEvent("partial", true), capture, this);
+            assertEquals("old-name", state.field.text());
+            assertEquals(ExplorerFileDialogView.Action.NONE, before.handle(KeyStroke.of(KeyStroke.Key.ENTER), capture, this));
+            assertFalse(state.destinationAllowed());
+            assertNotNull(state.error);
+            var after = ExplorerFileDialogView.place(state, viewport);
+            assertFalse(after.scope().target(ExplorerFileDialogView.Target.APPLY).orElseThrow().enabled());
+            after.handle(new TextInput("corrected"), capture, this);
+            assertTrue(state.destinationAllowed());
+            assertEquals("corrected", state.field.text());
+            assertEquals(ExplorerFileDialogView.Action.APPLY, after.handle(KeyStroke.of(KeyStroke.Key.ENTER), capture, this));
+        }
+    }
 
     @ParameterizedTest
     @EnumSource(value = ExplorerFileService.Action.class, names = {"COPY", "MOVE"})
@@ -96,6 +121,13 @@ class ExplorerDestinationViewTest {
             Path destination = directory.resolve("d00");
             assertEquals(destination, dialog.destinationFolder());
             window.event(KeyStroke.of(KeyStroke.Key.L, KeyStroke.Modifier.CTRL));
+            window.event(new PasteEvent("partial", true));
+            assertFalse(dialog.destinationAllowed());
+            window.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            assertFalse(dialog.destinationAllowed());
+            assertEquals(ExplorerFileDialogView.Target.FIELD, dialog.focus.focused().orElseThrow());
+            dialog.setFullPath(true);
+            assertFalse(dialog.destinationAllowed());
             window.event(new TextInput("unfinished destination"));
             var tree = ExplorerFileDialogView.place(dialog, new Rect(0, 0, window.width, window.height)).tree().contentBounds();
             window.event(new PointerEvent(tree.y() + 1, tree.x() + 4,

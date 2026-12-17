@@ -12,13 +12,20 @@ import dev.tuiframe.input.TuiInputEvent;
 import dev.tuiframe.widget.InteractionResult;
 import dev.tuiframe.widget.TextField;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /** Shared field editing and admission; owners supply their action mapping, focus and query policy. */
 final class FieldInputDispatcher {
     static final int MEMORY_BOUNDED = Integer.MAX_VALUE;
     sealed interface CommandResult { }
-    record Applied(boolean valueChanged, boolean inputRejected) implements CommandResult { }
+    record Applied(boolean valueChanged, boolean inputRejected) implements CommandResult {
+        /** Clipboard commands and widget edits report the same field outcomes. */
+        void reportTo(Consumer<TextField.Action> handler) {
+            if (inputRejected) handler.accept(TextField.Action.INPUT_REJECTED);
+            else if (valueChanged) handler.accept(TextField.Action.VALUE_CHANGED);
+        }
+    }
     record Forward(KeyStroke event) implements CommandResult { }
     enum Unhandled implements CommandResult { INSTANCE }
 
@@ -31,8 +38,11 @@ final class FieldInputDispatcher {
             if (command == TuinkCommand.EDIT_PASTE && exceeds(field, clipboard.text(), maxUtf16))
                 return new Applied(false, true);
             String before = field.text();
+            boolean replacing = command == TuinkCommand.EDIT_PASTE && field.hasSelection();
             var result = FieldClipboard.handle(command, field, clipboard);
-            return new Applied(!before.equals(field.text()), result == FieldClipboard.Result.INPUT_REJECTED);
+            // TextField also reports VALUE_CHANGED when an accepted edit replaces a selection verbatim.
+            boolean edited = replacing && !field.hasSelection() || !before.equals(field.text());
+            return new Applied(edited, result == FieldClipboard.Result.INPUT_REJECTED);
         }
         if (ControlCommandRouter.unsupportedLocally(command)) return new Applied(false, false);
         return ControlCommandRouter.eventFor(command).<CommandResult>map(Forward::new).orElse(Unhandled.INSTANCE);
@@ -41,9 +51,11 @@ final class FieldInputDispatcher {
     static <A> InteractionResult<A> event(TextField field, TuiInputEvent event, int maxUtf16,
         Function<TuiInputEvent, InteractionResult<A>> dispatch, A rejectedAction) {
         Objects.requireNonNull(event); Objects.requireNonNull(dispatch); Objects.requireNonNull(rejectedAction);
+        // Only a field can reject an edit. Other controls use output to signal activation.
+        if (event instanceof PasteEvent paste && paste.truncated())
+            return field == null ? InteractionResult.handled() : InteractionResult.output(rejectedAction);
         String insertion = event instanceof TextInput text ? text.text() : event instanceof PasteEvent paste ? paste.text() : null;
-        if (event instanceof PasteEvent paste && paste.truncated()
-            || field != null && insertion != null && exceeds(field, insertion, maxUtf16))
+        if (field != null && insertion != null && exceeds(field, insertion, maxUtf16))
             return InteractionResult.output(rejectedAction);
         return dispatch.apply(event);
     }

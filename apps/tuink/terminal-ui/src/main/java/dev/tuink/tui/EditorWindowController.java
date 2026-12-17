@@ -3254,9 +3254,13 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             return true;
         }
         if (action == SearchBarView.Action.INPUT_REJECTED) {
+            host.searchFocusManager().focused().filter(SearchController::isSearchFieldFocus)
+                .ifPresent(ui().rejectedSearchFields::add);
             notice().error("Text is too large; nothing changed");
             return true;
         }
+        if (action == SearchBarView.Action.QUERY_CHANGED) ui().rejectedSearchFields.remove(SearchFocus.FIND);
+        if (action == SearchBarView.Action.REPLACEMENT_CHANGED) ui().rejectedSearchFields.remove(SearchFocus.REPLACE);
         SearchFocus toggle = TerminalEditorApp.toggleTarget(action);
         if (toggle != null) {
             ui().searchUi = SearchController.toggleFocusedSearchOption(ui().searchUi, toggle);
@@ -3272,8 +3276,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (command.editsDocumentText() && rejectSavingDocumentEdit()) {
             return;
         }
-        if ((command == TuinkCommand.SEARCH_REPLACE || command == TuinkCommand.SEARCH_REPLACE_ALL)
-            && (searchBarPlacement == null || !searchBarPlacement.replacementContextVisible())) {
+        boolean replacing = command == TuinkCommand.SEARCH_REPLACE || command == TuinkCommand.SEARCH_REPLACE_ALL;
+        if (replacing && (searchBarPlacement == null || !searchBarPlacement.replacementContextVisible())) {
             notice().warning("Enlarge terminal to show Find and Replace fields before replacing");
             return;
         }
@@ -3283,6 +3287,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 (command == TuinkCommand.CURSOR_PAGE_UP ? -1 : 1) * Math.max(1, contentRows),
                 uiSessionState.tabWidthSetting);
             viewportController.onCommandResult(ViewportController.CursorPolicy.PAGE_SCROLL);
+            return;
+        }
+        if (source.rejectedSearchFields.contains(SearchFocus.FIND)
+            || replacing && source.rejectedSearchFields.contains(SearchFocus.REPLACE)) {
+            String field = source.rejectedSearchFields.contains(SearchFocus.FIND) ? "Find" : "Replace";
+            notice().error("Input rejected. Edit " + field + " or reopen search to use the previous text");
             return;
         }
         if (SearchController.isSearchActionFocus(host.searchFocusManager().focused().orElse(null))) {
@@ -3456,6 +3466,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             // explicit search result replaces its search session; tab navigation does not.
             destination.searchQueryInput = query;
             destination.searchReplaceInput = replacement;
+            destination.rejectedSearchFields.clear();
+            destination.rejectedSearchFields.addAll(source.rejectedSearchFields);
             destination.searchUi = source.searchUi;
             destination.searchMode = source.searchMode;
             destination.searchEditorFocused = source.searchEditorFocused;
@@ -3798,7 +3810,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 if (inputEvent instanceof PointerEvent pointer && pointer.kind() == PointerEvent.Kind.PRESS
                     && pointer.button() == PointerEvent.Button.RIGHT && uiSessionState.rightClickClipboardSetting
                     && clipboardFieldPointer(pointer, dialog.scope(), dialog.state().focus,
-                        id -> Optional.ofNullable(dialog.state().field(id)), () -> {})) return WindowInput.Consumed.INSTANCE;
+                        dialog.state().fields::field, () -> {})) return WindowInput.Consumed.INSTANCE;
                 TuiInputEvent event = binding == null ? inputEvent
                     : ControlCommandRouter.eventFor(navigationCommand).<TuiInputEvent>map(key -> key).orElse(inputEvent);
                 notes.dialog(dialog.handle(event, pointerCapture, this));
@@ -3850,7 +3862,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 if (inputEvent instanceof PointerEvent pointer && pointer.kind() == PointerEvent.Kind.PRESS
                     && pointer.button() == PointerEvent.Button.RIGHT && uiSessionState.rightClickClipboardSetting
                     && clipboardFieldPointer(pointer, dialog.scope(), dialog.state().focus,
-                        id -> Optional.ofNullable(dialog.state().field(id)), () -> {})) return WindowInput.Consumed.INSTANCE;
+                        dialog.state().fields::field, () -> {})) return WindowInput.Consumed.INSTANCE;
                 TuiInputEvent event = binding == null ? inputEvent
                     : ControlCommandRouter.eventFor(navigationCommand).<TuiInputEvent>map(key -> key).orElse(inputEvent);
                 finishProjectSearchSettings(dialog.handle(event, pointerCapture, this));
@@ -7350,20 +7362,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (availability == TuinkCommand.UI_ESCAPE || availability == TuinkCommand.APP_QUIT) { cancelGitDialog(); return; }
             if(draft.mode==GitDialogs.Mode.AUTH&&(availability==TuinkCommand.EDIT_COPY||availability==TuinkCommand.EDIT_CUT))return;
             if (draft.busy || draft.loading) return;
-            String previousFieldText=draft.focusedField()==null?null:draft.focusedField().text();
             if (readSystemClipboard && availability == TuinkCommand.EDIT_PASTE && surface.editableField()) {
                 systemClipboard.paste(clipboardTarget(key, surface), () -> executeResolvedCommand(key, false)); return;
             }
-            if (availability == TuinkCommand.EDIT_PASTE && draft.descriptionFocused()) {
-                if ((long) draft.description().text().length() + host.clipboard.text().length() > 64 * 1024 || !draft.description().paste(host.clipboard.text())) draft.error = "Text input exceeds 64 KiB";
-            } else {
-                var editing = FieldInputDispatcher.command(availability, draft.focusedField(), host.clipboard, 64 * 1024);
-                if (editing instanceof FieldInputDispatcher.Applied applied) {
-                    if (applied.inputRejected()) draft.error = "Text input exceeds 64 KiB";
-                    if(!Objects.equals(previousFieldText,draft.focusedField()==null?null:draft.focusedField().text()))draft.network().plan=null;draft.merge().plan=null;
-                } else if (editing instanceof FieldInputDispatcher.Forward forward && windowLayers != null && windowLayers.gitDialog() != null)
-                    handleGitDialog(windowLayers.gitDialog().handle(forward.event(), pointerCapture, this));
-            }
+            var dialog = windowLayers == null ? null : windowLayers.gitDialog();
+            if (dialog != null) handleGitDialog(dialog.command(availability, host.clipboard, pointerCapture, this));
             eventLoop.invalidate(); return;
         }
         if (modalState().isNotesDialog()) {
@@ -7374,10 +7377,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (readSystemClipboard && availability == TuinkCommand.EDIT_PASTE && surface.editableField()) {
                 systemClipboard.paste(clipboardTarget(key, surface), () -> executeResolvedCommand(key, false)); return;
             }
-            var editing = FieldInputDispatcher.command(availability, draft.focusedField(), host.clipboard, 16 * 1024);
-            if (editing instanceof FieldInputDispatcher.Applied applied) {
-                if (applied.inputRejected()) draft.error = "Input too large";
-            } else if (editing instanceof FieldInputDispatcher.Forward forward && windowLayers != null && windowLayers.notesDialog() != null)
+            var editing = draft.fields.command(availability, host.clipboard);
+            if (editing instanceof FieldInputDispatcher.Forward forward && windowLayers != null && windowLayers.notesDialog() != null)
                 notes.dialog(windowLayers.notesDialog().handle(forward.event(), pointerCapture, this));
             eventLoop.invalidate(); return;
         }
@@ -7387,10 +7388,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 systemClipboard.paste(clipboardTarget(key, surface), () -> executeResolvedCommand(key, false)); return;
             }
             var draft = uiSessionState.searchSettingsDialog;
-            var editing = FieldInputDispatcher.command(availability, draft.focusedField(), host.clipboard, 4096);
-            if (editing instanceof FieldInputDispatcher.Applied applied) {
-                if (applied.inputRejected()) draft.error = "Input too large";
-            } else if (availability == TuinkCommand.UI_ESCAPE || availability == TuinkCommand.APP_QUIT)
+            var editing = draft.fields.command(availability, host.clipboard);
+            if (availability == TuinkCommand.UI_ESCAPE || availability == TuinkCommand.APP_QUIT)
                 finishProjectSearchSettings(ProjectSearchSettingsDialog.Action.CANCEL);
             else if (editing instanceof FieldInputDispatcher.Forward forward && windowLayers != null && windowLayers.searchSettings() != null)
                 finishProjectSearchSettings(windowLayers.searchSettings().handle(forward.event(), pointerCapture, this));
@@ -7621,7 +7620,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 explorerFiles.dialog().field, host.clipboard, FieldInputDispatcher.MEMORY_BOUNDED)
                 : FieldInputDispatcher.Unhandled.INSTANCE;
             if (editing instanceof FieldInputDispatcher.Applied applied) {
-                explorerFiles.dialog().error = applied.inputRejected() ? "Text input rejected" : null;
+                applied.reportTo(explorerFiles.dialog()::fieldAction);
             } else if (resolvedCommand == TuinkCommand.APP_QUIT || resolvedCommand == TuinkCommand.UI_ESCAPE) {
                 closeExplorerFileDialog();
             } else if (windowLayers != null && windowLayers.explorerDialog() != null) {
@@ -7640,11 +7639,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             if (resolvedCommand == TuinkCommand.APP_QUIT) closeFormatDialog();
             else if (handleFormatCommand(resolvedCommand)) return;
             else {
-                var editing = FieldInputDispatcher.command(resolvedCommand, ui().formatDialog.focusedField(), host.clipboard, 16);
-                if (editing instanceof FieldInputDispatcher.Applied applied) {
-                    ui().formatDialog.error = applied.inputRejected() ? "Input too large" : null;
-                    eventLoop.invalidate(); return;
-                }
+                var draft = ui().formatDialog;
+                var editing = draft.busy ? FieldInputDispatcher.Unhandled.INSTANCE
+                    : draft.fields.command(resolvedCommand, host.clipboard);
+                if (editing instanceof FieldInputDispatcher.Applied) return;
                 KeyStroke control = editing instanceof FieldInputDispatcher.Forward forward ? forward.event()
                     : ControlCommandRouter.eventFor(resolvedCommand).orElse(null);
                 if (control != null && formatPlacement != null) {
@@ -7704,6 +7702,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (focusUi().blockingContentFocused
             && TerminalEditorApp.modalInputKind(modalState(), ui().openFileMode) != ModalInputPolicy.Kind.NONE) {
             if (!handleApplicationCommand(resolvedCommand)) dispatchContentInput(key);
+            return;
+        }
+        if (modalState().isSaveAs() && resolvedCommand == TuinkCommand.EDIT_INSERT_NEWLINE && ui().filenameRejected) {
+            notice().error("Input rejected. Edit the filename or reopen Save As before saving");
             return;
         }
         ConfirmChoice routedConfirmDecision = resolvedCommand == null ? null : confirmationChoice(resolvedCommand);
@@ -9038,12 +9040,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var result = dispatchInputAction(command);
         viewportController.onCommandResult(result.viewportPolicy());
         if (result.intent() == InputActionDispatcher.Intent.FIND) {
+            if (!ui().searchMode) ui().rejectedSearchFields.clear();
             ui().searchMode = true; ui().searchEditorFocused = false;
             String selectedQuery = SearchSelection.prefill(model, state);
             if (selectedQuery != null && !ui().searchQueryInput.set(selectedQuery)) {
                 ui().searchMode = false; host.searchFocusManager().deactivate(TerminalEditorApp.SEARCH_SCOPE_ID);
                 searchBarPlacement = null; notice().error("Not enough memory to open Find with the selected text"); return;
             }
+            if (selectedQuery != null) ui().rejectedSearchFields.remove(SearchFocus.FIND);
             host.focusSearch(searchBarPlacement, SearchFocus.FIND);
         }
         if (result.statusMessage() != null) {
@@ -9058,8 +9062,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private TuinkCommand applySaveAsFieldAction(SaveAsBarView.Action action, String before) {
         if (action == SaveAsBarView.Action.SUBMIT_REJECTED) {
             if (notice().message == null) notice().warning("Enlarge terminal to show the filename before saving");
-        } else if (action == SaveAsBarView.Action.INPUT_REJECTED) notice().error("Text is too large; nothing changed");
-        else if (action == SaveAsBarView.Action.VALUE_CHANGED) {
+        } else if (action == SaveAsBarView.Action.INPUT_REJECTED) {
+            ui().filenameRejected = true;
+            notice().error("Text is too large; nothing changed");
+        } else if (action == SaveAsBarView.Action.VALUE_CHANGED) {
+            ui().filenameRejected = false;
             if (!before.equals(ui().saveAsInput.text())) { ui().filenameRevision++; notice().clear(); }
             if (sessionContext.active() != null) saveAsSuggestions.rememberDraft(sessionContext.active().tabSession(), ui().saveAsInput.text());
         } else if (action == SaveAsBarView.Action.SUBMITTED) return TuinkCommand.EDIT_INSERT_NEWLINE;

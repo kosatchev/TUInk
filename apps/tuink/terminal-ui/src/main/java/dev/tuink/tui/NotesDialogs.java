@@ -39,11 +39,13 @@ final class NotesDialogs {
     }
     static final class State {
         final Mode mode;
-        final TextField title = new TextField(), tags = new TextField(), notesDirectory = new TextField(),
-            attachmentsDirectory = new TextField(), file = new TextField();
         final FocusManager<Target> focus = new FocusManager<>();
         boolean favorite, deleted, automatic, busy, editable = true;
         String error, warning;
+        final DialogFields<Target> fields = new DialogFields<>(Target.class, focus, 16 * 1024, message -> error = message);
+        final TextField title = fields.add(Target.TITLE), tags = fields.add(Target.TAGS),
+            notesDirectory = fields.add(Target.NOTES_DIRECTORY), attachmentsDirectory = fields.add(Target.ATTACHMENTS_DIRECTORY),
+            file = fields.add(Target.FILE);
         final Instant created, modified;
         private List<String> attachmentNames = List.of();
         private List<Attachment> attachmentRows = List.of();
@@ -94,14 +96,7 @@ final class NotesDialogs {
                 .forEach(tag -> options.add(new DropDown.Option<>(tag, tag)));
             existingTags = options.size() == 1 ? null : new DropDown<>(options, "");
         }
-        TextField field(Target target) {
-            if (target == null) return null;
-            return switch (target) {
-                case TITLE -> title; case TAGS -> tags; case NOTES_DIRECTORY -> notesDirectory;
-                case ATTACHMENTS_DIRECTORY -> attachmentsDirectory; case FILE -> file; default -> null;
-            };
-        }
-        TextField focusedField() { return field(focus.focused().orElse(null)); }
+        TextField focusedField() { return fields.focused(); }
         Draft draft() {
             return new Draft(title.text(), parseTags(tags.text()), favorite, deleted, attachmentNames,
                 notesDirectory.text(), attachmentsDirectory.text(), automatic);
@@ -125,12 +120,17 @@ final class NotesDialogs {
             if (existingTags == null || existingTags.value().isEmpty()) return;
             try {
                 LinkedHashSet<String> selected = new LinkedHashSet<>(parseTags(tags.text()));
-                selected.add(existingTags.value()); tags.set(tagText(List.copyOf(selected))); error = null;
+                if (selected.add(existingTags.value())) {
+                    boolean accepted = tags.set(tagText(List.copyOf(selected)));
+                    fields.edit(Target.TAGS, accepted ? TextField.Action.VALUE_CHANGED : TextField.Action.INPUT_REJECTED);
+                }
             } catch (IllegalArgumentException invalid) { error = invalid.getMessage(); }
             existingTags.setValue("");
         }
-        private Action activate(Target target) {
+        private Action activate(Target target, FocusScope<Target, Runnable> scope) {
             if (target == Target.CANCEL) return new Action(Kind.CANCEL, null, null);
+            if ((target == Target.APPLY || target == Target.ATTACHMENTS || target == Target.ADD)
+                && fields.focusRejected(scope)) return Action.NONE;
             if (target == Target.APPLY) {
                 error = validationError();
                 return error == null && editable ? new Action(Kind.APPLY, draft(), null) : Action.NONE;
@@ -230,8 +230,8 @@ final class NotesDialogs {
         int x = bounds.x() + 2, y = bounds.y() + 2;
         if (!compact) {
             if (state.mode == Mode.NEW || state.mode == Mode.PROPERTIES) {
-                field(targets, labels, Target.TITLE, state.title, "Title: ", x, y++, width - 4, space, enabled);
-                field(targets, labels, Target.TAGS, state.tags, "Tags: ", x, y++, width - 4, space, enabled);
+                field(targets, labels, Target.TITLE, state.fields, "Title: ", x, y++, width - 4, space, enabled);
+                field(targets, labels, Target.TAGS, state.fields, "Tags: ", x, y++, width - 4, space, enabled);
                 if (state.existingTags != null) {
                     existing = state.existingTags.layout(new Rect(x, y, Math.min(width - 4, state.existingTags.width()), 1), viewport);
                     targets.add(new RoutedTarget<>(Target.EXISTING_TAG, existing.mapOutput(action -> (Runnable) () -> {
@@ -248,8 +248,8 @@ final class NotesDialogs {
                 }
                 labels.add(new Label(bounds.bottomExclusive() - 4, "Tags: commas separate names; quote names containing commas"));
             } else if (state.mode == Mode.SETTINGS) {
-                field(targets, labels, Target.NOTES_DIRECTORY, state.notesDirectory, "Notes: ", x, y++, width - 4, space, enabled);
-                field(targets, labels, Target.ATTACHMENTS_DIRECTORY, state.attachmentsDirectory, "Attachments: ", x, y++, width - 4, space, enabled);
+                field(targets, labels, Target.NOTES_DIRECTORY, state.fields, "Notes: ", x, y++, width - 4, space, enabled);
+                field(targets, labels, Target.ATTACHMENTS_DIRECTORY, state.fields, "Attachments: ", x, y++, width - 4, space, enabled);
                 check(targets, Target.AUTOMATIC, "Open this folder in Notes automatically", state.automatic, () -> state.automatic = !state.automatic, x, y++, space, enabled);
                 labels.add(new Label(y, "Paths are relative to this folder; use . for its root"));
             } else if (state.mode == Mode.DELETE) {
@@ -273,7 +273,7 @@ final class NotesDialogs {
                     else if (action instanceof ListView.ItemPressed pressed) state.attachmentState = pressed.state();
                 }), space, true, !state.busy));
                 y = bounds.bottomExclusive() - 6;
-                field(targets, labels, Target.FILE, state.file, "Add file: ", x, y++, width - 4, space, enabled);
+                field(targets, labels, Target.FILE, state.fields, "Add file: ", x, y++, width - 4, space, enabled);
                 Attachment selected = state.selectedAttachment();
                 button(targets, Target.OPEN, "Open", x, y, space, !state.busy && selected != null && selected.available());
                 button(targets, Target.ADD, UiSymbols.label("Add…"), x + 9, y, space, enabled);
@@ -301,11 +301,11 @@ final class NotesDialogs {
             : state.mode == Mode.ATTACHMENTS ? Target.ATTACHMENTS : Target.TITLE);
         return new Placement(state, frame, scope, List.copyOf(labels), compactView, existing);
     }
-    private static void field(List<RoutedTarget<Target, Runnable>> targets, List<Label> labels, Target id, TextField field,
+    private static void field(List<RoutedTarget<Target, Runnable>> targets, List<Label> labels, Target id, DialogFields<Target> fields,
                               String label, int x, int y, int width, FocusSpace space, boolean enabled) {
         labels.add(new Label(y, label)); int offset = CellText.width(label);
-        targets.add(new RoutedTarget<>(id, field.layout(new Rect(x + offset, y, Math.max(0, width - offset), 1))
-            .mapOutput(ignored -> (Runnable) () -> {}), space, true, enabled));
+        targets.add(new RoutedTarget<>(id, fields.layout(id, new Rect(x + offset, y, Math.max(0, width - offset), 1)),
+            space, true, enabled));
     }
     private static void check(List<RoutedTarget<Target, Runnable>> targets, Target id, String label, boolean checked,
                               Runnable action, int x, int y, FocusSpace space, boolean enabled) {
@@ -347,19 +347,15 @@ final class NotesDialogs {
             var route = state.focus.route(scope, event);
             if (route.navigationConsumed() || route.target().isEmpty()) return Action.NONE;
             var target = route.target().orElseThrow();
-            String before = state.focusedField() == null ? null : state.focusedField().text();
-            var result = FieldInputDispatcher.event(state.field(target.id()), event, 16 * 1024,
-                input -> target.placement().handle(input, route.context().orElseThrow()),
-                (Runnable) () -> state.error = "Text input is too large");
+            var result = state.fields.handle(route, event);
             state.focus.apply(scope, target.id(), result.focusRequest());
             result.output().ifPresent(Runnable::run);
             if (capture != null) capture.observe(surface, scope, target.id(), result);
-            if (before != null && state.field(target.id()) != null && !before.equals(state.field(target.id()).text())) state.error = null;
             if (result.output().isPresent() && switch (target.id()) {
                 case APPLY, CANCEL, OPEN, ADD, INSERT, REMOVE -> true;
                 case ATTACHMENTS -> state.mode == Mode.PROPERTIES;
                 default -> false;
-            }) return state.activate(target.id());
+            }) return state.activate(target.id(), scope);
             return Action.NONE;
         }
         void paint(Canvas canvas, Theme theme) {

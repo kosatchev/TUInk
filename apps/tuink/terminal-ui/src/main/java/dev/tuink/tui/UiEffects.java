@@ -8,13 +8,14 @@ final class UiEffects {
 
     static boolean filename(TabUiState ui, SaveFlowController.TextInputEffect effect) {
         switch (effect.kind()) {
-            case NONE -> { }
+            case NONE -> { return true; }
             case CLEAR -> { ui.saveAsInput.clear(); ui.filenameRevision++; }
             case SET_TEXT -> {
                 if (!ui.saveAsInput.set(effect.text())) return false;
                 ui.filenameRevision++;
             }
         }
+        ui.filenameRejected = false;
         return true;
     }
 

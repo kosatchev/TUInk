@@ -12,6 +12,7 @@ import dev.tuiframe.widget.DialogAttention;
 import dev.tuiframe.widget.FocusManager;
 import dev.tuiframe.widget.ListView;
 import dev.tuiframe.widget.TextField;
+import java.util.EnumSet;
 import java.util.Objects;
 
 /** Retained controls, dialog state, and Help reflow anchor for one terminal view. */
@@ -29,6 +30,9 @@ final class TabUiState implements AutoCloseable {
     TextField searchQueryInput;
     TextField searchReplaceInput;
     TextField saveAsInput;
+    // Keep refusals with their fields. A notification can disappear before the next queued command.
+    final EnumSet<SearchFocus> rejectedSearchFields = EnumSet.noneOf(SearchFocus.class);
+    boolean filenameRejected;
     SearchController.SearchUiOptions searchUi = SearchController.SearchUiOptions.DEFAULT;
     SearchResultTarget searchResultTarget;
     long searchResultNavigationRevision = -1;

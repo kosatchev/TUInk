@@ -2,6 +2,7 @@ package dev.tuink.tui;
 
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuiframe.input.KeyStroke;
+import dev.tuiframe.input.PasteEvent;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.editor.search.SearchOptions;
@@ -30,6 +31,19 @@ class ProjectSearchControlsIntegrationTest {
         window.event(KeyStroke.of(KeyStroke.Key.ENTER));
         window.await(() -> window.ui.sidebar.search.finished != null && window.ui.sidebar.search.finished != previous);
     }
+    @Test void truncatedPasteCannotToggleTheFocusedSearchOption() throws Exception {
+        try (var window = new EditorWindowFixture(root, false, List.of("original"))) {
+            open(window);
+            var panel = window.ui.sidebar.search;
+            click(window, ProjectSearchPanel.Target.CASE);
+            assertEquals(ProjectSearchPanel.Target.CASE, panel.focus.focused().orElseThrow());
+            boolean selected = panel.caseSensitive;
+            window.event(new PasteEvent("partial", true));
+            assertEquals(selected, panel.caseSensitive);
+            assertNull(panel.inputError);
+        }
+    }
+
     @Test void checkedAddFlagsIncludeIgnoredAndHiddenFiles() throws Exception {
         Files.createDirectory(root.resolve(".git")); Files.writeString(root.resolve(".gitignore"), "ignored.txt\n");
         for (String file : List.of("plain.txt", "ignored.txt", ".hidden")) Files.writeString(root.resolve(file), "probe");

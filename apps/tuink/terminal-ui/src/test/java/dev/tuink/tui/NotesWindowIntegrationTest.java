@@ -3,6 +3,7 @@ package dev.tuink.tui;
 import dev.tuink.workbench.presentation.DocumentPreview;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuiframe.input.KeyStroke;
+import dev.tuiframe.input.PasteEvent;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.core.Position;
@@ -28,6 +29,39 @@ class NotesWindowIntegrationTest {
     @TempDir Path directory;
     private static final Instant CREATED = Instant.parse("2019-11-03T19:34:20.783Z");
     private static final Instant OLD = Instant.parse("2020-01-26T11:00:40.328Z");
+
+    @Test void creatingANoteRequiresCorrectingEachRejectedField() throws Exception {
+        var vault = vault();
+        try (var window = window(vault, "existing.md", "Disk title", "body")) {
+            openVault(window, vault);
+            window.event(ctrl(KeyStroke.Key.N));
+            window.await(() -> window.ui.notesDialog != null);
+            var draft = window.ui.notesDialog;
+            window.event(new TextInput("StaleTitle"));
+            window.event(ctrl(KeyStroke.Key.A));
+            window.host.clipboard.setText("x".repeat(16_385));
+            window.command(TuinkCommand.EDIT_PASTE);
+            assertNotNull(draft.error);
+            dialogFocus(window, NotesDialogs.Target.TAGS);
+            window.event(new PasteEvent("partial", true));
+            submitDialog(window);
+            assertSame(draft, window.ui.notesDialog);
+            assertFalse(draft.busy);
+            assertEquals(NotesDialogs.Target.TITLE, draft.focus.focused().orElseThrow());
+            window.event(ctrl(KeyStroke.Key.A));
+            window.event(new TextInput("Corrected"));
+            submitDialog(window);
+            assertFalse(draft.busy);
+            assertEquals(NotesDialogs.Target.TAGS, draft.focus.focused().orElseThrow());
+            window.host.clipboard.setText("Work");
+            window.command(TuinkCommand.EDIT_PASTE);
+            submitDialog(window);
+            Path created = vault.notesRoot().resolve("Corrected.md");
+            window.await(() -> window.ui.notesDialog == null && Files.exists(created));
+            assertEquals(List.of("Work"), read(created).metadata().tags());
+            assertFalse(Files.exists(vault.notesRoot().resolve("StaleTitle.md")));
+        }
+    }
 
     @Test void canonicalVaultActivatesShortcutsAndCreationPreservesTheAuthoritativeDirtySource() throws Exception {
         VaultConfiguration vault = vault();

@@ -57,6 +57,7 @@ final class ExplorerFileDialogView {
         boolean busy;
         boolean operationAvailable = true;
         boolean destinationSelected;
+        private boolean inputRejected;
         String error;
 
         State(ExplorerFileService.Action action, Path source, Path parent) {
@@ -88,6 +89,7 @@ final class ExplorerFileDialogView {
             return tree == null ? parent : destination;
         }
         boolean destinationAllowed() {
+            if (inputRejected) return false;
             var selected = tree == null ? null : tree.selectedEntry();
             return tree == null || field.text().equals(synchronizedPath)
                 && (!destinationSelected || selected != null && (selected.directory()
@@ -99,10 +101,28 @@ final class ExplorerFileDialogView {
         }
         private void synchronizeDestination() {
             synchronizedPath = display(destination);
-            field.set(synchronizedPath);
+            fieldAction(field.set(synchronizedPath) ? TextField.Action.VALUE_CHANGED : TextField.Action.INPUT_REJECTED);
+        }
+        void fieldAction(TextField.Action action) {
+            switch (action) {
+                case INPUT_REJECTED -> {
+                    inputRejected = true;
+                    error = "Text input rejected. Edit the field or reopen the dialog";
+                }
+                case VALUE_CHANGED -> {
+                    inputRejected = false;
+                    error = null;
+                }
+                case SUBMITTED -> {
+                    if (tree != null && !inputRejected) {
+                        try { navigate(field.text()); }
+                        catch (IllegalArgumentException failure) { error = "Invalid destination path"; }
+                    }
+                }
+            }
         }
         void setFullPath(boolean enabled) {
-            if (enabled == fullPath) return;
+            if (enabled == fullPath || inputRejected) return;
             if (!field.text().equals(synchronizedPath)) {
                 error = "Press Enter to use the entered path before changing the view";
                 return;
@@ -122,7 +142,6 @@ final class ExplorerFileDialogView {
             if (!fullPath) tree.reveal(destination);
             destinationSelected = false;
             synchronizeDestination();
-            error = null;
         }
         void navigate(String input) {
             Path base = fullPath ? tree.root() : relativeRoot;
@@ -152,7 +171,6 @@ final class ExplorerFileDialogView {
                     synchronizeDestination();
                 }
             }
-            if (selected || action instanceof FileTreeView.RootRequested) error = null;
         }
         @Override public void close() { if (tree != null) tree.close(); }
     }
@@ -191,14 +209,8 @@ final class ExplorerFileDialogView {
             if (!state.action.removes()) {
                 int row = state.tree == null ? bounds.y() + 3 : bounds.y() + 2;
                 var field = state.field.layout(new Rect(bounds.x() + 8, row, Math.max(0, width - 10), 1));
-                targets.add(new RoutedTarget<>(Target.FIELD, field.mapOutput(action -> (Runnable) () -> {
-                    state.error = null;
-                    if (action == TextField.Action.SUBMITTED && state.tree != null) {
-                        try {
-                            state.navigate(state.field.text());
-                        } catch (IllegalArgumentException failure) { state.error = "Invalid destination path"; }
-                    }
-                }), space, true, !state.busy));
+                targets.add(new RoutedTarget<>(Target.FIELD, field.mapOutput(action -> (Runnable) () -> state.fieldAction(action)),
+                    space, true, !state.busy));
             }
             String primary = switch (state.action) {
                 case CREATE_FILE, CREATE_DIRECTORY -> "Create"; case COPY -> "Copy here"; case MOVE -> "Move here";
@@ -249,13 +261,14 @@ final class ExplorerFileDialogView {
                 : target.id() == Target.FIELD ? FieldInputDispatcher.event(state.field, event,
                     FieldInputDispatcher.MEMORY_BOUNDED,
                     input -> target.placement().handle(input, route.context().orElseThrow()),
-                    (Runnable) () -> state.error = "Text input rejected")
+                    (Runnable) () -> state.fieldAction(TextField.Action.INPUT_REJECTED))
                 : target.placement().handle(event, route.context().orElseThrow());
             state.focus.apply(scope, target.id(), result.focusRequest());
             result.output().ifPresent(Runnable::run);
             capture.observe(surface, scope, target.id(), result);
             if (result.output().isPresent()) {
                 if (target.id() == Target.CANCEL) return Action.CANCEL;
+                if (!state.destinationAllowed()) return Action.NONE;
                 if (target.id() == Target.APPLY || target.id() == Target.FIELD && state.naming()
                     && event instanceof KeyStroke key && key.key() == KeyStroke.Key.ENTER) return Action.APPLY;
             }

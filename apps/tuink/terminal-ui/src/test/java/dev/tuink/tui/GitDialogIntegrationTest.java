@@ -9,6 +9,41 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 class GitDialogIntegrationTest {
     @TempDir Path root;
+    @Test void clipboardEditsStayWithTheCommitDraftAndRepairOnlyTheFocusedField() throws Exception {
+        Files.writeString(root.resolve("file.txt"), "base\n");
+        git("init", "-b", "main");
+        git("config", "user.name", "Fixture");
+        git("config", "user.email", "fixture@example.invalid");
+        git("add", "file.txt");
+        git("commit", "-m", "BASE");
+        Files.writeString(root.resolve("file.txt"), "updated\n");
+        git("add", "file.txt");
+        try (var window = new EditorWindowFixture(root, "file.txt", false, List.of("updated", ""))) {
+            window.command(TuinkCommand.GIT_REFRESH);
+            window.await(() -> window.ui.gitAvailable);
+            window.command(TuinkCommand.GIT_COMMIT);
+            window.await(() -> window.ui.gitDialog != null && !window.ui.gitDialog.loading);
+            var dialog = window.ui.gitDialog;
+            window.host.clipboard.setText("subject");
+            window.command(TuinkCommand.EDIT_PASTE);
+            assertEquals("subject", dialog.field(GitDialogs.Target.SUMMARY).text());
+            assertEquals("", dialog.validation());
+            window.event(KeyStroke.of(KeyStroke.Key.TAB));
+            assertTrue(dialog.descriptionFocused());
+            window.host.clipboard.setText("x".repeat(65537));
+            window.command(TuinkCommand.EDIT_PASTE);
+            assertFalse(dialog.validation().isEmpty());
+            window.host.clipboard.setText("line one\nline two");
+            window.command(TuinkCommand.EDIT_PASTE);
+            assertEquals("", dialog.validation());
+            assertEquals("subject\n\nline one\nline two\n", dialog.message());
+            window.command(TuinkCommand.EDIT_SELECT_ALL);
+            window.command(TuinkCommand.EDIT_CUT);
+            assertEquals("line one\nline two", window.host.clipboard.text());
+            assertEquals("subject\n", dialog.message());
+        }
+    }
+
     @Test void aDirtyOnlyDocumentOffersStageAndCancellingItsWindowDialogPreservesSourceFocusAndUndo() throws Exception {
         Files.writeString(root.resolve("file.txt"),"base\n");git("init","-b","main");git("add","file.txt");git("commit","-m","BASE");
         try(var window=new EditorWindowFixture(root,"file.txt",false,List.of("base",""))){

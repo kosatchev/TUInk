@@ -1366,6 +1366,13 @@ Typing and `Ctrl+V` replace selected text, joining pasted lines with spaces.
 Pasting into Find, Replace, or Save As preserves tabs.
 Field edits prepare their value and layout before applying the change. Input
 that exceeds available memory is refused with a message, preserving the field.
+After a rejected edit, commands that use the field wait until you edit it
+or reopen the dialog. This applies to Save As, Find, Replace, Explorer file
+operations, Git, Notes, Search defaults and the Source step in Document format.
+In Notes and Search defaults, trying to apply changes returns focus to the
+first field that still needs correction. Editing a different field or moving
+focus leaves the previous value blocked. For Move and Copy you can also
+select a folder in the tree.
 For a Unix filename that cannot be represented as UTF-8, Save As shows an ASCII
 `file:` URI with percent escapes. Leaving that value unchanged retains the
 original path; ordinary filenames continue to use normal path text.
@@ -1374,6 +1381,8 @@ use `Tab` / `Shift+Tab` or a click to move focus. Page Up/Page Down and the mous
 wheel scroll the document while preserving its caret, selection, and field focus.
 These field shortcuts leave the document text unchanged.
 `Ctrl+C` / `Ctrl+X` / `Ctrl+V` are ignored when a button or search option is focused.
+Terminal paste cannot activate a focused button or toggle a search option,
+even when the paste exceeds the terminal input limit.
 In narrow terminals, search controls wrap onto additional rows to keep options and actions accessible.
 Replacement commands are unavailable while either field is hidden or clipped.
 

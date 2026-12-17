@@ -41,18 +41,18 @@ final class ProjectSearchSettingsDialog {
         boolean automatic, ignore, hidden;
         DocumentOpenMode encoding;
         final DropDown<DocumentOpenMode> encodings = SearchControls.encodings(DocumentOpenMode.DETECT);
-        final TextField exclusions = new TextField();
-        final TextField size = new TextField();
-        final TextField matches = new TextField();
         final FocusManager<Target> focus = new FocusManager<>();
         String error;
+        final DialogFields<Target> fields = new DialogFields<>(Target.class, focus, 4096, message -> error = message);
+        final TextField exclusions = fields.add(Target.EXCLUSIONS);
+        final TextField size = fields.add(Target.SIZE);
+        final TextField matches = fields.add(Target.MATCHES);
         State(SearchPreferences preferences) {
             automatic = preferences.automatic(); ignore = preferences.respectIgnore(); hidden = preferences.hidden();
             encoding = preferences.encoding(); exclusions.set(preferences.exclusions());
             size.set(Integer.toString(preferences.maximumFileMiB())); matches.set(Integer.toString(preferences.maximumMatches()));
         }
-        TextField field(Target target) { return target == Target.EXCLUSIONS ? exclusions : target == Target.SIZE ? size : target == Target.MATCHES ? matches : null; }
-        TextField focusedField() { return field(focus.focused().orElse(null)); }
+        TextField focusedField() { return fields.focused(); }
         SearchPreferences preferences() {
             return new SearchPreferences(automatic, ignore, hidden, exclusions.text(), encoding,
                 Integer.parseInt(size.text()), Integer.parseInt(matches.text()));
@@ -75,15 +75,15 @@ final class ProjectSearchSettingsDialog {
             check(targets, Target.AUTOMATIC, "Search while typing", state.automatic, () -> state.automatic = !state.automatic, x, y++, space);
             check(targets, Target.IGNORE, "Files: add gitignore", !state.ignore, () -> state.ignore = !state.ignore, x, y++, space);
             check(targets, Target.HIDDEN, "Files: add hidden", state.hidden, () -> state.hidden = !state.hidden, x, y++, space);
-            field(targets, labels, Target.EXCLUSIONS, state.exclusions, "Files exclude: ", x, y++, width - 4, space);
+            field(targets, labels, Target.EXCLUSIONS, state.fields, "Files exclude: ", x, y++, width - 4, space);
             labels.add(new Label(y, "Files encoding: "));
             encoding = state.encodings.layout(new Rect(x + 16, y++, state.encodings.width(), 1), new Rect(bounds.x() + 1, bounds.y() + 1, Math.max(0, bounds.width() - 2), Math.max(0, bounds.height() - 2)));
             targets.add(new RoutedTarget<>(Target.ENCODING, encoding.mapOutput(action -> (Runnable) () -> {
                 if (action == DropDown.Action.VALUE_CHANGED) state.encoding = state.encodings.value();
             }), space, true, true));
             labels.add(new Label(y++, "Advanced limits"));
-            field(targets, labels, Target.SIZE, state.size, UiSymbols.label("File size (MiB, 1–64): "), x, y++, width - 4, space);
-            field(targets, labels, Target.MATCHES, state.matches, UiSymbols.label("Results (1–100000): "), x, y++, width - 4, space);
+            field(targets, labels, Target.SIZE, state.fields, UiSymbols.label("File size (MiB, 1–64): "), x, y++, width - 4, space);
+            field(targets, labels, Target.MATCHES, state.fields, UiSymbols.label("Results (1–100000): "), x, y++, width - 4, space);
         }
         var apply = new Button("Apply"); var cancel = new Button("Cancel");
         var controls = compact ? List.of(cancel) : List.of(apply, cancel);
@@ -103,10 +103,10 @@ final class ProjectSearchSettingsDialog {
         targets.add(new RoutedTarget<>(id, button.layout(new Rect(x, y, button.width(), 1)).mapOutput(ignored -> action), space, true, true));
     }
     private static void field(ArrayList<RoutedTarget<Target, Runnable>> targets, ArrayList<Label> labels,
-                              Target id, TextField field, String label, int x, int y, int width, FocusSpace space) {
+                              Target id, DialogFields<Target> fields, String label, int x, int y, int width, FocusSpace space) {
         labels.add(new Label(y, label)); int indent = CellText.width(label);
-        targets.add(new RoutedTarget<>(id, field.layout(new Rect(x + indent, y, Math.max(3, width - indent), 1))
-            .mapOutput(ignored -> (Runnable) () -> {}), space, true, true));
+        targets.add(new RoutedTarget<>(id, fields.layout(id, new Rect(x + indent, y, Math.max(3, width - indent), 1)),
+            space, true, true));
     }
     record Label(int y, String text) {}
     record Placement(State state, Rect bounds, PlacedModal frame, FocusScope<Target, Runnable> scope, List<Label> labels, boolean compact, DropDown<DocumentOpenMode>.Placement encoding) {
@@ -131,14 +131,13 @@ final class ProjectSearchSettingsDialog {
             var route = state.focus.route(scope, event);
             if (route.navigationConsumed() || route.target().isEmpty()) return Action.NONE;
             var target = route.target().orElseThrow();
-            var result = FieldInputDispatcher.event(state.focusedField(), event, 4096,
-                input -> target.placement().handle(input, route.context().orElseThrow()), (Runnable) () -> state.error = "Input too large");
+            var result = state.fields.handle(route, event);
             state.focus.apply(scope, target.id(), result.focusRequest());
             result.output().ifPresent(Runnable::run);
             capture.observe(surface, scope, target.id(), result);
             if (result.output().isPresent()) {
                 if (target.id() == Target.CANCEL) return Action.CANCEL;
-                if (target.id() == Target.APPLY) return Action.APPLY;
+                if (target.id() == Target.APPLY && !state.fields.focusRejected(scope)) return Action.APPLY;
             }
             return Action.NONE;
         }

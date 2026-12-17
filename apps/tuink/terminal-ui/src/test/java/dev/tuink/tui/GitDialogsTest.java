@@ -18,6 +18,38 @@ class GitDialogsTest {
     private final Rect viewport=new Rect(0,0,90,30);
     private void focus(GitDialogs.State s,GitDialogs.Target t){var p=GitDialogs.place(s,viewport);s.focus.focus(p.scope(),t);}
     private GitDialogs.Action enter(GitDialogs.State s){return GitDialogs.place(s,viewport).handle(KeyStroke.of(KeyStroke.Key.ENTER),null,this);}
+    @Test void onlyRepairingEachRejectedFieldEnablesCommit() {
+        var s = commit();
+        s.field(GitDialogs.Target.SUMMARY).set("old subject");
+        s.description().set("old body");
+        var original = GitDialogs.place(s, viewport);
+        original.handle(new PasteEvent("partial", true), null, this);
+        original.handle(KeyStroke.of(KeyStroke.Key.HOME), null, this);
+        assertFalse(s.validation().isEmpty());
+        assertEquals("old subject", s.field(GitDialogs.Target.SUMMARY).text());
+        focus(s, GitDialogs.Target.DESCRIPTION);
+        GitDialogs.place(s, viewport).handle(new PasteEvent("x".repeat(65537), false), null, this);
+        assertEquals("old body", s.description().text());
+        focus(s, GitDialogs.Target.SUMMARY);
+        GitDialogs.place(s, viewport).handle(new TextInput("new "), null, this);
+        assertFalse(s.validation().isEmpty());
+        assertFalse(GitDialogs.place(s, viewport).scope().target(GitDialogs.Target.APPLY).orElseThrow().enabled());
+        focus(s, GitDialogs.Target.DESCRIPTION);
+        GitDialogs.place(s, viewport).handle(new TextInput("!"), null, this);
+        assertEquals("", s.validation());
+        focus(s, GitDialogs.Target.APPLY);
+        assertEquals(GitDialogs.Action.APPLY, enter(s));
+    }
+
+    @Test void truncatedPasteOnTheCommitButtonCannotBecomeAConfirmation() {
+        var state = commit();
+        state.field(GitDialogs.Target.SUMMARY).set("subject");
+        focus(state, GitDialogs.Target.APPLY);
+        assertEquals(GitDialogs.Action.NONE,
+            GitDialogs.place(state, viewport).handle(new PasteEvent("partial", true), null, this));
+        assertEquals(GitDialogs.Action.APPLY, enter(state));
+    }
+
     @Test void summaryAndMultilineDescriptionHaveIndependentFocusAndEnterDoesNotCommit(){
         var s=commit();GitDialogs.place(s,viewport).handle(new TextInput("Subject"),null,this);
         assertEquals("Subject",s.field(GitDialogs.Target.SUMMARY).text());

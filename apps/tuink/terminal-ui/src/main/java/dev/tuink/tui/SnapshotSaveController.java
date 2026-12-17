@@ -63,8 +63,7 @@ final class SnapshotSaveController implements AutoCloseable {
             var cancelled = cancel(preview);
             if (cancelled == DocumentIoCoordinator.CancelResult.DRAINING_WRITE) return;
             preview.uiState().modalState = UiModalState.none();
-            preview.uiState().saveAsInput.clear();
-            preview.uiState().filenameRevision++;
+            UiEffects.filename(preview.uiState(), SaveFlowController.TextInputEffect.clear());
             invalidate.run();
             return;
         }

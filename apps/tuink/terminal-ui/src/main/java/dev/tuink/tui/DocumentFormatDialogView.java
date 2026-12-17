@@ -45,7 +45,6 @@ final class DocumentFormatDialogView {
         final FocusManager<Target> focus = new FocusManager<>();
         String currentDescription;
         final List<IndentationChoice> indentChoices;
-        final TextField sourceStep = new TextField();
         final boolean structuralIndentation;
         final int tabColumns;
         ListView.State encodingList;
@@ -55,6 +54,8 @@ final class DocumentFormatDialogView {
         boolean busy;
         boolean confirmDiscard;
         String error;
+        final DialogFields<Target> fields = new DialogFields<>(Target.class, focus, 16, message -> error = message);
+        final TextField sourceStep = fields.add(Target.SOURCE_STEP);
         private boolean compact;
         private Target focusBeforeCompact;
 
@@ -115,13 +116,17 @@ final class DocumentFormatDialogView {
                     : dev.tuink.editor.format.IndentationAction.KEEP_COLUMNS, tabColumns);
         }
 
-        TextField focusedField() { return !busy && focus.focused().orElse(null) == Target.SOURCE_STEP ? sourceStep : null; }
+        TextField focusedField() { return busy ? null : fields.focused(); }
 
         int sourceIndentStep() { return sourceStep.text().isBlank() ? 0 : Integer.parseInt(sourceStep.text().strip()); }
 
         String validationError() {
             if (purpose != Purpose.FORMAT || indentChoices.get(indentList.selectedIndex()).policy() == IndentationPolicy.KEEP
                 || !structuralIndentation) return null;
+            if (fields.rejection() != null) {
+                requestedFocus = Target.SOURCE_STEP;
+                return fields.rejection();
+            }
             try {
                 int step = sourceIndentStep();
                 if (!(step == 0 && sourceStep.text().isBlank() || step >= 1 && step <= DocumentFormatSpec.MAX_INDENT_STEP)) throw new NumberFormatException();
@@ -155,7 +160,7 @@ final class DocumentFormatDialogView {
                     case INDENTATION -> indentList = selected;
                     default -> throw new IllegalArgumentException("Not a format field");
                 }
-                error = null;
+                error = fields.rejection();
                 confirmDiscard = false;
             }
         }
@@ -218,7 +223,7 @@ final class DocumentFormatDialogView {
                 if (state.indentChoices.size() > 1) {
                     sourceStep = state.sourceStep.layout(new Rect(indentation.bounds().x(), indentation.bounds().bottomExclusive() + 2, fieldWidth, 1));
                     targets.add(new RoutedTarget<>(Target.SOURCE_STEP,
-                        sourceStep.mapOutput(action -> (Runnable) () -> { state.error = action == TextField.Action.INPUT_REJECTED ? "Input too large" : null; state.confirmDiscard = false; }),
+                        state.fields.bind(Target.SOURCE_STEP, sourceStep),
                         space, true, !state.busy));
                 }
             }
@@ -270,9 +275,7 @@ final class DocumentFormatDialogView {
             var route = state.focus.route(scope, event);
             if (route.navigationConsumed() || route.target().isEmpty()) return Action.NONE;
             Target target = route.target().orElseThrow().id();
-            var result = FieldInputDispatcher.event(state.focusedField(), event, 16,
-                input -> route.target().orElseThrow().placement().handle(input, route.context().orElseThrow()),
-                (Runnable) () -> state.error = "Input too large");
+            var result = state.fields.handle(route, event);
             state.focus.apply(scope, target, result.focusRequest());
             result.output().ifPresent(Runnable::run);
             capture.observe(surfaceId, scope, target, result);

@@ -16,6 +16,13 @@ import dev.tuiframe.geometry.Rect;
 import org.junit.jupiter.api.Test;
 
 class FieldInputDispatcherTest {
+    @Test void truncatedPasteOutsideAFieldIsConsumedWithoutEmittingAControlAction() {
+        var result = FieldInputDispatcher.event(null, new PasteEvent("partial", true), 16,
+            ignored -> fail("Partial input reached a control"), TextField.Action.INPUT_REJECTED);
+        assertTrue(result.consumed());
+        assertTrue(result.output().isEmpty());
+    }
+
     @Test void disabledOrUnfocusedRecipientsCannotEditThroughClipboardOrText() {
         var recipient = UiRecipient.window(new TabUiState(), null);
         var clipboard = new EditorClipboard(); clipboard.setText("replacement");
@@ -33,6 +40,22 @@ class FieldInputDispatcherTest {
                 assertEquals("replacement", clipboard.text());
             }
         }
+    }
+
+    @Test void replacingTheSelectionWithIdenticalClipboardTextIsAnExplicitEdit() {
+        var field = new TextField();
+        field.set("original");
+        field.selectAll();
+        var clipboard = new EditorClipboard();
+        var empty = FieldInputDispatcher.command(TuinkCommand.EDIT_PASTE, field, clipboard, 16);
+        assertEquals(new FieldInputDispatcher.Applied(false, false), empty);
+        assertEquals("original", field.selectedText());
+        var copied = FieldInputDispatcher.command(TuinkCommand.EDIT_COPY, field, clipboard, 16);
+        assertEquals(new FieldInputDispatcher.Applied(false, false), copied);
+        var replaced = FieldInputDispatcher.command(TuinkCommand.EDIT_PASTE, field, clipboard, 16);
+        assertEquals(new FieldInputDispatcher.Applied(true, false), replaced);
+        assertFalse(field.hasSelection());
+        assertEquals("original", field.text());
     }
 
     @Test void admissionIsAnOwnerPolicyAndDoesNotApplyPreviewLimitToSourceFields() {

@@ -27,7 +27,7 @@ final class GitRecoveryDialog {
         if(compact) { button(targets,Target.CANCEL,small.closeButton(),CompactDialogView.closeBounds(small.closeButton()),space,!s.busy);if(s.refPicker!=null)s.refPicker.dismissPopup(); }
         else {
             labels.add(new Label(y++,CellText.ellipsizeMiddle(GitPath.display(java.nio.file.Path.of(java.net.URI.create(s.location.workTree())).toString())+UiSymbols.label(" · ")+s.branch,w,12)));
-            field(targets,labels,Target.NAME,s.recovery().sourceRef,s.recovery().reflog?"Ref: ":"Target: ",x,y++,w,space,editable);
+            field(s,targets,labels,Target.NAME,s.recovery().reflog?"Ref: ":"Target: ",x,y++,w,space,editable);
             if(s.recovery().reflog)labels.add(new Label(y++,UiSymbols.label("HEAD or a local/remote ref · event time and immutable commit OID")));
             else {
                 labels.add(new Label(y,"Mode:"));modes=s.refPicker.layout(new Rect(x+7,y++,Math.min(18,w-7),1),bounds);targets.add(new RoutedTarget<>(Target.KIND,modes.mapOutput(a->(Runnable)()->s.recovery().plan=null),space,true,editable));

@@ -90,11 +90,11 @@ final class GitRewriteDialog {
                 if(s.rewrite().before!=null) {labels.add(new Label(y++,"Paused: "+s.rewrite().before.label()+UiSymbols.label(" · ")+s.rewrite().before.incoming()));labels.add(new Label(y++,"Original: "+s.rewrite().before.originalRef()+" @"+s.rewrite().before.originalHead()));}
                 if(!s.rewrite().messageEditable)labels.add(new Label(y++,"Index clean: Continue advances Git; Skip discards the step."));
                 labels.add(new Label(y++,s.rewrite().messageEditable?"Commit message (saved editor input survives a restart):":"Current HEAD message (read-only; no staged message to edit):"));
-                targets.add(new RoutedTarget<>(Target.DESCRIPTION,s.description().layout(new Rect(x,y,w,Math.max(1,bottom-5-y))).mapOutput(a->(Runnable)()->{}),space,true,editable&&s.rewrite().messageEditable));
+                targets.add(new RoutedTarget<>(Target.DESCRIPTION,s.description().layout(new Rect(x,y,w,Math.max(1,bottom-5-y))).mapOutput(edit -> (Runnable) () -> s.fieldAction(Target.DESCRIPTION, edit)),space,true,editable&&s.rewrite().messageEditable));
             } else {
-                field(targets,labels,Target.NAME,s.rewrite().sourceRef,s.rewrite().mode.rebase()?"Upstream: ":"Commit/ref: ",x,y++,w,space,editable);
+                field(s,targets,labels,Target.NAME,s.rewrite().mode.rebase()?"Upstream: ":"Commit/ref: ",x,y++,w,space,editable);
                 if(s.rewrite().mode.rebase()) {
-                    field(targets,labels,Target.EMAIL,s.rewrite().ontoRef,"Onto: ",x,y++,w,space,editable);
+                    field(s,targets,labels,Target.EMAIL,"Onto: ",x,y++,w,space,editable);
                     if(s.rewrite().mode==RepositoryRewrite.Mode.PRESERVE)labels.add(new Label(y++,UiSymbols.label("Preserve ordered merge parents · native rebase-merges plan")));
                     else check(targets,Target.REWRITE_FLATTEN,"Flatten merges (explicit)",s.rewrite().flatten,v->{s.rewrite().flatten=v;s.rewrite().plan=null;},x,y++,w,space,editable);
                 } else if(s.sourcePicker!=null) {
@@ -114,7 +114,7 @@ final class GitRewriteDialog {
                         int at=s.files.selectedIndex();button(targets,Target.REWRITE_UP,"Up",x,y,space,editable&&at>0);button(targets,Target.REWRITE_DOWN,"Down",x+6,y,space,editable&&at>=0&&at<s.rewrite().steps.size()-1);button(targets,Target.REWRITE_AUTOSQUASH,"Autosquash",x+14,y++,space,editable);
                         labels.add(new Label(y++,UiSymbols.label("Message · Alt+↑/↓ moves the selected commit")));
                         boolean message=at>=0&&at<s.rewrite().steps.size()&&(s.rewrite().steps.get(at).action()==RepositoryRewrite.Action.REWORD||s.rewrite().steps.get(at).action()==RepositoryRewrite.Action.SQUASH);
-                        targets.add(new RoutedTarget<>(Target.DESCRIPTION,s.description().layout(new Rect(x,y,w,Math.max(1,bottom-5-y))).mapOutput(a->(Runnable)()->{}),space,true,editable&&message));
+                        targets.add(new RoutedTarget<>(Target.DESCRIPTION,s.description().layout(new Rect(x,y,w,Math.max(1,bottom-5-y))).mapOutput(edit -> (Runnable) () -> s.fieldAction(Target.DESCRIPTION, edit)),space,true,editable&&message));
                     }
                 } else labels.add(new Label(y++,"Review loads the exact commits; nothing is written yet."));
             }

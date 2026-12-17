@@ -6,6 +6,7 @@ import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellBuffer;
 import dev.tuiframe.geometry.Rect;
 import dev.tuiframe.input.KeyStroke;
+import dev.tuiframe.input.PasteEvent;
 import dev.tuiframe.input.PointerEvent;
 import dev.tuiframe.input.TextInput;
 import dev.tuiframe.style.CellStyle;
@@ -45,6 +46,21 @@ class NotesDialogsTest {
         assertEquals("\"not closed", state.tags.text(), "Cancel does not mutate the source or silently repair its draft");
     }
 
+    @Test void editingOneDirectoryDoesNotAcknowledgeARejectedEditInTheOther() {
+        var state = NotesDialogs.State.settings("notes", "attachments", true);
+        var placed = NotesDialogs.place(state, VIEWPORT);
+        placed.handle(new TextInput("x".repeat(16_384)), null, this);
+        placed.handle(KeyStroke.of(KeyStroke.Key.TAB), null, this);
+        placed.handle(new TextInput("2"), null, this);
+        assertEquals(NotesDialogs.Kind.NONE, click(state, NotesDialogs.Target.APPLY).kind());
+        assertEquals(NotesDialogs.Target.NOTES_DIRECTORY, state.focus.focused().orElseThrow());
+        placed.handle(new TextInput("2"), null, this);
+        var saved = click(state, NotesDialogs.Target.APPLY);
+        assertEquals(NotesDialogs.Kind.APPLY, saved.kind());
+        assertEquals("notes2", saved.draft().notesDirectory());
+        assertEquals("attachments2", saved.draft().attachmentsDirectory());
+    }
+
     @Test void settingsRejectAbsoluteAndEscapingDirectoriesWithoutDoingFilesystemWork() {
         var state = NotesDialogs.State.settings(".", "attachments", true);
         assertNull(state.validationError());
@@ -58,6 +74,29 @@ class NotesDialogsTest {
         assertEquals(NotesDialogs.Kind.APPLY, result.kind());
         assertEquals("notes/subdir", result.draft().notesDirectory());
         assertTrue(result.draft().automatic());
+    }
+
+    @Test void rejectedPropertiesCannotBeAppliedByOpeningAttachments() {
+        var state = NotesDialogs.State.properties("Title", "Java", false, false, List.of(), Instant.EPOCH, Instant.EPOCH);
+        var placed = NotesDialogs.place(state, VIEWPORT);
+        placed.handle(new PasteEvent("partial", true), null, this);
+        assertEquals(NotesDialogs.Kind.NONE, click(state, NotesDialogs.Target.ATTACHMENTS).kind());
+        assertEquals(NotesDialogs.Kind.NONE, click(state, NotesDialogs.Target.APPLY).kind());
+        assertEquals(NotesDialogs.Kind.CANCEL, click(state, NotesDialogs.Target.CANCEL).kind());
+    }
+
+    @Test void rejectedAttachmentPathBlocksOnlyAddingFiles() {
+        var state = NotesDialogs.State.attachments(List.of(new NotesDialogs.Attachment("other.png", true)));
+        state.file.set("old.png");
+        var placed = NotesDialogs.place(state, VIEWPORT);
+        state.focus.focus(placed.scope(), NotesDialogs.Target.FILE);
+        state.file.selectAll();
+        placed.handle(new PasteEvent("partial", true), null, this);
+        assertEquals(NotesDialogs.Kind.OPEN_ATTACHMENT, click(state, NotesDialogs.Target.OPEN).kind());
+        assertEquals(NotesDialogs.Kind.NONE, click(state, NotesDialogs.Target.ADD).kind());
+        assertEquals(NotesDialogs.Target.FILE, state.focus.focused().orElseThrow());
+        placed.handle(new TextInput("new.png"), null, this);
+        assertEquals("new.png", click(state, NotesDialogs.Target.ADD).attachment());
     }
 
     @Test void propertyDraftRetainsAttachmentsAndDatesAreDisplayOnly() {
@@ -120,6 +159,18 @@ class NotesDialogsTest {
             assertEquals(NotesDialogs.Kind.CANCEL, placement.handle(KeyStroke.of(KeyStroke.Key.ESCAPE), null, this).kind());
             assertEquals("Draft", state.title.text());
         }
+    }
+
+    @Test void pasteCannotConfirmOrDismissPermanentDeletion() {
+        var state = NotesDialogs.State.delete("Draft", "/vault/draft.md");
+        var placed = NotesDialogs.place(state, VIEWPORT);
+        for (var button : List.of(NotesDialogs.Target.CANCEL, NotesDialogs.Target.APPLY)) {
+            state.focus.focus(placed.scope(), button);
+            assertEquals(NotesDialogs.Kind.NONE, placed.handle(new PasteEvent("partial", true), null, this).kind());
+            assertEquals(button, state.focus.focused().orElseThrow());
+            assertNull(state.error);
+        }
+        assertEquals(NotesDialogs.Kind.APPLY, placed.handle(KeyStroke.of(KeyStroke.Key.ENTER), null, this).kind());
     }
 
     @Test void permanentDeletionStartsOnCancelAndShowsTheCapturedNameAndScrollablePath() {

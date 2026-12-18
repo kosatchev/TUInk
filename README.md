@@ -673,9 +673,11 @@ stages an unstaged/untracked file or unstages a staged file. Both index rows of 
 partially staged file remain distinct. Unstage restores the HEAD version in the
 index and preserves the working file, unsaved editor text and Undo. New
 repositories, additions, deletions, renames, executable modes and native clean
-filters are supported. Changed saved inputs and occupied index locks produce an
-explicit refusal. Writes from windows and linked worktrees of the same repository
-are serialized within the application.
+filters are supported. Stage and Unstage refuse to replace an indexed file with
+a directory or vice versa when doing so would remove another path. Resolve
+these replacements in Git after reviewing all affected paths. Changed saved
+inputs and occupied index locks produce an explicit refusal. Writes from windows
+and linked worktrees of the same repository are serialized within the application.
 
 In a complete saved-file Diff, **Actions for selection** and **Prepare changes**
 offer **Stage/Unstage current hunk** and **Stage/Unstage selected lines**. The hunk
@@ -717,6 +719,10 @@ row focuses its Source. **Git → Prepare changes** offers **Stage all saved
 changes...** and **Unstage all...** with a repository/branch and file-count
 confirmation. Batch writes retain per-file results in Operation details; they
 never implicitly save documents. Unsupported preparations refuse before writing.
+Stage all checks for conflicting parent files even when Git status hides them.
+Unstage all stops before confirmation if a selected entry has `skip-worktree`
+or `assume-unchanged` set, or restoring it would require a symbolic link from
+HEAD. A change after review can still block an individual file.
 
 **Git → Commit...** shows the repository, branch, staged files, Summary and a
 multiline Description. Tab and Shift+Tab move between controls; Enter in

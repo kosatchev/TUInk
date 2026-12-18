@@ -281,6 +281,7 @@ public final class GitCliRepositoryService implements RepositoryService {
                 ? stageMode(request, version, cancelled) : "";
             var prepared = new dev.tuink.project.git.RepositoryStage.Request(request, version, action, mode);
             if (!prepared.applicable()) throw GitReadContext.invalid("Select a resolved ordinary file for this index operation");
+            GitStage.preflight(new GitReadContext(process, timeoutNanos, request.location(), cancelled), prepared);
             return new dev.tuink.project.git.RepositoryStage.Prepared(prepared);
         } catch (GitProcess.Failure failure) { return new dev.tuink.project.git.RepositoryStage.Failure(failure.problem, failure.getMessage()); }
         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return new dev.tuink.project.git.RepositoryStage.Failure(Problem.COMMAND_FAILED, "Index preparation cancelled"); }
@@ -374,7 +375,10 @@ public final class GitCliRepositoryService implements RepositoryService {
             else return prepared;
         }
         if (files.isEmpty()) return new dev.tuink.project.git.RepositoryStage.Failure(Problem.COMMAND_FAILED, "No applicable saved changes");
-        return new dev.tuink.project.git.RepositoryStage.BatchPrepared(new dev.tuink.project.git.RepositoryStage.Batch(files, action));
+        return localRead(() -> {
+            GitStage.checkParents(new GitReadContext(process, deadline - System.nanoTime(), snapshot.location(), cancelled), files);
+            return new RepositoryStage.BatchPrepared(new RepositoryStage.Batch(files, action));
+        }, (problem, message) -> new RepositoryStage.Failure(problem, "Batch not started · " + message));
     }
     @Override public dev.tuink.project.git.RepositoryCommit.Result prepareCommit(String folder, BooleanSupplier cancelled) {
         var status = status(folder, cancelled);

@@ -96,7 +96,7 @@ class GitStageTest {
     }
 
     @ParameterizedTest @ValueSource(strings = {"new file.txt", "-dash.txt", ":[literal]*.txt", "line\nname.txt"})
-    void nulDelimitedInputStagesTheExactNewPathInAnUnbornRepository(String name) throws Exception {
+    void stagesTheExactNewPathInAnUnbornRepository(String name) throws Exception {
         Path repo = Files.createDirectory(directory.resolve("new-repo"));
         git(repo, "init", "-b", "main"); git(repo, "config", "core.autocrlf", "false");
         byte[] saved = new byte[] {0, 1, 2, 10, 13, 10}; Files.write(repo.resolve(name), saved);

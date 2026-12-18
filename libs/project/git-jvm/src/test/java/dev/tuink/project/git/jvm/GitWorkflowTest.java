@@ -61,6 +61,137 @@ class GitWorkflowTest {
         assertEquals(RepositoryStage.Outcome.APPLIED,write(s,prepare(s,r,odd,RepositoryStage.Action.STAGE)).outcome());
         assertEquals("odd\n",git(r,"show",":"+odd));
     }
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void stagingAChildCannotReplaceAStagedParentEvenAfterReview(boolean lines) throws Exception {
+        Path r = repo(true);
+        var s = service();
+        Path node = Files.createDirectory(r.resolve("node"));
+        Path child = Files.writeString(node.resolve("child.txt"), "working child\n");
+        var request = prepare(s, r, "node/child.txt", RepositoryStage.Action.STAGE);
+        RepositoryWrite.Request change = request;
+        if (lines) {
+            var diff = assertInstanceOf(RepositoryComparison.Ready.class,
+                s.compare(request.comparison(), () -> false)).snapshot();
+            int row = java.util.stream.IntStream.range(0, diff.rows().size())
+                .filter(i -> diff.rows().get(i).marker() == '+').findFirst().orElseThrow();
+            change = new RepositoryPatch.Request(diff, List.of(row), RepositoryPatch.Action.STAGE, false);
+        }
+        // An external writer can introduce an index-only parent after preparation.
+        String oid = git(r, "rev-parse", "HEAD:file.txt").strip();
+        git(r, "update-index", "--add", "--cacheinfo", "100644," + oid + ",node");
+        byte[] before = Files.readAllBytes(r.resolve(".git/index"));
+        var result = write(s, change);
+        assertFalse(result.succeeded(), result.message());
+        assertTrue(result.message().contains("Kept node in index · conflicts with node/child.txt"), result.message());
+        assertArrayEquals(before, Files.readAllBytes(r.resolve(".git/index")));
+        assertEquals("base\n", git(r, "show", ":node"));
+        assertEquals("working child\n", Files.readString(child));
+        assertFalse(Files.exists(r.resolve(".git/index.lock")));
+    }
+
+    @Test void exactIndexUpdatesPreserveLiteralNamesAndTheirSiblings() throws Exception {
+        Path r = repo(true);
+        var s = service();
+        Files.createDirectory(r.resolve("--dir"));
+        String name = "--dir/a,b\tname";
+        Files.writeString(r.resolve(name), "saved\n");
+        Files.writeString(r.resolve(name + ".other"), "sibling\n");
+        git(r, "add", "--", name + ".other");
+        assertTrue(write(s, prepare(s, r, name, RepositoryStage.Action.STAGE)).succeeded());
+        assertEquals("saved\n", git(r, "show", ":" + name));
+        assertTrue(write(s, prepare(s, r, name, RepositoryStage.Action.UNSTAGE)).succeeded());
+        assertEquals("", git(r, "ls-files", "--", name));
+        assertEquals("sibling\n", git(r, "show", ":" + name + ".other"));
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"deleted", "renamed", "protected"})
+    void restoringAChildToTheIndexCannotDiscardItsStagedParent(String kind) throws Exception {
+        Path r = repo(true);
+        var s = service();
+        Path node = Files.createDirectory(r.resolve("node"));
+        String child = "node/child.txt";
+        Files.writeString(r.resolve(child), "original child\n");
+        git(r, "add", "node");
+        git(r, "commit", "-m", "child");
+        boolean rename = kind.equals("renamed");
+        if (rename) git(r, "mv", child, "moved.txt");
+        else Files.delete(r.resolve(child));
+        Files.delete(node);
+        Files.writeString(node, "only in index\n");
+        git(r, "add", "-A");
+        if (kind.equals("protected")) git(r, "update-index", "--skip-worktree", "node");
+        Files.writeString(node, "working version\n");
+        var request = prepare(s, r, rename ? "moved.txt" : child, RepositoryStage.Action.UNSTAGE);
+        byte[] before = Files.readAllBytes(r.resolve(".git/index"));
+        var result = write(s, request);
+        assertFalse(result.succeeded(), result.message());
+        assertTrue(result.message().contains("Kept node in index · conflicts with " + child), result.message());
+        assertArrayEquals(before, Files.readAllBytes(r.resolve(".git/index")));
+        assertEquals("only in index\n", git(r, "show", ":node"));
+        assertEquals("working version\n", Files.readString(node));
+        if (rename) assertEquals("original child\n", git(r, "show", ":moved.txt"));
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"--assume-unchanged", "--skip-worktree", "symlink", "directory"})
+    void unsupportedUnstageRefusesTheBatchBeforeAnyWrite(String obstacle) throws Exception {
+        Path r = repo(true);
+        var s = service();
+        Path target = r.resolve("z-target");
+        switch (obstacle) {
+            case "symlink" -> Files.createSymbolicLink(target, Path.of("file.txt"));
+            case "directory" -> Files.writeString(Files.createDirectory(target).resolve("child"), "child\n");
+            default -> Files.writeString(target, "before\n");
+        }
+        git(r, "add", "z-target");
+        git(r, "commit", "-m", "target");
+        if (obstacle.equals("directory")) Files.delete(target.resolve("child"));
+        Files.delete(target);
+        if (!obstacle.equals("symlink")) Files.writeString(target, "replacement\n");
+        Files.writeString(r.resolve("file.txt"), "staged only\n");
+        git(r, "add", "-A");
+        if (obstacle.startsWith("--")) git(r, "update-index", obstacle, "z-target");
+        Files.writeString(r.resolve("file.txt"), "later edit\n");
+        byte[] before = Files.readAllBytes(r.resolve(".git/index"));
+        var failure = assertInstanceOf(RepositoryStage.Failure.class,
+            s.prepareBatch(r.toUri().toString(), RepositoryStage.Action.UNSTAGE, () -> false));
+        assertTrue(failure.message().contains("Batch not started · z-target"), failure.message());
+        assertArrayEquals(before, Files.readAllBytes(r.resolve(".git/index")));
+        assertEquals("staged only\n", git(r, "show", ":file.txt"));
+        assertEquals("later edit\n", Files.readString(r.resolve("file.txt")));
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"--assume-unchanged", "--skip-worktree"})
+    void unstageChecksFlagsAgainUnderTheIndexLock(String flag) throws Exception {
+        Path r = repo(true);
+        var s = service();
+        Files.writeString(r.resolve("file.txt"), "staged\n");
+        git(r, "add", "file.txt");
+        var request = prepare(s, r, "file.txt", RepositoryStage.Action.UNSTAGE);
+        git(r, "update-index", flag, "file.txt");
+        byte[] before = Files.readAllBytes(r.resolve(".git/index"));
+        var failure = assertInstanceOf(RepositoryStage.Failure.class,
+            s.prepareStage(request.comparison(), request.action(), () -> false));
+        assertTrue(failure.message().contains(flag.substring(2)), failure.message());
+        assertFalse(write(s, request).succeeded());
+        assertArrayEquals(before, Files.readAllBytes(r.resolve(".git/index")));
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"--assume-unchanged", "--skip-worktree"})
+    void stageAllDetectsAnIndexedParentMissingFromStatus(String flag) throws Exception {
+        Path r = repo(true);
+        var s = service();
+        git(r, "update-index", flag, "file.txt");
+        Files.delete(r.resolve("file.txt"));
+        Path nested = Files.createDirectories(r.resolve("file.txt/deeper"));
+        Files.writeString(nested.resolve("child"), "new\n");
+        Files.writeString(r.resolve("another.txt"), "unrelated\n");
+        byte[] before = Files.readAllBytes(r.resolve(".git/index"));
+        var failure = assertInstanceOf(RepositoryStage.Failure.class,
+            s.prepareBatch(r.toUri().toString(), RepositoryStage.Action.STAGE, () -> false));
+        assertTrue(failure.message().contains("Kept file.txt in index · conflicts with file.txt/deeper/child"), failure.message());
+        assertArrayEquals(before, Files.readAllBytes(r.resolve(".git/index")));
+    }
+
     @Test void batchReportsIndividualFailuresWithoutLosingOtherStagedEntries() throws Exception {
         Path r=repo(true); var s=service(); Files.writeString(r.resolve("file.txt"),"saved\n");
         Files.writeString(r.resolve("new.txt"),"new\n");

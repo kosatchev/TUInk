@@ -2,6 +2,7 @@ package dev.tuink.project.git.jvm;
 
 import dev.tuink.project.git.*;
 import java.nio.file.*;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
@@ -10,6 +11,7 @@ import java.util.function.Predicate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -96,6 +98,55 @@ class GitPatchTest {
         Files.writeString(root.resolve("file"),"external\n"); assertFalse(write(request).succeeded());
         assertEquals("external\n",Files.readString(root.resolve("file")));
     }
+    @ParameterizedTest
+    @CsvSource({"INDEX,rw-r--r--,rwxr--r--", "HEAD,rwxr--r--,rw-r--r--",
+                "COMMIT,rw-r--r--,rw-r-xr--", "HEAD,rw-r--r--,rw-r--r-x"})
+    void wholeRestoreRequiresTheReviewedExecuteBits(String source, String before, String after) throws Exception {
+        init("base\n");
+        Path file = root.resolve("file");
+        org.junit.jupiter.api.Assumptions.assumeTrue(Files.getFileStore(file).supportsFileAttributeView("posix"));
+        git("config", "core.filemode", "false");
+        Files.writeString(file, "working\n");
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString(before));
+        String oid = text(git("rev-parse", "HEAD:file")).strip();
+        var request = assertInstanceOf(RepositoryRestore.Ready.class, service.prepareRestore(diff(false).request(),
+            RepositoryRestore.Source.valueOf(source), oid, "100644", () -> false)).request();
+        byte[] index = Files.readAllBytes(root.resolve(".git/index"));
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString(after));
+        var result = write(request);
+        assertFalse(result.succeeded(), result.message());
+        assertEquals(RepositoryStage.Outcome.CHANGED, result.outcome());
+        assertEquals("working\n", Files.readString(file));
+        assertEquals(PosixFilePermissions.fromString(after), Files.getPosixFilePermissions(file));
+        assertArrayEquals(index, Files.readAllBytes(root.resolve(".git/index")));
+    }
+
+    @Test void wholeRestoreChecksExecuteBitsAgainBeforePublication() throws Exception {
+        init("base\n");
+        Path file = root.resolve("file");
+        org.junit.jupiter.api.Assumptions.assumeTrue(Files.getFileStore(file).supportsFileAttributeView("posix"));
+        Files.writeString(file, "working\n");
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+        var request = assertInstanceOf(RepositoryRestore.Ready.class, service.prepareRestore(diff(false).request(),
+            RepositoryRestore.Source.HEAD, "", "", () -> false)).request();
+        var late = PosixFilePermissions.fromString("rw-r-xr--");
+        var result = service.write(request, new RepositoryOperation.Monitor() {
+            @Override public void output(RepositoryOperation.Stream stream, byte[] bytes, int offset, int length) {
+                if (!new String(bytes, offset, length, StandardCharsets.UTF_8).startsWith("Prepared Git change ")) return;
+                assertDoesNotThrow(() -> Files.setPosixFilePermissions(file, late));
+            }
+        }, () -> false);
+        assertFalse(result.succeeded(), result.message());
+        assertEquals(late, Files.getPosixFilePermissions(file));
+        assertEquals("working\n", Files.readString(file));
+        assertFalse(Files.exists(root.resolve(".git/index.lock")));
+        var reviewed = assertInstanceOf(RepositoryRestore.Ready.class, service.prepareRestore(diff(false).request(),
+            RepositoryRestore.Source.HEAD, "", "", () -> false)).request();
+        assertTrue(write(reviewed).succeeded());
+        assertEquals("base\n", Files.readString(file));
+        assertEquals(PosixFilePermissions.fromString("rw-r--r--"), Files.getPosixFilePermissions(file));
+    }
+
     @Test void partialDeletionAndAdditionAreIndependentlyStageable() throws Exception {
         init("old one\nold two\nend\n");Files.writeString(root.resolve("file"),"new one\nnew two\nend\n");
         assertTrue(write(patch(diff(false),RepositoryPatch.Action.STAGE,r->r.marker()=='-'&&r.before()==0)).succeeded());

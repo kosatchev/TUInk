@@ -6,10 +6,14 @@ import java.util.Objects;
 public final class RepositoryRestore {
     private RepositoryRestore() {}
     public enum Source { INDEX, HEAD, COMMIT }
+    /** Execute permissions on the reviewed working file, independent of the source Git mode. */
+    public record ExecuteBits(boolean owner, boolean group, boolean others) {
+        public static final ExecuteBits NONE = new ExecuteBits(false, false, false);
+    }
     public record Request(RepositoryComparison.Request comparison, RepositoryComparison.Version version,
-                          Source source, String objectId, String mode) implements RepositoryWrite.Request {
+                          Source source, String objectId, String mode, ExecuteBits workingExecuteBits) implements RepositoryWrite.Request {
         public Request { Objects.requireNonNull(comparison); Objects.requireNonNull(version); Objects.requireNonNull(source);
-            Objects.requireNonNull(objectId); Objects.requireNonNull(mode); }
+            Objects.requireNonNull(objectId); Objects.requireNonNull(mode); Objects.requireNonNull(workingExecuteBits); }
         public RepositorySnapshot.Location location() { return comparison.location(); }
         public RepositorySnapshot.Head head() { return comparison.head(); }
         public String label() { return "Restore working file"; }

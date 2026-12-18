@@ -6,6 +6,7 @@ import dev.tuink.editor.diff.TextComparison.Row;
 
 import dev.tuink.project.git.GitPath;
 import dev.tuink.project.git.RepositoryComparison.*;
+import dev.tuink.project.git.RepositoryRestore;
 import dev.tuink.project.git.RepositoryService.Problem;
 import java.io.IOException;
 import java.net.URI;
@@ -16,6 +17,8 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -113,35 +116,56 @@ final class GitComparison {
         if (!current(expected.version()) || !conversions.equals(conversions()))
             throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Patch inputs changed; refresh Diff");
     }
-    dev.tuink.project.git.RepositoryRestore.Request prepareRestore(dev.tuink.project.git.RepositoryRestore.Source source,
+    private RepositoryRestore.ExecuteBits workingExecuteBits(Version version) throws IOException {
+        if (version.diskSize() < 0) return RepositoryRestore.ExecuteBits.NONE;
+        Path file = GitWorkingFiles.path(root, request.entry().path());
+        var view = Files.getFileAttributeView(file, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+        if (view == null) return RepositoryRestore.ExecuteBits.NONE;
+        var permissions = view.readAttributes().permissions();
+        return new RepositoryRestore.ExecuteBits(permissions.contains(PosixFilePermission.OWNER_EXECUTE),
+            permissions.contains(PosixFilePermission.GROUP_EXECUTE), permissions.contains(PosixFilePermission.OTHERS_EXECUTE));
+    }
+
+    boolean current(RepositoryRestore.Request expected) throws IOException, InterruptedException {
+        return current(expected.version()) && expected.workingExecuteBits().equals(workingExecuteBits(expected.version()));
+    }
+
+    RepositoryRestore.Request prepareRestore(RepositoryRestore.Source source,
             String oid, String mode) throws IOException, InterruptedException {
         if (request.entry().conflict() || request.entry().submodule().present()) throw unsupported("Restore requires a resolved ordinary file");
         Version version = capture(dev.tuink.project.git.RepositoryStage.Action.STAGE);
-        ObjectEntry object = source == dev.tuink.project.git.RepositoryRestore.Source.INDEX ? index()
-            : source == dev.tuink.project.git.RepositoryRestore.Source.HEAD
+        var executeBits = workingExecuteBits(version);
+        ObjectEntry object = source == RepositoryRestore.Source.INDEX ? index()
+            : source == RepositoryRestore.Source.HEAD
                 ? version.head().isEmpty() ? new ObjectEntry("", "", "") : tree(version.head(), request.entry().path())
                 : new ObjectEntry(mode, oid, "");
         if (!object.mode().matches("100(?:644|755)") || !object.oid().matches("[0-9a-f]{40}|[0-9a-f]{64}"))
             throw unsupported("No ordinary file version is available at this source");
-        if (!current(version)) throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Restore inputs changed; refresh Git status");
-        return new dev.tuink.project.git.RepositoryRestore.Request(request, version, source, object.oid(), object.mode());
+        var prepared = new RepositoryRestore.Request(request, version, source, object.oid(), object.mode(), executeBits);
+        if (!current(prepared)) throw GitReadContext.changed("Restore inputs changed; refresh Git status");
+        return prepared;
     }
     record WorkingResult(String token,String recovery) {}
-    WorkingResult restoreWorking(dev.tuink.project.git.RepositoryRestore.Request expected, dev.tuink.project.git.RepositoryOperation.Monitor monitor)
+    WorkingResult restoreWorking(RepositoryRestore.Request expected, dev.tuink.project.git.RepositoryOperation.Monitor monitor)
             throws IOException, InterruptedException {
         var actual = prepareRestore(expected.source(), expected.objectId(), expected.mode());
-        if (!actual.equals(expected)) throw new GitProcess.Failure(Problem.CONTEXT_CHANGED, "Restore inputs changed; review the working file again");
+        if (!actual.workingExecuteBits().equals(expected.workingExecuteBits()))
+            throw GitReadContext.changed("Execute permissions changed; review the working file again");
+        if (!actual.equals(expected)) throw GitReadContext.changed("Restore inputs changed; review the working file again");
         return publishWorking(expected.version(), expected.mode(), monitor, (sandbox,output) -> {
             var converted = sandbox.process.runTo(sandbox.root,List.of("--git-dir="+sandbox.git,"--work-tree="+sandbox.root,"cat-file", "--filters", "--path=" + name(request.entry().path()), expected.objectId()),
                 deadline, cancelled, output, Math.min(MAX_RESTORE_BYTES,maximumBytes));
             if (converted.exitCode() != 0) throw new GitProcess.Failure(Problem.COMMAND_FAILED, "Cannot read the selected Git version");
-        }, () -> {});
+        }, () -> {
+            if (!expected.workingExecuteBits().equals(workingExecuteBits(expected.version())))
+                throw GitReadContext.changed("Execute permissions changed; review the working file again");
+        });
     }
-    byte[] restoreContent(dev.tuink.project.git.RepositoryRestore.Request expected) throws IOException, InterruptedException {
+    byte[] restoreContent(RepositoryRestore.Request expected) throws IOException, InterruptedException {
         if (!prepareRestore(expected.source(), expected.objectId(), expected.mode()).equals(expected))
             throw new GitProcess.Failure(Problem.CONTEXT_CHANGED,"Version inputs changed; choose it again");
         byte[] bytes=blob(new ObjectEntry(expected.mode(),expected.objectId(),""));
-        if (!current(expected.version())) throw new GitProcess.Failure(Problem.CONTEXT_CHANGED,"Version inputs changed; choose it again");
+        if (!current(expected)) throw GitReadContext.changed("Version inputs changed; choose it again");
         return bytes;
     }
     WorkingResult restorePatch(dev.tuink.project.git.RepositoryPatch.Request patch, GitPatch.Content content,
@@ -164,10 +188,13 @@ final class GitComparison {
             if(Files.getFileStore(target).supportsFileAttributeView("posix")){
                 if(permissions==null)permissions=Files.getPosixFilePermissions(target);
                 if(mode.equals("100755")){
-                    permissions.add(java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE);
-                    if(permissions.contains(java.nio.file.attribute.PosixFilePermission.GROUP_READ))permissions.add(java.nio.file.attribute.PosixFilePermission.GROUP_EXECUTE);
-                    if(permissions.contains(java.nio.file.attribute.PosixFilePermission.OTHERS_READ))permissions.add(java.nio.file.attribute.PosixFilePermission.OTHERS_EXECUTE);
-                }else if(mode.equals("100644"))permissions.removeAll(java.util.Set.of(java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE,java.nio.file.attribute.PosixFilePermission.GROUP_EXECUTE,java.nio.file.attribute.PosixFilePermission.OTHERS_EXECUTE));
+                    permissions.add(PosixFilePermission.OWNER_EXECUTE);
+                    if (permissions.contains(PosixFilePermission.GROUP_READ)) permissions.add(PosixFilePermission.GROUP_EXECUTE);
+                    if (permissions.contains(PosixFilePermission.OTHERS_READ)) permissions.add(PosixFilePermission.OTHERS_EXECUTE);
+                } else if (mode.equals("100644")) {
+                    permissions.removeAll(java.util.Set.of(PosixFilePermission.OWNER_EXECUTE,
+                        PosixFilePermission.GROUP_EXECUTE, PosixFilePermission.OTHERS_EXECUTE));
+                }
                 Files.setPosixFilePermissions(target,permissions);
             }
             validate.check();if(!current(expected))throw GitReadContext.changed("Restore inputs changed during preparation");

@@ -61,7 +61,8 @@ class GitDocumentWorkflowTest {
         }
         RepositoryRestore.Request restore() {
             var selected = selection();
-            return new RepositoryRestore.Request(selected.comparison(), selected.version(), RepositoryRestore.Source.INDEX, "b".repeat(40), "100644");
+            return new RepositoryRestore.Request(selected.comparison(), selected.version(), RepositoryRestore.Source.INDEX,
+                "b".repeat(40), "100644", RepositoryRestore.ExecuteBits.NONE);
         }
     }
 

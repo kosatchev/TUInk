@@ -182,8 +182,9 @@ final class GitMutations {
             }
             var snapshot = ready(request.location());
             boolean index = reader.current(new RepositoryComparison.Version(expected.head(), expected.index(), "", -2));
-            var outcome = !index ? RepositoryStage.Outcome.CHANGED
-                : reader.current(expected) ? RepositoryStage.Outcome.UNCHANGED : RepositoryStage.Outcome.CHANGED;
+            boolean unchanged = index && (request instanceof RepositoryRestore.Request restore
+                ? reader.current(restore) : reader.current(expected));
+            var outcome = unchanged ? RepositoryStage.Outcome.UNCHANGED : RepositoryStage.Outcome.CHANGED;
             return new RepositoryWrite.Result(outcome, snapshot, token, index ? "Index preserved; working file checked" : "Repository changed; review actual state", "", false,
                 outcome == RepositoryStage.Outcome.APPLIED, List.of());
         } catch (IOException | InterruptedException | RuntimeException failure) {

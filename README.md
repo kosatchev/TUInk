@@ -692,6 +692,8 @@ EOL conversion; use whole-file actions for unsupported conversions.
 **Restore current hunk/selected lines...** explicitly changes the working file
 on disk while preserving the Index. **Restore working file from Index/HEAD...**
 and historical-version restore show their source and target before writing.
+On POSIX systems, changing the working file's execute permissions after review
+stops a whole-file restore. Review the file again before restoring the source mode.
 Unsaved live or retained documents require Save, Save copy or Cancel.
 **Use version in editor**, available for Git and session-history versions through
 selection actions or **File → History version actions**, changes only Source.

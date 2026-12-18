@@ -109,6 +109,16 @@ public final class ResourcePresenceObserver implements AutoCloseable {
 
     public boolean busy() { requireOwner(); return !closed && (pending != null || queued != null); }
 
+    /** A file replacement can leave the binding and document revision unchanged.
+     * Discard even a completed stat and retry the newest request when the owner is idle. */
+    public void invalidatePending() {
+        requireOwner();
+        if (pending == null) return;
+        if (queued == null) queued = pending.request();
+        pending.task().cancel(true);
+        pending = null;
+    }
+
     private boolean current(Request request) {
         DocumentSaveSubject subject = request.subject();
         return subject.isOwnerThread() && subject.io().state() != DocumentIoCoordinator.State.STOPPED

@@ -134,6 +134,56 @@ class ResourcePresenceObserverTest {
     }
 
     @Test
+    void replacementDiscardsCompletedMissingResultEvenWhenBindingAndRevisionStayTheSame() throws Exception {
+        var queue = new QueueExecutor();
+        var busy = new AtomicBoolean();
+        Path path = directory.resolve("replaced.txt");
+        var document = subject(path);
+        try (var observer = new ResourcePresenceObserver(queue, false,
+                file -> Files.readAttributes(file, BasicFileAttributes.class), busy::get)) {
+            observer.schedule(document);
+            queue.runNext();
+            observer.invalidatePending();
+            busy.set(true);
+            assertTrue(observer.poll().isEmpty());
+            assertTrue(queue.tasks.isEmpty());
+
+            Files.writeString(path, "published");
+            busy.set(false);
+            assertTrue(observer.poll().isEmpty());
+            queue.runNext();
+            assertEquals(ResourcePresenceObserver.Presence.PRESENT, only(observer).presence());
+            assertFalse(observer.busy());
+        }
+    }
+
+    @Test
+    void invalidatingAnInFlightCheckPreservesTheMostRecentRequestAndReportsRealDeletion() {
+        var queue = new QueueExecutor();
+        var busy = new AtomicBoolean();
+        var first = subject(directory.resolve("first.txt"));
+        var latest = subject(directory.resolve("deleted.txt"));
+        try (var observer = new ResourcePresenceObserver(queue, false,
+                file -> { throw new NoSuchFileException(file.toString()); }, busy::get)) {
+            observer.schedule(first);
+            observer.schedule(latest);
+            observer.invalidatePending();
+            busy.set(true);
+            queue.runNext();
+            assertTrue(observer.poll().isEmpty());
+            assertTrue(queue.tasks.isEmpty());
+
+            busy.set(false);
+            assertTrue(observer.poll().isEmpty());
+            queue.runNext();
+            var observed = only(observer);
+            assertSame(latest, observed.subject());
+            assertEquals(ResourcePresenceObserver.Presence.MISSING, observed.presence());
+            assertFalse(observer.busy());
+        }
+    }
+
+    @Test
     void anIntentionalNewTargetAndAStoppedDocumentAreNotObservedAsDeleted() {
         var queue = new QueueExecutor();
         var document = subject(directory.resolve("new.txt"));

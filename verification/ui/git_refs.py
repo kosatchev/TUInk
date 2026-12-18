@@ -1,6 +1,7 @@
 """Local ref workflows exercised through real F8 menus and shared controls."""
 import json
 import os
+import shlex
 import subprocess
 import menus
 from git_workflow import GIT, TAB
@@ -105,10 +106,27 @@ def git_refs(regressions):
         "tags": git("tag", "--list").decode(), "disk": document.read_text(), "index": git("show", ":code.txt").decode(), "network_contacted": False}, indent=2))
 
 
+def _hold_checkout(repo, home):
+    """Keep the native checkout running while the test controls the live file."""
+    ready, release = home / "checkout-ready", home / "checkout-release"
+    hook = repo / ".git/hooks/post-checkout"
+    hook.write_text(
+        "#!/bin/sh\n"
+        f": > {shlex.quote(str(ready))}\n"
+        "i=0\n"
+        f"while test ! -f {shlex.quote(str(release))}; do\n"
+        '    i=$((i+1)); test "$i" -lt 1000 || exit 1\n'
+        "    sleep 0.01\n"
+        "done\n", encoding="utf-8")
+    hook.chmod(0o700)
+    return ready, release
+
+
 def git_switch(regressions):
     repo, home, document, git = _fixture(regressions, "git-switch")
     git("switch", "-c", "other"); document.write_text("TEXT_OTHER\n"); (repo / "appeared.txt").write_text("appeared\n")
     git("add", "."); git("commit", "-m", "REF_OTHER"); git("switch", "main")
+    ready, release = _hold_checkout(repo, home)
     with regressions.session("git-switch", document, home=home, options=["--no-mouse"], timeout=100) as s:
         s.resize(36, 112)
         menus.activate(s, menus.SETTINGS, "Documents", "Auto reload unmodified files")
@@ -118,6 +136,18 @@ def git_switch(regressions):
         assert git("branch", "--show-current").strip() == b"main" and document.read_text() == "TEXT_MAIN\n"
         _source(s); s.send(b"\x1a"); s.expect(lambda: "draft TEXT_MAIN" not in s.screen.text, "Cancel preserves Undo")
         _choose(s, "other"); _dialog(s, "Switch branch"); s.send(b"\r")
+        try:
+            s.expect(ready.exists, "native checkout reached the test hook", timeout=12)
+            # Hold the gap between retiring and publishing a path across a full observer interval.
+            saved = document.rename(home / "retained.txt")
+            try:
+                s.drain(1.5)
+                s.snapshot("during-replacement")
+                assert "File deleted or moved:" not in s.screen.text and "(Draft)" not in s.screen.text, s.screen.text
+            finally:
+                saved.rename(document)
+        finally:
+            release.touch()
         s.expect(lambda: git("branch", "--show-current").strip() == b"other" and "Target:" not in s.screen.text and "TEXT_OTHER" in s.screen.text,
                  "Source reconciled after Switch", timeout=15)
         s.snapshot("switched-source"); assert document.read_text() == "TEXT_OTHER\n" and (repo / "appeared.txt").exists()
@@ -125,5 +155,20 @@ def git_switch(regressions):
         s.expect(lambda: git("branch", "--show-current").strip() == b"main" and "Target:" not in s.screen.text and "TEXT_MAIN" in s.screen.text,
                  "Source reconciled after switching back", timeout=15)
         assert not (repo / "appeared.txt").exists(); _source(s); s.finish()
+    git("switch", "other")
+    removed = repo / "appeared.txt"
+    with regressions.session("git-switch-deleted", removed, home=home, options=["--no-mouse"]) as s:
+        s.resize(36, 112)
+        _choose(s, "main"); _dialog(s, "Switch branch"); s.send(b"\r")
+        s.expect(lambda: "File deleted or moved:" in s.screen.text and "(Draft)" in s.screen.text,
+                 "Switch retained the deleted document", timeout=15)
+        assert not removed.exists() and git("branch", "--show-current").strip() == b"main"
+        assert any(line.rstrip().endswith(" appeared") for line in s.screen.lines), s.screen.text
+        s.snapshot("deleted-source")
+        _source(s)
+        s.send(b"\x11")
+        s.expect(lambda: "Unsaved (1)" in s.screen.text, "the retained draft requires confirmation")
+        s.finish()
+        assert not removed.exists()
     (regressions.root / "git-switch-manifest.json").write_text(json.dumps({"head": git("rev-parse", "HEAD").decode().strip(),
         "branch": git("branch", "--show-current").decode().strip(), "disk": document.read_text(), "index": git("show", ":code.txt").decode()}, indent=2))

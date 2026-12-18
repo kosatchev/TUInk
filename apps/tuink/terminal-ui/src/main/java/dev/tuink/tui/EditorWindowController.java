@@ -328,8 +328,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         this.searchNavigation = navigationWorker == null ? new DetachedSearchNavigation(eventLoop::invalidate)
             : new DetachedSearchNavigation(eventLoop::invalidate, navigationWorker);
         this.gutterPreparation = new DerivedTextController(failure -> notice().warning(failure.getMessage()), eventLoop::invalidate);
-        this.resourcePresence = new ResourcePresenceObserver(documentIo::busy);
-        this.externalFiles = new ExternalFileObserver(documentIo::busy);
+        this.resourcePresence = new ResourcePresenceObserver(this::fileObservationBlocked);
+        this.externalFiles = new ExternalFileObserver(this::fileObservationBlocked);
         this.externalDocumentWorkflow = new dev.tuink.workbench.jvm.files.ExternalDocumentWorkflow(host.externalNotices,
             new dev.tuink.workbench.jvm.files.ExternalDocumentWorkflow.Host() {
                 public boolean disposed() { return disposed; }
@@ -396,7 +396,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 public void write(dev.tuink.project.git.RepositoryWrite.Request request) { startGitWrite(request); }
                 public void resume(dev.tuink.project.git.RepositoryWrite.Request request) { resumeGitFileWrite(request); }
                 public void beforeFileChanges() {
-                    externalFiles.suspend(); cancelPreviewReopen(); cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
+                    resourcePresence.invalidatePending();
+                    externalFiles.suspend();
+                    cancelPreviewReopen();
+                    cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
                 }
                 public void suspendExternalFiles() { externalFiles.suspend(); }
                 public void reloadNotice(dev.tuink.editor.session.document.DocumentSaveSubject subject, String message) { externalStatus(subject, message, true); }
@@ -939,6 +942,12 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         return subject == null ? current.captionPath() : JvmDocumentStorage.pathOf(subject.binding().resource());
     }
 
+    // Git can temporarily remove a path while publishing its replacement. Its own
+    // reconciliation reads the final files before passive observers may resume.
+    private boolean fileObservationBlocked() {
+        return documentIo.busy() || gitDocuments.changingFiles();
+    }
+
     private void checkCurrentResourcePresence() {
         if (logActive()) return;
         var subject = currentDocumentSubject();
@@ -990,7 +999,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             switch (observation.kind()) {
                 case CHANGED -> {
                     if (host.externalNotices.show(observation)) eventLoop.invalidate();
-                    if (!gitDocuments.changingFiles() && observation.loaded() != null && observation.generation() == ExternalChangeController.generation(observation.subject())
+                    if (observation.loaded() != null && observation.generation() == ExternalChangeController.generation(observation.subject())
                         && autoReloadAllowed(observation.subject())) {
                         externalChanges.start(observation.subject(), host.externalNotices.notice(observation.subject().documentId()), true);
                     }
@@ -1047,7 +1056,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (notice != null && !notice.expected().equals(subject.binding())) notice = null;
         topMenu.close();
         cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
-        if (!externalChanges.start(subject, notice, false))
+        if (fileObservationBlocked() || !externalChanges.start(subject, notice, false))
             externalStatus(subject, "Wait for file operations to finish before updating from disk", false);
     }
 

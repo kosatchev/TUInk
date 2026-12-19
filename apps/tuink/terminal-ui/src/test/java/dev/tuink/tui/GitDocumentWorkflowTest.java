@@ -4,6 +4,8 @@ import dev.tuink.workbench.jvm.git.GitDocumentWorkflow;
 import dev.tuink.workbench.jvm.files.ExternalChangeController;
 import dev.tuink.workbench.jvm.files.FileOperationWorkflow;
 import dev.tuink.workbench.concurrent.DocumentIoController;
+import dev.tuink.workbench.git.GitWriteWorkflow;
+import dev.tuink.workbench.git.RepositoryOperationSession;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.editor.document.DocumentId;
@@ -243,6 +245,75 @@ class GitDocumentWorkflowTest {
             h.flow.saveBeforeWrite(plan, true); var receipt = h.saved(root.resolve("copy.txt"));
             h.flow.close(); h.flow.close(); h.flow.saved(receipt); h.dismissSave(); h.flow.settle();
             assertEquals(1, plan.closed().get()); assertTrue(h.resumed.isEmpty()); assertFalse(h.flow.busy());
+        }
+    }
+
+    @Test void checkingAnUnknownRestoreCannotLeaveReloadsForTheNextWrite() throws Exception {
+        var refreshes = new AtomicInteger();
+        var service = new RepositoryService() {
+            public Result status(String folder, BooleanSupplier cancelled) { throw new AssertionError(); }
+            public RepositoryWrite.Result write(RepositoryWrite.Request request, RepositoryOperation.Monitor monitor,
+                                                BooleanSupplier stopped) {
+                return RepositoryWrite.Result.unknown("Lost acknowledgement");
+            }
+            public RepositoryWrite.Result checkWrite(RepositoryWrite.Request request, String token) {
+                return new RepositoryWrite.Result(RepositoryStage.Outcome.APPLIED, null, "receipt",
+                    "Applied", "", false, true, List.of());
+            }
+        };
+        try (var h = new Harness(); var journal = new RepositoryOperationSession(() -> {});
+             var writes = new GitWriteWorkflow(service, journal, new DocumentIoController(Runnable::run),
+                 () -> {}, () -> true, (run, receipt) -> h.flow.written(run.operation(), refreshes::incrementAndGet))) {
+            var first = h.service.restore();
+            assertTrue(h.flow.prepareWrite(first));
+            var run = journal.start(first, 1024);
+            writes.write(run);
+            writes.collect();
+            assertTrue(journal.view().canCheck());
+            assertTrue(h.io.collect());
+            h.flow.settle();
+            assertFalse(h.flow.changingFiles());
+            assertEquals(1, h.reloads.size());
+
+            h.window.event(new TextInput("after restore "));
+            var edited = h.window.active().tabSession().model().snapshotLines();
+            assertTrue(writes.check(run.id()));
+            writes.collect();
+            assertEquals(RepositoryStage.Outcome.APPLIED, run.receipt().outcome());
+            assertFalse(h.io.busy());
+            assertEquals(edited, h.window.active().tabSession().model().snapshotLines());
+            h.window.command(dev.tuink.tui.command.TuinkCommand.EDIT_UNDO);
+
+            var next = h.service.restore();
+            assertTrue(h.flow.prepareWrite(next));
+            writes.write(journal.start(next, 1024));
+            writes.collect();
+            assertTrue(h.io.collect());
+            h.flow.settle();
+            assertFalse(h.io.busy(), "A read-only check must not enqueue a second reload");
+            assertFalse(h.flow.changingFiles());
+            assertEquals(2, h.reloads.size());
+            assertEquals(2, refreshes.get());
+        }
+    }
+
+    @Test void onlyThePreparedRequestCanStartReconciliationAndOnlyOnce() throws Exception {
+        try (var h = new Harness()) {
+            var request = h.service.restore();
+            var other = h.service.restore();
+            assertEquals(request, other);
+            assertNotSame(request, other);
+            assertTrue(h.flow.prepareWrite(request));
+            assertFalse(h.flow.prepareWrite(other));
+            h.flow.written(other, () -> fail("A different operation has no authority over this write"));
+            assertFalse(h.io.busy());
+            h.flow.written(request, () -> {});
+            assertTrue(h.io.busy());
+            h.flow.written(request, () -> fail("Recheck while already reloading"));
+            assertTrue(h.io.collect());
+            h.flow.settle();
+            assertEquals(1, h.reloads.size());
+            assertFalse(h.flow.changingFiles());
         }
     }
 

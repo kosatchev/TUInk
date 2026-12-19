@@ -54,16 +54,20 @@ public final class GitDocumentWorkflow<P> implements AutoCloseable {
 
     private record StageSave(RepositoryStage.Request request, DocumentId document, long project) {}
     private record WriteSave(RepositoryWrite.Request request, DocumentId document, long project) {}
+    private sealed interface FileChange {}
+    private record Writing(RepositoryWrite.Request request) implements FileChange {}
+    private record Reloading(ArrayDeque<FileOperationWorkflow.Binding> remaining) implements FileChange {}
+
     private final RepositoryService service;
     private final DocumentIoController fileIo;
     private final ExternalChangeController externalChanges;
     private final DocumentIoController stagePreparation;
     private final Host<P> host;
-    private final ArrayDeque<FileOperationWorkflow.Binding> reloads = new ArrayDeque<>();
+    private FileChange fileChange;
     private StageSave stageSave;
     private WriteSave writeSave;
     private RepositoryWrite.Request resumeAfterSave;
-    private boolean changingFiles, closed;
+    private boolean closed;
 
     public GitDocumentWorkflow(RepositoryService service,
         DocumentIoController fileIo, ExternalChangeController externalChanges, Host<P> host) {
@@ -78,13 +82,13 @@ public final class GitDocumentWorkflow<P> implements AutoCloseable {
 
     public boolean ready() { return stagePreparation.ready(); }
     public void collect() { stagePreparation.collect(); }
-    public boolean changingFiles() { return changingFiles; }
+    public boolean changingFiles() { return fileChange != null; }
     public boolean preparingStage() { return stagePreparation.busy(); }
     public boolean saving() { return stageSave != null || writeSave != null; }
-    public boolean busy() { return saving() || preparingStage() || resumeAfterSave != null || changingFiles; }
+    public boolean busy() { return saving() || preparingStage() || resumeAfterSave != null || changingFiles(); }
 
     public String writeRefusal() {
-        if (writeSave != null || changingFiles) return "Branch switch is preparing or updating documents";
+        if (writeSave != null || changingFiles()) return "Branch switch is preparing or updating documents";
         if (stageSave != null || preparingStage()) return "Save and stage is still preparing; wait or press Esc to cancel";
         return "";
     }
@@ -256,20 +260,25 @@ public final class GitDocumentWorkflow<P> implements AutoCloseable {
     }
 
     public boolean prepareWrite(RepositoryWrite.Request request) {
+        if (closed || changingFiles()) return false;
         if (!GitDocumentImpact.changesFiles(request)) return true;
         if (fileIo.busy() || host.bindings().stream().anyMatch(binding -> binding.subject().io().busy()) || !dirtyPaths(request).isEmpty()) {
             host.warning("Documents changed; finish file operations and reopen the Git action"); return false;
         }
         externalChanges.close();
         host.beforeFileChanges();
-        changingFiles = true;
+        fileChange = new Writing(request);
         host.searchChanged();
         return true;
     }
 
     public void written(RepositoryWrite.Request request, Runnable refreshProject) {
-        if (!GitDocumentImpact.changesFiles(request)) return;
+        // Check result can report the same operation again, even during a reload.
+        // Only the original write gets to reconcile its working files.
+        if (!(fileChange instanceof Writing writing) || writing.request() != request) return;
         var impact = GitDocumentImpact.of(request);
+        var reloads = new ArrayDeque<FileOperationWorkflow.Binding>();
+        fileChange = new Reloading(reloads);
         host.suspendExternalFiles();
         for (var binding : host.bindings()) {
             Path path = JvmDocumentStorage.boundPhysicalPath(binding.expected());
@@ -281,7 +290,8 @@ public final class GitDocumentWorkflow<P> implements AutoCloseable {
     }
 
     private void reconcile() {
-        if (!changingFiles || host.writesBusy() || externalChanges.busy() || fileIo.busy()) return;
+        if (!(fileChange instanceof Reloading reloading) || host.writesBusy() || externalChanges.busy() || fileIo.busy()) return;
+        var reloads = reloading.remaining();
         while (!reloads.isEmpty()) {
             var binding = reloads.removeFirst(); var subject = binding.subject();
             if (!host.liveSubject(subject) || !subject.binding().equals(binding.expected())) continue;
@@ -290,7 +300,7 @@ public final class GitDocumentWorkflow<P> implements AutoCloseable {
             if (externalChanges.start(subject, null, false)) return;
             host.reloadNotice(subject, "Working file changed; document kept. Update from disk when file operations finish.");
         }
-        changingFiles = false;
+        fileChange = null;
         host.searchChanged();
         host.invalidate();
     }
@@ -304,6 +314,6 @@ public final class GitDocumentWorkflow<P> implements AutoCloseable {
         if (resumeAfterSave != null) abandoned.add(resumeAfterSave);
         writeSave = null; resumeAfterSave = null;
         for (var request : abandoned) request.close();
-        reloads.clear(); changingFiles = false;
+        fileChange = null;
     }
 }

@@ -9,7 +9,7 @@ import java.util.*;
 import java.util.function.Consumer;
 
 /** Stash drafts and worker reads; writes, dirty decisions and document reconciliation are shared. */
-final class GitStashWorkflow implements AutoCloseable {
+final class GitStashWorkflow implements GitDialogWorkflow, AutoCloseable {
     record Selected(Catalog catalog, Entry entry) {}
     interface Host extends GitReadController.Host {
         RepositorySnapshot repository(); RepositorySnapshot paletteRepository(); boolean current(RepositorySnapshot.Location location); boolean writeAvailable();
@@ -103,7 +103,7 @@ final class GitStashWorkflow implements AutoCloseable {
         return actions.selection(new GitStashActions.Draft(stash.catalog,stash.entry,stash.action,scope,stash.file,
             stash.message.text(),stash.untracked,stash.keepIndex,stash.restoreIndex,stash.branchName.text()),host.dirtyPaths(owner.location));
     }
-    void action(GitDialogs.Action action) {
+    @Override public void action(GitDialogs.Action action) {
         var owner=form; if (owner==null || ui.gitDialog!=owner) return;
         if (action==GitDialogs.Action.CANCEL) { cancel(); return; }
         if (action==GitDialogs.Action.REFRESH) { loadForm(); return; }
@@ -128,7 +128,7 @@ final class GitStashWorkflow implements AutoCloseable {
         plan.close();
         read(plan.location(),token->preparation.resumeStash(plan,token),fresh->{ if (host.sameIntent(intent)) host.confirm(fresh);else fresh.close(); });
     }
-    void started(String id) { if (form!=null) { form.busy=true; form.operationId=id; form.details=true; form.canStop=ui.gitOperation.canStop(); } }
+    @Override public void started(String id) { if (form!=null) { form.busy=true; form.operationId=id; form.details=true; form.canStop=ui.gitOperation.canStop(); } }
     void finished(Plan plan,RepositoryWrite.Result result) {
         if (form!=null) {
             boolean visible=ui.gitDialog==form; form.busy=false; form.loading=false; form.discardStashPlan();
@@ -139,7 +139,7 @@ final class GitStashWorkflow implements AutoCloseable {
         if(host.current(plan.location()))read(plan.location(),token->actions.catalog(plan.location(),token),catalog->{observe(catalog);refresh();},true);
         else refresh();
     }
-    void cancel() {
+    @Override public void cancel() {
         if (form!=null && form.busy) return;
         if(form!=null)form.discardStashPlan();
         reads.cancel(); form=null; ui.gitDialog=null; host.modal(false); host.invalidate();

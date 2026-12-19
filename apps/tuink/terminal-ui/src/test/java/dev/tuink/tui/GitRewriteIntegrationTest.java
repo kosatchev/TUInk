@@ -9,6 +9,8 @@ import dev.tuiframe.input.*;
 import java.nio.file.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class GitRewriteIntegrationTest {
@@ -41,6 +43,46 @@ class GitRewriteIntegrationTest {
         global(w,command);ready(w);var s=w.ui.gitDialog;s.field(GitDialogs.Target.NAME).set(source);apply(w);w.await(()->s.rewrite().draft!=null&&!s.loading&&(s.rewrite().mode.rebase()?s.rewrite().draft.spec().upstream():s.rewrite().draft.spec().source()).equals(source));
     }
     void review(EditorWindowFixture w) throws Exception {ready(w);if(w.ui.gitDialog.rewrite().plan==null)apply(w);w.await(()->w.ui.gitDialog!=null&&!w.ui.gitDialog.loading&&w.ui.gitDialog.rewrite().plan!=null);}
+    @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    void cherryPickFinishesInDetailsAfterTheRewriteFormIsHidden() throws Exception {
+        try (var w = fixture()) {
+            git("switch", "-c", "topic");
+            String target = commit("file.txt", "picked\n", "PICKED");
+            git("switch", "main");
+            Path hooks = Files.createDirectory(root.resolve(".git/test-hooks"));
+            Path hook = hooks.resolve("prepare-commit-msg");
+            Files.writeString(hook, """
+                #!/bin/sh
+                touch .git/test-hooks/ready
+                while test ! -f .git/test-hooks/release; do sleep 0.01; done
+                """);
+            assertTrue(hook.toFile().setExecutable(true));
+            git("config", "core.hooksPath", hooks.toString());
+            var source = w.active();
+            open(w, TuinkCommand.GIT_CHERRY_PICK, target);
+            review(w);
+            var form = w.ui.gitDialog;
+            try {
+                apply(w);
+                w.await(() -> Files.exists(hooks.resolve("ready")));
+                assertTrue(form.busy);
+                press(w, GitDialogs.Target.DETAILS);
+                var details = assertInstanceOf(GitOperationTab.class, w.selected());
+                assertEquals(form.operationId, details.operationId);
+                assertNull(w.ui.gitDialog);
+            } finally {
+                Files.createFile(hooks.resolve("release"));
+            }
+            finished(w);
+            assertFalse(form.busy);
+            assertNull(form.rewrite().plan);
+            assertEquals(form.operationId, assertInstanceOf(GitOperationTab.class, w.selected()).operationId);
+            assertEquals("picked", source.tabSession().model().getLine(0));
+            assertEquals("PICKED", git("log", "-1", "--format=%s").strip());
+        }
+    }
+
     @Test void cherryPickAndRevertRefreshTheSameSourceWithoutAutomaticReloadOrNewLocalVersionIds() throws Exception {
         try(var w=fixture()) {
             var source=w.active();w.command(TuinkCommand.SETTINGS_TOGGLE_LOCAL_HISTORY);var history=source.documentSession().document().localHistory();var ids=history.entries().stream().map(e->e.id()).toList();

@@ -13,7 +13,7 @@ import java.util.*;
 import java.util.function.Consumer;
 
 /** Worker-owned preparation; all writes use the existing repository operation and document protocol. */
-final class GitLocalToolsWorkflow implements AutoCloseable {
+final class GitLocalToolsWorkflow implements GitDialogWorkflow, AutoCloseable {
     enum Tool { WORKTREE, PATCH, IGNORE, BISECT }
     static final class Draft {
         final Tool tool;final Object action;
@@ -96,7 +96,7 @@ final class GitLocalToolsWorkflow implements AutoCloseable {
             };
         } catch (RuntimeException invalid) { return token->{throw invalid;}; }
     }
-    void action(GitDialogs.Action action){var s=form;if(s==null||ui.gitDialog!=s)return;if(action==GitDialogs.Action.CANCEL){cancel();return;}if(action==GitDialogs.Action.STOP){host.stop(s.operationId);return;}if(action==GitDialogs.Action.DETAILS){host.details(s.operationId);return;}if(s.loading||s.busy)return;
+    @Override public void action(GitDialogs.Action action){var s=form;if(s==null||ui.gitDialog!=s)return;if(action==GitDialogs.Action.CANCEL){cancel();return;}if(action==GitDialogs.Action.STOP){host.stop(s.operationId);return;}if(action==GitDialogs.Action.DETAILS){host.details(s.operationId);return;}if(s.loading||s.busy)return;
         if(action==GitDialogs.Action.REFRESH){refresh(s);return;}
         if(action==GitDialogs.Action.EXTERNAL&&s.local().draft.plan instanceof RepositoryPatchTransfer.Plan plan){dismiss();host.show(new GitPatchTransferTab(plan,host.copy()));return;}
         if(action!=GitDialogs.Action.APPLY)return;s.error=GitLocalToolsDialog.validation(s);if(!s.error.isEmpty())return;String key=key(s);
@@ -116,10 +116,10 @@ final class GitLocalToolsWorkflow implements AutoCloseable {
 
     void messages(RepositoryPatchTransfer.Plan plan){var tab=new GitFileTab(List.of(plan.label(),plan.commitCount()+" commit messages and patch details"),plan.details().stream().map(v->v+"\n").toList(),"",-1,host.copy()){@Override public String qualifier(){return "Patch messages";}@Override String status(){return UiSymbols.label("Commit series · Ctrl+F Find · Ctrl+C Copy");}};tab.repositoryDirectory=Path.of(URI.create(plan.location().workTree()));host.show(tab);}
     void resume(RepositoryLocal.Request previous){Object intent=host.intent();previous.close();read(previous.location(),t->preparation.resumeLocal(previous,t),next->{if(host.sameIntent(intent))host.confirm(next);else next.close();});}
-    void started(String id){if(form!=null){form.busy=true;form.operationId=id;form.details=true;form.canStop=ui.gitOperation.canStop();}}
+    @Override public void started(String id){if(form!=null){form.busy=true;form.operationId=id;form.details=true;form.canStop=ui.gitOperation.canStop();}}
     void finished(RepositoryWrite.Result result){if(form==null)return;boolean visible=ui.gitDialog==form;form.busy=false;form.loading=false;form.local().draft.edited();if(result.succeeded()||!visible){form=null;if(visible){ui.gitDialog=null;host.modal(false);}}else form.error=result.message();}
     private void dismiss(){form=null;ui.gitDialog=null;host.modal(false);}
     void tick(){reads.collect();if(form!=null){if(form.busy)form.canStop=ui.gitOperation.canStop();else if(!host.current(form.location))cancel();}}
-    void cancel(){if(form!=null&&form.busy)return;if(form!=null)form.local().draft.edited();reads.cancel();dismiss();host.invalidate();}
+    @Override public void cancel(){if(form!=null&&form.busy)return;if(form!=null)form.local().draft.edited();reads.cancel();dismiss();host.invalidate();}
     @Override public void close(){reads.close();if(form!=null&&!form.busy)form.local().draft.edited();}
 }

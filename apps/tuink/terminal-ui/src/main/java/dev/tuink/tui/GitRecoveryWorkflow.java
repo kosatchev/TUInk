@@ -9,7 +9,7 @@ import java.util.*;
 import java.util.function.Consumer;
 
 /** Recovery reads use workers; writes and unsaved-document choices keep their common owner. */
-final class GitRecoveryWorkflow implements AutoCloseable {
+final class GitRecoveryWorkflow implements GitDialogWorkflow, AutoCloseable {
     interface Host extends GitReadController.Host {
         RepositorySnapshot repository();boolean current(RepositorySnapshot.Location location);boolean writeAvailable();Object intent();boolean sameIntent(Object intent);
         boolean dirty(Plan plan);void confirm(Plan plan);void write(Plan plan);void show(GitTextTab tab);void updated(GitReflogTab tab,Catalog catalog);void view(RepositoryRefs.Target target);
@@ -41,7 +41,7 @@ final class GitRecoveryWorkflow implements AutoCloseable {
         var captured=tab.catalog;Object intent=host.intent();
         read(captured.snapshot().location(),token->actions.page(captured,older,token),next->{if(host.sameIntent(intent))host.updated(tab,next);});
     }
-    void action(GitDialogs.Action action) {
+    @Override public void action(GitDialogs.Action action) {
         var owner=form;if(owner==null||ui.gitDialog!=owner)return;
         if(action==GitDialogs.Action.CANCEL){cancel();return;}if(action==GitDialogs.Action.STOP){host.stop(owner.operationId);return;}if(action==GitDialogs.Action.DETAILS){host.details(owner.operationId);return;}
         if(owner.loading||owner.busy)return;
@@ -66,12 +66,12 @@ final class GitRecoveryWorkflow implements AutoCloseable {
     void resume(Plan plan) {
         Object intent=host.intent();read(plan.location(),token->preparation.resumeReset(plan,token),next->{if(host.sameIntent(intent))host.confirm(next);else next.close();});
     }
-    void started(String id) { if(form!=null){form.busy=true;form.operationId=id;form.details=true;form.canStop=ui.gitOperation.canStop();} }
+    @Override public void started(String id) { if(form!=null){form.busy=true;form.operationId=id;form.details=true;form.canStop=ui.gitOperation.canStop();} }
     void finished(RepositoryWrite.Result result) {
         if(form==null)return;boolean visible=ui.gitDialog==form;form.busy=false;form.loading=false;form.recovery().plan=null;
         if(result.succeeded()||!visible){form=null;if(visible){ui.gitDialog=null;host.modal(false);}}else form.error=result.message();
     }
     void tick() {reads.collect();if(form!=null){if(form.busy)form.canStop=ui.gitOperation.canStop();else if(!host.current(form.location))cancel();}}
-    void cancel() {if(form!=null&&form.busy)return;reads.cancel();form=null;ui.gitDialog=null;host.modal(false);host.invalidate();}
+    @Override public void cancel() {if(form!=null&&form.busy)return;reads.cancel();form=null;ui.gitDialog=null;host.modal(false);host.invalidate();}
     @Override public void close() {reads.close();}
 }

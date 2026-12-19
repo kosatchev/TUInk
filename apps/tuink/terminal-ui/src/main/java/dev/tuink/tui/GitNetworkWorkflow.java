@@ -13,7 +13,7 @@ import java.util.*;
 import java.util.function.*;
 
 /** Network forms, authentication and creation share the existing Git modal and write-operation owner. */
-final class GitNetworkWorkflow implements AutoCloseable {
+final class GitNetworkWorkflow implements GitDialogWorkflow, AutoCloseable {
     interface Host extends GitReadController.Host {
         RepositorySnapshot repository();boolean current(RepositorySnapshot.Location location);boolean writeAvailable();
         void write(RepositoryWrite.Request request);void modal(boolean open);void invalidate();void warning(String message);
@@ -102,7 +102,7 @@ final class GitNetworkWorkflow implements AutoCloseable {
         });host.invalidate();
     }
     void resume(Plan plan){operation(plan.selection().action(),plan.selection());}
-    void action(GitDialogs.Action action){
+    @Override public void action(GitDialogs.Action action){
         var state=ui.gitDialog;if(!networkState(state))return;
         if(action==GitDialogs.Action.CANCEL){cancel();return;}
         if(action==GitDialogs.Action.STOP){hostStop(state.operationId);return;}
@@ -131,7 +131,7 @@ final class GitNetworkWorkflow implements AutoCloseable {
     private Consumer<String> stop=ignored->{};
     void onStop(Consumer<String> stop){this.stop=stop;}
     private void hostStop(String id){if(id!=null&&!id.isEmpty())stop.accept(id);}
-    void started(String id){if(form!=null){form.busy=true;form.loading=false;form.operationId=id;reads.cancel();}}
+    @Override public void started(String id){if(form!=null){form.busy=true;form.loading=false;form.operationId=id;reads.cancel();}}
     void finished(RepositoryWrite.Request request,RepositoryWrite.Result result){
         var completion=actions.finished(request,result);if(!completion.relevant())return;
         cancelBroker();broker.clear();if(auth!=null)restoreAuth();var state=form;
@@ -154,7 +154,7 @@ final class GitNetworkWorkflow implements AutoCloseable {
     }
     private void restoreAuth(){if(auth!=null)auth.authentication().response.clear();auth=null;ui.gitDialog=parent;parent=null;host.modal(ui.gitDialog!=null);host.invalidate();}
     private void closeForm(){reads.cancel();form=null;ui.gitDialog=null;host.modal(false);}
-    void cancel(){
+    @Override public void cancel(){
         if(auth!=null){if(form!=null&&form.busy)hostStop(form.operationId);cancelBroker();auth.authentication().response.clear();restoreAuth();return;}
         if(form!=null&&form.busy)return;cancelBroker();broker.clear();closeForm();
     }

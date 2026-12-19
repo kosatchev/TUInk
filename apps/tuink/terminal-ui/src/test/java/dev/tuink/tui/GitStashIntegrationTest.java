@@ -78,6 +78,30 @@ class GitStashIntegrationTest {
             assertEquals("draft base",source.tabSession().model().getLine(0));assertTrue(source.state().isDirty());assertEquals("base\n",Files.readString(root.resolve("file.txt")));assertEquals("",git("stash","list"));assertArrayEquals(index,Files.readAllBytes(root.resolve(".git/index")));w.command(TuinkCommand.EDIT_UNDO);assertEquals("base",source.tabSession().model().getLine(0));
         }
     }
+    @Test void aStaleStashAfterSaveReportsFailureInTheSharedConfirmation() throws Exception {
+        try (var w = fixture()) {
+            w.event(new TextInput("draft "));
+            global(w, TuinkCommand.GIT_STASH_CREATE);
+            review(w);
+            apply(w);
+            assertEquals(GitDialogs.Mode.WRITE_DIRTY, w.ui.gitDialog.mode);
+            w.event(KeyStroke.of(KeyStroke.Key.ENTER));
+            w.await(() -> w.ui.gitDialog != null && w.ui.gitDialog.mode == GitDialogs.Mode.WRITE);
+            var confirmation = w.ui.gitDialog;
+            assertInstanceOf(RepositoryStash.Plan.class, confirmation.writeRequest());
+            git("commit", "--allow-empty", "-m", "HEAD moved after Save");
+            apply(w);
+            w.await(() -> !w.ui.gitWriteBusy);
+            assertSame(confirmation, w.ui.gitDialog);
+            assertEquals(w.ui.gitOperation.id(), confirmation.operationId);
+            assertFalse(confirmation.busy);
+            assertTrue(confirmation.stale);
+            assertFalse(confirmation.error.isBlank());
+            assertEquals("", git("stash", "list"));
+            assertEquals("draft base\n", Files.readString(root.resolve("file.txt")));
+        }
+    }
+
     @Test void savingADirtySourceThenCreatesAStashOfThoseSavedBytes() throws Exception {
         try(var w=fixture()) {
             var source=w.active();w.event(new TextInput("draft "));global(w,TuinkCommand.GIT_STASH_CREATE);review(w);apply(w);assertEquals(GitDialogs.Mode.WRITE_DIRTY,w.ui.gitDialog.mode);w.event(KeyStroke.of(KeyStroke.Key.ENTER));

@@ -8,7 +8,7 @@ import java.util.*;
 import java.util.function.Consumer;
 
 /** Retained replay plans; all writes and document decisions use the shared operation owner. */
-final class GitRewriteWorkflow implements AutoCloseable {
+final class GitRewriteWorkflow implements GitDialogWorkflow, AutoCloseable {
     interface Host extends GitReadController.Host {
         RepositorySnapshot repository();boolean current(RepositorySnapshot.Location location);boolean writeAvailable();
         Object intent();boolean sameIntent(Object intent);boolean dirty(Plan plan);void confirm(Plan plan);void write(Plan plan);
@@ -61,7 +61,7 @@ final class GitRewriteWorkflow implements AutoCloseable {
             if(host.sameIntent(intent)){host.observed(plan.draft().before());host.confirm(plan);}else plan.close();
         });
     }
-    void action(GitDialogs.Action action) {
+    @Override public void action(GitDialogs.Action action) {
         var owner=form;if(owner==null||ui.gitDialog!=owner)return;
         if(action==GitDialogs.Action.CANCEL) {cancel();return;}
         if(action==GitDialogs.Action.STOP) {host.stop(owner.operationId);return;}
@@ -95,7 +95,7 @@ final class GitRewriteWorkflow implements AutoCloseable {
     void resume(Plan previous) {
         Object intent=host.intent();read(previous.location(),token->preparation.resumeRewrite(previous,token),plan->{if(host.sameIntent(intent))host.confirm(plan);else plan.close();});
     }
-    void started(String id) {if(form!=null) {form.busy=true;form.operationId=id;form.details=true;form.canStop=ui.gitOperation.canStop();} }
+    @Override public void started(String id) {if(form!=null) {form.busy=true;form.operationId=id;form.details=true;form.canStop=ui.gitOperation.canStop();} }
     void finished(RepositoryWrite.Result result) {
         if(form==null)return;boolean visible=ui.gitDialog==form;form.busy=false;form.loading=false;form.rewrite().plan=null;
         if(result.succeeded()||!visible) {form=null;if(visible) {ui.gitDialog=null;host.modal(false);}return;}
@@ -109,6 +109,6 @@ final class GitRewriteWorkflow implements AutoCloseable {
         }
     }
     private void detach() {reads.cancel();form=null;ui.gitDialog=null;host.modal(false);}
-    void cancel() {if(form!=null&&form.busy)return;detach();host.invalidate();}
+    @Override public void cancel() {if(form!=null&&form.busy)return;detach();host.invalidate();}
     @Override public void close() {reads.close();}
 }

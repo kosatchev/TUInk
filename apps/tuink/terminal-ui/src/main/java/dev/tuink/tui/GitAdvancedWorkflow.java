@@ -13,7 +13,7 @@ import java.util.*;
 import java.util.function.Consumer;
 
 /** Extended tools compose the existing read queue, dialogs and repository write owner. */
-final class GitAdvancedWorkflow implements AutoCloseable {
+final class GitAdvancedWorkflow implements GitDialogWorkflow, AutoCloseable {
     enum Tool { SUBMODULE, LFS, SIGNING, BISECT_RUN, SEARCH }
     static final class Draft {
         final Tool tool;final Object action;RepositoryBranches.Request context;
@@ -92,7 +92,7 @@ final class GitAdvancedWorkflow implements AutoCloseable {
             };
         } catch (RuntimeException invalid) { return token->{throw invalid;}; }
     }
-    void action(GitDialogs.Action action){var s=form;if(s==null||ui.gitDialog!=s)return;if(action==GitDialogs.Action.CANCEL){cancel();return;}if(action==GitDialogs.Action.STOP){host.stop(s.operationId);return;}if(action==GitDialogs.Action.DETAILS){host.details(s.operationId);return;}if(s.loading||s.busy)return;if(action==GitDialogs.Action.REFRESH){refresh(s,null,false);return;}if(action!=GitDialogs.Action.APPLY)return;
+    @Override public void action(GitDialogs.Action action){var s=form;if(s==null||ui.gitDialog!=s)return;if(action==GitDialogs.Action.CANCEL){cancel();return;}if(action==GitDialogs.Action.STOP){host.stop(s.operationId);return;}if(action==GitDialogs.Action.DETAILS){host.details(s.operationId);return;}if(s.loading||s.busy)return;if(action==GitDialogs.Action.REFRESH){refresh(s,null,false);return;}if(action!=GitDialogs.Action.APPLY)return;
         s.error=GitAdvancedDialog.validation(s);if(!s.error.isEmpty())return;String key=key(s);
         if(s.advanced().draft.tool==Tool.SEARCH){s.loading=true;var request=new RepositoryChangedText.Request(s.advanced().draft.context,s.advanced().query.text(),s.advanced().subject.text(),s.advanced().through.text(),s.advanced().path.text().isBlank()?null:new GitPath(s.advanced().path.text().getBytes(StandardCharsets.UTF_8)),Integer.parseInt(s.advanced().workLimit.text()),Integer.parseInt(s.advanced().resultLimit.text()));read(s.location,t->queries.search(request,t),page->{if(form==s){dismiss();host.show(new GitChangedTextTab(page,h->open(page,h),host.copy()));}});return;}
         switch(GitToolActions.apply(s.advanced().draft.plan,s.advanced().draft.reviewed.equals(key),true,host::guard,host::dirty)){
@@ -105,10 +105,10 @@ final class GitAdvancedWorkflow implements AutoCloseable {
 
     private void open(RepositoryChangedText.Page page,RepositoryChangedText.Hit hit){Object intent=host.intent();var location=page.request().context().location();read(location,t->queries.trees(page,hit,t),trees->{if(host.sameIntent(intent))host.show(new GitTreesTab(trees,host.copy()));});}
     void resume(RepositoryLocal.Request old){Object intent=host.intent();read(old.location(),t->preparation.resumeAdvanced(old,t),plan->{if(host.sameIntent(intent))host.confirm(plan);else plan.close();});}
-    void started(String id){if(form!=null){form.busy=true;form.operationId=id;form.details=true;form.canStop=ui.gitOperation.canStop();}}
+    @Override public void started(String id){if(form!=null){form.busy=true;form.operationId=id;form.details=true;form.canStop=ui.gitOperation.canStop();}}
     void finished(RepositoryWrite.Result result){if(form==null)return;boolean visible=ui.gitDialog==form;form.busy=false;form.loading=false;form.advanced().draft.edited();if(result.succeeded()||!visible){form=null;if(visible){ui.gitDialog=null;host.modal(false);}}else form.error=result.message();}
     void tick(){reads.collect();if(form!=null){if(form.busy)form.canStop=ui.gitOperation.canStop();else if(!host.current(form.location))cancel();}}
     private void dismiss(){form=null;ui.gitDialog=null;host.modal(false);}
-    void cancel(){if(form!=null&&form.busy)return;reads.cancel();dismiss();host.invalidate();}
+    @Override public void cancel(){if(form!=null&&form.busy)return;reads.cancel();dismiss();host.invalidate();}
     @Override public void close(){reads.close();}
 }

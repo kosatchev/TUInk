@@ -7,7 +7,7 @@ import java.util.*;
 import java.util.function.*;
 
 /** Window-owned drafts and bounded asynchronous preparation; all writes share the operation owner. */
-final class GitWorkflowController implements AutoCloseable {
+final class GitWorkflowController implements GitDialogWorkflow, AutoCloseable {
     interface Host extends GitReadController.Host {
         RepositorySnapshot repository();
         boolean current(RepositorySnapshot.Location location);
@@ -269,7 +269,7 @@ final class GitWorkflowController implements AutoCloseable {
         });host.invalidate();
     }
     private void open(GitDialogs.State state){reads.cancel();ui.gitDialog=state;state.focusRequested=true;host.modal(true);nextCheck=clock.getAsLong()+1_000_000_000L;host.invalidate();}
-    void cancel(){
+    @Override public void cancel(){
         if(ui.gitDialog!=null&&ui.gitDialog.busy)return;
         if(ui.gitDialog!=null&&ui.gitDialog.writeRequest()!=null)ui.gitDialog.writeRequest().close();
         if(ui.gitDialog!=null&&ui.gitDialog.mode==GitDialogs.Mode.COMMIT)ui.gitDialog.commit().preview=null;
@@ -307,7 +307,7 @@ final class GitWorkflowController implements AutoCloseable {
             host.invalidate();
         });host.invalidate();
     }
-    void action(GitDialogs.Action action){
+    @Override public void action(GitDialogs.Action action){
         var state=ui.gitDialog;if(state==null||!host.current(state.location))return;
         switch(action){
             case CANCEL->cancel();
@@ -340,7 +340,7 @@ final class GitWorkflowController implements AutoCloseable {
             default->{}
         }host.invalidate();
     }
-    void started(String id){var state=ui.gitDialog;if(state!=null){state.busy=true;state.loading=false;state.details=true;state.operationId=id;reads.cancel();}}
+    @Override public void started(String id){var state=ui.gitDialog;if(state!=null){state.busy=true;state.loading=false;state.details=true;state.operationId=id;reads.cancel();}}
     void finished(RepositoryWrite.Request request,RepositoryWrite.Result result){
         var draft=request instanceof RepositoryCommit.Request commit?drafts.get(draft(request.location(),commit.mode(),commit.mode()==RepositoryCommit.Mode.FIXUP?commit.fixupTarget().commitId():commit.head().objectId())):null;
         if(draft!=null&&result.succeeded()&&draft.message().equals(((RepositoryCommit.Request)request).message())){draft.field(GitDialogs.Target.SUMMARY).clear();draft.description().set("");}

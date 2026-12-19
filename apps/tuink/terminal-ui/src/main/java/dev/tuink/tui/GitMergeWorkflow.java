@@ -10,7 +10,7 @@ import java.util.*;
 import java.util.function.*;
 
 /** Operation discovery and preparation use a worker; Result text remains owned by Source. */
-final class GitMergeWorkflow implements AutoCloseable {
+final class GitMergeWorkflow implements GitDialogWorkflow, AutoCloseable {
     interface Host extends GitReadController.Host {
         RepositorySnapshot repository(); boolean current(RepositorySnapshot.Location location); boolean writeAvailable();
         Object intent(); boolean sameIntent(Object intent); Conflict selected(); String savedFingerprint(Conflict conflict);
@@ -55,7 +55,7 @@ final class GitMergeWorkflow implements AutoCloseable {
     private void loadForm(){var owner=form;if(owner==null)return;owner.loading=true;owner.merge().plan=null;owner.error="";
         read(owner.location,token->actions.state(owner.location,token),state->{if(form!=owner)return;observe(state);owner.merge().state=state;owner.loading=false;owner.branch=state.snapshot().head().label();owner.focusRequested=true;});
     }
-    void action(GitDialogs.Action action){
+    @Override public void action(GitDialogs.Action action){
         var owner=form;if(owner==null||ui.gitDialog!=owner)return;
         if(action==GitDialogs.Action.STOP){host.stop(owner.operationId);return;}if(action==GitDialogs.Action.DETAILS){host.details(owner.operationId);return;}
         if(action==GitDialogs.Action.CANCEL){cancel();return;}if(action==GitDialogs.Action.REFRESH){loadForm();return;}
@@ -99,8 +99,8 @@ final class GitMergeWorkflow implements AutoCloseable {
         }
     }
 
-    void started(String id){if(form!=null){form.busy=true;form.operationId=id;form.details=true;form.canStop=ui.gitOperation.canStop();}}
+    @Override public void started(String id){if(form!=null){form.busy=true;form.operationId=id;form.details=true;form.canStop=ui.gitOperation.canStop();}}
     void finished(RepositoryWrite.Result result){if(form!=null){boolean visible=ui.gitDialog==form;form.busy=false;form.loading=false;form.merge().plan=null;if(result.succeeded()||!visible){form=null;if(visible){ui.gitDialog=null;host.modal(false);}}else form.error=result.message();}refresh();}
-    void cancel(){if(form!=null&&form.busy)return;reads.cancel();form=null;ui.gitDialog=null;host.modal(false);}
+    @Override public void cancel(){if(form!=null&&form.busy)return;reads.cancel();form=null;ui.gitDialog=null;host.modal(false);}
     @Override public void close(){reads.close();}
 }

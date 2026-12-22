@@ -1,9 +1,7 @@
 package dev.tuink.workbench.jvm.files;
 
-import dev.tuink.editor.session.document.DocumentIoCoordinator;
 import dev.tuink.editor.session.document.DocumentSaveSubject;
 import dev.tuink.editor.session.document.EditorDocumentSession;
-import dev.tuink.editor.session.document.FrozenDocumentSession;
 import dev.tuink.editor.storage.DocumentLoad;
 import dev.tuink.editor.storage.DocumentOpenMode;
 import dev.tuink.editor.storage.DocumentResource;
@@ -43,16 +41,14 @@ public final class ExternalFileObserver implements AutoCloseable {
 
     public enum Kind { CHANGED, UNCHANGED, MISSING, DENIED, UNKNOWN }
 
-    public record Observation(DocumentSaveSubject subject, ResourceBinding expected, long generation, Path path,
-        DocumentOpenMode mode, Kind kind, DocumentLoad loaded, Object version, String failure) {
+    public record Observation(ObservedFile file, DocumentOpenMode mode, Kind kind, DocumentLoad loaded,
+                              Object version, String failure) {
         public Observation {
-            Objects.requireNonNull(subject); Objects.requireNonNull(expected); Objects.requireNonNull(path);
-            Objects.requireNonNull(mode); Objects.requireNonNull(kind);
+            Objects.requireNonNull(file); Objects.requireNonNull(mode); Objects.requireNonNull(kind);
             if (kind == Kind.CHANGED && version == null) throw new IllegalArgumentException("Changed bytes require an observed version");
         }
-        public Observation(DocumentSaveSubject subject, ResourceBinding expected, long generation, Path path,
-            DocumentOpenMode mode, Kind kind, DocumentLoad loaded) {
-            this(subject, expected, generation, path, mode, kind, loaded, loaded == null ? null : loaded.baseline(), null);
+        public Observation(ObservedFile file, DocumentOpenMode mode, Kind kind, DocumentLoad loaded) {
+            this(file, mode, kind, loaded, loaded == null ? null : loaded.baseline(), null);
         }
     }
 
@@ -72,11 +68,15 @@ public final class ExternalFileObserver implements AutoCloseable {
         InputStream open(Path path) throws IOException;
     }
 
-    private record Request(DocumentSaveSubject subject, ResourceBinding expected, long generation, Path path,
-        DocumentOpenMode mode, boolean force) {
+    private record Request(ObservedFile file, DocumentOpenMode mode, boolean force) {
         boolean sameState(Request other) {
-            return other != null && subject == other.subject && expected.equals(other.expected)
-                && generation == other.generation && mode == other.mode;
+            return other != null && mode == other.mode && file.sameAs(other.file);
+        }
+        boolean currentBinding() {
+            return file.currentBinding() && mode == file.subject().reopenMode();
+        }
+        boolean current() {
+            return file.current() && mode == file.subject().reopenMode();
         }
     }
     private record Stamp(Path physical, Object key, long size, FileTime modified, FileTime created) {}
@@ -85,7 +85,7 @@ public final class ExternalFileObserver implements AutoCloseable {
     private record Cache(DocumentSaveSubject subject, ResourceBinding expected, DocumentOpenMode mode,
         CachedRead read) {
         boolean matches(Request request) {
-            return subject == request.subject && expected.equals(request.expected) && mode == request.mode;
+            return subject == request.file.subject() && expected.equals(request.file.expected()) && mode == request.mode;
         }
     }
     private record Checked(ReadResult result, CachedRead cache) {}
@@ -176,17 +176,18 @@ public final class ExternalFileObserver implements AutoCloseable {
                 checked = new Checked(new ReadResult(Kind.UNKNOWN, null), null);
             }
             Request request = completed.request();
-            if (current(request)) {
+            var file = request.file();
+            if (request.current()) {
                 cache = checked.cache() == null ? null
-                    : new Cache(request.subject(), request.expected(), request.mode(), checked.cache());
-                observation = new Observation(request.subject(), request.expected(), request.generation(), request.path(),
-                    request.mode(), checked.result().kind(), checked.result().loaded(), checked.result().version(), checked.result().failure());
-            } else if (request.subject() instanceof EditorDocumentSession && currentBinding(request)
+                    : new Cache(file.subject(), file.expected(), request.mode(), checked.cache());
+                observation = new Observation(file, request.mode(), checked.result().kind(), checked.result().loaded(),
+                    checked.result().version(), checked.result().failure());
+            } else if (file.subject() instanceof EditorDocumentSession && request.currentBinding()
                 && checked.result().kind() == Kind.UNCHANGED && checked.result().loaded() == null && checked.cache() != null) {
                 // Typing changes the editor revision, not the verified disk baseline.
                 // Retain only its original freshness; a stale observation or decoded
                 // snapshot still cannot publish into the new editor state.
-                cache = new Cache(request.subject(), request.expected(), request.mode(), checked.cache());
+                cache = new Cache(file.subject(), file.expected(), request.mode(), checked.cache());
             }
         }
         startNext();
@@ -205,13 +206,9 @@ public final class ExternalFileObserver implements AutoCloseable {
     }
 
     private Request capture(DocumentSaveSubject subject, boolean force) {
-        if (subject == null || !subject.isOwnerThread() || subject.io().busy()
-            || subject.io().state() == DocumentIoCoordinator.State.STOPPED) return null;
-        ResourceBinding expected = subject.binding();
-        if (expected.disposition() != SaveDisposition.REPLACE_EXISTING || !(expected.version() instanceof FileBaseline)
-            || expected.resource() == null || !(expected.resource().storage() instanceof JvmDocumentStorage)) return null;
-        Path path = JvmDocumentStorage.pathOf(expected.resource());
-        return path == null ? null : new Request(subject, expected, generation(subject), path, subject.reopenMode(), force);
+        var file = ObservedFile.existing(subject);
+        if (file == null || !(file.expected().version() instanceof FileBaseline)) return null;
+        return new Request(file, subject.reopenMode(), force);
     }
 
     private void enqueue(Request request) {
@@ -229,9 +226,10 @@ public final class ExternalFileObserver implements AutoCloseable {
         if (closed || pending != null || queued == null || windowBusy.getAsBoolean()) return;
         Request request = queued;
         queued = null;
-        if (!current(request)) return;
+        if (!request.current()) return;
+        var file = request.file();
         CachedRead previous = cache != null && cache.matches(request) ? cache.read() : null;
-        var detached = new ReadRequest(request.expected(), request.path(), request.mode(), request.force());
+        var detached = new ReadRequest(file.expected(), file.path(), request.mode(), request.force());
         Loader detachedLoader = loader;
         LongSupplier detachedClock = clock;
         InputOpener detachedInput = fingerprintInput;
@@ -242,28 +240,10 @@ public final class ExternalFileObserver implements AutoCloseable {
         catch (RuntimeException | OutOfMemoryError unavailable) { task.cancel(false); }
     }
 
-    private boolean current(Request request) {
-        return currentBinding(request) && request.generation() == generation(request.subject());
-    }
-
-    private boolean currentBinding(Request request) {
-        return request.subject().isOwnerThread() && !request.subject().io().busy()
-            && request.subject().io().state() != DocumentIoCoordinator.State.STOPPED
-            && request.expected().equals(request.subject().binding())
-            && request.path().equals(JvmDocumentStorage.pathOf(request.subject().binding().resource()))
-            && request.mode() == request.subject().reopenMode();
-    }
-
-    public static long generation(DocumentSaveSubject subject) {
-        if (subject instanceof EditorDocumentSession live) return live.status().recoveryRevision();
-        if (subject instanceof FrozenDocumentSession frozen) return frozen.generation();
-        return 0;
-    }
-
     /** Worker-only revalidation of exactly the notice being acted on. Never reads mutable owner state. */
     public static ReadResult revalidate(Observation observation) {
         Objects.requireNonNull(observation);
-        return read(observation.expected(), observation.path(), observation.mode(), ExternalFileObserver::load);
+        return read(observation.file().expected(), observation.file().path(), observation.mode(), ExternalFileObserver::load);
     }
 
     /** Worker-only fresh read, including for an explicit Update without an unresolved notice. */

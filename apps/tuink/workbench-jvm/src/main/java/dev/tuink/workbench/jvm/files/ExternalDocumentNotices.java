@@ -1,6 +1,5 @@
 package dev.tuink.workbench.jvm.files;
 
-import dev.tuink.workbench.jvm.files.ExternalFileObserver;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.session.document.DocumentSaveSubject;
 import dev.tuink.editor.storage.DocumentLoad;
@@ -16,10 +15,10 @@ public final class ExternalDocumentNotices {
     public record Notice(ExternalFileObserver.Observation observation, Object scopeId, boolean busy,
                          DocumentId competingEditor) {
         public Notice { Objects.requireNonNull(observation); Objects.requireNonNull(scopeId); }
-        public DocumentSaveSubject subject() { return observation.subject(); }
-        public ResourceBinding expected() { return observation.expected(); }
-        public long generation() { return observation.generation(); }
-        public Path path() { return observation.path(); }
+        public DocumentSaveSubject subject() { return observation.file().subject(); }
+        public ResourceBinding expected() { return observation.file().expected(); }
+        public long generation() { return observation.file().generation(); }
+        public Path path() { return observation.file().path(); }
         public DocumentLoad loaded() { return observation.loaded(); }
         public Object version() { return observation.version(); }
         public String failure() { return observation.failure(); }
@@ -32,15 +31,26 @@ public final class ExternalDocumentNotices {
     public boolean busy(DocumentId id) { Notice notice = notice(id); return notice != null && notice.busy(); }
     public Object scopeId(DocumentId id) { Notice notice = notice(id); return notice == null ? null : notice.scopeId(); }
 
+    /** A retained Preview can take over the same document from the source editor. */
+    public void synchronize(DocumentSaveSubject subject) {
+        if (subject == null) return;
+        var previous = notice(subject.documentId());
+        if (previous == null || previous.subject() == subject) return;
+        var file = ObservedFile.capture(subject);
+        if (file != null && previous.path().equals(file.path()))
+            show(new ExternalFileObserver.Observation(file, subject.reopenMode(), ExternalFileObserver.Kind.CHANGED,
+                previous.loaded(), previous.version(), previous.failure()));
+    }
+
     /** Repeated observations of one byte version retain its painted identity and any pending decision. */
     public boolean show(ExternalFileObserver.Observation observation) {
         Objects.requireNonNull(observation);
         if (observation.kind() != ExternalFileObserver.Kind.CHANGED || observation.version() == null)
             throw new IllegalArgumentException("Only a changed external version can own this notice");
-        DocumentId id = observation.subject().documentId();
+        DocumentId id = observation.file().subject().documentId();
         Notice previous = entries.get(id);
-        boolean same = previous != null && previous.subject() == observation.subject()
-            && previous.expected().equals(observation.expected())
+        boolean same = previous != null && previous.subject() == observation.file().subject()
+            && previous.expected().equals(observation.file().expected())
             && ExternalFileObserver.sameVersion(previous.observation(), observation);
         if (same && previous.busy()) return false;
         entries.put(id, new Notice(observation, same ? previous.scopeId() : new Object(), false,
@@ -49,7 +59,7 @@ public final class ExternalDocumentNotices {
     }
 
     public void conflict(ExternalFileObserver.Observation observation, DocumentId owner) {
-        entries.put(observation.subject().documentId(), new Notice(observation, new Object(), false, Objects.requireNonNull(owner)));
+        entries.put(observation.file().subject().documentId(), new Notice(observation, new Object(), false, Objects.requireNonNull(owner)));
     }
 
     /** Dismissing a navigation offer never acknowledges or authorizes the external version. */

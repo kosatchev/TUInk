@@ -9,6 +9,7 @@ import dev.tuink.workbench.jvm.notes.NotesCatalogController;
 import dev.tuink.workbench.notes.NotesSearchController;
 import dev.tuink.workbench.jvm.recovery.PreparedRecoveryRestore;
 import dev.tuink.workbench.jvm.files.ExternalChangeController;
+import dev.tuink.workbench.jvm.files.ExternalDocumentWorkflow;
 import dev.tuink.workbench.jvm.files.ExternalFileObserver;
 import dev.tuink.workbench.jvm.files.FileOperationWorkflow;
 import dev.tuink.workbench.concurrent.SearchWorker;
@@ -219,7 +220,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private final ResourcePresenceObserver resourcePresence;
     private final ExternalFileObserver externalFiles;
     private final ExternalChangeController externalChanges;
-    private final dev.tuink.workbench.jvm.files.ExternalDocumentWorkflow externalDocumentWorkflow;
+    private final ExternalDocumentWorkflow externalDocumentWorkflow;
     private String pagedTextCaption = "";
     private boolean preparationReady;
     private final DerivedTextController gutterPreparation;
@@ -329,8 +330,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         this.gutterPreparation = new DerivedTextController(failure -> notice().warning(failure.getMessage()), eventLoop::invalidate);
         this.resourcePresence = new ResourcePresenceObserver(this::fileObservationBlocked);
         this.externalFiles = new ExternalFileObserver(this::fileObservationBlocked);
-        this.externalDocumentWorkflow = new dev.tuink.workbench.jvm.files.ExternalDocumentWorkflow(host.externalNotices,
-            new dev.tuink.workbench.jvm.files.ExternalDocumentWorkflow.Host() {
+        this.externalDocumentWorkflow = new ExternalDocumentWorkflow(host.externalNotices,
+            new ExternalDocumentWorkflow.Host() {
                 public boolean disposed() { return disposed; }
                 public boolean live(dev.tuink.editor.session.document.DocumentSaveSubject subject) { return liveSubject(subject); }
                 public boolean autoReload() { return uiSessionState.autoReloadUnmodifiedFilesSetting; }
@@ -338,8 +339,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                                                   dev.tuink.storage.jvm.FileBaseline target) {
                     return WorkspaceDocuments.competingEditor(tabs, subject, target);
                 }
-                public void missing(dev.tuink.editor.session.document.DocumentSaveSubject subject, dev.tuink.editor.storage.ResourceBinding expected, Path path) {
-                    detachMissingExternal(subject, expected, path);
+                public boolean followingLog(dev.tuink.editor.session.document.DocumentSaveSubject subject) { return logSubject(subject); }
+                public void detached(FileOperationWorkflow.Binding binding, Path path) {
+                    host.deletedNotices.show(binding.subject().documentId(), path, "File deleted or moved");
+                    refreshRelocatedPresentations(List.of(binding));
                 }
                 public void updated(dev.tuink.editor.session.document.DocumentSaveSubject subject, boolean automatic) {
                     refreshExternalPresentations(subject);
@@ -349,7 +352,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 public void invalidate() { eventLoop.invalidate(); }
             });
         this.externalChanges = new ExternalChangeController(documentIo, host.externalNotices,
-            this::acceptExternalChange, eventLoop::invalidate);
+            externalDocumentWorkflow::accept, eventLoop::invalidate);
         this.explorerFiles = new ExplorerFileController(documentIo,
             () -> uiSessionState.sidebar.tree == null ? null : uiSessionState.sidebar.tree.operations(), this::mutationBindings,
             this::acceptFileOperation, eventLoop::invalidate);
@@ -982,64 +985,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         return presentation instanceof DocumentPresentation document ? document.documentSubject(sessionContext) : null;
     }
 
-    private void collectResourcePresence() {
-        for (var observed : resourcePresence.poll()) {
-            if (logSubject(observed.subject())) continue;
-            if (observed.presence() != ResourcePresenceObserver.Presence.MISSING) continue;
-            var live = fileOperationBindings().stream().filter(binding -> binding.subject() == observed.subject()
-                && binding.expected().equals(observed.expected())).findFirst();
-            if (live.isEmpty() || !observed.subject().relocateResource(observed.expected(),
-                dev.tuink.editor.storage.ResourceBinding.unbound())) continue;
-            host.deletedNotices.show(observed.subject().documentId(), observed.path(), "File deleted or moved");
-            host.externalNotices.clear(observed.subject().documentId());
-            refreshRelocatedPresentations(List.of(live.get()));
-            eventLoop.invalidate();
-        }
-    }
-
     private boolean liveSubject(dev.tuink.editor.session.document.DocumentSaveSubject subject) {
         return fileOperationBindings().stream().anyMatch(binding -> binding.subject() == subject);
-    }
-
-    private void collectExternalFiles() {
-        for (var observation : externalFiles.poll()) {
-            if (logSubject(observation.subject())) continue;
-            if (!liveSubject(observation.subject()) || !observation.expected().equals(observation.subject().binding())) continue;
-            switch (observation.kind()) {
-                case CHANGED -> {
-                    if (host.externalNotices.show(observation)) eventLoop.invalidate();
-                    if (observation.loaded() != null && observation.generation() == ExternalChangeController.generation(observation.subject())
-                        && autoReloadAllowed(observation.subject())) {
-                        externalChanges.start(observation.subject(), host.externalNotices.notice(observation.subject().documentId()), true);
-                    }
-                }
-                case UNCHANGED -> { /* A warning is resolved only by a successful reload or explicit save. */ }
-                case MISSING -> detachMissingExternal(observation.subject(), observation.expected(), observation.path());
-                case DENIED, UNKNOWN -> { }
-            }
-        }
-    }
-
-    private void synchronizeExternalNotice() {
-        var subject = currentDocumentSubject();
-        if (subject == null) return;
-        var notice = host.externalNotices.notice(subject.documentId());
-        if (notice == null) return;
-        if (notice.subject() != subject) {
-            host.externalNotices.show(new ExternalFileObserver.Observation(subject, subject.binding(),
-                ExternalChangeController.generation(subject), notice.path(), subject.reopenMode(),
-                ExternalFileObserver.Kind.CHANGED, notice.loaded(), notice.observation().version(), notice.observation().failure()));
-        }
-    }
-
-    private void detachMissingExternal(dev.tuink.editor.session.document.DocumentSaveSubject subject,
-        dev.tuink.editor.storage.ResourceBinding expected, Path path) {
-        if (!liveSubject(subject) || subject.io().busy()
-            || !subject.relocateResource(expected, dev.tuink.editor.storage.ResourceBinding.unbound())) return;
-        host.externalNotices.clear(subject.documentId());
-        host.deletedNotices.show(subject.documentId(), path, "File deleted or moved");
-        refreshRelocatedPresentations(List.of(new FileOperationWorkflow.Binding(subject, expected)));
-        eventLoop.invalidate();
     }
 
     private void externalStatus(dev.tuink.editor.session.document.DocumentSaveSubject subject, String message, boolean error) {
@@ -1054,10 +1001,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         eventLoop.invalidate();
     }
 
-    private boolean autoReloadAllowed(dev.tuink.editor.session.document.DocumentSaveSubject subject) {
-        return dev.tuink.workbench.jvm.files.ExternalDocumentWorkflow.autoReloadAllowed(subject, uiSessionState.autoReloadUnmodifiedFilesSetting);
-    }
-
     private void requestExternalReload() {
         var subject = currentDocumentSubject();
         if (subject == null) return;
@@ -1068,8 +1011,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (fileObservationBlocked() || !externalChanges.start(subject, notice, false))
             externalStatus(subject, "Wait for file operations to finish before updating from disk", false);
     }
-
-    private void acceptExternalChange(ExternalChangeController.Outcome outcome) { externalDocumentWorkflow.accept(outcome); }
 
     private void refreshExternalPresentations(dev.tuink.editor.session.document.DocumentSaveSubject subject) {
         refreshRelocatedPresentations(List.of(new FileOperationWorkflow.Binding(subject, subject.binding())));
@@ -1938,7 +1879,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             // as publication, before the retained document can receive a Save command.
             var document = source.documentSession().document();
             admitLogDocument(source, log, draft, new LogAdmission(requested, () -> {
-                detachMissingExternal(document, document.binding(), path);
+                externalDocumentWorkflow.retainMissingLog(document, path);
                 retainSourceInPreview(viewId);
             }));
         });
@@ -2127,10 +2068,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             Path path = subject == null ? null : JvmDocumentStorage.boundPhysicalPath(subject.binding());
             presentation.uiState().preview.notesBodyOnly(uiSessionState.sidebar.notesMode() && notes.catalog.contains(path));
         }
-        collectResourcePresence();
-        collectExternalFiles();
-        synchronizeExternalNotice();
+        externalDocumentWorkflow.collect(resourcePresence, externalFiles, externalChanges);
         var observedSubject = currentDocumentSubject();
+        host.externalNotices.synchronize(observedSubject);
         externalFiles.observe(logSubject(observedSubject) ? null : observedSubject, System.nanoTime());
         String discoveryCleanupWarning = recoveryAutosave.takeDiscoveryCleanupWarning();
         if (discoveryCleanupWarning != null) notice().warning(discoveryCleanupWarning);

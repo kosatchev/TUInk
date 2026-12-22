@@ -1,6 +1,7 @@
 package dev.tuink.tui;
 
 import dev.tuink.workbench.jvm.files.ExternalFileObserver;
+import dev.tuink.workbench.jvm.files.ObservedFile;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentSnapshot;
@@ -56,17 +57,17 @@ class ExternalFileObserverTest {
         }, () -> false, clock::get, input)) {
             observer.schedule(subject); queue.runNext();
             long completedAt = clock.get();
-            long checkedRevision = ExternalFileObserver.generation(subject);
+            long checkedRevision = ObservedFile.generation(subject);
             paste(subject, "draft");
             if (undo) assertTrue(subject.undo());
-            assertNotEquals(checkedRevision, ExternalFileObserver.generation(subject));
+            assertNotEquals(checkedRevision, ObservedFile.generation(subject));
             clock.addAndGet(2 * ExternalFileObserver.CHECK_NANOS);
             assertTrue(observer.poll().isEmpty(), "A completed result cannot publish into a later editor revision");
 
             tick(observer, subject, queue, clock);
             var current = only(observer);
             assertEquals(ExternalFileObserver.Kind.UNCHANGED, current.kind());
-            assertEquals(ExternalFileObserver.generation(subject), current.generation());
+            assertEquals(ObservedFile.generation(subject), current.file().generation());
             assertEquals(1, input.opens.get(), "A live text edit must not throw away a completed full-file verification");
             assertEquals(4, input.bytes.get());
             assertEquals(0, loads.get());
@@ -217,8 +218,8 @@ class ExternalFileObserverTest {
             assertTrue(observer.poll().isEmpty());
             tick(observer, subject, queue, clock);
             var current = only(observer);
-            assertEquals(subject.binding(), current.expected());
-            assertEquals(second.toRealPath(), current.path().toRealPath());
+            assertEquals(subject.binding(), current.file().expected());
+            assertEquals(second.toRealPath(), current.file().path().toRealPath());
             assertEquals(2, input.opens.get());
             assertEquals(List.of("BBBB"), subject.snapshot().lines());
         }
@@ -447,10 +448,10 @@ class ExternalFileObserverTest {
             observer.schedule(latest);
             assertEquals(1, queue.tasks.size());
             queue.runNext();
-            assertSame(original, only(observer).subject());
+            assertSame(original, only(observer).file().subject());
             assertEquals(1, queue.tasks.size());
             queue.runNext();
-            assertSame(latest, only(observer).subject());
+            assertSame(latest, only(observer).file().subject());
 
             observer.schedule(original); queue.runNext();
             ResourceBinding before = original.binding();
@@ -591,7 +592,7 @@ class ExternalFileObserverTest {
         assertEquals(BomKind.NONE, changed.loaded().metadata().bomKind());
         assertEquals(List.of(originalText + " tail", ""), changed.loaded().lines());
 
-        var notice = new ExternalFileObserver.Observation(subject, binding, subject.generation(), file, mode,
+        var notice = new ExternalFileObserver.Observation(ObservedFile.capture(subject), mode,
             ExternalFileObserver.Kind.CHANGED, changed.loaded());
         Files.write(file, withBom("legacy tail again\n", StandardCharsets.US_ASCII, (byte) 0xEF, (byte) 0xBB, (byte) 0xBF));
         var fresh = worker(() -> ExternalFileObserver.revalidate(notice));

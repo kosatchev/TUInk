@@ -1,12 +1,6 @@
 package dev.tuink.workbench.jvm.files;
 
-import dev.tuink.editor.session.document.DocumentIoCoordinator;
 import dev.tuink.editor.session.document.DocumentSaveSubject;
-import dev.tuink.editor.session.document.EditorDocumentSession;
-import dev.tuink.editor.session.document.FrozenDocumentSession;
-import dev.tuink.editor.storage.ResourceBinding;
-import dev.tuink.editor.storage.SaveDisposition;
-import dev.tuink.storage.jvm.JvmDocumentStorage;
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
@@ -28,18 +22,12 @@ import java.util.function.BooleanSupplier;
 public final class ResourcePresenceObserver implements AutoCloseable {
     public enum Presence { PRESENT, MISSING, DENIED, UNKNOWN }
 
-    public record Observation(DocumentSaveSubject subject, ResourceBinding expected, Path path, Presence presence) {}
+    public record Observation(ObservedFile file, Presence presence) {}
 
     @FunctionalInterface
     public interface Probe { void inspect(Path path) throws IOException; }
 
-    private record Request(DocumentSaveSubject subject, ResourceBinding expected, Path path, long generation) {
-        boolean sameAs(Request other) {
-            return other != null && subject == other.subject && expected.equals(other.expected)
-                && generation == other.generation;
-        }
-    }
-    private record Pending(Request request, FutureTask<Presence> task) {}
+    private record Pending(ObservedFile file, boolean confirmation, FutureTask<Presence> task) {}
 
     private final Thread owner = Thread.currentThread();
     private final Executor executor;
@@ -47,7 +35,7 @@ public final class ResourcePresenceObserver implements AutoCloseable {
     private final Probe probe;
     private final BooleanSupplier windowBusy;
     private Pending pending;
-    private Request queued;
+    private ObservedFile queued;
     private boolean closed;
 
     public ResourcePresenceObserver() { this(() -> false); }
@@ -71,23 +59,35 @@ public final class ResourcePresenceObserver implements AutoCloseable {
     public void schedule(DocumentSaveSubject subject) {
         requireOwner();
         Objects.requireNonNull(subject, "subject");
-        if (closed || !subject.isOwnerThread() || subject.io().state() == DocumentIoCoordinator.State.STOPPED
-            || subject.io().busy()) return;
-        ResourceBinding expected = subject.binding();
-        if (expected.disposition() != SaveDisposition.REPLACE_EXISTING) return;
-        Path path = JvmDocumentStorage.pathOf(expected.resource());
-        if (path == null) return;
-        Request next = new Request(subject, expected, path, generation(subject));
-        if (pending != null && next.sameAs(pending.request())) { queued = null; return; }
+        if (closed) return;
+        var next = ObservedFile.existing(subject);
+        if (next == null) return;
+        if (pending != null && next.sameAs(pending.file())) { queued = null; return; }
         if (next.sameAs(queued)) return;
         queued = next;
         startNext();
     }
 
-    /** Returns only current, idle owner observations; completed work is never awaited. */
+    /** A content read may have seen the gap during a replacement. Verify only the path. */
+    void confirmMissing(ObservedFile file) {
+        requireOwner();
+        if (closed || !file.current()) return;
+        if (pending == null && !windowBusy.getAsBoolean()) {
+            start(file, true);
+        } else if (queued == null && (pending == null || !file.sameAs(pending.file()))) {
+            // Keep a newer activation ahead of an older content result.
+            queued = file;
+        }
+    }
+
+    /** MISSING needs two independent observations, separated by an owner turn. */
     public List<Observation> poll() {
         requireOwner();
-        if (closed || windowBusy.getAsBoolean()) return List.of();
+        if (closed) return List.of();
+        if (windowBusy.getAsBoolean()) {
+            if (pending != null && pending.confirmation()) invalidatePending();
+            return List.of();
+        }
         Observation observed = null;
         if (pending != null && pending.task().isDone()) {
             Pending completed = pending;
@@ -100,8 +100,14 @@ public final class ResourcePresenceObserver implements AutoCloseable {
             } catch (ExecutionException | java.util.concurrent.CancellationException failed) {
                 presence = Presence.UNKNOWN;
             }
-            Request request = completed.request();
-            if (current(request)) observed = new Observation(request.subject(), request.expected(), request.path(), presence);
+            var file = completed.file();
+            if (file.current()) {
+                if (presence == Presence.MISSING && !completed.confirmation()) {
+                    start(file, true);
+                } else {
+                    observed = new Observation(file, presence);
+                }
+            }
         }
         startNext();
         return observed == null ? List.of() : List.of(observed);
@@ -114,28 +120,24 @@ public final class ResourcePresenceObserver implements AutoCloseable {
     public void invalidatePending() {
         requireOwner();
         if (pending == null) return;
-        if (queued == null) queued = pending.request();
+        if (queued == null) queued = pending.file();
         pending.task().cancel(true);
         pending = null;
     }
 
-    private boolean current(Request request) {
-        DocumentSaveSubject subject = request.subject();
-        return subject.isOwnerThread() && subject.io().state() != DocumentIoCoordinator.State.STOPPED
-            && !subject.io().busy() && subject.binding().equals(request.expected())
-            && generation(subject) == request.generation();
-    }
-
     private void startNext() {
         if (closed || pending != null || queued == null || windowBusy.getAsBoolean()) return;
-        Request request = queued;
+        var file = queued;
         queued = null;
-        if (!current(request)) return;
+        if (file.current()) start(file, false);
+    }
+
+    private void start(ObservedFile file, boolean confirmation) {
         // The worker captures only a path and a probe, not a document, presentation or this observer.
-        Path path = request.path();
+        Path path = file.path();
         Probe inspector = probe;
         FutureTask<Presence> task = new FutureTask<>(() -> inspect(inspector, path));
-        pending = new Pending(request, task);
+        pending = new Pending(file, confirmation, task);
         try { executor.execute(task); }
         catch (RuntimeException | OutOfMemoryError unavailable) { task.cancel(false); }
     }
@@ -145,12 +147,6 @@ public final class ResourcePresenceObserver implements AutoCloseable {
         catch (NoSuchFileException missing) { return Presence.MISSING; }
         catch (AccessDeniedException | SecurityException denied) { return Presence.DENIED; }
         catch (IOException | RuntimeException unavailable) { return Presence.UNKNOWN; }
-    }
-
-    private static long generation(DocumentSaveSubject subject) {
-        if (subject instanceof EditorDocumentSession live) return live.status().recoveryRevision();
-        if (subject instanceof FrozenDocumentSession frozen) return frozen.generation();
-        return 0L;
     }
 
     private void requireOwner() {

@@ -2,6 +2,7 @@ package dev.tuink.tui;
 
 import dev.tuink.workbench.jvm.files.ExternalDocumentNotices;
 import dev.tuink.workbench.jvm.files.ExternalFileObserver;
+import dev.tuink.workbench.jvm.files.ObservedFile;
 import static org.junit.jupiter.api.Assertions.*;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentSnapshot;
@@ -80,12 +81,29 @@ class ExternalDocumentNoticesTest {
     }
 
     @Test
+    void transferringANoticeToARetainedPreviewRetiresTheSourceAction() {
+        var notices = new ExternalDocumentNotices();
+        var source = subject("retained");
+        notices.show(changed(source, "external"));
+        var previous = notices.notice(source.documentId());
+        var retained = subject("retained");
+        notices.synchronize(retained);
+        var current = notices.notice(retained.documentId());
+        assertSame(retained, current.subject());
+        assertSame(previous.loaded(), current.loaded());
+        assertNotSame(previous.scopeId(), current.scopeId());
+        assertFalse(notices.clearIfCurrent(previous));
+        notices.synchronize(retained);
+        assertSame(current, notices.notice(retained.documentId()));
+    }
+
+    @Test
     void knownChangedButUndecodableBytesKeepAPersistentVersionedWarningWithoutManufacturingALoad() {
         var notices = new ExternalDocumentNotices();
         var subject = subject("undecodable");
         Path path = JvmDocumentStorage.pathOf(subject.binding().resource());
         var version = FileBaseline.fromBytes(path, new byte[] {(byte) 0xC3, 0x28});
-        var observation = new ExternalFileObserver.Observation(subject, subject.binding(), subject.generation(), path,
+        var observation = new ExternalFileObserver.Observation(ObservedFile.capture(subject),
             DocumentOpenMode.UTF_8, ExternalFileObserver.Kind.CHANGED, null, version, "Invalid UTF-8");
         assertTrue(notices.show(observation));
         var notice = notices.notice(subject.documentId());
@@ -102,10 +120,9 @@ class ExternalDocumentNoticesTest {
     void presenceAndAccessErrorsCannotBeMisrepresentedAsChangedText() {
         var notices = new ExternalDocumentNotices();
         var subject = subject("missing");
-        Path path = JvmDocumentStorage.pathOf(subject.binding().resource());
         for (var kind : List.of(ExternalFileObserver.Kind.MISSING, ExternalFileObserver.Kind.DENIED,
             ExternalFileObserver.Kind.UNKNOWN, ExternalFileObserver.Kind.UNCHANGED)) {
-            var observation = new ExternalFileObserver.Observation(subject, subject.binding(), 0, path,
+            var observation = new ExternalFileObserver.Observation(ObservedFile.capture(subject),
                 DocumentOpenMode.UTF_8, kind, null);
             assertThrows(IllegalArgumentException.class, () -> notices.show(observation));
         }
@@ -125,7 +142,7 @@ class ExternalDocumentNoticesTest {
         Path path = JvmDocumentStorage.pathOf(subject.binding().resource());
         var loaded = new DocumentLoad(subject.binding().resource(), List.of(text), DocumentFileMetadata.newDocument(1),
             FileBaseline.fromBytes(path, text.getBytes(StandardCharsets.UTF_8)), SaveDisposition.REPLACE_EXISTING);
-        return new ExternalFileObserver.Observation(subject, subject.binding(), subject.generation(), path,
+        return new ExternalFileObserver.Observation(ObservedFile.capture(subject),
             DocumentOpenMode.UTF_8, ExternalFileObserver.Kind.CHANGED, loaded);
     }
 }

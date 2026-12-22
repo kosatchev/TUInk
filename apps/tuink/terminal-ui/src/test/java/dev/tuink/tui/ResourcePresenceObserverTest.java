@@ -44,7 +44,7 @@ class ResourcePresenceObserverTest {
             assertEquals(ResourcePresenceObserver.Presence.PRESENT, only(observer).presence());
             observer.schedule(subject(directory.resolve("missing.txt")));
             queue.runNext();
-            assertEquals(ResourcePresenceObserver.Presence.MISSING, only(observer).presence());
+            assertEquals(ResourcePresenceObserver.Presence.MISSING, confirmation(observer, queue).presence());
         }
         for (var failure : List.of(new AccessDeniedException("denied"), new IOException("missing is only a message"))) {
             try (var observer = new ResourcePresenceObserver(queue, false, path -> { throw failure; }, () -> false)) {
@@ -63,6 +63,45 @@ class ResourcePresenceObserverTest {
     }
 
     @Test
+    void inaccessibleConfirmationDoesNotTurnAnInitialMissIntoDeletion() {
+        var queue = new QueueExecutor();
+        var calls = new AtomicInteger();
+        try (var observer = new ResourcePresenceObserver(queue, false, path -> {
+            if (calls.getAndIncrement() == 0) throw new NoSuchFileException(path.toString());
+            throw new AccessDeniedException(path.toString());
+        }, () -> false)) {
+            observer.schedule(subject(directory.resolve("inaccessible.txt")));
+            queue.runNext();
+            assertEquals(ResourcePresenceObserver.Presence.DENIED, confirmation(observer, queue).presence());
+            assertFalse(observer.busy());
+            assertEquals(2, calls.get());
+        }
+    }
+
+    @Test
+    void aConfirmationCompletedBeforeAWindowOperationMustBeRepeatedAfterIt() throws Exception {
+        Path path = directory.resolve("returning.txt");
+        var queue = new QueueExecutor();
+        var busy = new AtomicBoolean();
+        try (var observer = new ResourcePresenceObserver(queue, false,
+                file -> Files.readAttributes(file, BasicFileAttributes.class), busy::get)) {
+            observer.schedule(subject(path));
+            queue.runNext();
+            assertTrue(observer.poll().isEmpty());
+            queue.runNext();
+            busy.set(true);
+            assertTrue(observer.poll().isEmpty());
+            assertTrue(queue.tasks.isEmpty());
+            Files.writeString(path, "returned");
+            busy.set(false);
+            assertTrue(observer.poll().isEmpty());
+            queue.runNext();
+            assertEquals(ResourcePresenceObserver.Presence.PRESENT, only(observer).presence());
+            assertFalse(observer.busy());
+        }
+    }
+
+    @Test
     void atMostOneStatAndTheLatestAdditionalRequestAreRetained() {
         var queue = new QueueExecutor();
         var calls = new ArrayList<Path>();
@@ -76,10 +115,10 @@ class ResourcePresenceObserverTest {
             assertEquals(1, queue.tasks.size());
             assertEquals(List.of(), calls);
             queue.runNext();
-            assertSame(first, only(observer).subject());
+            assertSame(first, only(observer).file().subject());
             assertEquals(1, queue.tasks.size(), "The owner submits only the newest deferred request");
             queue.runNext();
-            assertSame(latest, only(observer).subject());
+            assertSame(latest, only(observer).file().subject());
             assertEquals(List.of(directory.resolve("first.txt"), directory.resolve("latest.txt")), calls);
             assertFalse(observer.busy());
         }
@@ -117,7 +156,7 @@ class ResourcePresenceObserverTest {
             document.io().cancel(save);
             observer.schedule(document);
             queue.runNext();
-            assertEquals(ResourcePresenceObserver.Presence.MISSING, only(observer).presence());
+            assertEquals(ResourcePresenceObserver.Presence.MISSING, confirmation(observer, queue).presence());
         }
 
         var busy = new AtomicBoolean();
@@ -129,7 +168,7 @@ class ResourcePresenceObserverTest {
             assertTrue(observer.poll().isEmpty());
             assertTrue(observer.busy(), "A completed observation can wait without touching the busy owner");
             busy.set(false);
-            assertEquals(ResourcePresenceObserver.Presence.MISSING, only(observer).presence());
+            assertEquals(ResourcePresenceObserver.Presence.MISSING, confirmation(observer, queue).presence());
         }
     }
 
@@ -176,8 +215,8 @@ class ResourcePresenceObserverTest {
             busy.set(false);
             assertTrue(observer.poll().isEmpty());
             queue.runNext();
-            var observed = only(observer);
-            assertSame(latest, observed.subject());
+            var observed = confirmation(observer, queue);
+            assertSame(latest, observed.file().subject());
             assertEquals(ResourcePresenceObserver.Presence.MISSING, observed.presence());
             assertFalse(observer.busy());
         }
@@ -238,6 +277,12 @@ class ResourcePresenceObserverTest {
     private static ResourcePresenceObserver missingObserver(QueueExecutor queue) {
         return new ResourcePresenceObserver(queue, false,
             path -> { throw new NoSuchFileException(path.toString()); }, () -> false);
+    }
+
+    private static ResourcePresenceObserver.Observation confirmation(ResourcePresenceObserver observer, QueueExecutor queue) {
+        assertTrue(observer.poll().isEmpty(), "A single miss cannot detach a document");
+        queue.runNext();
+        return only(observer);
     }
 
     private static ResourcePresenceObserver.Observation only(ResourcePresenceObserver observer) {

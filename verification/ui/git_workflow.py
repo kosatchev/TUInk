@@ -120,12 +120,17 @@ def git_workflow(regressions):
                  and "Refreshing" not in s.screen.text,
                  "fresh rows for a partially staged file", timeout=12)
         s.send(b"\x1b[H")
-        header=next(i for i,line in enumerate(s.screen.lines) if line.startswith("▼ Git Changes"))
-        group=next(i for i,line in enumerate(s.screen.lines) if line.startswith("▾ Staged"))
-        target=next(i for i,line in enumerate(s.screen.lines) if i>group and "code.txt" in line[:30])
-        for _ in range(target-header-1):s.send(b"\x1b[B")
-        menus.open_path(s,GIT,"Actions for selection","Open Diff")
-        s.expect(lambda:menus._find(s,"Unstage file") is not None,"staged file selected before Space")
+        # Refresh after Home, before moving from Repository to the staged copy of code.txt.
+        menus.activate(s, GIT, "Refresh")
+        s.expect(lambda: "Refreshing" not in s.screen.text, "status settled after Home", timeout=12)
+        repository = next(i for i, line in enumerate(s.screen.lines) if line.startswith("Repository:"))
+        group = next(i for i, line in enumerate(s.screen.lines) if line.startswith("▾ Staged"))
+        target = next(i for i, line in enumerate(s.screen.lines) if i > group and "code.txt" in line[:30])
+        for _ in range(target - repository):
+            s.send(b"\x1b[B")
+        menus.open_path(s, GIT, "Actions for selection", "Open Diff")
+        s.expect(lambda: "File: code.txt" in s.screen.text and menus._find(s, "Unstage file") is not None,
+                 "staged code.txt selected before Space")
         menus.dismiss(s)
         s.send(b" ")
         s.expect(lambda: git("diff", "--cached", "--name-only") == b"", "Space unstages only Index", timeout=12)

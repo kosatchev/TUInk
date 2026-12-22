@@ -1,7 +1,12 @@
 package dev.tuink.tui;
 
 import static org.junit.jupiter.api.Assertions.*;
+import dev.tuiframe.geometry.Rect;
+import dev.tuiframe.input.KeyStroke;
+import dev.tuiframe.widget.FocusContext;
+import dev.tuiframe.widget.FocusSpace;
 import dev.tuink.project.git.GitPath;
+import dev.tuink.project.git.RepositoryComparison;
 import dev.tuink.project.git.RepositoryService;
 import dev.tuink.project.git.RepositorySnapshot;
 import dev.tuink.project.git.RepositorySnapshot.*;
@@ -45,6 +50,104 @@ class GitPanelTest {
             panel.adopt(observation(result), Set.of()); assertFalse(panel.rows().contains("Working tree clean"));
         }
     }
+    @Test void firstChangeIsSelectedAfterLoadingOrDisplayingACleanRepository() {
+        var panel = new GitPanel();
+        var result = changes();
+        panel.adopt(new RepositoryCoordinator.Observation("file:///repo/", 1, true, null, 0), Set.of());
+        panel.place(new Rect(0, 0, 60, 20), true, true);
+        panel.adopt(observation(result), Set.of());
+        assertEquals("Staged · code.txt", panel.selectionStatus());
+
+        press(panel, KeyStroke.Key.HOME);
+        panel.adopt(new RepositoryCoordinator.Observation("file:///repo/", 2, false, result, 2), Set.of());
+        assertEquals("Staged · code.txt", panel.selectionStatus());
+        assertEquals(2, panel.selection().generation());
+
+        panel.adopt(new RepositoryCoordinator.Observation("file:///repo/", 2, false,
+            new RepositoryService.Ready(snapshot(List.of(), false)), 3), Set.of());
+        panel.place(new Rect(0, 0, 60, 20), true, true);
+        panel.adopt(new RepositoryCoordinator.Observation("file:///repo/", 2, false, result, 4), Set.of());
+        assertEquals("Staged · code.txt", panel.selectionStatus());
+    }
+
+    @Test void homeOnACleanRepositoryKeepsTheUsersChoiceWhenChangesArrive() {
+        var panel = new GitPanel();
+        panel.adopt(observation(new RepositoryService.Ready(snapshot(List.of(), false))), Set.of());
+        press(panel, KeyStroke.Key.HOME);
+        panel.adopt(observation(changes()), Set.of());
+        assertNull(panel.selection());
+        press(panel, KeyStroke.Key.ARROW_DOWN);
+        press(panel, KeyStroke.Key.ARROW_DOWN);
+        press(panel, KeyStroke.Key.ENTER);
+        assertTrue(panel.rows().contains("▸ Staged (1)"));
+    }
+
+    @Test void refreshKeepsTheSelectedStatusVisibleInAOneLinePanel() {
+        var panel = new GitPanel();
+        var result = changes();
+        var bounds = new Rect(0, 0, 60, 1);
+        panel.adopt(observation(result), Set.of());
+        press(panel, KeyStroke.Key.HOME);
+        panel.place(bounds, true, true);
+        panel.adopt(new RepositoryCoordinator.Observation("file:///repo/", 1, true, result, 2), Set.of());
+        panel.place(bounds, true, true);
+        assertTrue(panel.rows().get(panel.firstVisible()).startsWith("Repository:"));
+        panel.adopt(new RepositoryCoordinator.Observation("file:///repo/", 1, false, result, 3), Set.of());
+        panel.place(bounds, true, true);
+        assertTrue(panel.rows().get(panel.firstVisible()).startsWith("Repository:"));
+    }
+
+    @Test void refreshBetweenHomeAndDownKeepsTheStagedFileThreeStepsAway() {
+        var panel = new GitPanel();
+        var indexed = new java.util.ArrayList<GitPanel.Selection>();
+        panel.onIndex(indexed::add);
+        var result = changes();
+        panel.adopt(observation(result), Set.of());
+        press(panel, KeyStroke.Key.HOME);
+        assertNull(panel.selection());
+
+        panel.adopt(new RepositoryCoordinator.Observation("file:///repo/", 1, true, result, 2), Set.of());
+        press(panel, KeyStroke.Key.SPACE);
+        assertTrue(indexed.isEmpty(), "Repository must not turn into a file during refresh");
+        press(panel, KeyStroke.Key.ARROW_DOWN); // Branch
+        panel.adopt(new RepositoryCoordinator.Observation("file:///repo/", 1, false, result, 3), Set.of());
+        press(panel, KeyStroke.Key.ARROW_DOWN); // Staged
+        assertNull(panel.selection());
+        press(panel, KeyStroke.Key.ARROW_DOWN);
+        press(panel, KeyStroke.Key.SPACE);
+        assertEquals(1, indexed.size());
+        assertEquals("code.txt", indexed.get(0).request().entry().path().label());
+        assertEquals(RepositoryComparison.Kind.STAGED, indexed.get(0).request().kind());
+    }
+
+    @Test void homeOnRefreshProgressReturnsToRepositoryWhenProgressDisappears() {
+        var panel = new GitPanel();
+        var result = changes();
+        panel.adopt(new RepositoryCoordinator.Observation("file:///repo/", 1, true, result, 1), Set.of());
+        press(panel, KeyStroke.Key.HOME);
+        panel.adopt(new RepositoryCoordinator.Observation("file:///repo/", 1, false, result, 2), Set.of());
+        assertNull(panel.selection());
+        press(panel, KeyStroke.Key.ARROW_DOWN);
+        press(panel, KeyStroke.Key.ARROW_DOWN);
+        assertNull(panel.selection());
+        press(panel, KeyStroke.Key.ARROW_DOWN);
+        assertEquals("Staged · code.txt", panel.selectionStatus());
+    }
+
+    private static RepositoryService.Ready changes() {
+        var code = new Entry(new GitPath("code.txt".getBytes(StandardCharsets.UTF_8)), null,
+            Change.MODIFIED, Change.MODIFIED, false, Submodule.NONE);
+        var other = new Entry(new GitPath("other.txt".getBytes(StandardCharsets.UTF_8)), null,
+            Change.NONE, Change.UNTRACKED, false, Submodule.NONE);
+        return new RepositoryService.Ready(snapshot(List.of(code, other), false));
+    }
+
+    private static void press(GitPanel panel, KeyStroke.Key key) {
+        var bounds = new Rect(0, 0, 60, 20);
+        var focus = new FocusContext(true, true, FocusSpace.root(bounds));
+        panel.place(bounds, true, true).handle(KeyStroke.of(key), focus);
+    }
+
     @Test void refreshKeepsTheSelectedPathAndScrollAndStageFollowsItIntoTheOtherGroup() {
         var panel = new GitPanel();
         var entries = java.util.stream.IntStream.range(0, 45).mapToObj(index -> new Entry(

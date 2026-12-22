@@ -24,6 +24,12 @@ import java.util.function.Consumer;
 
 /** Repository status presentation. Painting and navigation never invoke Git or inspect file bytes. */
 final class GitPanel {
+    private sealed interface RowLabel {}
+    private record Group(String title) implements RowLabel {}
+    private enum StatusLine implements RowLabel {
+        REFRESH, REPOSITORY, BRANCH, UPSTREAM, LAST_FETCH, UNSAVED_COUNT, STASH_LIMIT, STATUS_LIMIT, CLEAN
+    }
+
     private RepositoryCoordinator.Observation observation;
     private Set<String> dirtyBuffers = Set.of();
     private List<String> rows = List.of("Open a folder to view Git status");
@@ -41,8 +47,9 @@ final class GitPanel {
     private Map<Integer, RepositoryComparison.Request> targets = Map.of();
     private Consumer<Selection> open = ignored -> {}, index = ignored -> {};
     private Consumer<Path> unsavedOpen = ignored -> {};
-    private final Set<String> collapsed = new java.util.HashSet<>();
-    private Map<Integer,String> headers = Map.of(), unsavedTargets = Map.of();
+    private final Set<Group> collapsed = new java.util.HashSet<>();
+    private Map<Integer, RowLabel> labels = Map.of();
+    private Map<Integer, String> unsavedTargets = Map.of();
     private boolean groupsChanged;
     private UiSymbols rowSymbols;
     void onIndex(Consumer<Selection> action) { index = Objects.requireNonNull(action); }
@@ -67,7 +74,7 @@ final class GitPanel {
                 || before.snapshot().location().equals(after.snapshot().location()));
         var previousStash=sameContext?stashTargets.get(state.selectedIndex()):null;
         var previous = sameContext ? targets.get(state.selectedIndex()) : null;
-        String previousHeader = sameContext ? headers.get(state.selectedIndex()) : null;
+        var previousLabel = sameContext ? labels.get(state.selectedIndex()) : null;
         String previousUnsaved = sameContext ? unsavedTargets.get(state.selectedIndex()) : null;
         var anchor = sameContext ? targets.get(state.firstVisibleIndex()) : null;
         int oldSelected = state.selectedIndex(), first = sameContext ? state.firstVisibleIndex() : 0;
@@ -76,25 +83,33 @@ final class GitPanel {
         if (!sameContext) collapsed.clear();
         groupsChanged = false;
         var nextTargets = new HashMap<Integer, RepositoryComparison.Request>();
-        var nextHeaders = new HashMap<Integer,String>(); var nextUnsaved = new HashMap<Integer,String>();
-        var nextStashes=new HashMap<Integer,GitStashWorkflow.Selected>();
-        rows = rows(value, dirtyBuffers, nextTargets, nextHeaders, nextUnsaved,nextStashes); targets = Map.copyOf(nextTargets);stashTargets=Map.copyOf(nextStashes);
-        headers = Map.copyOf(nextHeaders); unsavedTargets = Map.copyOf(nextUnsaved);
+        var nextLabels = new HashMap<Integer, RowLabel>();
+        var nextUnsaved = new HashMap<Integer, String>();
+        var nextStashes = new HashMap<Integer, GitStashWorkflow.Selected>();
+        rows = rows(value, dirtyBuffers, nextTargets, nextLabels, nextUnsaved, nextStashes);
+        targets = Map.copyOf(nextTargets);
+        labels = Map.copyOf(nextLabels);
+        unsavedTargets = Map.copyOf(nextUnsaved);
+        stashTargets = Map.copyOf(nextStashes);
         int selected = rowFor(previous);
-        if (previousHeader != null) selected = rowFor(headers, previousHeader);
-        else if (previousUnsaved != null) selected = rowFor(unsavedTargets, previousUnsaved);
+        if (previousLabel != null) {
+            selected = rowFor(labels, previousLabel);
+            // A disappearing status line must not turn Space into a file action.
+            if (selected < 0 && previousLabel instanceof StatusLine) selected = rowFor(labels, StatusLine.REPOSITORY);
+        } else if (previousUnsaved != null) selected = rowFor(unsavedTargets, previousUnsaved);
         if(previousStash!=null&&stashes!=null&&previousStash.catalog().version().equals(stashes.version()))
             selected=stashTargets.entrySet().stream().filter(e->e.getValue().entry().equals(previousStash.entry())).mapToInt(Map.Entry::getKey).min().orElse(-1);
         if (selected < 0) selected = targets.keySet().stream().mapToInt(Integer::intValue)
             .boxed().min(java.util.Comparator.comparingInt(row -> Math.abs(row - oldSelected))).orElse(-1);
         int anchored = rowFor(anchor);
-        if (previous != null && selected >= 0 && targets.get(selected).kind() != previous.kind())
+        if (selected >= 0 && (previousLabel != null && oldSelected >= first
+            || previous != null && targets.get(selected).kind() != previous.kind()))
             first = Math.max(0, selected - Math.max(0, oldSelected - first));
         else if (anchored >= 0) first = anchored;
         else if (previous != null && first > 0 && selected >= 0) first = Math.max(0, first + selected - oldSelected);
         state = new ListView.State(selected, first, sameContext ? state.drag() : null);
     }
-    private static int rowFor(Map<Integer, String> rows, String value) {
+    private static <T> int rowFor(Map<Integer, T> rows, T value) {
         return rows.entrySet().stream().filter(entry -> entry.getValue().equals(value))
             .mapToInt(Map.Entry::getKey).min().orElse(-1);
     }
@@ -108,58 +123,71 @@ final class GitPanel {
 
     List<String> rows() { return rows; }
     int firstVisible() { return state.firstVisibleIndex(); }
-    private List<String> rows(RepositoryCoordinator.Observation value, Set<String> dirty, Map<Integer, RepositoryComparison.Request> targets, Map<Integer,String> headers, Map<Integer,String> unsavedTargets,Map<Integer,GitStashWorkflow.Selected> stashRows) {
+
+    private static void label(List<String> rows, Map<Integer, RowLabel> labels, RowLabel key, String text) {
+        labels.put(rows.size(), key);
+        rows.add(text);
+    }
+
+    private boolean groupHeader(List<String> rows, Map<Integer, RowLabel> labels, String title, int count) {
+        var group = new Group(title);
+        boolean expanded = !collapsed.contains(group);
+        label(rows, labels, group, UiSymbols.label(expanded ? "▾ " : "▸ ") + title + " (" + count + ")");
+        return expanded;
+    }
+
+    private List<String> rows(RepositoryCoordinator.Observation value, Set<String> dirty,
+        Map<Integer, RepositoryComparison.Request> targets, Map<Integer, RowLabel> labels,
+        Map<Integer, String> unsavedTargets, Map<Integer, GitStashWorkflow.Selected> stashRows) {
         var rows = new ArrayList<String>();
         if (value.workingFolder() == null) return List.of("Open a folder to view Git status");
-        if (value.refreshing()) rows.add(value.result() == null ? UiSymbols.label("Reading Git status…") : UiSymbols.label("Refreshing · previous status"));
+        if (value.refreshing()) {
+            if (value.result() == null) rows.add(UiSymbols.label("Reading Git status…"));
+            else label(rows, labels, StatusLine.REFRESH, UiSymbols.label("Refreshing · previous status"));
+        }
         if (value.result() instanceof RepositoryService.NotRepository) rows.add("No Git repository in this folder");
         else if (value.result() instanceof RepositoryService.Cancelled) rows.add("Git refresh cancelled");
         else if (value.result() instanceof RepositoryService.Failure failed) rows.add(failed.message());
         else if (value.result() instanceof RepositoryService.Ready ready) {
             RepositorySnapshot snapshot = ready.snapshot();
             Path root = Path.of(URI.create(snapshot.location().workTree()));
-            rows.add("Repository: " + GitPath.display(root.toString()));
-            rows.add("Branch: " + snapshot.head().label());
+            label(rows, labels, StatusLine.REPOSITORY, "Repository: " + GitPath.display(root.toString()));
+            label(rows, labels, StatusLine.BRANCH, "Branch: " + snapshot.head().label());
             if (!snapshot.head().upstream().isEmpty()) {
-                rows.add("Upstream (local): " + GitPath.display(snapshot.head().upstream())
+                label(rows, labels, StatusLine.UPSTREAM, "Upstream (local): " + GitPath.display(snapshot.head().upstream())
                     + UiSymbols.label(" ↑") + snapshot.head().ahead() + UiSymbols.label(" ↓") + snapshot.head().behind());
-                rows.add("Last fetch: unknown");
+                label(rows, labels, StatusLine.LAST_FETCH, "Last fetch: unknown");
             }
             long unsaved = dirty.stream().map(URI::create).map(Path::of).filter(path -> path.startsWith(root)).count();
-            if (unsaved != 0) rows.add("Unsaved buffers: " + unsaved + UiSymbols.label(" · separate from disk"));
+            if (unsaved != 0) label(rows, labels, StatusLine.UNSAVED_COUNT, "Unsaved buffers: " + unsaved + UiSymbols.label(" · separate from disk"));
             var unsavedPaths = dirty.stream().filter(uri -> {
                 try { return Path.of(URI.create(uri)).startsWith(root); } catch (IllegalArgumentException invalid) { return false; }
             }).sorted().toList();
-            if (!unsavedPaths.isEmpty()) {
-                headers.put(rows.size(), "Unsaved"); rows.add((collapsed.contains("Unsaved") ? UiSymbols.label("▸ ") : UiSymbols.label("▾ ")) + "Unsaved (" + unsavedPaths.size() + ")");
-                if (!collapsed.contains("Unsaved")) for (String uri : unsavedPaths) {
+            if (!unsavedPaths.isEmpty() && groupHeader(rows, labels, "Unsaved", unsavedPaths.size())) {
+                for (String uri : unsavedPaths) {
                     unsavedTargets.put(rows.size(), uri); rows.add(UiSymbols.label(" ● ") + GitPath.display(root.relativize(Path.of(URI.create(uri))).toString()));
                 }
             }
-            group(rows, "Conflicts", snapshot.entries().stream().filter(RepositorySnapshot.Entry::conflict).toList(), dirty, root, false, snapshot, targets, headers);
-            group(rows, "Staged", snapshot.entries().stream().filter(entry -> !entry.conflict() && entry.staged()).toList(), dirty, root, true, snapshot, targets, headers);
-            group(rows, "Unstaged", snapshot.entries().stream().filter(entry -> !entry.conflict() && entry.unstaged()).toList(), dirty, root, false, snapshot, targets, headers);
-            group(rows, "Untracked", snapshot.entries().stream().filter(RepositorySnapshot.Entry::untracked).toList(), dirty, root, false, snapshot, targets, headers);
+            group(rows, "Conflicts", snapshot.entries().stream().filter(RepositorySnapshot.Entry::conflict).toList(), dirty, root, false, snapshot, targets, labels);
+            group(rows, "Staged", snapshot.entries().stream().filter(entry -> !entry.conflict() && entry.staged()).toList(), dirty, root, true, snapshot, targets, labels);
+            group(rows, "Unstaged", snapshot.entries().stream().filter(entry -> !entry.conflict() && entry.unstaged()).toList(), dirty, root, false, snapshot, targets, labels);
+            group(rows, "Untracked", snapshot.entries().stream().filter(RepositorySnapshot.Entry::untracked).toList(), dirty, root, false, snapshot, targets, labels);
             if(stashes!=null&&stashes.snapshot().location().equals(snapshot.location())&&!stashes.entries().isEmpty()) {
-                headers.put(rows.size(),"Stashes");rows.add((collapsed.contains("Stashes")?UiSymbols.label("▸ "):UiSymbols.label("▾ "))+"Stashes ("+stashes.entries().size()+")");
-                if(!collapsed.contains("Stashes"))for(var entry:stashes.entries()) {
+                if (groupHeader(rows, labels, "Stashes", stashes.entries().size())) for (var entry : stashes.entries()) {
                     var target=new GitStashWorkflow.Selected(stashes,entry);stashRows.put(rows.size(),target);
                     rows.add(UiSymbols.label(" ◆ ")+entry.selector()+UiSymbols.label(" · ")+GitPath.display(entry.message()));
                     stashRows.put(rows.size(),target);rows.add("   "+GitPath.display(entry.branch())+UiSymbols.label(" · ")+java.time.Instant.ofEpochSecond(entry.timestamp())+UiSymbols.label(" · ")+entry.objectId().substring(0,7));
                 }
-                if(stashes.truncated())rows.add("Stash list limited to 500 entries");
+                if (stashes.truncated()) label(rows, labels, StatusLine.STASH_LIMIT, "Stash list limited to 500 entries");
             }
-            if (snapshot.truncated()) rows.add("Status incomplete: entry limit reached");
-            else if (snapshot.entries().isEmpty()) rows.add("Working tree clean");
+            if (snapshot.truncated()) label(rows, labels, StatusLine.STATUS_LIMIT, "Status incomplete: entry limit reached");
+            else if (snapshot.entries().isEmpty()) label(rows, labels, StatusLine.CLEAN, "Working tree clean");
         }
         return List.copyOf(rows);
     }
     private void group(List<String> rows, String title, List<RepositorySnapshot.Entry> entries, Set<String> dirty, Path root, boolean staged,
-        RepositorySnapshot snapshot, Map<Integer, RepositoryComparison.Request> targets, Map<Integer,String> headers) {
-        if (entries.isEmpty()) return;
-        headers.put(rows.size(), title);
-        rows.add((collapsed.contains(title) ? UiSymbols.label("▸ ") : UiSymbols.label("▾ ")) + title + " (" + entries.size() + ")");
-        if (collapsed.contains(title)) return;
+        RepositorySnapshot snapshot, Map<Integer, RepositoryComparison.Request> targets, Map<Integer, RowLabel> labels) {
+        if (entries.isEmpty() || !groupHeader(rows, labels, title, entries.size())) return;
         for (var entry : entries) {
             boolean unsaved = !dirty.isEmpty() && GitPaths.resolveIfSupported(root,entry.path()).map(Path::toUri).map(URI::toString).filter(dirty::contains).isPresent();
             String rename = entry.originalPath() == null ? "" : entry.originalPath().label() + UiSymbols.label(" → ");
@@ -180,7 +208,8 @@ final class GitPanel {
     }
     Placement place(Rect bounds, boolean focused, boolean enabled) {
         var view = new ListView(rows.size(), rows::get, state).layout(bounds);
-        state = view.state();
+        // ListView highlights row zero even before a first change or a user selection exists.
+        if (state.selectedIndex() >= 0) state = view.state();
         return new Placement(view, focused, enabled);
     }
     final class Placement implements PlacedPointerCapture<ListView.Action> {
@@ -188,7 +217,8 @@ final class GitPanel {
         private final boolean focused, enabled;
         private final Map<Integer, RepositoryComparison.Request> capturedTargets = targets;
         private final Map<Integer,GitStashWorkflow.Selected> capturedStashes=stashTargets;
-        private final Map<Integer,String> capturedHeaders = headers, capturedUnsaved = unsavedTargets;
+        private final Map<Integer, RowLabel> capturedLabels = labels;
+        private final Map<Integer, String> capturedUnsaved = unsavedTargets;
         private final long generation = observation == null ? -1 : observation.generation();
         Placement(ListView.Placement view, boolean focused, boolean enabled) {
             this.view = view; this.focused = focused; this.enabled = enabled;
@@ -207,6 +237,9 @@ final class GitPanel {
                 return InteractionResult.handled();
             }
             var result = view.handle(event, context);
+            // Home can confirm the highlighted first row without producing a StateChanged event.
+            if (state.selectedIndex() < 0 && result.consumed() && event instanceof dev.tuiframe.input.KeyStroke)
+                state = view.state();
             result.output().ifPresent(action -> {
                 if (action instanceof ListView.StateChanged changed) state = changed.state();
                 else if (action instanceof ListView.Activated activated) activate(activated.itemIndex());
@@ -218,11 +251,10 @@ final class GitPanel {
             return result;
         }
         private void activate(int row) {
-            var group = capturedHeaders.get(row);
-            if (group != null) {
+            if (capturedLabels.get(row) instanceof Group group) {
                 if (!collapsed.add(group)) collapsed.remove(group);
                 groupsChanged = true; adopt(observation, dirtyBuffers);
-                int header = headers.entrySet().stream().filter(e -> e.getValue().equals(group)).mapToInt(Map.Entry::getKey).findFirst().orElse(0);
+                int header = Math.max(0, rowFor(labels, group));
                 state = new ListView.State(header, Math.min(state.firstVisibleIndex(), header)); return;
             }
             var stash=capturedStashes.get(row);if(stash!=null){stashOpen.accept(stash);return;}

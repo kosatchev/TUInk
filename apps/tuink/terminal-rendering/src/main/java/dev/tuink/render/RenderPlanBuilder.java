@@ -14,6 +14,7 @@ import dev.tuink.core.TextModel;
 import dev.tuink.editor.document.TextReadPendingException;
 import dev.tuink.editor.document.DocumentId;
 import dev.tuink.editor.document.DocumentView;
+import dev.tuink.editor.highlight.LexicalScanner.Quote;
 import dev.tuink.editor.highlight.TokenSpan;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -54,7 +55,8 @@ public class RenderPlanBuilder {
     private final LineHighlighter highlighter;
     private final SemanticLineHighlighter semanticHighlighter;
     private SyntaxStyleResolver syntaxStyleResolver;
-    private final LineLexicalScanner lexicalScanner;
+    private final boolean useProfileScanner;
+    private LineLexicalScanner lexicalScanner;
     private final EditorTextLayout textLayout;
     private final DocumentView documentView;
     private final long baseStyleOwnerId = NEXT_BASE_STYLE_OWNER_ID.incrementAndGet();
@@ -234,8 +236,10 @@ public class RenderPlanBuilder {
         this.semanticHighlighter = highlighter instanceof SemanticLineHighlighter semantic ? semantic : null;
         this.syntaxStyleResolver = semanticHighlighter == null
             ? SyntaxStyleResolver.standard() : semanticHighlighter.syntaxStyleResolver();
-        this.lexicalScanner = highlighter instanceof ContextualLineHighlighter contextual
+        LineLexicalScanner languageScanner = highlighter instanceof ContextualLineHighlighter contextual
             ? contextual.lexicalScanner() : null;
+        this.useProfileScanner = languageScanner == null;
+        this.lexicalScanner = useProfileScanner ? LineLexicalScanner.generic() : languageScanner;
         this.textLayout = Objects.requireNonNull(textLayout, "textLayout");
         this.documentView = new TextModelDocumentView(textLayout.model(), documentId);
     }
@@ -343,6 +347,9 @@ public class RenderPlanBuilder {
             return;
         }
         this.commentSyntaxProfile = next;
+        if (useProfileScanner) {
+            lexicalScanner = new GenericLineLexicalScanner(next);
+        }
         this.quoteMaskCacheRevision = Long.MIN_VALUE;
         this.bracketFactsRevision = Long.MIN_VALUE;
         this.bracketCacheRevision = Long.MIN_VALUE;
@@ -967,13 +974,11 @@ public class RenderPlanBuilder {
                 return null;
             }
             int limit = Math.min(lineText.length(), remainingLexicalScanChars);
-            LineLexicalScanner scanner = lexicalScanner == null
-                ? new GenericLineLexicalScanner(commentSyntaxProfile) : lexicalScanner;
             // Retain one real lookahead unit when the prefix is incomplete so
             // scanners cannot mistake the budget boundary for the actual EOL.
             String scanText = lineText.subSequence(0,
                 (int) Math.min(lineText.length(), (long) limit + 1L)).toString();
-            LineLexicalScanner.Result result = scanner.scan(scanText, limit, lexicalContinuationState);
+            LineLexicalScanner.Result result = lexicalScanner.scan(scanText, limit, lexicalContinuationState);
             if (result.scannedCodeUnits() > limit) {
                 throw new IllegalStateException("Lexical scanner exceeded its prefix budget");
             }
@@ -984,20 +989,13 @@ public class RenderPlanBuilder {
                 break;
             }
             remainingLexicalOutputs -= outputs;
-            boolean[] mask = new boolean[result.scannedCodeUnits()];
-            for (LineLexicalScanner.Range range : result.excludedRanges()) {
-                Arrays.fill(mask, range.start(), range.end(), true);
-            }
-            boolean completeLine = result.contextKnown() && result.scannedCodeUnits() == lineText.length();
-            List<QuoteRange> quotes = result.quotes().stream()
-                .filter(quote -> completeLine || quote.end() >= 0)
-                .map(quote -> new QuoteRange(quote.start(), quote.end())).toList();
-            quoteMaskCache.put(i, new QuoteMask(lineText, mask, quotes, completeLine));
-            lexicalContinuationState = completeLine ? result.endState() : null;
+            QuoteMask mask = QuoteMask.from(lineText, result);
+            quoteMaskCache.put(i, mask);
+            lexicalContinuationState = mask.completeLine() ? result.endState() : null;
             // Empty lines still consume budget, and the line cap bounds cache/object overhead.
-            remainingLexicalScanChars -= Math.max(1, quoteMaskCache.get(i).mask().length);
+            remainingLexicalScanChars -= Math.max(1, mask.scannedCodeUnits());
             quoteMaskComputedUntil = i;
-            if (!completeLine) {
+            if (!mask.completeLine()) {
                 lexicalScanExhausted = true;
                 break;
             }
@@ -1315,13 +1313,12 @@ public class RenderPlanBuilder {
                 complete = false;
                 break;
             }
-            boolean[] quotedMask = lexical.mask();
-            for (int col = 0; col < quotedMask.length; col++) {
+            for (int col = 0; col < lexical.scannedCodeUnits(); col++) {
                 if (++scanned > MAX_UNMATCHED_SCAN_CHARS) {
                     complete = false;
                     break outer;
                 }
-                if (quotedMask[col]) {
+                if (lexical.excludes(col)) {
                     continue;
                 }
                 char ch = text.charAt(col);
@@ -1382,20 +1379,19 @@ public class RenderPlanBuilder {
         if (quoteMask == null) {
             return null;
         }
-        boolean[] quotedMask = quoteMask.mask();
         int col = Math.max(0, Math.min(cursor.col(), line.length()));
-        if (col < quotedMask.length) {
+        if (col < quoteMask.scannedCodeUnits()) {
             char ch = line.charAt(col);
-            if (isBracket(ch) && !quotedMask[col]) {
+            if (isBracket(ch) && !quoteMask.excludes(col)) {
                 return new BracketAtCursor(new Position(cursor.line(), col), ch, MatchKind.BRACKET);
             }
             if (isQuote(ch) && quoteRangeAt(quoteMask, col) != null) {
                 return new BracketAtCursor(new Position(cursor.line(), col), ch, MatchKind.QUOTE);
             }
         }
-        if (col > 0 && col <= quotedMask.length) {
+        if (col > 0 && col <= quoteMask.scannedCodeUnits()) {
             char ch = line.charAt(col - 1);
-            if (isBracket(ch) && !quotedMask[col - 1]) {
+            if (isBracket(ch) && !quoteMask.excludes(col - 1)) {
                 return new BracketAtCursor(new Position(cursor.line(), col - 1), ch, MatchKind.BRACKET);
             }
             if (isQuote(ch) && quoteRangeAt(quoteMask, col - 1) != null) {
@@ -1407,18 +1403,19 @@ public class RenderPlanBuilder {
 
     private Position findMatchingQuote(TextModel model, Position from) {
         CharSequence line = model.lineText(from.line());
-        QuoteRange range = quoteRangeAt(quoteMaskForLine(model, from.line(), line), from.col());
+        Quote range = quoteRangeAt(quoteMaskForLine(model, from.line(), line), from.col());
         if (range == null || range.end() < 0) {
             return null;
         }
         return new Position(from.line(), from.col() == range.start() ? range.end() : range.start());
     }
 
-    private static QuoteRange quoteRangeAt(QuoteMask mask, int column) {
+    private static Quote quoteRangeAt(QuoteMask mask, int column) {
         if (mask == null) {
             return null;
         }
-        for (QuoteRange range : mask.quoteRanges()) {
+        for (Quote range : mask.quotes()) {
+            if (!mask.completeLine() && range.end() < 0) continue;
             if (range.start() == column || range.end() == column) {
                 return range;
             }
@@ -1442,13 +1439,12 @@ public class RenderPlanBuilder {
             if (lexical == null) {
                 return new BracketSearch(null, false);
             }
-            boolean[] quotedMask = lexical.mask();
             int start = line == from.line() ? from.col() + 1 : 0;
-            for (int col = start; col < quotedMask.length; col++) {
+            for (int col = start; col < lexical.scannedCodeUnits(); col++) {
                 if (++scanned > MAX_BRACKET_SCAN_CHARS) {
                     return new BracketSearch(null, false);
                 }
-                if (quotedMask[col]) {
+                if (lexical.excludes(col)) {
                     continue;
                 }
                 char ch = text.charAt(col);
@@ -1479,16 +1475,15 @@ public class RenderPlanBuilder {
             try { text = model.lineText(line); }
             catch (TextReadPendingException coldPrefix) { return new BracketSearch(null, false); }
             QuoteMask lexical = quoteMaskForLine(model, line, text);
-            boolean[] quotedMask = lexical == null ? null : lexical.mask();
             int start = line == from.line() ? from.col() - 1 : text.length() - 1;
-            if (quotedMask == null || start >= quotedMask.length) {
+            if (lexical == null || start >= lexical.scannedCodeUnits()) {
                 return new BracketSearch(null, false);
             }
             for (int col = start; col >= 0; col--) {
                 if (++scanned > MAX_BRACKET_SCAN_CHARS) {
                     return new BracketSearch(null, false);
                 }
-                if (quotedMask[col]) {
+                if (lexical.excludes(col)) {
                     continue;
                 }
                 char ch = text.charAt(col);
@@ -1666,10 +1661,26 @@ public class RenderPlanBuilder {
         }
     }
 
-    private record QuoteRange(int start, int end) {
-    }
+    private record QuoteMask(CharSequence lineText, int scannedCodeUnits, boolean[] excluded,
+                             List<Quote> quotes, boolean completeLine) {
+        private static final boolean[] NO_EXCLUSIONS = new boolean[0];
 
-    private record QuoteMask(CharSequence lineText, boolean[] mask, List<QuoteRange> quoteRanges, boolean completeLine) {
+        private static QuoteMask from(CharSequence line, LineLexicalScanner.Result result) {
+            int scanned = result.scannedCodeUnits();
+            boolean[] excluded = NO_EXCLUSIONS;
+            if (!result.excludedRanges().isEmpty()) {
+                excluded = new boolean[scanned];
+                for (LineLexicalScanner.Range range : result.excludedRanges()) {
+                    Arrays.fill(excluded, range.start(), range.end(), true);
+                }
+            }
+            boolean complete = result.contextKnown() && scanned == line.length();
+            return new QuoteMask(line, scanned, excluded, result.quotes(), complete);
+        }
+
+        private boolean excludes(int column) {
+            return excluded.length != 0 && excluded[column];
+        }
     }
 
 }

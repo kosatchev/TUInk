@@ -10,6 +10,7 @@ import dev.tuink.core.Position;
 import dev.tuink.core.SimpleLineBuffer;
 import dev.tuink.core.TextModel;
 import dev.tuink.editor.document.DocumentView;
+import dev.tuink.language.CommentSyntaxProfile;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -79,6 +80,22 @@ class LexicalOutputBudgetTest {
 
         assertEquals(1, calls.get());
         assertTrue(plan.lines().stream().allMatch(line -> line.spans().isEmpty()));
+    }
+
+    @Test
+    void customScannerCanReturnOverlappingUnorderedRangesBetweenBracketPartners() {
+        TextModel model = model(List.of("([)])"));
+        LineLexicalScanner scanner = (line, limit, previous) -> new LineLexicalScanner.Result(limit, null,
+            List.of(new LineLexicalScanner.Range(2, 4), new LineLexicalScanner.Range(1, 3)), List.of());
+        RenderPlanBuilder builder = builder(model, scanner);
+        builder.setCommentSyntaxProfile(CommentSyntaxProfile.MARKDOWN);
+        EditorState state = new EditorState();
+        for (int cursor : new int[] {0, 4}) {
+            state.setCursor(new Position(0, cursor));
+            var plan = builder.build(model, state, 6, 40, "", "");
+            int partner = cursor == 0 ? 4 : 0;
+            assertEquals(List.of(new StyleSpan(partner, partner + 1, MATCH)), plan.lines().getFirst().spans());
+        }
     }
 
     @Test

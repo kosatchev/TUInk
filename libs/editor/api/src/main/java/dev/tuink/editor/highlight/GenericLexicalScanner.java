@@ -25,183 +25,100 @@ public final class GenericLexicalScanner implements LexicalScanner {
         String prefix = limit == line.length() ? line : line.substring(0, limit);
         QuoteContinuationState state = previous instanceof QuoteContinuationState continuation
             ? continuation : QuoteContinuationState.NONE;
-        QuoteMaskResult result = computeQuotedMask(prefix, profile, state);
-        List<Range> ranges = new ArrayList<>();
-        int start = -1;
-        int scanned = result.scannedCodeUnits();
-        boolean contextKnown = result.contextKnown() && limit == line.length();
-        for (int i = 0; i <= scanned; i++) {
-            if (i < scanned && result.mask()[i]) {
-                if (start < 0) {
-                    if (ranges.size() == MAX_EXCLUDED_RANGES) {
-                        scanned = i;
-                        contextKnown = false;
-                        break;
-                    }
-                    start = i;
-                }
-            } else if (start >= 0) {
-                ranges.add(new Range(start, i));
-                start = -1;
-            }
-        }
-        int provenEnd = scanned;
-        boolean complete = contextKnown;
-        List<Quote> quotes = result.quoteRanges().stream()
-            .filter(quote -> quote.start() < provenEnd && quote.end() < provenEnd
-                && (complete || quote.end() >= 0))
-            .map(quote -> new Quote(quote.start(), quote.end())).toList();
-        return new Result(scanned, result.endState(), ranges, quotes, contextKnown);
+        return scanPrefix(prefix, limit == line.length(), state);
     }
 
-    private static QuoteMaskResult computeQuotedMask(
-        String line,
-        LexicalConfig profile,
-        QuoteContinuationState startState
-    ) {
-        boolean[] mask = new boolean[line.length()];
-        if (profile.markdownNumberParen()) {
-            int markerParen = markdownNumberParenIndex(line);
-            if (markerParen >= 0) {
-                mask[markerParen] = true;
-            }
-        }
-        boolean inSingle = false;
-        boolean inDouble = false;
-        boolean inBacktick = false;
-        boolean inBlockComment = startState.inSlashBlockComment();
-        boolean inHtmlComment = startState.inHtmlComment();
-        boolean escaped = false;
-        int quoteStart = -1;
-        List<QuoteRange> quoteRanges = null;
-        int scanned = line.length();
-
-        for (int i = 0; i < line.length(); i++) {
-            if (mask[i]) {
-                continue;
-            }
-            char ch = line.charAt(i);
-            char next = i + 1 < line.length() ? line.charAt(i + 1) : '\0';
-            char next2 = i + 2 < line.length() ? line.charAt(i + 2) : '\0';
-            char next3 = i + 3 < line.length() ? line.charAt(i + 3) : '\0';
-            if (inBlockComment) {
-                mask[i] = true;
-                if (ch == '*' && next == '/') {
-                    mask[i + 1] = true;
-                    inBlockComment = false;
-                    i++;
+    private Result scanPrefix(String line, boolean completeLine, QuoteContinuationState state) {
+        int markerParen = profile.markdownNumberParen() ? markdownNumberParenIndex(line) : -1;
+        boolean inBlockComment = state.inSlashBlockComment();
+        boolean inHtmlComment = state.inHtmlComment();
+        List<Range> ranges = new ArrayList<>();
+        List<Quote> quotes = new ArrayList<>();
+        int rangeStart = -1;
+        int i = 0;
+        while (i < line.length()) {
+            Exclusion kind = inBlockComment ? Exclusion.BLOCK_COMMENT
+                : inHtmlComment ? Exclusion.HTML_COMMENT : exclusionAt(line, i, markerParen);
+            if (kind == Exclusion.NONE) {
+                if (rangeStart >= 0) {
+                    ranges.add(new Range(rangeStart, i));
+                    rangeStart = -1;
                 }
-                continue;
-            }
-            if (inHtmlComment) {
-                mask[i] = true;
-                if (ch == '-' && next == '-' && next2 == '>') {
-                    mask[i + 1] = true;
-                    mask[i + 2] = true;
-                    inHtmlComment = false;
-                    i += 2;
-                }
-                continue;
-            }
-            if (inSingle || inDouble || inBacktick) {
-                mask[i] = true;
-                if (escaped) {
-                    escaped = false;
-                    continue;
-                }
-                if (ch == '\\') {
-                    escaped = true;
-                    continue;
-                }
-                if (inSingle && ch == '\'') {
-                    inSingle = false;
-                } else if (inDouble && ch == '"') {
-                    inDouble = false;
-                } else if (inBacktick && ch == '`') {
-                    inBacktick = false;
-                }
-                if (quoteStart >= 0 && !inSingle && !inDouble) {
-                    if (quoteRanges == null) {
-                        quoteRanges = new ArrayList<>();
-                    }
-                    quoteRanges.add(new QuoteRange(quoteStart, i));
-                    quoteStart = -1;
-                }
-                continue;
-            }
-
-            if (profile.slashLine() && ch == '/' && next == '/') {
-                for (int j = i; j < line.length(); j++) {
-                    mask[j] = true;
-                }
-                break;
-            }
-            if (profile.slashBlock() && ch == '/' && next == '*') {
-                mask[i] = true;
-                mask[i + 1] = true;
-                inBlockComment = true;
                 i++;
                 continue;
             }
-            if (profile.htmlBlock() && ch == '<' && next == '!' && next2 == '-' && next3 == '-') {
-                mask[i] = true;
-                mask[i + 1] = true;
-                mask[i + 2] = true;
-                mask[i + 3] = true;
-                inHtmlComment = true;
-                i += 3;
-                continue;
+
+            // Adjacent literals and comments share one range, even at the output limit.
+            if (kind == Exclusion.QUOTE && quotes.size() == MAX_QUOTES) break;
+            if (rangeStart < 0) {
+                if (ranges.size() == MAX_EXCLUDED_RANGES) break;
+                rangeStart = i;
             }
-            if (profile.hashLine() && ch == '#' && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
-                for (int j = i; j < line.length(); j++) {
-                    mask[j] = true;
+            switch (kind) {
+                case BLOCK_COMMENT -> {
+                    int end = line.indexOf("*/", inBlockComment ? i : i + 2);
+                    inBlockComment = end < 0;
+                    i = inBlockComment ? line.length() : end + 2;
                 }
-                break;
-            }
-            if (profile.semicolonLine() && ch == ';' && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
-                for (int j = i; j < line.length(); j++) {
-                    mask[j] = true;
+                case HTML_COMMENT -> {
+                    int end = line.indexOf("-->", inHtmlComment ? i : i + 4);
+                    inHtmlComment = end < 0;
+                    i = inHtmlComment ? line.length() : end + 3;
                 }
-                break;
-            }
-            if (profile.dashDashLine() && ch == '-' && next == '-') {
-                for (int j = i; j < line.length(); j++) {
-                    mask[j] = true;
+                case LINE_COMMENT -> i = line.length();
+                case MARKER -> i++;
+                case QUOTE, BACKTICK -> {
+                    int end = closingQuote(line, i);
+                    if (kind == Exclusion.QUOTE && (end >= 0 || completeLine)) {
+                        quotes.add(new Quote(i, end));
+                    }
+                    i = end < 0 ? line.length() : end + 1;
                 }
-                break;
-            }
-            if (ch == '\'' && !isApostropheInWord(line, i) && !isEscaped(line, i)) {
-                if (quoteRanges != null && quoteRanges.size() == MAX_QUOTES) {
-                    scanned = i;
-                    break;
-                }
-                mask[i] = true;
-                inSingle = true;
-                quoteStart = i;
-            } else if (ch == '"' && !isEscaped(line, i)) {
-                if (quoteRanges != null && quoteRanges.size() == MAX_QUOTES) {
-                    scanned = i;
-                    break;
-                }
-                mask[i] = true;
-                inDouble = true;
-                quoteStart = i;
-            } else if (ch == '`') {
-                mask[i] = true;
-                inBacktick = true;
             }
         }
-        if (quoteStart >= 0) {
-            if (quoteRanges == null) {
-                quoteRanges = new ArrayList<>();
-            }
-            quoteRanges.add(new QuoteRange(quoteStart, -1));
+        if (rangeStart >= 0) {
+            ranges.add(new Range(rangeStart, i));
         }
-        return new QuoteMaskResult(
-            mask,
-            new QuoteContinuationState(inBlockComment, inHtmlComment),
-            quoteRanges == null ? List.of() : List.copyOf(quoteRanges), scanned, scanned == line.length()
-        );
+        QuoteContinuationState endState = inBlockComment || inHtmlComment
+            ? new QuoteContinuationState(inBlockComment, inHtmlComment) : QuoteContinuationState.NONE;
+        return new Result(i, endState, ranges, quotes, completeLine && i == line.length());
+    }
+
+    private enum Exclusion { NONE, BLOCK_COMMENT, HTML_COMMENT, LINE_COMMENT, MARKER, QUOTE, BACKTICK }
+
+    private Exclusion exclusionAt(String line, int index, int markerParen) {
+        return switch (line.charAt(index)) {
+            case '/' -> {
+                if (profile.slashLine() && line.startsWith("//", index)) yield Exclusion.LINE_COMMENT;
+                if (profile.slashBlock() && line.startsWith("/*", index)) yield Exclusion.BLOCK_COMMENT;
+                yield Exclusion.NONE;
+            }
+            case '<' -> profile.htmlBlock() && line.startsWith("<!--", index)
+                ? Exclusion.HTML_COMMENT : Exclusion.NONE;
+            case '-' -> profile.dashDashLine() && line.startsWith("--", index)
+                ? Exclusion.LINE_COMMENT : Exclusion.NONE;
+            case '#', ';' -> {
+                boolean enabled = line.charAt(index) == '#' ? profile.hashLine() : profile.semicolonLine();
+                yield enabled && (index == 0 || Character.isWhitespace(line.charAt(index - 1)))
+                    ? Exclusion.LINE_COMMENT : Exclusion.NONE;
+            }
+            case ')' -> index == markerParen ? Exclusion.MARKER : Exclusion.NONE;
+            case '\'' -> !isApostropheInWord(line, index) && !isEscaped(line, index)
+                ? Exclusion.QUOTE : Exclusion.NONE;
+            case '"' -> !isEscaped(line, index) ? Exclusion.QUOTE : Exclusion.NONE;
+            case '`' -> Exclusion.BACKTICK;
+            default -> Exclusion.NONE;
+        };
+    }
+
+    private static int closingQuote(String line, int start) {
+        char delimiter = line.charAt(start);
+        for (int i = start + 1; i < line.length(); i++) {
+            char ch = line.charAt(i);
+            if (ch == delimiter) return i;
+            if (ch == '\\') i++;
+        }
+        return -1;
     }
 
     private static int markdownNumberParenIndex(String line) {
@@ -261,15 +178,6 @@ public final class GenericLexicalScanner implements LexicalScanner {
         boolean leftWord = index > 0 && Character.isLetterOrDigit(line.codePointBefore(index));
         boolean rightWord = index + 1 < line.length() && Character.isLetterOrDigit(line.codePointAt(index + 1));
         return leftWord && rightWord;
-    }
-
-    private record QuoteRange(int start, int end) {
-    }
-
-    private record QuoteMaskResult(
-        boolean[] mask, QuoteContinuationState endState, List<QuoteRange> quoteRanges,
-        int scannedCodeUnits, boolean contextKnown
-    ) {
     }
 
     private record QuoteContinuationState(boolean inSlashBlockComment, boolean inHtmlComment) implements State {

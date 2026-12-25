@@ -16,7 +16,8 @@ tasks.named('test', Test) {
 application {
     applicationName = 'tuink'
     mainClass = 'dev.tuink.app.App'
-    applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED']
+    // Keep the initial heap small on large hosts. Document budgets use the JVM's maximum.
+    applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED', '-Xms8m']
 }
 
 tasks.named('run', JavaExec) {

@@ -1718,6 +1718,11 @@ cd tuink-<version>
 ./bin/tuink README.md
 ```
 
+The launchers request an 8 MiB initial heap (`-Xms8m`). Java chooses the
+maximum heap size. To override the initial size for one launch, run
+`TUINK_OPTS="-Xms32m" ./bin/tuink README.md`. A low `-Xmx` limit can prevent
+TUInk from opening files with very long lines.
+
 ## Options and configuration
 
 ```text

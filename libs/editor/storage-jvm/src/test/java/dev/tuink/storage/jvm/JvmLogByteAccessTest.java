@@ -56,6 +56,41 @@ class JvmLogByteAccessTest {
         }
     }
 
+    @Test void searchRetainsPartialPrefixesAndOverlappingHitsAtBlockBoundaries() throws Exception {
+        int block = JvmLogByteAccess.BLOCK;
+        String text = "x".repeat(block - 5) + "abababaca" + "x".repeat(block) + "ababa!";
+        Path path = Files.writeString(directory.resolve("overlap.log"), text);
+        try (var reader = open(path)) {
+            var op = StorageOperation.untracked();
+            var frame = reader.poll(op);
+            var access = reader.byteAccess().orElseThrow();
+            for (String query : new String[] {"!", "ab", "aba", "ababaca", "ababa!", "ababacb", "x".repeat(4095) + "a"}) {
+                for (int from : new int[] {0, 3, block - 4, block - 1, block, text.length() - 5, text.length()}) {
+                    long expected = text.indexOf(query, from);
+                    var result = access.locate(frame, from, query, op);
+                    assertEquals(expected, result.isPresent() ? result.get().target() : -1,
+                        () -> "query length " + query.length() + " from " + from);
+                }
+            }
+        }
+    }
+
+    @Test void unalignedUtf16BytesCannotHideTheNextAlignedMatch() throws Exception {
+        for (var charset : new java.nio.charset.Charset[] {StandardCharsets.UTF_16LE, StandardCharsets.UTF_16BE}) {
+            // Both byte orders contain an unaligned encoding of AB before the real text.
+            String prefix = "\ufeff\u0100\u4100\u4200\u0100";
+            Path file = Files.writeString(directory.resolve("wide.log"), prefix + "ABABA", charset);
+            try (var reader = open(file)) {
+                var op = StorageOperation.untracked();
+                var frame = reader.poll(op);
+                var access = reader.byteAccess().orElseThrow();
+                long first = prefix.getBytes(charset).length;
+                assertEquals(first, access.locate(frame, 3, "AB", op).orElseThrow().target());
+                assertEquals(first + 4, access.locate(frame, first + 1, "ABA", op).orElseThrow().target());
+            }
+        }
+    }
+
     @Test void streamingSearchCrossesBlocksAndIndexesCrLfWithoutSplittingUnicode() throws Exception {
         for (var encoding : new java.nio.charset.Charset[] {StandardCharsets.UTF_8, StandardCharsets.UTF_16LE,
                 StandardCharsets.UTF_16BE}) {

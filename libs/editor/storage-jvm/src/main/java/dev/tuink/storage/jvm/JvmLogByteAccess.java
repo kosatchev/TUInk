@@ -74,6 +74,8 @@ final class JvmLogByteAccess implements LogByteAccess {
         ByteBuffer encoded = charset.newEncoder().encode(CharBuffer.wrap(literal));
         byte[] needle = new byte[encoded.remaining()];
         encoded.get(needle);
+        boolean[] present = new boolean[256];
+        for (byte value : needle) present[value & 0xff] = true;
         int[] prefix = new int[needle.length];
         for (int i = 1, n = 0; i < needle.length; i++) {
             while (n > 0 && needle[n] != needle[i]) n = prefix[n - 1];
@@ -85,6 +87,10 @@ final class JvmLogByteAccess implements LogByteAccess {
         while (at < boundary) {
             byte[] bytes = block(source, at, operation);
             for (int i = (int) Math.max(0, offset - at); i < bytes.length; i++) {
+                if (n == 0) {
+                    i = nextCandidate(bytes, i, needle, present);
+                    if (i == bytes.length) break;
+                }
                 while (n > 0 && bytes[i] != needle[n]) n = prefix[n - 1];
                 if (bytes[i] == needle[n]) n++;
                 if (n == needle.length) {
@@ -97,6 +103,20 @@ final class JvmLogByteAccess implements LogByteAccess {
             operation.progress(at - offset, boundary - offset);
         }
         return -1;
+    }
+
+    /** Called only when no partial match is pending, including from the preceding block. */
+    private static int nextCandidate(byte[] bytes, int from, byte[] needle, boolean[] present) {
+        // Every match starting in this window must include its last byte.
+        // Leave the short tail to KMP so a match can continue across blocks.
+        if (needle.length > 1) {
+            int lastStart = bytes.length - needle.length;
+            while (from <= lastStart && !present[bytes[from + needle.length - 1] & 0xff]) {
+                from += needle.length;
+            }
+        }
+        while (from < bytes.length && bytes[from] != needle[0]) from++;
+        return from;
     }
 
     private Page page(FileChannel source, long target, StorageOperation operation) throws IOException {

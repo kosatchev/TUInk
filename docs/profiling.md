@@ -186,3 +186,44 @@ do not gate arbitrary developer machines on small timing differences. A new
 standalone toolkit primitive with no runtime consumer is covered structurally
 and functionally first, then performance-gated when its first real consumer
 makes the path measurable.
+
+## Idle cost and input after a pause
+
+Frame logs omit turns that never draw a frame. Measure the process separately
+while the terminal is idle. On Linux, take differences of user and system ticks
+in `/proc/PID/stat` over a monotonic time interval. Divide by the clock tick
+rate and elapsed seconds to express CPU as a fraction of one logical core.
+Account for Git subprocesses separately.
+
+For a reference run on Linux x86-64 (Ryzen AI Max+ 395), start each process in
+a fresh 120 × 24 PTY with an isolated home. Open distinct 32 KiB text files
+through the picker and verify the active document, tab count and editability.
+Allow 2.5 seconds to settle. Observe 80 seconds without input and compare the
+last 40 seconds to reduce the startup and JIT contribution. Measure the first
+Down key separately, then alternate Down and Up, waiting for the line number
+on screen after each key. Use the last 100 of 120 keys for steady-state latency.
+
+Baseline medians over three processes per cell, before idle scheduling changes.
+The JVM build used `ecd4d1dd8` and Java 25. The glibc native build without PGO
+used `a4fd60723` with the same application libraries.
+
+| Tabs | JVM CPU | Native CPU | JVM key p95 | Native key p95 |
+|---:|---:|---:|---:|---:|
+| 1 | 1.80% | 0.42% | 3.73 ms | 1.41 ms |
+| 10 | 1.72% | 0.52% | 3.48 ms | 1.44 ms |
+| 50 | 1.70% | 0.87% | 2.79 ms | 1.77 ms |
+| 100 | 1.90% | 1.07% | 3.44 ms | 1.88 ms |
+
+Separate JVM instrumentation showed about 22 window preparations per second.
+Main-thread allocation rose from 0.29 MB/s with one tab to 3.26 MB/s with 100.
+At 100 tabs recovery accounted for 61 KB per turn, project search maps for
+20 KB and document membership sets for 17 KB. Allocation measures temporary
+traffic, distinct from retained memory.
+
+In three paired trials at 100 tabs a prototype that deferred unnecessary
+preparation and respected the recovery deadline used 0.82% versus 1.82% CPU
+on the JVM. With one tab the first key took 18.3 ms versus 14.9 ms. These
+single-host measurements motivate checking both latency and CPU on each build.
+Also verify repeated draft writes on disk, external edits, conflict prompts,
+terminal resize and log updates. A longer wait can silently delay a service
+whose deadline is missing from the window schedule.

@@ -27,12 +27,25 @@ final class LogLineIndex {
     private static Marker count(Marker start, byte[] bytes, int length, boolean wide, boolean littleEndian) {
         long line = start.line();
         boolean cr = start.afterCr();
-        for (int i = 0; i < length; i += wide ? 2 : 1) {
-            int value = wide ? unit(bytes, i, littleEndian) : bytes[i];
-            if (value == '\r' || value == '\n' && !cr) line++;
-            cr = value == '\r';
+        // Select the code unit width once per block. A CR can end the preceding block.
+        if (wide) {
+            for (int i = 0; i < length; i += 2) {
+                int value = unit(bytes, i, littleEndian);
+                if (lineBreak(value, cr)) line++;
+                cr = value == '\r';
+            }
+        } else {
+            for (int i = 0; i < length; i++) {
+                byte value = bytes[i];
+                if (lineBreak(value, cr)) line++;
+                cr = value == '\r';
+            }
         }
         return new Marker(line, cr);
+    }
+
+    private static boolean lineBreak(int value, boolean afterCr) {
+        return value == '\r' || value == '\n' && !afterCr;
     }
 
     static int unit(byte[] bytes, int at, boolean littleEndian) {

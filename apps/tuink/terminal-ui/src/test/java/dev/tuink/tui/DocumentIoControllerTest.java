@@ -20,6 +20,25 @@ import org.junit.jupiter.api.Timeout;
 
 class DocumentIoControllerTest {
     @Test
+    void aCompletedWorkerSignalsWithoutPublishingOnTheWorkerThread() throws Exception {
+        var queued = new ArrayDeque<Runnable>();
+        var signalled = new AtomicReference<Thread>();
+        var published = new AtomicReference<Thread>();
+        try (var io = new DocumentIoController(queued::add)) {
+            io.onCompletion(() -> signalled.set(Thread.currentThread()));
+            io.submit(() -> "read", result -> published.set(Thread.currentThread()));
+            var worker = new Thread(queued.remove());
+            worker.start();
+            worker.join(5000);
+            assertSame(worker, signalled.get());
+            assertTrue(io.ready());
+            assertNull(published.get());
+            assertTrue(io.collect());
+            assertSame(Thread.currentThread(), published.get());
+        }
+    }
+
+    @Test
     void cancelledCompletedReceiptIsDisposedOnTheWorkerExactlyOnce() throws Exception {
         Queue<Runnable> queued = new ArrayDeque<>();
         AtomicInteger disposed = new AtomicInteger();

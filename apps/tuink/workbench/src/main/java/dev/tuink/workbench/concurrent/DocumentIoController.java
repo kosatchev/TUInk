@@ -20,6 +20,7 @@ public final class DocumentIoController implements AutoCloseable {
     private final Thread owner = Thread.currentThread();
     private final Executor executor;
     private final ExecutorService worker;
+    private Runnable completionSignal = () -> {};
     private Pending<?> pending;
     private boolean closed;
     private long nextOperation;
@@ -50,6 +51,12 @@ public final class DocumentIoController implements AutoCloseable {
     public DocumentIoController(Executor executor, boolean owned) {
         this.executor = Objects.requireNonNull(executor, "executor");
         worker = owned ? (ExecutorService) executor : null;
+    }
+
+    /** Future submissions signal availability on the worker. Only collect publishes a result. */
+    public void onCompletion(Runnable signal) {
+        requireOwner();
+        completionSignal = Objects.requireNonNull(signal, "signal");
     }
 
     /** Read-only work may be abandoned without waiting for its provider. */
@@ -83,7 +90,7 @@ public final class DocumentIoController implements AutoCloseable {
         requireOwner();
         if (closed || pending != null) throw new IllegalStateException("Document I/O is unavailable");
         Pending<T> next = new Pending<>(new Operation(Math.incrementExact(nextOperation), kind), operation, completion,
-            abandonedResult, executor);
+            abandonedResult, executor, completionSignal);
         nextOperation = next.operation.sequence();
         pending = next;
         try {
@@ -211,6 +218,7 @@ public final class DocumentIoController implements AutoCloseable {
         private Consumer<Completion<T>> completion;
         private final Kind kind;
         private final Consumer<T> abandonedResult;
+        private final Runnable completionSignal;
         private final Executor executor;
         private final AtomicInteger claim = new AtomicInteger();
         private boolean abandoned;
@@ -218,8 +226,9 @@ public final class DocumentIoController implements AutoCloseable {
         private T producedValue;
 
         private Pending(Operation token, Callable<T> operation, Consumer<Completion<T>> completion,
-            Consumer<T> abandonedResult, Executor executor) {
+            Consumer<T> abandonedResult, Executor executor, Runnable completionSignal) {
             this.operation = token;
+            this.completionSignal = completionSignal;
             this.task = new FutureTask<>(() -> {
                 T value = operation.call();
                 boolean discard;
@@ -261,7 +270,9 @@ public final class DocumentIoController implements AutoCloseable {
         FutureTask<T> task() { return task; }
 
         @Override public void run() {
-            if (claim.compareAndSet(0, 1)) task.run();
+            if (!claim.compareAndSet(0, 1)) return;
+            task.run();
+            if (!task.isCancelled()) completionSignal.run();
         }
 
         boolean rejectBeforeStart() { return claim.compareAndSet(0, 2); }

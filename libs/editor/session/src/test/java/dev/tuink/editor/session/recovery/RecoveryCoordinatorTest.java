@@ -47,6 +47,26 @@ class RecoveryCoordinatorTest {
     }
 
     @Test
+    void completionIsVisibleByTheTimeTheHostIsSignalledEvenOnFailure() {
+        var queue = new ArrayDeque<Runnable>();
+        var store = new Store();
+        store.failure = Failure.BEFORE_WRITE;
+        var recovery = coordinator(store, queue::addLast);
+        var signals = new AtomicInteger();
+        recovery.onCompletion(() -> {
+            assertEquals(0L, recovery.nanosUntilWakeup(1));
+            signals.incrementAndGet();
+        });
+        recovery.synchronize(List.of(participant("draft", "one")), RecoveryCoordinator.RemovalDisposition.DISCARD);
+        recovery.tick(0);
+        assertEquals(0, signals.get());
+        queue.removeFirst().run();
+        assertEquals(1, signals.get());
+        assertNotNull(recovery.tick(1));
+        assertEquals(1_999_999_999L, recovery.nanosUntilWakeup(1));
+    }
+
+    @Test
     void runningWriteWaitsForCompletionAndAReadyResultPrecedesAnyTimer() {
         var queue = new ArrayDeque<Runnable>();
         var recovery = coordinator(new Store(), queue::addLast);

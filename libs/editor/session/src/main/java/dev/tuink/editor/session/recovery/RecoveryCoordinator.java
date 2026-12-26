@@ -38,6 +38,7 @@ public final class RecoveryCoordinator<C> {
     private long lastErrorNotifyAtNanos = Long.MIN_VALUE;
     private Operation inFlight;
     private int nextDocumentIndex;
+    private Runnable completionSignal = () -> {};
     private long lastTickNanos;
     private long nextDelayNanos = -1L;
 
@@ -94,6 +95,12 @@ public final class RecoveryCoordinator<C> {
             PendingCleanup pending = pendingCleanup.get(inFlight.state.entryId);
             if (pending != null && pending.action == Cleanup.DELETE) inFlight.cancelPreparation();
         }
+    }
+
+    /** Future operations notify the host after publishing completion on the worker. */
+    public void onCompletion(Runnable signal) {
+        requireOwner();
+        completionSignal = Objects.requireNonNull(signal, "signal");
     }
 
     /** Requests fresh checkpoints during the document lifetime, including view-only changes. */
@@ -440,6 +447,7 @@ public final class RecoveryCoordinator<C> {
         PreparedCheckpoint<C> snapshot;
         final Cleanup cleanup;
         final CountDownLatch done = new CountDownLatch(1);
+        final Runnable signal = completionSignal;
         final AtomicInteger claim = new AtomicInteger();
         final StorageOperation storage = new StorageOperation(StorageOperation.Phase.STAGING);
         final Object checkpointIdentity;
@@ -476,7 +484,10 @@ public final class RecoveryCoordinator<C> {
                 else persistence.release(state.entryId);
             } catch (IOException | RuntimeException | Error error) {
                 failure = error;
-            } finally { done.countDown(); }
+            } finally {
+                done.countDown();
+                signal.run();
+            }
         }
     }
 

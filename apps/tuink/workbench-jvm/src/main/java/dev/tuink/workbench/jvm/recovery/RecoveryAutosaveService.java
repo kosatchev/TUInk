@@ -120,6 +120,7 @@ public class RecoveryAutosaveService {
         coordinator.publishRestoration(prepared);
     }
     public String tick(long now) { return coordinator.tick(now); }
+    public void onCompletion(Runnable signal) { coordinator.onCompletion(signal); }
     public long nanosUntilWakeup(long now) { return coordinator.nanosUntilWakeup(now); }
     public String finish(List<RecoveryParticipant<RecoverySnapshot>> participants, boolean exitConfirmed) {
         try { return coordinator.finish(participants, exitConfirmed); }

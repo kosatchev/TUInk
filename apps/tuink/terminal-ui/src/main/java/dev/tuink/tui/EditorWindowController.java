@@ -323,6 +323,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         this.uiSessionState = resources.uiSessionState();
         this.settingsSession = resources.settingsSession();
         this.documentIo = Objects.requireNonNull(resources.documentIo(), "documentIo");
+        documentIo.onCompletion(eventLoop::requestTurn);
+        recoveryAutosave.onCompletion(eventLoop::requestTurn);
         this.pagedText = new PagedTextController(this::pagedTextFence, this::pagedPreparationFence,
             failure -> notice().error("Cannot prepare document text: " + failure.getMessage()), eventLoop::invalidate);
         this.searchNavigation = navigationWorker == null ? new DetachedSearchNavigation(eventLoop::invalidate)
@@ -357,10 +359,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             () -> uiSessionState.sidebar.tree == null ? null : uiSessionState.sidebar.tree.operations(), this::mutationBindings,
             this::acceptFileOperation, eventLoop::invalidate);
         this.projectSearch = new ProjectSearchController(uiSessionState.project,
-            new ProjectSearchStateAdapter(uiSessionState.sidebar.search), eventLoop::invalidate, searchWorker);
+            new ProjectSearchStateAdapter(uiSessionState.sidebar.search), eventLoop::requestTurn, searchWorker);
         this.repository = new dev.tuink.workbench.git.RepositoryCoordinator(
-            repositoryService, eventLoop::invalidate);
-        this.fileHistoryRepository = new dev.tuink.workbench.git.RepositoryCoordinator(repositoryService, eventLoop::invalidate);
+            repositoryService, eventLoop::requestTurn);
+        this.fileHistoryRepository = new dev.tuink.workbench.git.RepositoryCoordinator(repositoryService, eventLoop::requestTurn);
         this.gitGutter = new GitGutterController(repositoryService, eventLoop::invalidate);
         this.gitJournal = new dev.tuink.workbench.git.RepositoryOperationSession(eventLoop::invalidate, UiSymbols::label);
         this.gitDocuments = new GitDocumentWorkflow<>(repositoryService,
@@ -664,8 +666,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             public List<FileOperationWorkflow.Binding> bindings() { return mutationBindings(); }
             public void fileReceipt(FileOperationWorkflow.Outcome outcome) { acceptFileOperation(outcome, false); }
             public void invalidate() { eventLoop.invalidate(); }
-        }, new NotesCatalogController(eventLoop::invalidate),
-            new NotesSearchController(uiSessionState.searchPreferences.maximumMatches(), eventLoop::invalidate, searchWorker));
+        }, new NotesCatalogController(eventLoop::requestTurn),
+            new NotesSearchController(uiSessionState.searchPreferences.maximumMatches(), eventLoop::requestTurn, searchWorker));
         this.notesSave = new NotesSavePolicy(source -> uiSessionState.sidebar.notesMode()
             && notes.catalog.contains(JvmDocumentStorage.boundPhysicalPath(source.document().binding())),
             source -> JvmDocumentStorage.boundPhysicalPath(source.document().binding()), message -> notice().warning(message));

@@ -21,6 +21,32 @@ import org.junit.jupiter.api.Test;
 
 class TuiApplicationRunnerTest {
     @Test
+    void workPublishedDuringRenderingRequestsOneMoreTurnWithoutAnotherFrame() throws Exception {
+        var frontend = new RecordingFrontend<String>();
+        var loop = new TuiEventLoop<String>(timeout -> {
+            assertEquals(2, frontend.prepareCount);
+            return TuiEventLoop.Read.end();
+        });
+        frontend.onRender = ticket -> {
+            loop.requestTurn();
+            loop.requestTurn();
+            return true;
+        };
+        new TuiApplicationRunner<>(loop, nanos -> {}, () -> 0L).run(frontend);
+        assertEquals(1, frontend.frames.size());
+    }
+
+    @Test
+    void repeatedWorkSignalsUseTheSameFairnessBudgetAsImmediateWork() throws Exception {
+        var frontend = new RecordingFrontend<String>();
+        var loop = new TuiEventLoop<String>(timeout -> TuiEventLoop.Read.end());
+        frontend.onPrepare = loop::requestTurn;
+        new TuiApplicationRunner<>(loop, nanos -> {}, () -> 0L).run(frontend);
+        assertEquals(8, frontend.prepareCount);
+        assertEquals(1, frontend.frames.size());
+    }
+
+    @Test
     void readyLocalWorkPreparesAndRendersBeforeAnotherPhysicalPoll() throws Exception {
         AtomicInteger ready = new AtomicInteger(2);
         RecordingFrontend<String> frontend = new RecordingFrontend<>();

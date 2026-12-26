@@ -17,6 +17,7 @@ public final class TuiEventLoop<E> {
     private final TimedInput<E> input;
     private final NanoClock clock;
     private boolean stopRequested;
+    private boolean turnRequested;
     private boolean resizePending;
     private E resizeEventPending;
     private boolean renderPending = true;
@@ -57,6 +58,22 @@ public final class TuiEventLoop<E> {
 
     public synchronized void invalidate() {
         renderPending = true;
+    }
+
+    /**
+     * Signals published work without requesting a frame. Calls coalesce until
+     * preparation starts. An input read already in progress keeps its timeout.
+     */
+    public synchronized void requestTurn() {
+        turnRequested = true;
+    }
+
+    synchronized void beginTurn() {
+        turnRequested = false;
+    }
+
+    synchronized boolean turnRequested() {
+        return turnRequested;
     }
 
     /**

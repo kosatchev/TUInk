@@ -62,6 +62,7 @@ public final class TuiApplicationRunner<E> {
 
         while (eventLoop.running() && frontend.running()) {
             long turnStarted = immediateTurns == 0 ? clock.nanoTime() : immediateStarted;
+            eventLoop.beginTurn();
             frontend.prepareTurn();
             if (!eventLoop.running() || !frontend.running()) {
                 break;
@@ -83,7 +84,7 @@ public final class TuiApplicationRunner<E> {
             if (!eventLoop.running() || !frontend.running()) {
                 break;
             }
-            if (frontend.hasImmediateWork()) {
+            if (frontend.hasImmediateWork() || eventLoop.turnRequested()) {
                 if (immediateTurns == 0) immediateStarted = turnStarted;
                 if (++immediateTurns < MAX_IMMEDIATE_TURNS
                     && clock.nanoTime() - immediateStarted < MAX_IMMEDIATE_NANOS) continue;

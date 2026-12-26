@@ -2476,7 +2476,7 @@ public class TerminalEditorApp {
             return position == null ? null : new Position(position.line(), position.utf16Offset());
         }
 
-        private List<RecoveryParticipant<RecoverySnapshot>> participantList(List<TuiDocumentSession> documents) {
+        private Map<DocumentId, RecoveryParticipant<RecoverySnapshot>> participantsById(List<TuiDocumentSession> documents) {
             var current = new java.util.LinkedHashMap<DocumentId, RecoveryParticipant<RecoverySnapshot>>();
             for (TuiDocumentSession document : documents) {
                 DocumentId id = document.document().documentId();
@@ -2485,14 +2485,7 @@ public class TerminalEditorApp {
             for (var document : frozenDocuments) {
                 if (!current.containsKey(document.documentId())) current.put(document.documentId(), participant(document));
             }
-            return List.copyOf(current.values());
-        }
-
-        private void retainParticipants(List<TuiDocumentSession> documents) {
-            var ids = new java.util.HashSet<DocumentId>();
-            documents.forEach(document -> ids.add(document.document().documentId()));
-            frozenDocuments.forEach(document -> ids.add(document.documentId()));
-            participants.retain(ids);
+            return current;
         }
 
         /** Membership is captured before live-view synchronization and again before terminal shutdown. */
@@ -2501,8 +2494,9 @@ public class TerminalEditorApp {
         }
 
         void syncTabs(List<TuiDocumentSession> documents) {
-            synchronize(participantList(documents));
-            retainParticipants(documents);
+            var current = participantsById(documents);
+            synchronize(List.copyOf(current.values()));
+            participants.retain(current.keySet());
         }
 
         record RestoredSnapshot(TuiDocumentSession session, String entryId) {
@@ -2534,10 +2528,9 @@ public class TerminalEditorApp {
         }
 
         String finishSession(List<TuiDocumentSession> documents, boolean exitConfirmed) {
-            try { return finish(participantList(documents), exitConfirmed); }
-            finally {
-                retainParticipants(documents);
-            }
+            var current = participantsById(documents);
+            try { return finish(List.copyOf(current.values()), exitConfirmed); }
+            finally { participants.retain(current.keySet()); }
         }
 
     }

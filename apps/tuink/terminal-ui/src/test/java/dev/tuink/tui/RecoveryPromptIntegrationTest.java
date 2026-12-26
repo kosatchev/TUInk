@@ -60,6 +60,20 @@ class RecoveryPromptIntegrationTest {
     }
 
     @Test
+    void recoveryPromptDefersLiveCheckpointsUntilDismissed() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("document"),
+            List.of(pending("pending-draft", new AtomicInteger())))) {
+            window.active().tabSession().engine().insertInput("edited ");
+            window.frame();
+            assertTrue(window.recoverySnapshots.isEmpty());
+
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertEquals(1, window.recoverySnapshots.size());
+            assertEquals(List.of("edited document"), window.recoverySnapshots.values().iterator().next().lines());
+        }
+    }
+
+    @Test
     void startupAndLaterDoNotMaterializeTheOfferedDraft() throws Exception {
         AtomicInteger reads = new AtomicInteger();
         RecoveryStore.PendingSnapshot pending = pending("deferred-draft", reads);

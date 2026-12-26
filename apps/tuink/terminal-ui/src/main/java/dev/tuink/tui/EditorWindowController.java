@@ -2095,12 +2095,11 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (explorer.tree != null && explorer.visible && explorer.placement != null && explorer.placement.tree() != null
             && modalState().isNone() && !ui().openFileMode && !topMenu.isOpen()
             && explorer.tree.tick(System.nanoTime())) eventLoop.invalidate();
-        host.deletedNotices.retain(sessionContext.presentations().stream().map(TerminalEditorApp::documentId)
-            .collect(java.util.stream.Collectors.toSet()));
-        host.externalNotices.retain(sessionContext.presentations().stream().map(TerminalEditorApp::documentId)
-            .collect(java.util.stream.Collectors.toSet()));
-        host.documentPaths.retain(sessionContext.presentations().stream().map(TerminalEditorApp::documentId)
-            .collect(java.util.stream.Collectors.toSet()));
+        var presentedDocuments = sessionContext.presentations().stream().map(TerminalEditorApp::documentId)
+            .collect(java.util.stream.Collectors.toSet());
+        host.deletedNotices.retain(presentedDocuments);
+        host.externalNotices.retain(presentedDocuments);
+        host.documentPaths.retain(presentedDocuments);
         if (ui().deferredOpenResult != null && modalState().isNone() && !ui().openFileMode
             && !topMenu.isOpen() && activeSurface().focus() == ActiveSurface.Focus.CONTENT
             && !documentIo.busy() && !disposed) {
@@ -2175,6 +2174,24 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         });
     }
 
+    private boolean autosavePaused() {
+        return modalState().isRecoveryConfirm() || modalState().isSettingsConfirm();
+    }
+
+    private void prepareRecovery() {
+        var documents = host.toDocumentSessions(tabs);
+        syncFrozenRecovery();
+        if (autosavePaused()) {
+            recoveryAutosave.syncTabs(documents);
+            return;
+        }
+        String warning = recoveryAutosave.autosaveDirtyTabs(documents, System.nanoTime());
+        if (warning != null) {
+            notice().warning(warning);
+            eventLoop.invalidate();
+        }
+    }
+
     /** Shared dialog/recovery/chrome preparation does not require an editing session. */
     private void prepareWindowChrome() {
         if (tabStrip.tick(tabBarPlacement, System.nanoTime())) eventLoop.invalidate();
@@ -2189,15 +2206,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (host.modalAttention().synchronize(TerminalEditorApp.modalInputOwner(modalState(), ui().openFileMode), System.nanoTime())) {
             eventLoop.invalidate();
         }
-        List<TuiDocumentSession> recoveryTabSessions = host.toDocumentSessions(tabs);
-        syncFrozenRecovery();
-        recoveryAutosave.syncTabs(recoveryTabSessions);
-        String recoveryWarning = modalState().isRecoveryConfirm() || modalState().isSettingsConfirm() ? null
-            : recoveryAutosave.autosaveDirtyTabs(recoveryTabSessions, System.nanoTime());
-        if (recoveryWarning != null) {
-            notice().warning(recoveryWarning);
-            eventLoop.invalidate();
-        }
+        prepareRecovery();
         if (notice().expireIfNeeded()) {
             eventLoop.invalidate();
         }

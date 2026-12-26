@@ -26,6 +26,64 @@ import org.junit.jupiter.params.provider.EnumSource;
 class RecoveryCoordinatorTest {
     private enum Failure { BEFORE_WRITE, AFTER_WRITE, MEMORY_AFTER_WRITE }
 
+    @Test
+    void aSecondEditKeepsTheOriginalDeadlineAcrossIdleTicksAndClockWrap() {
+        var draft = participant("draft", "one");
+        var recovery = coordinator(new Store(), Runnable::run);
+        long start = Long.MAX_VALUE - 10;
+        recovery.synchronize(List.of(draft), RecoveryCoordinator.RemovalDisposition.DISCARD);
+        assertEquals(0L, recovery.nanosUntilWakeup(start));
+        recovery.tick(start);
+        assertEquals(-1L, recovery.nanosUntilWakeup(start));
+        draft.session.execute(draft.session.defaultViewId(), new DocumentCommand.Input("next"));
+        recovery.tick(start + 5);
+        recovery.tick(start + 1_000_000_000L);
+        assertEquals(1L, recovery.nanosUntilWakeup(start + 1_999_999_999L));
+        assertEquals(0L, recovery.nanosUntilWakeup(start + 2_000_000_000L));
+        assertEquals(1, draft.captures);
+        recovery.tick(start + 2_000_000_000L);
+        assertEquals(2, draft.captures);
+        assertEquals(-1L, recovery.nanosUntilWakeup(start + 2_000_000_000L));
+    }
+
+    @Test
+    void runningWriteWaitsForCompletionAndAReadyResultPrecedesAnyTimer() {
+        var queue = new ArrayDeque<Runnable>();
+        var recovery = coordinator(new Store(), queue::addLast);
+        recovery.synchronize(List.of(participant("one", "a"), participant("two", "b")),
+            RecoveryCoordinator.RemovalDisposition.DISCARD);
+        recovery.tick(0);
+        assertEquals(-1L, recovery.nanosUntilWakeup(10_000_000_000L));
+        queue.removeFirst().run();
+        assertEquals(0L, recovery.nanosUntilWakeup(10_000_000_000L));
+        recovery.tick(10_000_000_000L);
+        assertEquals(1, queue.size());
+    }
+
+    @Test
+    void aFailedCleanupKeepsItsOwnDeadlineWhenAnotherDocumentIsRemoved() {
+        var store = new Store();
+        var first = participant("first", "a");
+        var second = participant("second", "b");
+        var recovery = coordinator(store, Runnable::run);
+        recovery.synchronize(List.of(first, second), RecoveryCoordinator.RemovalDisposition.DISCARD);
+        recovery.tick(0);
+        store.failCleanup = "entry-1";
+        first.session.execute(first.session.defaultViewId(), new DocumentCommand.Edit(DocumentCommand.EditAction.UNDO));
+        assertNotNull(recovery.tick(10));
+        assertEquals(2_000_000_000L, recovery.nanosUntilWakeup(10));
+        recovery.synchronize(List.of(first), RecoveryCoordinator.RemovalDisposition.DISCARD);
+        recovery.tick(20);
+        assertEquals(1_999_999_990L, recovery.nanosUntilWakeup(20));
+        recovery.synchronize(List.of(), RecoveryCoordinator.RemovalDisposition.DISCARD);
+        recovery.tick(30);
+        assertEquals(2_000_000_000L, recovery.nanosUntilWakeup(30));
+        store.failCleanup = null;
+        recovery.tick(2_000_000_030L);
+        assertEquals(-1L, recovery.nanosUntilWakeup(2_000_000_030L));
+        assertTrue(store.snapshots.isEmpty());
+    }
+
     @ParameterizedTest
     @EnumSource(Failure.class)
     void anUncertainFirstPublicationRemainsEligibleForExplicitDiscard(Failure failure) {
@@ -164,6 +222,7 @@ class RecoveryCoordinatorTest {
         recovery.requestCheckpoint();
         store.failure = Failure.BEFORE_WRITE;
         assertNotNull(recovery.tick(3_000_000_000L));
+        assertEquals(2_000_000_000L, recovery.nanosUntilWakeup(3_000_000_000L));
         assertEquals(new TextPosition(0, 6), store.snapshots.get("entry-1").caret());
         store.failure = null;
 
@@ -231,9 +290,11 @@ class RecoveryCoordinatorTest {
         var recovery = coordinator(store, Runnable::run);
         var prepared = recovery.prepareRestoration(List.of(new RecoveryCoordinator.RestoredParticipant<>(draft, "startup")), 0);
         recovery.publishRestoration(prepared);
+        assertEquals(0L, recovery.nanosUntilWakeup(1));
         assertThrows(IllegalStateException.class, () -> recovery.publishRestoration(prepared));
         recovery.synchronize(List.of(draft), RecoveryCoordinator.RemovalDisposition.PRESERVE);
         assertNull(recovery.tick(1));
+        assertEquals(-1L, recovery.nanosUntilWakeup(1));
         assertTrue(store.events.isEmpty());
 
         assertNull(recovery.finish(List.of(draft), false));

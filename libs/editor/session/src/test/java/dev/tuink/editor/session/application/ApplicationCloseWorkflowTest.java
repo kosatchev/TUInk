@@ -93,6 +93,18 @@ class ApplicationCloseWorkflowTest {
 
     @ParameterizedTest
     @EnumSource(ApplicationCloseWorkflow.Policy.class)
+    void onlyTheWaitingOperationHasAnActiveTimer(ApplicationCloseWorkflow.Policy policy) {
+        var operation = operation(1);
+        var waiting = waiting(operation, policy, 100L);
+        assertEquals(-1L, waiting.nanosUntilWakeup(operation(1), 100L));
+        assertEquals(1L, waiting.nanosUntilWakeup(operation, 5_000_000_099L));
+        assertEquals(0L, waiting.nanosUntilWakeup(operation, 5_000_000_100L));
+        var expired = ApplicationCloseWorkflow.tick(waiting, operation, 5_000_000_100L);
+        assertEquals(-1L, expired.state().nanosUntilWakeup(operation, 5_000_000_101L));
+    }
+
+    @ParameterizedTest
+    @EnumSource(ApplicationCloseWorkflow.Policy.class)
     void theFiveSecondBoundaryPreservesDifferentLiveAndSnapshotTimeoutPolicies(ApplicationCloseWorkflow.Policy policy) {
         var operation = operation(1);
         var waiting = waiting(operation, policy, 100L);

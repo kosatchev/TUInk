@@ -2755,6 +2755,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             deadline = TerminalEditorApp.earlierDeadline(deadline,
                 partial.view.busy() || partial.projection.busy() || partial.view.pendingSearchWork() ? 20_000_000L : partial.search.nanosUntilWakeup(nowNanos));
         }
+        if (!autosavePaused())
+            deadline = TerminalEditorApp.earlierDeadline(deadline, recoveryAutosave.nanosUntilWakeup(nowNanos));
+        deadline = TerminalEditorApp.earlierDeadline(deadline, saves.nanosUntilCloseDeadline(nowNanos));
         deadline = TerminalEditorApp.earlierDeadline(deadline, searchNavigation.nanosUntilWakeup(nowNanos));
         deadline = TerminalEditorApp.earlierDeadline(deadline, notes.nanosUntilWakeup(nowNanos));
         deadline = TerminalEditorApp.earlierDeadline(deadline, repository.nanosUntilWakeup(nowNanos));

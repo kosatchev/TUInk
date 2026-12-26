@@ -619,6 +619,10 @@ final class WindowSaveController {
         host.invalidate();
     }
 
+    long nanosUntilCloseDeadline(long now) {
+        return closing.state().nanosUntilWakeup(documentIo.pendingOperation(), now);
+    }
+
     void checkWindowCloseDeadline(long now) {
         var decision = closing.tick(documentIo.pendingOperation(), now);
         if ((decision.effect() == ApplicationCloseWorkflow.Effect.RETAIN_SNAPSHOT

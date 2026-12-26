@@ -39,6 +39,10 @@ public final class ApplicationCloseWorkflow {
         }
         public static <R, O> State<R, O> open() { return new State<>(Phase.OPEN, null, null); }
         public boolean running() { return phase != Phase.CLOSED; }
+        public long nanosUntilWakeup(O pending, long now) {
+            if (phase != Phase.WAITING || waiting.operation() != pending) return -1L;
+            return waiting.expired(now) ? 0L : waiting.deadline() - now;
+        }
     }
 
     public record Decision<R, O>(State<R, O> state, Effect effect) {
@@ -86,8 +90,7 @@ public final class ApplicationCloseWorkflow {
     }
 
     public static <R, O> Decision<R, O> tick(State<R, O> state, O pending, long now) {
-        if (state.phase() != Phase.WAITING || state.waiting().operation() != pending || !state.waiting().expired(now))
-            return unchanged(state);
+        if (state.nanosUntilWakeup(pending, now) != 0L) return unchanged(state);
         return new Decision<>(new State<>(Phase.UNCERTAIN, state.recipient(), state.waiting()),
             state.waiting().policy() == Policy.LIVE_RECOVERY ? Effect.EXPIRE_LIVE_SAVE : Effect.RETAIN_SNAPSHOT);
     }

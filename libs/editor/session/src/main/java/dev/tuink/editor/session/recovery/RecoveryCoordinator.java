@@ -38,6 +38,8 @@ public final class RecoveryCoordinator<C> {
     private long lastErrorNotifyAtNanos = Long.MIN_VALUE;
     private Operation inFlight;
     private int nextDocumentIndex;
+    private long lastTickNanos;
+    private long nextDelayNanos = -1L;
 
     public RecoveryCoordinator(RecoveryPersistence<C> persistence, Executor executor, LongSupplier nanoClock) {
         this(persistence, executor, nanoClock, () -> UUID.randomUUID().toString());
@@ -86,6 +88,7 @@ public final class RecoveryCoordinator<C> {
         }
         runtime = next;
         pendingCleanup = cleanup;
+        nextDelayNanos = 0L;
         ownershipRevision++;
         if (inFlight != null && inFlight.checkpointKind) {
             PendingCleanup pending = pendingCleanup.get(inFlight.state.entryId);
@@ -98,12 +101,48 @@ public final class RecoveryCoordinator<C> {
         requireOwner();
         ownershipRevision++;
         for (RuntimeState<C> state : runtime.values()) state.checkpointRequested = true;
+        if (!runtime.isEmpty()) nextDelayNanos = 0L;
+    }
+
+    /**
+     * Time until the next owner tick, or a negative value when no timer is needed.
+     * A document edit requires a fresh tick. While a worker owns the only slot,
+     * completion is the next event even if another document is already due.
+     */
+    public long nanosUntilWakeup(long nowNanos) {
+        requireOwner();
+        if (inFlight != null) return inFlight.done.getCount() == 0 ? 0L : -1L;
+        long delay = nextDelayNanos <= 0L ? nextDelayNanos
+            : Math.max(0L, nextDelayNanos - (nowNanos - lastTickNanos));
+        // A tick can submit only one detached cleanup. Others may still be due.
+        for (var pending : pendingCleanup.values()) {
+            long remaining = retryDelay(nowNanos, pending.lastAttempt);
+            if (delay < 0L || remaining < delay) delay = remaining;
+        }
+        return delay;
+    }
+
+    private static long retryDelay(long now, long lastAttempt) {
+        return lastAttempt == Long.MIN_VALUE ? 0L : Math.max(0L, DEBOUNCE_NANOS - (now - lastAttempt));
+    }
+
+    private boolean attemptDue(long lastAttempt) {
+        long delay = retryDelay(lastTickNanos, lastAttempt);
+        if (delay == 0L) return true;
+        scheduleRetry(delay);
+        return false;
+    }
+
+    private void scheduleRetry(long delay) {
+        if (nextDelayNanos < 0L || delay < nextDelayNanos) nextDelayNanos = delay;
     }
 
     /** Captures at most one immutable version; never queues snapshots behind a blocked write. */
     public String tick(long nowNanos) {
         requireOwner();
         ownershipRevision++;
+        lastTickNanos = nowNanos;
+        nextDelayNanos = -1L;
         if (inFlight != null && inFlight.checkpointKind && runtime.containsValue(inFlight.state)
             && !inFlight.state.participant.status().dirty()) inFlight.cancelPreparation();
         String warning = collectCompletion(nowNanos, false);
@@ -118,12 +157,12 @@ public final class RecoveryCoordinator<C> {
             RecoveryParticipant.Status status = state.participant.status();
             if (!status.dirty()) {
                 state.checkpointRequested = false;
-                if (!state.possiblyPersisted || !elapsed(nowNanos, state.lastCleanupAttempt, DEBOUNCE_NANOS)) continue;
+                if (!state.possiblyPersisted || !attemptDue(state.lastCleanupAttempt)) continue;
                 state.lastCleanupAttempt = nowNanos;
                 submit(new Operation(state, -1, nowNanos, null, Cleanup.DELETE));
             } else {
                 if (!state.checkpointRequested && state.hasSnapshot && status.revision() == state.lastRevision) continue;
-                if (!elapsed(nowNanos, state.lastSaveAttempt, DEBOUNCE_NANOS)) continue;
+                if (!attemptDue(state.lastSaveAttempt)) continue;
                 state.lastSaveAttempt = nowNanos;
                 try {
                     PreparedCheckpoint<C> captured = Objects.requireNonNull(state.participant.prepareCheckpoint(), "checkpoint");
@@ -134,13 +173,17 @@ public final class RecoveryCoordinator<C> {
                     state.checkpointRequested = false;
                     submit(operation);
                 } catch (RuntimeException | OutOfMemoryError failure) {
+                    scheduleRetry(DEBOUNCE_NANOS);
                     warning = firstNonNull(warning, failureWarning("Recovery autosave failed", failure, nowNanos, false));
                     continue;
                 }
             }
             nextDocumentIndex = index + 1;
+            Operation submitted = inFlight;
             warning = firstNonNull(warning, collectCompletion(nowNanos, false));
             if (inFlight != null) return warning;
+            // A direct executor or a rejected submission may have failed in this turn.
+            if (submitted.failure != null) scheduleRetry(DEBOUNCE_NANOS);
         }
         return warning;
     }
@@ -207,6 +250,7 @@ public final class RecoveryCoordinator<C> {
         }
         runtime = prepared.runtime;
         pendingCleanup = prepared.cleanup;
+        nextDelayNanos = 0L;
         prepared.published = true;
         ownershipRevision++;
     }
@@ -327,7 +371,7 @@ public final class RecoveryCoordinator<C> {
         while (iterator.hasNext()) {
             Map.Entry<String, PendingCleanup> entry = iterator.next();
             PendingCleanup pending = entry.getValue();
-            if (!force && !elapsed(nowNanos, pending.lastAttempt, DEBOUNCE_NANOS)) continue;
+            if (!force && retryDelay(nowNanos, pending.lastAttempt) > 0L) continue;
             pending.lastAttempt = nowNanos;
             if (!force) {
                 submit(new Operation(new RuntimeState<>(null, entry.getKey()), -1, nowNanos, null, pending.action));

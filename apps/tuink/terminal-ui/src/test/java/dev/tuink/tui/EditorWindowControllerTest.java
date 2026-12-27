@@ -35,6 +35,24 @@ class EditorWindowControllerTest {
     Path directory;
 
     @Test
+    void idleWindowResumesRegularSamplingForTheFilePickerAndPendingIo() throws Exception {
+        var queue = new java.util.ArrayDeque<Runnable>();
+        try (var fixture = new EditorWindowFixture(directory, false, List.of("file"), queue::add, Runnable::run)) {
+            assertTrue(fixture.controller.canWaitForWakeup());
+            fixture.event(ctrl(KeyStroke.Key.O));
+            assertFalse(fixture.controller.canWaitForWakeup());
+            fixture.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertTrue(fixture.controller.canWaitForWakeup());
+
+            fixture.documentIo.submit(() -> "done", result -> assertTrue(result.succeeded()));
+            assertFalse(fixture.controller.canWaitForWakeup());
+            queue.removeFirst().run();
+            fixture.frame();
+            assertTrue(fixture.controller.canWaitForWakeup());
+        }
+    }
+
+    @Test
     void rejectedReadingCommandsPreserveTheManualViewportThroughTheRealEventRoute() throws Exception {
         try (EditorWindowFixture fixture = new EditorWindowFixture(directory, true)) {
             fixture.wheel(PointerEvent.Kind.SCROLL_DOWN, 4);

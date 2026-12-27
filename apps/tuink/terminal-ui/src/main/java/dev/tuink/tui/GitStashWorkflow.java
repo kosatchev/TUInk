@@ -42,6 +42,10 @@ final class GitStashWorkflow implements GitDialogWorkflow, AutoCloseable {
         ui.gitStashes=catalog; host.observed(catalog); nextRead=System.nanoTime()+30_000_000_000L;
     }
     void refresh() { nextRead=0; }
+    long nanosUntilWakeup(long now) {
+        if (paletteLocation == null || form != null || reads.busy() || ui.gitWriteBusy) return -1L;
+        return nextRead == 0 ? 0L : Math.max(0L, nextRead - now);
+    }
     Catalog catalogFor(RepositorySnapshot.Location location) { return catalogs.get(location); }
     void tick() {
         reads.collect();
@@ -57,8 +61,10 @@ final class GitStashWorkflow implements GitDialogWorkflow, AutoCloseable {
             return;
         }
         if(!snapshot.location().equals(paletteLocation)){paletteLocation=snapshot.location();nextRead=0;}
-        if(System.nanoTime()<nextRead)return;
-        nextRead=System.nanoTime()+30_000_000_000L;var captured=paletteLocation;
+        long now = System.nanoTime();
+        if (nanosUntilWakeup(now) != 0L) return;
+        nextRead = now + 30_000_000_000L;
+        var captured = paletteLocation;
         read(captured,token->actions.catalog(captured,token),this::observe,true);
     }
     void list() {

@@ -46,6 +46,8 @@ public final class TuiApplicationRunner<E> {
      * complete poll result. Ready local work can request more preparation and
      * rendering before polling, bounded to eight turns or eight milliseconds
      * between input polls. Idle and end-of-input results are delivered too.
+     * Frontends may opt into additional idle polls against the same deadline
+     * while there is no work, input, resize, redraw or stop request.
      * A stop during preparation skips the frame and input poll; a stop during
      * rendering completes the frame before returning without polling input.
      * If rendering fails, the active frame is completed as not rendered before
@@ -56,7 +58,7 @@ public final class TuiApplicationRunner<E> {
      */
     public void run(Frontend<E> frontend) throws IOException {
         Objects.requireNonNull(frontend, "frontend");
-        TuiEventLoop.Deadline deadline = frontend::nanosUntilWakeup;
+        TurnDeadline deadline = new TurnDeadline(frontend);
         int immediateTurns = 0;
         long immediateStarted = 0L;
 
@@ -93,9 +95,34 @@ public final class TuiApplicationRunner<E> {
                 backpressureWait.pause(INPUT_BACKPRESSURE_WAIT_NANOS);
                 continue;
             }
-            TuiEventLoop.Poll<E> poll = eventLoop.poll(deadline);
             immediateTurns = 0;
-            frontend.handlePoll(poll);
+            deadline.reset();
+            do {
+                var poll = eventLoop.poll(deadline);
+                frontend.handlePoll(poll);
+                if (poll.event() != null || poll.resized() || poll.endOfInput()) break;
+            } while (eventLoop.running() && frontend.canWaitForWakeup() && frontend.running() && frontend.acceptsInput()
+                && !frontend.hasImmediateWork() && eventLoop.canContinuePolling(deadline));
+        }
+    }
+
+    /** Anchor the delay at the first timed read. Short idle polls must never restart it. */
+    private static final class TurnDeadline implements TuiEventLoop.Deadline {
+        private final Frontend<?> frontend;
+        private boolean initialized;
+        private long started;
+        private long delay;
+
+        TurnDeadline(Frontend<?> frontend) { this.frontend = frontend; }
+        void reset() { initialized = false; }
+
+        @Override public long nanosUntil(long now) {
+            if (!initialized) {
+                started = now;
+                delay = frontend.nanosUntilWakeup(now);
+                initialized = true;
+            }
+            return delay < 0L ? -1L : Math.max(0L, delay - (now - started));
         }
     }
 
@@ -130,6 +157,13 @@ public final class TuiApplicationRunner<E> {
 
         /** True only for ready local work; pending asynchronous work must wait for a poll deadline. */
         default boolean hasImmediateWork() { return false; }
+
+        /**
+         * Called after an idle result. Opt in only when all outstanding work
+         * has a deadline, a signal or a readiness check in hasImmediateWork.
+         * The default retains one preparation per physical poll.
+         */
+        default boolean canWaitForWakeup() { return false; }
 
         /** Prepares application state before the current turn claims a frame. */
         void prepareTurn();

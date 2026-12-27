@@ -1967,6 +1967,15 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     @Override public boolean hasImmediateWork() { return pagedText.hasImmediateWork() || documentIoReady() || notes.ready() || repository.ready() || fileHistoryRepository.ready() || historyComparisons.ready() || gitSelection.ready() || gitWrites.ready() || gitWorkflow.ready() || gitNetwork.ready() || gitMerge.ready() || gitStash.ready() || gitRewrite.ready() || gitRecovery.ready() || gitLocalTools.ready() || gitAdvanced.ready() || gitGutter.ready() || gitBlameReads.ready() || gitDocuments.ready(); }
 
+    @Override public boolean canWaitForWakeup() {
+        // Progress and explorer metadata still rely on regular owner sampling.
+        // Keep the existing cadence while those views or operations are active.
+        return preparationReady && !documentIo.busy() && !pagedText.busy() && !gutterPreparation.busy()
+            && !ui().openFileMode && explorerFiles.dialog() == null
+            && !(uiSessionState.sidebar.visible && uiSessionState.sidebar.tree != null)
+            && uiSessionState.gitDialog == null && !gitWrites.busy();
+    }
+
     private boolean documentIoReady() {
         if (!documentIo.ready()) return false;
         if (!pagedText.inputSuspended()) return true;
@@ -2764,6 +2773,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         deadline = TerminalEditorApp.earlierDeadline(deadline, notes.nanosUntilWakeup(nowNanos));
         deadline = TerminalEditorApp.earlierDeadline(deadline, repository.nanosUntilWakeup(nowNanos));
         deadline = TerminalEditorApp.earlierDeadline(deadline, fileHistoryRepository.nanosUntilWakeup(nowNanos));
+        deadline = TerminalEditorApp.earlierDeadline(deadline, gitMerge.nanosUntilWakeup(nowNanos));
+        deadline = TerminalEditorApp.earlierDeadline(deadline, gitStash.nanosUntilWakeup(nowNanos));
         return TerminalEditorApp.earlierDeadline(deadline, tabStrip.drag.nanosUntilWakeup(nowNanos));
     }
 

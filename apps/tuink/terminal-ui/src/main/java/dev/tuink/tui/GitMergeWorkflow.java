@@ -29,10 +29,17 @@ final class GitMergeWorkflow implements GitDialogWorkflow, AutoCloseable {
     }
     private void observe(State state){ui.gitMergeState=state;host.observed(state);nextRead=System.nanoTime()+(state.active()?2_000_000_000L:30_000_000_000L);}
     void refresh(){nextRead=0;}
+    long nanosUntilWakeup(long now) {
+        if (location == null || form != null || reads.busy() || ui.gitWriteBusy) return -1L;
+        return nextRead == 0 ? 0L : Math.max(0L, nextRead - now);
+    }
     void tick(){
         reads.collect();if(form!=null&&form.busy)form.canStop=ui.gitOperation.canStop();var snapshot=host.repository();if(snapshot==null){if(location!=null){reads.cancel();location=null;ui.gitMergeState=null;}return;}
         if(!snapshot.location().equals(location)){reads.cancel();location=snapshot.location();ui.gitMergeState=null;nextRead=0;}
-        if(form!=null||reads.busy()||ui.gitWriteBusy||System.nanoTime()<nextRead)return;nextRead=System.nanoTime()+30_000_000_000L;var captured=location;
+        long now = System.nanoTime();
+        if (nanosUntilWakeup(now) != 0L) return;
+        nextRead = now + 30_000_000_000L;
+        var captured = location;
         read(captured,token->actions.state(captured,token),this::observe);
     }
     void details(boolean conflicts){

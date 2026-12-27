@@ -76,6 +76,13 @@ public final class TuiEventLoop<E> {
         return turnRequested;
     }
 
+    boolean canContinuePolling(Deadline deadline) {
+        if (deadline.nanosUntil(clock.nanoTime()) == 0L) return false;
+        synchronized (this) {
+            return !turnRequested && !renderPending && !resizePending && !stopRequested;
+        }
+    }
+
     /**
      * Claims the currently pending frame, if any.
      *

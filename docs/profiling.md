@@ -227,3 +227,19 @@ single-host measurements motivate checking both latency and CPU on each build.
 Also verify repeated draft writes on disk, external edits, conflict prompts,
 terminal resize and log updates. A longer wait can silently delay a service
 whose deadline is missing from the window schedule.
+
+### Scheduling contract
+
+TUInk opts into reusing the current preparation across empty reads. The
+deadline stays anchored to the first read. Input, resize, a requested frame,
+ready work or a due timer ends the wait. Other TUIFrame frontends keep one
+preparation per poll unless they opt in through `canWaitForWakeup()`.
+
+When adding background work, publish the result before calling
+`TuiEventLoop.requestTurn()`. The owner collects it, checks that the target
+is still current and invalidates the frame if the visible state changed.
+Signals coalesce and leave an in-progress terminal read bounded by its
+original timeout. For delayed work, expose the remaining time from the
+service which owns the timer and include it in the window's earliest
+deadline. Services that still sample progress or explorer metadata keep
+regular turns while active.

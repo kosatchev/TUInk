@@ -35,6 +35,27 @@ import org.junit.jupiter.api.Test;
 class LogModeControllerTest {
     private static final long LATER = Long.MAX_VALUE / 4;
 
+    @Test void pendingHistoryRefreshWakesBeforeTheNextTailPoll() throws Exception {
+        try (var fixture = new Fixture()) {
+            fixture.openAndPrepare();
+            var log = fixture.controller;
+            fixture.storage.reader.next = frame(1, 2, 200);
+            fixture.poll();
+            fixture.runPreparation();
+            log.tick(0, 250);
+
+            fixture.storage.reader.next = frame(1, 3, 300);
+            log.tick(250_000_000L, 1000);
+            fixture.runTail();
+            log.tick(250_000_000L, 1000);
+            assertTrue(fixture.preparation.isEmpty());
+            assertEquals(250_000_000L, log.nanosUntilWakeup(250_000_000L));
+            log.tick(500_000_000L, 1000);
+            assertEquals(1, fixture.preparation.size());
+            assertTrue(fixture.tail.isEmpty());
+        }
+    }
+
     @Test void failedOpeningIsScopedToItsGenerationAndSearchOwnsF5() throws Exception {
         try (var f = new Fixture()) {
             var reader = f.storage.reader;

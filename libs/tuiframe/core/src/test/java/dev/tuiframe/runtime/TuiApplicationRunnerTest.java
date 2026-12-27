@@ -21,6 +21,75 @@ import org.junit.jupiter.api.Test;
 
 class TuiApplicationRunnerTest {
     @Test
+    void idlePollsKeepTheOriginalDeadlineAndStillDeliverAllResults() throws Exception {
+        var clock = new AtomicLong(Long.MAX_VALUE - 1);
+        var timeouts = new ArrayList<Long>();
+        var frontend = new RecordingFrontend<String>();
+        frontend.canWait = true;
+        var queries = new AtomicInteger();
+        frontend.nanosUntilWakeup = now -> queries.getAndIncrement() == 0 ? 123_000_000L : -1L;
+        var loop = new TuiEventLoop<String>(timeout -> {
+            timeouts.add(timeout);
+            clock.addAndGet(timeout * 1_000_000L);
+            return timeouts.size() < 4 ? TuiEventLoop.Read.idle() : TuiEventLoop.Read.end();
+        }, clock::get);
+        new TuiApplicationRunner<>(loop).run(frontend);
+        assertEquals(List.of(50L, 50L, 23L, 16L), timeouts);
+        assertEquals(2, queries.get());
+        assertEquals(2, frontend.prepareCount);
+        assertEquals(4, frontend.polls.size());
+        assertEquals(1, frontend.frames.size());
+    }
+
+    @Test
+    void idleWaitStopsForInputWorkRedrawResizeAndStopEvenWithoutATimer() throws Exception {
+        var frontend = new RecordingFrontend<String>();
+        frontend.canWait = true;
+        var reads = new AtomicInteger();
+        var prepared = new ArrayList<Integer>();
+        var loop = new TuiEventLoop<String>(timeout -> {
+            prepared.add(frontend.prepareCount);
+            return reads.incrementAndGet() == 3 ? TuiEventLoop.Read.event("Escape") : TuiEventLoop.Read.idle();
+        });
+        frontend.onPoll = poll -> {
+            switch (reads.get()) {
+                case 2 -> loop.requestTurn();
+                case 4 -> loop.invalidate();
+                case 5 -> loop.requestResize();
+                case 7 -> loop.requestStop();
+                default -> assertTrue(reads.get() < 7);
+            }
+        };
+        new TuiApplicationRunner<>(loop).run(frontend);
+        assertEquals(List.of(1, 1, 2, 3, 4, 5, 6), prepared);
+        assertEquals("Escape", frontend.polls.get(2).event());
+        assertTrue(frontend.polls.get(5).resized());
+        assertEquals(List.of(true, false, false, true), fullRedrawFlags(frontend.frames));
+    }
+
+    @Test
+    void idleWaitChecksLocalWorkAndBackpressureBeforeReadingAgain() throws Exception {
+        var frontend = new RecordingFrontend<String>();
+        frontend.canWait = true;
+        var reads = new AtomicInteger();
+        var waits = new AtomicInteger();
+        var loop = new TuiEventLoop<String>(timeout -> {
+            assertTrue(frontend.acceptsInput);
+            return reads.incrementAndGet() == 3 ? TuiEventLoop.Read.end() : TuiEventLoop.Read.idle();
+        });
+        frontend.hasImmediateWork = () -> reads.get() == 1 && frontend.prepareCount == 1;
+        frontend.onPoll = poll -> {
+            if (reads.get() == 2) frontend.acceptsInput = false;
+        };
+        new TuiApplicationRunner<>(loop, nanos -> {
+            waits.incrementAndGet();
+            frontend.acceptsInput = true;
+        }).run(frontend);
+        assertEquals(1, waits.get());
+        assertEquals(4, frontend.prepareCount);
+    }
+
+    @Test
     void workPublishedDuringRenderingRequestsOneMoreTurnWithoutAnotherFrame() throws Exception {
         var frontend = new RecordingFrontend<String>();
         var loop = new TuiEventLoop<String>(timeout -> {
@@ -419,6 +488,7 @@ class TuiApplicationRunnerTest {
         private final List<TuiEventLoop.Poll<E>> polls = new ArrayList<>();
         private boolean running = true;
         private boolean acceptsInput = true;
+        private boolean canWait;
         private BooleanSupplier hasImmediateWork = () -> false;
         private Runnable onPrepare = () -> { };
         private Function<TuiEventLoop.FrameTicket, Boolean> onRender = ticket -> true;
@@ -433,6 +503,7 @@ class TuiApplicationRunnerTest {
         }
 
         @Override public boolean acceptsInput() { return acceptsInput; }
+        @Override public boolean canWaitForWakeup() { return canWait; }
 
         @Override public boolean hasImmediateWork() { return hasImmediateWork.getAsBoolean(); }
 

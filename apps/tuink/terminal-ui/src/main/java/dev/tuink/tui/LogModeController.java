@@ -359,11 +359,7 @@ final class LogModeController implements AutoCloseable {
         if (verifying) {
             if (!tail.busy() && !preparation.busy() && !awaitingInitialPreparation) prepareEditor(true);
         } else {
-            var latest = view.latest();
-            if (latest != null && blocked == null && !snapshot.needsVerification()
-                && !preparation.busy() && !awaitingInitialPreparation
-                && (base == null || latest.generation() > base.generation()
-                    || latest.generation() == base.generation() && latest.endByteOffset() > base.bytes() && now >= nextHistory)) {
+            if (nanosUntilHistory(now) == 0L) {
                 if (base != null) nextHistory = now + 500_000_000L;
                 prepareEditor(false);
             }
@@ -378,6 +374,16 @@ final class LogModeController implements AutoCloseable {
                 });
             }
         }
+    }
+
+    private long nanosUntilHistory(long now) {
+        if (reader == null || admitting || verifying || blocked != null || snapshot.needsVerification()
+            || preparation.busy() || awaitingInitialPreparation) return -1L;
+        var latest = view.latest();
+        if (latest == null) return -1L;
+        if (base == null || latest.generation() > base.generation()) return 0L;
+        if (latest.generation() != base.generation() || latest.endByteOffset() <= base.bytes()) return -1L;
+        return nextHistory == 0L ? 0L : Math.max(0L, nextHistory - now);
     }
 
     private void prepareEditor(boolean verify) {
@@ -501,6 +507,7 @@ final class LogModeController implements AutoCloseable {
         if (closed) return -1;
         if (tail.busy() || preparation.busy() || awaitingInitialPreparation || verifying) return 20_000_000L;
         long deadline = Math.max(0, nextPoll - now);
+        deadline = TerminalEditorApp.earlierDeadline(deadline, nanosUntilHistory(now));
         deadline = TerminalEditorApp.earlierDeadline(deadline, search.nanosUntilWakeup(now));
         if (browser.busy() || ranges.busy() || ranges.pendingSearchWork() || projection.busy())
             deadline = TerminalEditorApp.earlierDeadline(deadline, 20_000_000L);

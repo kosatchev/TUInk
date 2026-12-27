@@ -2083,8 +2083,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         var observedSubject = currentDocumentSubject();
         host.externalNotices.synchronize(observedSubject);
         externalFiles.observe(logSubject(observedSubject) ? null : observedSubject, System.nanoTime());
-        String discoveryCleanupWarning = recoveryAutosave.takeDiscoveryCleanupWarning();
-        if (discoveryCleanupWarning != null) notice().warning(discoveryCleanupWarning);
+        showRecoveryWarning(recoveryAutosave.takeDiscoveryCleanupWarning());
         snapshotSaves.updateProgress();
         checkWindowCloseDeadline(System.nanoTime());
         saves.updateSaveProgress();
@@ -2196,7 +2195,10 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             recoveryAutosave.syncTabs(documents);
             return;
         }
-        String warning = recoveryAutosave.autosaveDirtyTabs(documents, System.nanoTime());
+        showRecoveryWarning(recoveryAutosave.autosaveDirtyTabs(documents, System.nanoTime()));
+    }
+
+    private void showRecoveryWarning(String warning) {
         if (warning != null) {
             notice().warning(warning);
             eventLoop.invalidate();

@@ -17,6 +17,7 @@ public class RecoveryAutosaveService {
     private final RecoveryPersistence persistence;
     private final java.util.concurrent.atomic.AtomicReference<String> discoveryCleanupWarning =
         new java.util.concurrent.atomic.AtomicReference<>();
+    private volatile Runnable completionSignal = () -> {};
     private final ExecutorService ownedWorker;
 
     public RecoveryAutosaveService(RecoveryStore store) {
@@ -57,8 +58,10 @@ public class RecoveryAutosaveService {
             try {
                 persistence.release(entry.id());
             } catch (IOException | RuntimeException failure) {
-                discoveryCleanupWarning.compareAndSet(null,
-                    "Could not release recovery draft " + entry.id() + "; its data was kept: " + failure.getMessage());
+                if (discoveryCleanupWarning.compareAndSet(null,
+                    "Could not release recovery draft " + entry.id() + "; its data was kept: " + failure.getMessage())) {
+                    completionSignal.run();
+                }
             }
         }
     }
@@ -120,7 +123,11 @@ public class RecoveryAutosaveService {
         coordinator.publishRestoration(prepared);
     }
     public String tick(long now) { return coordinator.tick(now); }
-    public void onCompletion(Runnable signal) { coordinator.onCompletion(signal); }
+    /** Both the checkpoint writer and detached discovery cleanup may publish owner work. */
+    public void onCompletion(Runnable signal) {
+        coordinator.onCompletion(signal);
+        completionSignal = signal;
+    }
     public long nanosUntilWakeup(long now) { return coordinator.nanosUntilWakeup(now); }
     public String finish(List<RecoveryParticipant<RecoverySnapshot>> participants, boolean exitConfirmed) {
         try { return coordinator.finish(participants, exitConfirmed); }

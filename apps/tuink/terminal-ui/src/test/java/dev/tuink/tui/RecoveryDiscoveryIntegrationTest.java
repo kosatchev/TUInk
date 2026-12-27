@@ -107,6 +107,33 @@ class RecoveryDiscoveryIntegrationTest {
     }
 
     @Test
+    void failedReleaseOfUnpublishedDraftsSignalsTheOwnerAndRequestsAFrame() throws Exception {
+        var tasks = new ArrayDeque<Runnable>();
+        var persistence = new DiscoveryPersistence();
+        persistence.releaseFailure = new IOException("cannot release");
+        try (var window = window(tasks, persistence)) {
+            var signals = new AtomicInteger();
+            window.recoveryManager.onCompletion(signals::incrementAndGet);
+            window.command(TuinkCommand.DOCUMENT_RECOVER_DRAFTS);
+            window.command(TuinkCommand.HELP_KEY_HINTS);
+            tasks.removeFirst().run();
+            window.frame();
+            assertEquals(0, signals.get());
+            var worker = new Thread(tasks.removeFirst());
+            worker.start();
+            worker.join(5000);
+            assertEquals(1, signals.get());
+
+            window.controller.prepareTurn();
+            assertTrue(window.controller.notificationState().message.contains("cannot release"));
+            var frame = window.loop.beginFrame();
+            assertNotNull(frame);
+            window.loop.endFrame(frame, false);
+            assertEquals(0, persistence.materializations.get());
+        }
+    }
+
+    @Test
     void shutdownDisposesAReadyClaimInsteadOfPublishingAnotherPrompt() throws Exception {
         ArrayDeque<Runnable> tasks = new ArrayDeque<>();
         var persistence = new DiscoveryPersistence();
@@ -163,10 +190,14 @@ class RecoveryDiscoveryIntegrationTest {
         final AtomicInteger materializations = new AtomicInteger();
         final AtomicReference<Thread> reader = new AtomicReference<>();
         IOException failure;
+        IOException releaseFailure;
 
         @Override public void save(String id, RecoverySnapshot snapshot) { }
         @Override public void delete(String id) { fail("lookup must never delete a draft"); }
-        @Override public void release(String id) { releases.incrementAndGet(); }
+        @Override public void release(String id) throws IOException {
+            releases.incrementAndGet();
+            if (releaseFailure != null) throw releaseFailure;
+        }
         @Override public RecoveryStore.DiscoveryResult discoverAvailable() throws IOException {
             discoveries.incrementAndGet();
             reader.set(Thread.currentThread());

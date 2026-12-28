@@ -228,6 +228,33 @@ Also verify repeated draft writes on disk, external edits, conflict prompts,
 terminal resize and log updates. A longer wait can silently delay a service
 whose deadline is missing from the window schedule.
 
+### Paired results
+
+The following runs compared the same baseline builds with the application
+at `c9139baff` on the same host. Each cell shows the baseline and updated
+medians. CPU covers the last 40 seconds of a 240-second JVM run or an
+80-second native run. Key times measure the first Down key after that pause
+and the p95 of the steady-state keys in milliseconds.
+
+| Runtime | Tabs | Pairs | Idle CPU | First Down (ms) | Key p95 (ms) |
+|---|---:|---:|---:|---:|---:|
+| JVM | 1 | 2 | 1.30% → 0.69% | 18.98 → 18.83 | 3.46 → 3.53 |
+| JVM | 50 | 3 | 1.72% → 0.55% | 6.52 → 4.36 | 3.00 → 3.00 |
+| JVM | 100 | 3 | 2.02% → 0.57% | 5.65 → 5.45 | 3.23 → 3.03 |
+| Native | 1 | 3 | 0.38% → 0.17% | 1.25 → 1.22 | 1.34 → 1.47 |
+| Native | 50 | 3 | 0.75% → 0.25% | 0.85 → 1.46 | 1.72 → 1.73 |
+| Native | 100 | 3 | 1.00% → 0.33% | 1.27 → 1.84 | 1.96 → 1.94 |
+
+The time window matters. With 50 tabs the JVM used 1.75% → 2.67% CPU
+at 40–80 seconds. Compiler threads accounted for 0.23% → 1.96% while the
+UI thread fell from 1.35% to 0.48%. Check thread activity before drawing
+conclusions from a short run.
+
+Processes ran concurrently. Both native profiles disabled explorer auto-refresh
+for this measurement to stay within the host's inotify limits. Test file
+notifications separately with auto-refresh enabled. Treat small latency
+changes as host-specific observations.
+
 ### Scheduling contract
 
 TUInk opts into reusing the current preparation across empty reads. The

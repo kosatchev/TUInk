@@ -52,20 +52,26 @@ class ExplorerDestinationViewTest {
     void rootedAndFullViewsKeepTheSameDestinationAndReadOnlyPermission(ExplorerFileService.Action action) throws Exception {
         Path parent = Files.createDirectory(directory.resolve("nested"));
         Path source = Files.writeString(parent.resolve("file.txt"), "text");
-        try (var state = new ExplorerFileDialogView.State(action, source, parent, directory)) {
+        try (var state = new ExplorerFileDialogView.State(action, source, parent, directory, false)) {
             assertFalse(state.fullPath);
+            assertFalse(state.tree.autoRefresh());
+            state.tree.setShowHiddenFiles(true);
             assertEquals(directory, state.tree.root());
             assertEquals(Explorer.Navigation.ROOTED, state.tree.navigation());
             assertEquals(Explorer.Access.READ_ONLY, state.tree.access());
             assertEquals("nested", state.field.text());
             assertEquals(parent, state.destinationFolder());
             state.setFullPath(true);
+            assertFalse(state.tree.autoRefresh());
+            assertTrue(state.tree.showHiddenFiles());
             assertEquals(parent, state.destinationFolder());
             assertEquals(PathLabels.full(parent), state.field.text());
             assertEquals(Explorer.Navigation.BROWSE, state.tree.navigation());
             assertEquals(Explorer.Access.READ_ONLY, state.tree.access());
             state.setFullPath(false);
             assertFalse(state.fullPath);
+            assertFalse(state.tree.autoRefresh());
+            assertTrue(state.tree.showHiddenFiles());
             assertEquals("nested", state.field.text());
             assertEquals(parent, state.destinationFolder());
         }

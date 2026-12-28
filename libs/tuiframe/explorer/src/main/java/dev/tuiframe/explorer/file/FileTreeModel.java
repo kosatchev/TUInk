@@ -56,7 +56,7 @@ public final class FileTreeModel implements AutoCloseable {
 
     private Path root;
     private FileTreeWatcher watcher;
-    private boolean autoRefresh = true;
+    private boolean autoRefresh;
     private boolean watchPolled;
     private long lastWatchPollNanos;
     private boolean showSizeColumn;
@@ -69,6 +69,11 @@ public final class FileTreeModel implements AutoCloseable {
     private long loadGeneration;
     private Thread loadWorker;
     private boolean closed;
+
+    /** Applied before the first worker can register directory watches or enumerate entries. */
+    public record ListingOptions(boolean showHiddenFiles, boolean autoRefresh) {
+        public static final ListingOptions DEFAULT = new ListingOptions(false, true);
+    }
 
     public FileTreeModel(Path root, boolean showSizeColumn, boolean showDateColumn) {
         this(root, showSizeColumn, showDateColumn, FileTreeModel::scanDirectory);
@@ -84,9 +89,14 @@ public final class FileTreeModel implements AutoCloseable {
     /** Creates an explorer with a selectable root or a picker with optional parent navigation. */
     public FileTreeModel(Path root, boolean showSizeColumn, boolean showDateColumn,
                          boolean includeParentEntry, boolean includeRootEntry) {
+        this(root, showSizeColumn, showDateColumn, includeParentEntry, includeRootEntry, ListingOptions.DEFAULT);
+    }
+
+    public FileTreeModel(Path root, boolean showSizeColumn, boolean showDateColumn,
+                         boolean includeParentEntry, boolean includeRootEntry, ListingOptions options) {
         this(root, showSizeColumn, showDateColumn, FileTreeModel::scanDirectory,
             FileTreeLoadBudget.DEFAULT_LIMITS, operation -> new Thread(operation, "tuink-tree-loader"),
-            includeParentEntry, includeRootEntry);
+            includeParentEntry, includeRootEntry, options);
     }
 
     FileTreeModel(Path root, boolean showSizeColumn, boolean showDateColumn, DirectoryScanner directoryScanner) {
@@ -112,11 +122,20 @@ public final class FileTreeModel implements AutoCloseable {
     FileTreeModel(Path root, boolean showSizeColumn, boolean showDateColumn, DirectoryScanner directoryScanner,
                   FileTreeLoadBudget.Limits loadLimits, ThreadFactory workerFactory,
                   boolean includeParentEntry, boolean includeRootEntry) {
+        this(root, showSizeColumn, showDateColumn, directoryScanner, loadLimits, workerFactory,
+            includeParentEntry, includeRootEntry, ListingOptions.DEFAULT);
+    }
+
+    FileTreeModel(Path root, boolean showSizeColumn, boolean showDateColumn, DirectoryScanner directoryScanner,
+                  FileTreeLoadBudget.Limits loadLimits, ThreadFactory workerFactory,
+                  boolean includeParentEntry, boolean includeRootEntry, ListingOptions options) {
         this.directoryScanner = Objects.requireNonNull(directoryScanner, "directoryScanner");
         this.loadLimits = Objects.requireNonNull(loadLimits, "loadLimits");
         this.workerFactory = Objects.requireNonNull(workerFactory, "workerFactory");
         this.includeParentEntry = includeParentEntry;
         this.includeRootEntry = includeRootEntry;
+        this.autoRefresh = options.autoRefresh();
+        this.showHiddenFiles = options.showHiddenFiles();
         this.showSizeColumn = showSizeColumn;
         this.showDateColumn = showDateColumn;
         this.snapshot = new Snapshot(

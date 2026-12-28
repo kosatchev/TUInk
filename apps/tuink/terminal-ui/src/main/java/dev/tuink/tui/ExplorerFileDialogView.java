@@ -1,6 +1,7 @@
 package dev.tuink.tui;
 
 import dev.tuiframe.explorer.Explorer;
+import dev.tuiframe.explorer.file.FileTreeModel.ListingOptions;
 
 import dev.tuiframe.cell.Canvas;
 import dev.tuiframe.cell.CellText;
@@ -65,10 +66,14 @@ final class ExplorerFileDialogView {
         }
 
         State(ExplorerFileService.Action action, Path source, Path parent, Path root) {
+            this(action, source, parent, root, true);
+        }
+
+        State(ExplorerFileService.Action action, Path source, Path parent, Path root, boolean autoRefresh) {
             this.action = action; this.source = source; this.parent = parent;
             relativeRoot = (root == null ? parent == null ? Path.of(".") : parent : root).toAbsolutePath().normalize();
             tree = action == ExplorerFileService.Action.MOVE || action == ExplorerFileService.Action.COPY
-                ? Explorer.directoryPicker(relativeRoot) : null;
+                ? Explorer.directoryPicker(relativeRoot, Explorer.Navigation.ROOTED, new ListingOptions(false, autoRefresh)) : null;
             requestedFocus = action.removes() ? Target.CANCEL
                 : tree == null ? Target.FIELD : Target.TREE;
             if (tree != null) {
@@ -135,10 +140,10 @@ final class ExplorerFileDialogView {
             replaceTree();
         }
         private void replaceTree() {
-            boolean hidden = tree.showHiddenFiles();
+            var options = new ListingOptions(tree.showHiddenFiles(), tree.autoRefresh());
             tree.close();
-            tree = fullPath ? new Explorer(destination, false, false) : Explorer.directoryPicker(relativeRoot);
-            if (hidden) tree.toggleHiddenFiles();
+            tree = fullPath ? Explorer.directoryPicker(destination, Explorer.Navigation.BROWSE, options)
+                : Explorer.directoryPicker(relativeRoot, Explorer.Navigation.ROOTED, options);
             if (!fullPath) tree.reveal(destination);
             destinationSelected = false;
             synchronizeDestination();

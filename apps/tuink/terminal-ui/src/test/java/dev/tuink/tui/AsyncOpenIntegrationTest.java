@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -121,11 +122,46 @@ class AsyncOpenIntegrationTest {
     }
 
     @Test
+    void aPendingReadSuspendsObservationAndSuccessRetiresTheOriginalPicker() throws Exception {
+        try (Scenario scenario = scenario()) {
+            var window = scenario.window;
+            var owner = window.active().uiState();
+            var target = Files.writeString(directory.resolve("z-selected.txt"), "target");
+            requestOpen(window, target);
+            var picker = owner.openFileTree;
+            assertFalse(picker.autoRefresh());
+            scenario.executor.runNextOnWorker();
+            window.frame();
+            assertEquals(2, window.tabs.size());
+            assertNull(owner.openFileTree);
+            assertThrows(IllegalStateException.class, picker::refresh);
+        }
+    }
+
+    @Test
+    void cancellingTheReadReleasesItsPickerBeforeLateWorkFinishes() throws Exception {
+        try (Scenario scenario = scenario()) {
+            var window = scenario.window;
+            requestOpen(window, Files.writeString(directory.resolve("z-selected.txt"), "target"));
+            var picker = window.tree;
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertNull(window.active().uiState().openFileTree);
+            assertThrows(IllegalStateException.class, picker::refresh);
+            scenario.executor.runNextOnWorker();
+            window.frame();
+            assertNull(window.active().uiState().openFileTree);
+            assertEquals(1, window.tabs.size());
+        }
+    }
+
+    @Test
     void failedReadRestoresThePickerAndKeepsTheActiveDraft() throws Exception {
         try (Scenario scenario = scenario()) {
             EditorWindowFixture window = scenario.window;
             Path selected = Files.writeString(directory.resolve("z-selected.txt"), "soon missing");
             requestOpen(window, selected);
+            var picker = window.tree;
+            assertFalse(picker.autoRefresh());
             window.event(new TextInput("draft "));
             var original = window.active().tabSession();
             var cursor = original.state().getCursor();
@@ -138,6 +174,8 @@ class AsyncOpenIntegrationTest {
             assertSame(original, window.active().tabSession());
             assertEquals(cursor, original.state().getCursor());
             assertEquals(List.of("draft original"), original.model().snapshotLines());
+            assertSame(picker, window.tree);
+            assertTrue(picker.autoRefresh());
             assertTrue(IntStream.range(0, window.height)
                 .anyMatch(row -> window.screenRow(row).contains("Open File")));
             assertTrue(IntStream.range(0, window.height)

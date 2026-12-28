@@ -233,6 +233,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private OpeningUi openingUi;
     private final class OpeningUi {
         final FilePickerOpenWorkflow.OpenRequest request;
+        // A temporary preview may take over progress, but a failed read returns to the original picker.
+        final TabUiState origin;
         UiRecipient recipient;
         ViewId createdView;
         // A picker can start in a different log. Only a reader claimed by this request owns its progress.
@@ -247,6 +249,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         int progressWidth = -1;
         Runnable deferred;
         OpeningUi(FilePickerOpenWorkflow.OpenRequest request, UiRecipient recipient, ViewId createdView) {
+            this.origin = recipient.state();
             this.request = request; this.recipient = recipient; this.createdView = createdView;
             view.wakeup(eventLoop::invalidate); search.wakeup(eventLoop::invalidate);
         }
@@ -693,10 +696,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 ui().formatDialog = null; formatPlacement = null; setModal(UiModalState.none());
             }
             public void openPicker(dev.tuink.editor.storage.DocumentOpenMode mode) {
-                ui().pickerOpenMode = mode; ui().openFileMode = true;
-                ui().pickerNotice = null; ui().lastPickerDirectoryFailure = null;
-                openFileTree().setRoot(FilePickerOpenWorkflow.initialRoot(currentPresentationPath()));
-                ui().openFileFocusState.focus(OpenFileInputRouter.Focus.LIST);
+                openFilePicker(mode);
             }
             public boolean reopenAllowed(TuiDocumentSession document, dev.tuink.editor.storage.DocumentLoad loaded) {
                 return WorkspaceDocuments.findOpenFile(WorkspaceDocuments.entries(tabs.stream()
@@ -745,7 +745,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         initial.saveAsInput = resources.saveAsInput();
         initial.searchUi = resources.initialSearchUi();
         initial.notification = resources.notification();
-        initial.openFileTree = resources.openFileTree();
         UiModalState initialModal = settingsSession.hasUnsupportedSettings()
             ? UiModalState.settingsConfirm() : resources.initialModalState();
         if (globalModal(initialModal)) windowUi.globalUi.notification = resources.notification();
@@ -768,7 +767,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         UiModalState initialModalState,
         SearchController.SearchUiOptions initialSearchUi,
         TerminalEditorApp.NotificationState notification,
-        Explorer openFileTree,
         TerminalEditorApp.RecoveryAutosaveManager recoveryAutosave,
         TerminalEditorApp.RenderFrameController renderFrameController,
         RenderRasterizer renderer,
@@ -859,12 +857,14 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     TerminalEditorApp.NotificationState notificationState() { return notice(); }
 
+    private void openFilePicker(dev.tuink.editor.storage.DocumentOpenMode mode) {
+        ui().pickerOpenMode = mode;
+        ui().showPicker(FilePickerOpenWorkflow.initialRoot(currentPresentationPath()), false,
+            uiSessionState.autoRefreshExplorerSetting);
+    }
+
     private Explorer openFileTree() {
-        if (ui().openFileTree == null) {
-            Path file = currentPresentationPath();
-            ui().openFileTree = new Explorer(FilePickerOpenWorkflow.initialRoot(file), true, true);
-        }
-        return ui().openFileTree;
+        return Objects.requireNonNull(ui().openFileTree, "Open-file mode requires a picker");
     }
 
     private UiRecipient currentRecipient() { return windowUi.currentRecipient(); }
@@ -884,18 +884,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
 
     private int viewIndex(UiRecipient recipient) {
         return recipient.viewId() == null ? -1 : sessionContext.indexOf(recipient.viewId());
-    }
-
-    private Explorer openFileTree(UiRecipient recipient) {
-        TabUiState owner = recipient.state();
-        if (owner.openFileTree == null) {
-            WindowTab tab = sessionContext.presentation(recipient.presentationId());
-            var subject = documentSubject(tab);
-            Path path = tab instanceof TerminalEditorApp.EditorTab source ? JvmDocumentStorage.pathOf(source.state().getCurrentResource())
-                : subject == null ? null : JvmDocumentStorage.pathOf(subject.binding().resource());
-            owner.openFileTree = new Explorer(FilePickerOpenWorkflow.initialRoot(path), true, true);
-        }
-        return owner.openFileTree;
     }
 
     private void synchronizeUiLifetime() {
@@ -2223,15 +2211,18 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (notice().expireIfNeeded()) {
             eventLoop.invalidate();
         }
+        var pickerOwner = ui().openFileMode && modalState().isNone() ? ui() : null;
         for (WindowTab tab : sessionContext.presentations()) {
-            if (tab.uiState().openFileTree != null)
-                tab.uiState().openFileTree.setAutoRefresh(uiSessionState.autoRefreshExplorerSetting);
+            var owner = tab.uiState();
+            if (owner.openFileTree != null) owner.synchronizePicker(
+                owner == pickerOwner && uiSessionState.autoRefreshExplorerSetting,
+                openingUi != null && openingUi.origin == owner);
         }
         if (uiSessionState.sidebar.tree != null)
             uiSessionState.sidebar.tree.setAutoRefresh(uiSessionState.autoRefreshExplorerSetting);
         if (explorerFiles.dialog() != null && explorerFiles.dialog().tree != null)
             explorerFiles.dialog().tree.setAutoRefresh(uiSessionState.autoRefreshExplorerSetting);
-        if (ui().openFileMode && openFileTree().consumeMetadataChanged()) {
+        if (pickerOwner != null && openFileTree().consumeMetadataChanged()) {
             var failure = openFileTree().directoryFailure();
             if (failure != null && !failure.equals(ui().lastPickerDirectoryFailure)) {
                 ui().pickerNotice = new FilePickerOpenWorkflow.Notice(failure.reason(), failure.directory());
@@ -6864,7 +6855,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 topMenu.close();
                 cancelPointerCapture(PointerCaptureCancellation.SURFACE_CHANGED);
                 cancelDocumentPointerInteraction();
-                explorerFiles.open(action, selected.path(), parent, uiSessionState.project.root());
+                explorerFiles.open(action, selected.path(), parent, uiSessionState.project.root(),
+                    uiSessionState.autoRefreshExplorerSetting);
                 windowUi.globalUi.explorerDialog = explorerFiles.dialog();
                 setModal(UiModalState.explorerFiles());
             }
@@ -6890,14 +6882,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 notesFolderPickerOwner = null; folderPickerPalette = null; folderPickerPaletteOwner = null;
                 cancelFolderInspection(currentRecipient());
                 topMenu.close();
-                ui().choosingFolder = true;
-                ui().openFileMode = true;
-                ui().pickerNotice = null;
-                ui().lastPickerDirectoryFailure = null;
-                openFileTree().setRoot(uiSessionState.project.root() == null
-                    ? FilePickerOpenWorkflow.initialRoot(currentPresentationPath()) : uiSessionState.project.root());
-                ui().openFileFocusState.resetLocation(openFileTree().root());
-                ui().openFileFocusState.focus(OpenFileInputRouter.Focus.LIST);
+                ui().showPicker(uiSessionState.project.root() == null
+                    ? FilePickerOpenWorkflow.initialRoot(currentPresentationPath()) : uiSessionState.project.root(),
+                    true, uiSessionState.autoRefreshExplorerSetting);
             }
             case FOLDER_CLOSE -> {
                 if (uiSessionState.project.root() == null) return true;
@@ -7235,7 +7222,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                     if (palette != null) { folderPaletteIntent = -1; selectSidebarPanel(palette); }
                     if (background(recipient)) uiSessionState.sidebar.focused = false;
                 } else {
-                    openFileTree(recipient).setRoot(completion.value());
+                    owner.openFileTree.setRoot(completion.value());
                     owner.pickerNotice = null;
                     owner.openFileFocusState.focus(OpenFileInputRouter.Focus.LIST);
                 }
@@ -8003,7 +7990,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 refreshMarkdownHighlighters();
                 if (sessionContext.active() != null) {
                     activeTabIndex = sessionContext.activeTabIndex(); state = sessionContext.state();
-                    openFileTree().setRoot(FilePickerOpenWorkflow.initialRoot(JvmDocumentStorage.pathOf(state.getCurrentResource())));
                 }
                 notice(request.recipient()).info("Recovered " + restored.restoredCount() + " tab(s)");
             } else notice(request.recipient()).info("No recovery snapshots restored");
@@ -8084,7 +8070,9 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         boolean newerPickerActive = owner.openFileMode && context.intentRevision() != inputIntentRevision;
         UiModalState modal = modalState(recipient);
         boolean documentPromptActive = !modal.isNone() || newerPickerActive;
-        boolean restorePicker = result.openFileMode() && !context.fromExplorer();
+        // If the original tab retired during a partial preview, report the error on
+        // the surviving tab without opening a picker it never owned.
+        boolean restorePicker = result.openFileMode() && !context.fromExplorer() && owner.openFileTree != null;
         boolean newerControlFocused = context.intentRevision() != inputIntentRevision && !background(recipient)
             && (topMenu.isOpen() || activeSurface().focus() != ActiveSurface.Focus.CONTENT);
         if ((documentPromptActive || newerControlFocused) && (restorePicker || result.pendingExplicitOpenPath() != null)) {
@@ -8097,8 +8085,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             else UiEffects.information(notice(recipient), "Finish the current dialog to choose the file encoding", submittedNoticeRevision);
             return;
         }
-        if (result.navigateDirectory() != null) {
-            openFileTree(recipient).setRoot(result.navigateDirectory());
+        if (restorePicker && result.navigateDirectory() != null) {
+            owner.openFileTree.setRoot(result.navigateDirectory());
             owner.openFileFocusState.focus(OpenFileInputRouter.Focus.LIST);
             owner.pickerNotice = null;
         }
@@ -8282,7 +8270,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 () -> TuiDocumentSession.create(host.clipboard)), -1, previous == null ? new FileOpenContext(origin, inputIntentRevision)
                     : new FileOpenContext(origin, inputIntentRevision, previous.search(), previous.notes()));
         } else {
-            ui().openFileMode = origin == FileOpenContext.Origin.PICKER;
+            ui().openFileMode = origin == FileOpenContext.Origin.PICKER && ui().openFileTree != null;
         }
     }
 
@@ -8689,11 +8677,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
             case NONE -> { }
             case OPEN -> {
                 topMenu.close();
-                ui().openFileMode = true; ui().pickerNotice = null; ui().lastPickerDirectoryFailure = null;
-                ui().pickerOpenMode = dev.tuink.editor.storage.DocumentOpenMode.DETECT;
-                ui().choosingFolder = false;
-                openFileTree().setRoot(FilePickerOpenWorkflow.initialRoot(currentPresentationPath()));
-                ui().openFileFocusState.focus(OpenFileInputRouter.Focus.LIST);
+                openFilePicker(dev.tuink.editor.storage.DocumentOpenMode.DETECT);
             }
             case OPEN_ENCODING -> handleFormatCommand(command);
             case RECOVER -> reopenRecovery();

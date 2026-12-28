@@ -236,12 +236,13 @@ final class SidebarState implements AutoCloseable {
         }
         return next;
     }
-    void open() {
+    void open() { open(true); }
+
+    void open(boolean autoRefresh) {
         Path root = java.util.Objects.requireNonNull(project.root(), "Open a project before attaching its Files palette");
         if (tree != null) tree.close();
         gitTree.clear(); virtualTree = null; virtualFiles = java.util.Set.of();
-        tree = Explorer.sidebar(root, fileOperations.get());
-        tree.setShowHiddenFiles(showHiddenFiles);
+        tree = Explorer.sidebar(root, fileOperations.get(), new FileTreeModel.ListingOptions(showHiddenFiles, autoRefresh));
         tree.setShowCompactSizes(showCompactSizes);
         content = maximized == Content.FOLDERS || maximized == Content.SEARCH ? maximized
             : layout == PalettePreferences.Layout.SINGLE ? singlePalette() : Content.FOLDERS;

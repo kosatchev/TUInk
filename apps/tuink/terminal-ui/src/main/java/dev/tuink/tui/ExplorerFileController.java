@@ -34,13 +34,13 @@ final class ExplorerFileController implements AutoCloseable {
     boolean mutating() { return mutating; }
 
     void open(ExplorerFileService.Action action, Path source, Path parent) {
-        open(action, source, parent, parent);
+        open(action, source, parent, parent, true);
     }
 
-    void open(ExplorerFileService.Action action, Path source, Path parent, Path root) {
+    void open(ExplorerFileService.Action action, Path source, Path parent, Path root, boolean autoRefresh) {
         if (io.busy()) throw new IllegalStateException("A file operation is already in progress");
         close();
-        var next = new ExplorerFileDialogView.State(action, source, parent, root);
+        var next = new ExplorerFileDialogView.State(action, source, parent, root, autoRefresh);
         dialog = next;
         if (!next.creating()) {
             var operations = operationsSource.get();

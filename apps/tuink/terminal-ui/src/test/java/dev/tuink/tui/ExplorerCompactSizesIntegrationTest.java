@@ -41,7 +41,9 @@ class ExplorerCompactSizesIntegrationTest {
             var idle = tree.snapshot();
             window.frame(); window.frame(); window.frame();
             assertSame(idle, tree.snapshot(), "Idle frames must not request metadata reloads");
+            window.command(TuinkCommand.DOCUMENT_OPEN);
             assertFalse(window.tree.showCompactSizes(), "The separate file picker retains its own legacy column policy");
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
             window.command(TuinkCommand.EXPLORER_TOGGLE_COMPACT_SIZES);
             window.await(() -> !tree.loading() && tree.snapshot().entries().stream().allMatch(value -> value.sizeValue().isEmpty()));
             assertFalse(tree.showCompactSizes()); assertEquals(selected, tree.selectedEntry().path());

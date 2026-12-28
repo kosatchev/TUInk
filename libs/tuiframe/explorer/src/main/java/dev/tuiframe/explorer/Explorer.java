@@ -7,6 +7,7 @@ import dev.tuiframe.explorer.file.ExplorerFileService;
 import dev.tuiframe.explorer.file.ExplorerOperations;
 import dev.tuiframe.explorer.file.ExplorerNavigation;
 import dev.tuiframe.explorer.file.FileTreeModel;
+import dev.tuiframe.explorer.file.FileTreeModel.ListingOptions;
 import dev.tuiframe.explorer.ui.FileTreeView;
 import dev.tuiframe.explorer.ui.PathPresentation;
 import dev.tuiframe.geometry.Rect;
@@ -78,27 +79,41 @@ public final class Explorer implements ExplorerNavigation, AutoCloseable {
         Navigation navigation, ExplorerFileService files) {
         this(root, showSizeColumn, showDateColumn, access, navigation,
             new ExplorerOperations(access == Access.MANAGE_FILES ? ExplorerOperations.Access.MANAGE_FILES
-                : ExplorerOperations.Access.READ_ONLY, Objects.requireNonNull(files)));
+                : ExplorerOperations.Access.READ_ONLY, Objects.requireNonNull(files)), ListingOptions.DEFAULT);
     }
 
     private Explorer(Path root, boolean showSizeColumn, boolean showDateColumn, Access access,
-        Navigation navigation, ExplorerOperations operations) {
+        Navigation navigation, ExplorerOperations operations, ListingOptions options) {
         this.access = Objects.requireNonNull(access);
         this.navigation = Objects.requireNonNull(navigation);
         this.operations = Objects.requireNonNull(operations);
         model = new FileTreeModel(root, showSizeColumn, showDateColumn,
-            navigation == Navigation.BROWSE, navigation == Navigation.ROOTED);
+            navigation == Navigation.BROWSE, navigation == Navigation.ROOTED, options);
         operations.setProtectedRoot(model.root());
     }
 
     /** The host retains file history independently of this tree's attachment. */
     public static Explorer sidebar(Path root, ExplorerOperations operations) {
-        return new Explorer(root, false, false, Access.MANAGE_FILES, Navigation.ROOTED, operations);
+        return sidebar(root, operations, ListingOptions.DEFAULT);
+    }
+
+    public static Explorer sidebar(Path root, ExplorerOperations operations, ListingOptions options) {
+        return new Explorer(root, false, false, Access.MANAGE_FILES, Navigation.ROOTED, operations, options);
     }
 
     public static Explorer sidebar(Path root) { return new Explorer(root, false, false, Access.MANAGE_FILES); }
     public static Explorer directoryPicker(Path root) {
-        return new Explorer(root, false, false, Access.READ_ONLY, Navigation.ROOTED, new ExplorerFileService());
+        return directoryPicker(root, Navigation.ROOTED, ListingOptions.DEFAULT);
+    }
+
+    public static Explorer directoryPicker(Path root, Navigation navigation, ListingOptions options) {
+        return new Explorer(root, false, false, Access.READ_ONLY, navigation,
+            new ExplorerOperations(ExplorerOperations.Access.READ_ONLY, new ExplorerFileService()), options);
+    }
+
+    public static Explorer filePicker(Path root, ListingOptions options) {
+        return new Explorer(root, true, true, Access.READ_ONLY, Navigation.BROWSE,
+            new ExplorerOperations(ExplorerOperations.Access.READ_ONLY, new ExplorerFileService()), options);
     }
     public Access access() { return access; }
     public Navigation navigation() { return navigation; }

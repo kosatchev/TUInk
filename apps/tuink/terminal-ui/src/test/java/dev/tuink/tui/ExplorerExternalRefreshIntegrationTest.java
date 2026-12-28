@@ -2,7 +2,9 @@ package dev.tuink.tui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.tuiframe.explorer.Explorer;
@@ -17,6 +19,62 @@ import org.junit.jupiter.api.io.TempDir;
 
 class ExplorerExternalRefreshIntegrationTest {
     @TempDir Path directory;
+
+    @Test
+    void onlyOpeningThePickerCreatesItsListing() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
+            var owner = window.active().uiState();
+            assertNull(owner.openFileTree);
+            window.controller.openFolder(directory);
+            window.await(() -> window.ui.sidebar.tree != null && !window.ui.sidebar.tree.loading());
+            assertNull(owner.openFileTree);
+            window.command(TuinkCommand.DOCUMENT_OPEN);
+            window.await(() -> !owner.openFileTree.loading());
+            assertEquals(directory, owner.openFileTree.root());
+            assertTrue(contains(owner.openFileTree, window.document));
+        }
+    }
+
+    @Test
+    void dismissingThePickerClosesItsTreeWithoutStoppingTheSidebar() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
+            window.controller.openFolder(directory);
+            window.await(() -> !window.ui.sidebar.tree.loading());
+            window.command(TuinkCommand.DOCUMENT_OPEN);
+            var picker = window.tree;
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
+            assertNull(window.active().uiState().openFileTree);
+            assertThrows(IllegalStateException.class, picker::refresh);
+            var created = Files.createFile(directory.resolve("after-dismissal.txt"));
+            window.await(() -> contains(window.ui.sidebar.tree, created));
+        }
+    }
+
+    @Test
+    void aBackgroundPickerCatchesUpOnReturnWithoutLosingItsDraftOrSelection() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
+            window.command(TuinkCommand.TAB_NEW);
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            window.command(TuinkCommand.DOCUMENT_OPEN);
+            var picker = window.tree;
+            window.await(() -> !picker.loading());
+            window.event(KeyStroke.of(KeyStroke.Key.END));
+            var selected = picker.state().selectedId();
+            window.event(KeyStroke.of(KeyStroke.Key.L, KeyStroke.Modifier.CTRL));
+            window.event(new TextInput("kept-draft"));
+            window.command(TuinkCommand.TAB_NEXT);
+            assertFalse(picker.autoRefresh());
+            var missed = Files.createFile(directory.resolve("while-away.txt"));
+            window.command(TuinkCommand.TAB_PREVIOUS);
+            assertSame(picker, window.tree);
+            assertTrue(picker.autoRefresh());
+            window.await(() -> !picker.loading() && contains(picker, missed));
+            assertEquals(selected, picker.state().selectedId());
+            var focus = window.active().uiState().openFileFocusState;
+            assertEquals(OpenFileInputRouter.Focus.LOCATION, focus.focus());
+            assertEquals("kept-draft", focus.location().text());
+        }
+    }
 
     @Test
     void sidebarUpdatesWithoutRefreshAndKeepsSelectionExpansionAndDraft() throws Exception {
@@ -69,6 +127,15 @@ class ExplorerExternalRefreshIntegrationTest {
     }
 
     @Test
+    void openingAProjectAppliesManualRefreshBeforeTheFirstWindowTurn() throws Exception {
+        try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
+            window.command(TuinkCommand.SETTINGS_TOGGLE_AUTO_REFRESH_EXPLORER);
+            window.controller.openFolder(directory);
+            assertFalse(window.ui.sidebar.tree.autoRefresh());
+        }
+    }
+
+    @Test
     void preferenceStopsBothTreesPersistsAcrossSessionsAndCatchesUpWhenEnabled() throws Exception {
         try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
             window.controller.openFolder(directory);
@@ -94,8 +161,9 @@ class ExplorerExternalRefreshIntegrationTest {
             window.command(TuinkCommand.SETTINGS_TOGGLE_AUTO_REFRESH_EXPLORER);
             window.await(() -> !window.ui.sidebar.tree.loading() && contains(window.ui.sidebar.tree, missed));
             assertTrue(window.ui.sidebar.tree.autoRefresh());
-            assertTrue(window.tree.autoRefresh());
+            assertNull(window.active().uiState().openFileTree);
             window.command(TuinkCommand.DOCUMENT_OPEN);
+            assertTrue(window.tree.autoRefresh());
             window.await(() -> !window.tree.loading() && contains(window.tree, missed));
         }
     }

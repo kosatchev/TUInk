@@ -183,6 +183,26 @@ class FileTreeExternalRefreshTest {
     }
 
     @Test
+    void firstScanUsesTheRequestedVisibilityAndRefreshPolicy() throws Exception {
+        var hidden = Files.createFile(directory.resolve(".hidden"));
+        var scans = new AtomicInteger();
+        FileTreeModel.DirectoryScanner scan = (path, showHidden, entries) -> {
+            scans.incrementAndGet();
+            FileTreeModel.scanDirectory(path, showHidden, entries);
+        };
+        try (var model = new FileTreeModel(directory, false, false, scan, FileTreeLoadBudget.DEFAULT_LIMITS,
+                Thread::new, true, false, new FileTreeModel.ListingOptions(true, false))) {
+            assertTrue(contains(awaitLoaded(model), hidden));
+            assertFalse(model.autoRefresh());
+            assertEquals(1, scans.get());
+            var missed = Files.createFile(directory.resolve("while-disabled"));
+            model.setAutoRefresh(true);
+            assertTrue(contains(awaitLoaded(model), missed));
+            assertEquals(2, scans.get());
+        }
+    }
+
+    @Test
     void automaticPollingIsLimitedToOnceASecondAndCanBeDisabledWithoutBlockingManualRefresh() throws Exception {
         AtomicReference<Thread> worker = new AtomicReference<>();
         try (var model = new FileTreeModel(directory, false, false, FileTreeModel::scanDirectory,

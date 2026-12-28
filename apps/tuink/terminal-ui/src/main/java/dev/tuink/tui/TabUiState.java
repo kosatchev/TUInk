@@ -12,6 +12,7 @@ import dev.tuiframe.widget.DialogAttention;
 import dev.tuiframe.widget.FocusManager;
 import dev.tuiframe.widget.ListView;
 import dev.tuiframe.widget.TextField;
+import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.Objects;
 
@@ -55,6 +56,7 @@ final class TabUiState implements AutoCloseable {
     FileTreeModel.DirectoryFailure lastPickerDirectoryFailure;
     final OpenFileDialogView.FocusState openFileFocusState = new OpenFileDialogView.FocusState();
     Explorer openFileTree;
+    private boolean pickerShowsHiddenFiles;
     FilePickerOpenWorkflow.OpenRequest pendingOpen;
     FilePickerOpenWorkflow.Result deferredOpenResult;
     FilePickerOpenWorkflow.Result announcedOpenResult;
@@ -100,6 +102,35 @@ final class TabUiState implements AutoCloseable {
 
     boolean awaitingAnswer() { return openFileMode || !modalState.isNone(); }
 
+    void showPicker(Path root, boolean folder, boolean autoRefresh) {
+        if (openFileTree == null) {
+            openFileTree = Explorer.filePicker(root, new FileTreeModel.ListingOptions(pickerShowsHiddenFiles, autoRefresh));
+        } else openFileTree.setRoot(root);
+        openFileMode = true;
+        choosingFolder = folder;
+        pickerNotice = null;
+        lastPickerDirectoryFailure = null;
+        if (folder) openFileFocusState.resetLocation(openFileTree.root());
+        openFileFocusState.focus(OpenFileInputRouter.Focus.LIST);
+    }
+
+    /** A parked dialog or a pending retry keeps its selection without watching the directory. */
+    void synchronizePicker(boolean observe, boolean opening) {
+        if (openFileTree == null) return;
+        if (!openFileMode && !opening && deferredOpenResult == null && encodingOpenContext == null) {
+            closePickerTree();
+        } else {
+            openFileTree.setAutoRefresh(openFileMode && observe);
+        }
+    }
+
+    private void closePickerTree() {
+        if (openFileTree == null) return;
+        pickerShowsHiddenFiles = openFileTree.showHiddenFiles();
+        openFileTree.close();
+        openFileTree = null;
+    }
+
     /** Move an existing paired Preview's retained view into its single-slot editing owner. */
     void adoptPreviewState(TabUiState previous) {
         if (previous == this) return;
@@ -141,10 +172,7 @@ final class TabUiState implements AutoCloseable {
             announcedOpenResult = null;
             deferredOpenContext = null;
             encodingOpenContext = null;
-            if (openFileTree != null) {
-                openFileTree.close();
-                openFileTree = null;
-            }
+            closePickerTree();
         }
     }
 }

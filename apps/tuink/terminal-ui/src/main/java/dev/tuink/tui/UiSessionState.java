@@ -26,7 +26,7 @@ final class UiSessionState {
         fileService = new dev.tuiframe.explorer.file.ExplorerFileService();
         fileOperations = newFileOperations(fileService);
         fileOperations.setProtectedRoot(project.root());
-        sidebar.open();
+        sidebar.open(autoRefreshExplorerSetting);
     }
 
     private static dev.tuiframe.explorer.file.ExplorerOperations newFileOperations(dev.tuiframe.explorer.file.ExplorerFileService service) {

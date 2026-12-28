@@ -3,6 +3,7 @@ package dev.tuink.tui;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.tuiframe.explorer.Explorer;
+import dev.tuiframe.input.KeyStroke;
 import dev.tuiframe.input.TextInput;
 import dev.tuink.tui.command.TuinkCommand;
 import dev.tuink.tui.flow.AppSettingsStoreFixtures;
@@ -118,13 +119,18 @@ class ExplorerHiddenSettingsIntegrationTest {
         Path hidden = Files.createFile(directory.resolve(".private.txt"));
         try (var window = new EditorWindowFixture(directory, false, List.of("original"))) {
             open(window, directory);
-            var picker = window.tree;
-            picker.setShowHiddenFiles(true);
+            window.command(TuinkCommand.DOCUMENT_OPEN);
+            window.await(() -> !window.tree.loading());
+            window.event(KeyStroke.of(KeyStroke.Key.PERIOD, KeyStroke.Modifier.ALT));
+            window.await(() -> !window.tree.loading() && contains(window.tree, hidden));
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
             window.command(TuinkCommand.EXPLORER_TOGGLE_HIDDEN);
             window.await(() -> !window.ui.sidebar.tree.loading() && contains(window.ui.sidebar.tree, hidden));
             window.command(TuinkCommand.EXPLORER_TOGGLE_HIDDEN);
             window.await(() -> !window.ui.sidebar.tree.loading() && !contains(window.ui.sidebar.tree, hidden));
-            assertTrue(picker.showHiddenFiles(), "The open/save picker's temporary setting has its own owner");
+            window.command(TuinkCommand.DOCUMENT_OPEN);
+            assertTrue(window.tree.showHiddenFiles(), "The file picker retains its own temporary setting");
+            window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
 
             window.ui.notesAvailable = true; window.ui.sidebar.notesMode(true); window.frame();
             window.ui.sidebar.activate(SidebarState.Content.NOTES); window.frame();

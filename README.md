@@ -1597,6 +1597,9 @@ pickers collect filesystem notifications for their root and expanded folders,
 checking for changes at most once per second. External creations, deletions and
 renames reload affected branches in the background, preserving selection and
 expanded folders. Collapsed branches load fresh contents when expanded.
+Only the active file or folder picker watches its listing. Returning to a
+picker on another tab refreshes the listing and preserves the selection.
+With auto-refresh off, trees start without registering filesystem watches.
 **Explorer → Show hidden files and folders** controls hidden entries in the Files
 sidebar. It is off by default and saved across launches. The file picker's hidden
 entry control remains independent.

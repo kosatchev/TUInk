@@ -106,6 +106,7 @@ class ExplorerEncodingContinuationTest {
             assertEquals(target, window.tree.state().selectedId().path());
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             assertTrue(origin.uiState().modalState.isOpenUtf16Confirm());
+            assertFalse(window.tree.autoRefresh());
 
             window.event(KeyStroke.of(KeyStroke.Key.ESCAPE));
 
@@ -113,6 +114,7 @@ class ExplorerEncodingContinuationTest {
             assertTrue(origin.uiState().modalState.isNone());
             assertTrue(origin.uiState().openFileMode,
                 "The normal file picker must retain its existing cancellation behavior");
+            assertTrue(window.tree.autoRefresh());
             assertEquals(target, window.tree.state().selectedId().path());
             assertEquals(1, window.tabs.size());
             assertEquals(List.of("original"), window.tabs.getFirst().tabSession().model().snapshotLines());

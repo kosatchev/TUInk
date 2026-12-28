@@ -324,6 +324,7 @@ class FolderExplorerIntegrationTest {
             window.event(KeyStroke.of(KeyStroke.Key.ENTER));
             window.await(() -> window.ui.sidebar.tree != null && !window.ui.sidebar.tree.loading());
             assertFalse(original.uiState().openFileMode);
+            assertNull(original.uiState().openFileTree);
             assertEquals(empty, window.ui.sidebar.root());
             assertTrue(window.ui.sidebar.visible);
             assertEquals(1, window.tabs.size());

@@ -249,7 +249,6 @@ final class EditorWindowFixture implements AutoCloseable {
         initial.tabSession().engine().open(JvmDocumentStorage.resource(document));
         context = new TerminalEditorApp.SessionContext(List.of(initial), 0);
         tabs = context.tabs();
-        tree = new Explorer(directory, true, false);
         AppSettings settings = settingsSession.initialSettings();
         host.theme = settings.theme();
         host.styles = UiStyles.forTheme(host.theme);
@@ -285,7 +284,7 @@ final class EditorWindowFixture implements AutoCloseable {
             new CommandRouter(keymap), editorView, loop,
             startupRecoveryEntries.isEmpty() ? UiModalState.none() : UiModalState.recoveryConfirm(),
             SearchController.SearchUiOptions.DEFAULT,
-            notification, tree, recoveryManager, host.new RenderFrameController(renderer, editorView, true, presenter),
+            notification, recoveryManager, host.new RenderFrameController(renderer, editorView, true, presenter),
             renderer, filename, new SaveAsSuggestionStore(), presenter, query, replacement, context,
             new ArrayList<>(startupRecoveryEntries),
             new EditorWindowController.TerminalAccess(() -> width, () -> height, enabled -> {}, () -> mouseAvailable),
@@ -294,7 +293,7 @@ final class EditorWindowFixture implements AutoCloseable {
             try {
                 frame();
             } catch (RuntimeException | Error failure) {
-                tree.close();
+                close();
                 throw failure;
             }
         }
@@ -411,7 +410,7 @@ final class EditorWindowFixture implements AutoCloseable {
         query = state.searchQueryInput;
         replacement = state.searchReplaceInput;
         filename = state.saveAsInput;
-        if (state.openFileTree != null) tree = state.openFileTree;
+        tree = state.openFileTree;
         notification = controller.notificationState();
     }
 
@@ -583,8 +582,7 @@ final class EditorWindowFixture implements AutoCloseable {
         try {
             controller.closeDocumentIo();
         } finally {
-            try { renderer.close(); }
-            finally { tree.close(); }
+            renderer.close();
         }
     }
 

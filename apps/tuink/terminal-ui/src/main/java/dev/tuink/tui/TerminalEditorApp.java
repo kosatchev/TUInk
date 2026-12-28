@@ -7,7 +7,6 @@ import dev.tuink.workbench.jvm.recovery.FrozenRecoveryParticipant;
 import dev.tuink.workbench.jvm.files.ExternalDocumentNotices;
 import dev.tuink.workbench.concurrent.DocumentIoController;
 import dev.tuiframe.text.UiSymbols;
-import dev.tuiframe.explorer.Explorer;
 import dev.tuink.storage.jvm.JvmDocumentStorage;
 import dev.tuink.editor.session.recovery.RecoveryCoordinator;
 import dev.tuink.editor.session.recovery.RecoveryParticipant;
@@ -415,8 +414,6 @@ public class TerminalEditorApp {
         TextField searchReplaceInput = new TextField(TextField.PastePolicy.PRESERVE_TABS);
         SearchController.SearchUiOptions searchUi = SearchController.SearchUiOptions.DEFAULT;
         TopMenuController topMenu = new TopMenuController();
-        Path initialOpenFileRoot = FilePickerOpenWorkflow.initialRoot(
-            JvmDocumentStorage.pathOf(sessionContext.state().getCurrentResource()));
         try {
             RecoveryStore.DiscoveryResult recoveryLoad = recoveryStore.discover();
             startupRecoveryEntries.addAll(recoveryLoad.entries());
@@ -444,11 +441,6 @@ public class TerminalEditorApp {
 
         try (
             renderer;
-            Explorer openFileTree = new Explorer(
-                initialOpenFileRoot,
-                true,
-                true
-            );
             TerminalRuntime terminal = TerminalRuntime.open(
                 new TerminalSession.Options(
                     cli.altScreenEnabled(),
@@ -481,7 +473,6 @@ public class TerminalEditorApp {
                         initialModalState,
                         initialSearchUi,
                         notification,
-                        openFileTree,
                         recoveryAutosave,
                         renderFrameController,
                         renderer,

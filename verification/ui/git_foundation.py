@@ -1,9 +1,9 @@
 """G2.0 acceptance: local Git settings, readable capabilities and a missing-Git refusal."""
 
 import os
-import shutil
 import subprocess
 import menus
+from terminal import terminal_tools_path
 
 
 def git_foundation(regressions):
@@ -73,14 +73,9 @@ def git_foundation(regressions):
         session.snapshot("git-settings-restored")
         session.finish()
 
-    # Keep terminal utilities available, while Git is genuinely absent from the child's PATH.
-    utilities = regressions.root / "git-foundation-without-git-bin"
-    utilities.mkdir()
-    for name in ("sh", "tty", "stty", "tput", "uname", "infocmp"):
-        target = shutil.which(name)
-        if target: (utilities / name).symlink_to(target)
+    utilities = terminal_tools_path(regressions.root / "git-foundation-without-git-bin")
     with regressions.session("git-foundation-missing-git", document, options=["--no-mouse"],
-                             env_overrides=dict(overrides, PATH=str(utilities)), timeout=90) as session:
+                             env_overrides=dict(overrides, PATH=utilities), timeout=90) as session:
         session.resize(36, 110)
         menus.activate(session, menus.SETTINGS, "Git", "Refresh", "Refresh now")
         session.expect(lambda: "Cannot start Git; install Git 2.31 or newer" in session.screen.text,

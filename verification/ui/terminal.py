@@ -8,6 +8,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import shutil
 import signal
 import struct
 import termios
@@ -16,6 +17,21 @@ import time
 from vt import Screen
 
 SAVE_PROGRESS_LABELS = ("Checking save target", "Checking file changes", "Preparing save", "Finishing save")
+
+
+def terminal_tools_path(directory, *, missing=None):
+    """Keep terminal commands on an isolated PATH without exposing Git."""
+    directory.mkdir()
+    # Native JLine runs the external test -t before it invokes tty and stty.
+    for command in ("sh", "test", "tty", "stty", "infocmp", "tput", "uname"):
+        if command == missing:
+            continue
+        source = shutil.which(command)
+        if source is not None:
+            (directory / command).symlink_to(source)
+        elif command in ("sh", "test", "tty", "stty"):
+            raise RuntimeError(f"terminal fixture requires {command}")
+    return str(directory)
 
 
 def startup_ready(screen, document=None, directory=False):

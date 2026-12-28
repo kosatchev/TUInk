@@ -18,7 +18,7 @@ import traceback
 
 import menus
 
-from terminal import Session
+from terminal import Session, terminal_tools_path
 from markdown_preview import preview_selected
 
 
@@ -1317,18 +1317,9 @@ class Regressions:
         for missing in ("tty", "stty"):
             for color in ("true", "false"):
                 name = f"startup-without-{missing}-dumb-color-{color}"
-                tools = self.root / (name + "-bin")
-                tools.mkdir()
-                for command in ("sh", "tty", "stty", "infocmp"):
-                    if command == missing:
-                        continue
-                    source = shutil.which(command)
-                    if source is None and command == "infocmp":
-                        continue
-                    assert source is not None, f"startup dependency test requires {command}"
-                    (tools / command).symlink_to(source)
+                tools = terminal_tools_path(self.root / (name + "-bin"), missing=missing)
                 with self.session(name, wait_for_startup=False, terminal_baud=termios.B19200,
-                                  env_overrides={"PATH": str(tools), "COLORTERM": "truecolor"},
+                                  env_overrides={"PATH": tools, "COLORTERM": "truecolor"},
                                   jvm_properties={"org.jline.terminal.dumb.color": color}) as session:
                     try:
                         session.expect(lambda: session.poll() is not None,
@@ -3541,13 +3532,8 @@ class Regressions:
                            "the active repository file retains Git after closing the folder")
             session.finish()
         assert document.read_text(encoding="utf-8") == "STAGED_VALUE"
-        empty_path = self.root / "no-git-tools"
-        empty_path.mkdir()
-        for command in ("sh", "tty", "stty", "infocmp"):
-            source = shutil.which(command)
-            if source is not None:
-                (empty_path / command).symlink_to(source)
-        with self.session("git-missing", repository, env_overrides={"PATH": str(empty_path)}, wait_for_startup=False) as session:
+        tools = terminal_tools_path(self.root / "no-git-tools")
+        with self.session("git-missing", repository, env_overrides={"PATH": tools}, wait_for_startup=False) as session:
             from terminal import startup_ready
             session.expect(lambda: startup_ready(session.screen, repository, True), "directory ready with Git intentionally missing", timeout=30)
             session.send(b"\x1bg")

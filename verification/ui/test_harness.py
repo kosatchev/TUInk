@@ -731,6 +731,21 @@ class BidirectionalInputTest(unittest.TestCase):
 
 
 class LifecycleTest(unittest.TestCase):
+    def test_native_session_honors_the_requested_heap_and_profile_before_app_arguments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = root / "fake-native"
+            executable.write_text(f"#!{sys.executable}\nimport sys\nprint(' '.join(sys.argv[1:]))\n",
+                                  encoding="utf-8")
+            executable.chmod(0o700)
+            with Session(root / "session", "missing-java", "unused", native_executable=executable,
+                         max_heap_mb=64, options=["--read"], document="note.md", wait_for_startup=False) as session:
+                session.expect(lambda: session.poll() is not None, "native arguments", timeout=2)
+                session.drain(0.05)
+                self.assertEqual(0, session.status)
+                self.assertEqual(f"-Xmx64m -Duser.home={session.home} --read note.md",
+                                 session.log.decode().strip())
+
     def test_expected_startup_failure_keeps_overrides_in_the_child_and_restores_the_terminal(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -109,17 +109,15 @@ class Session:
         self.deadline = time.monotonic() + timeout
         self.terminal_slave_fd = None
         self.original_terminal_attributes = None
-        args = [str(java), "--enable-native-access=ALL-UNNAMED", f"-Xmx{max_heap_mb}m",
-                f"-Duser.home={home}"]
-        if jline_provider is not None:
-            args.append(f"-Dorg.jline.terminal.provider={jline_provider}")
-        for key, value in (jvm_properties or {}).items():
-            args.append(f"-D{key}={value}")
-        args.extend(("-cp", classpath, "dev.tuink.app.App"))
-        executable = str(java)
-        if native_executable is not None:
-            executable = str(Path(native_executable).resolve())
-            args = [executable]
+        executable = str(Path(native_executable).resolve()) if native_executable is not None else str(java)
+        args = [executable, f"-Xmx{max_heap_mb}m", f"-Duser.home={home}"]
+        if native_executable is None:
+            args.append("--enable-native-access=ALL-UNNAMED")
+            if jline_provider is not None:
+                args.append(f"-Dorg.jline.terminal.provider={jline_provider}")
+            for key, value in (jvm_properties or {}).items():
+                args.append(f"-D{key}={value}")
+            args.extend(("-cp", classpath, "dev.tuink.app.App"))
         args.extend(("--theme=cyan",) if options is None else options)
         if mono:
             args.append("--no-color")

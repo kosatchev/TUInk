@@ -9,7 +9,10 @@ Native command-menu helpers traverse submenus with keyboard input so CLI
 actual visible items. Source-focus checks use reversible Shift navigation and
 footer positions rather than requiring a visible terminal hardware cursor.
 The default scenario set requires `git-lfs` on PATH; the runner checks this
-before starting the matrix. Individual scenarios can be selected as positional
+before starting the matrix.
+The native runner passes the same per-session heap limit and isolated home as
+the JVM runner. In particular, memory admission tests rely on the requested
+64 or 128 MiB limit. Individual scenarios can be selected as positional
 arguments to `verification/ui/run.py`.
 
 Shared control selectors check labels and selected values independently of caret

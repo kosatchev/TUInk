@@ -82,6 +82,8 @@ class AppCliTest {
 
             assertEquals(0, result.exitCode());
             assertTrue(result.output().startsWith("Usage: tuink"));
+            assertTrue(result.output().contains("tuink README.md"));
+            assertFalse(result.output().contains(":app:run"));
             assertEquals("", result.error());
         }
     }

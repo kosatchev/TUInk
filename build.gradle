@@ -467,7 +467,8 @@ tasks.register('buildHelp') {
 
             JVM development (Java 25 toolchain, downloaded when needed)
               ./gradlew check
-              ./gradlew --console=plain :app:run --args='file.txt'
+              ./gradlew :app:installDist
+              ./apps/tuink/launcher/build/install/tuink/bin/tuink file.txt
 
             JVM distributions (README, docs, samples, licenses and notices)
               ./gradlew :app:dist

@@ -2533,7 +2533,7 @@ public class TerminalEditorApp {
 
     private void printUsage(PrintStream output) {
         TerminalDiagnostics.line(output, "Usage: tuink [options] [--] [file|directory]");
-        TerminalDiagnostics.line(output, "Development: ./gradlew --console=plain :app:run -PappArgs=\"[options] [--] [file|directory]\"");
+        TerminalDiagnostics.line(output, "Example: tuink README.md");
         TerminalDiagnostics.line(output, "An existing directory opens the folder explorer; use tuink . for the current folder.");
         TerminalDiagnostics.line(output, "Options:");
         TerminalDiagnostics.line(output, "  --no-mouse       Disable mouse tracking and mouse interactions");

@@ -94,7 +94,7 @@ checks that the minimum versions in `Depends` cover its required glibc/zlib ABI.
 | Run verification | `./gradlew check` | Tests plus architecture/dependency and offline documentation checks |
 | Check offline documentation | `./gradlew :app:verifyDistributionDocumentation` | JVM, glibc and musl documentation sets and local Markdown links; no native compilation |
 | Build JVM project | `./gradlew clean test build` | Module classes and JARs |
-| Run from sources | `./gradlew --console=plain :app:run` | Interactive process |
+| Start the local build | `./apps/tuink/launcher/build/install/tuink/bin/tuink README.md` | Interactive process after `:app:installDist` |
 | Unpacked JVM distribution | `./gradlew :app:dist` | `apps/tuink/launcher/build/install/tuink/` (alias of `installDist`) |
 | JVM release ZIP | `./gradlew :app:distZip` | `build/releases/tuink-<version>.zip` |
 | Native glibc binary | `./gradlew :app:nativeDist` | `build/native-dist/glibc/tuink` |
@@ -145,25 +145,29 @@ Run only a specific module's tests when iterating:
 TUINK_TEST_LFS=/absolute/path/to/git-lfs ./gradlew :project-git-jvm:test
 ```
 
-Run the canonical application entrypoint:
+### Interactive launch
+
+From a Git checkout, build the launcher once and start it in your terminal.
+The script uses Java 25 or newer from `JAVA_HOME` or `PATH`. Gradle can fetch a
+compiler for the build without making it the default Java in your shell.
 
 ```bash
-./gradlew --console=plain :app:run
-./gradlew --console=plain :app:run --args='file.txt'
-./gradlew --console=plain :app:run --args='--read "my notes.txt"'
-./gradlew --console=plain :app:run --args='-- "--notes with spaces.md"'
+./gradlew :app:installDist
+./apps/tuink/launcher/build/install/tuink/bin/tuink README.md
 ```
 
-Use Gradle's `--args` option to pass editor options and a filename. The outer
-quotes preserve the argument string in the shell; the inner quotes keep a
-filename containing spaces together when Gradle parses that string. Use `--`
-inside the argument string before a filename beginning with a dash.
-The `-PappArgs` property accepts the same quoted argument syntax, for example
-`-PappArgs='--read "my notes.txt"'`. Unbalanced quotes are rejected before the
-editor starts. If both forms are supplied, `--args` takes precedence.
+Use ordinary shell quoting for spaces. A leading `--` ends option parsing.
 
-The editor requires an interactive TTY. An IDE console or redirected stdin may
-be detected as a dumb terminal.
+```bash
+./apps/tuink/launcher/build/install/tuink/bin/tuink --read "my notes.txt"
+./apps/tuink/launcher/build/install/tuink/bin/tuink -- "--notes with spaces.md"
+```
+
+The launcher inherits your terminal and resolves relative paths from the
+current directory. Gradle can attach pipes to its `JavaExec` child even in
+an interactive shell. Reserve `:app:run` for non-interactive CLI queries such
+as `./gradlew -q :app:run --args=--version`. This task runs in the repository
+root. It accepts `-PappArgs` as well, with `--args` taking precedence.
 
 Linux CI also runs the separate [terminal UI regression gate](../verification/ui/README.md).
 It requires Python 3.10+ and a POSIX PTY, launches the installed JVM distribution

@@ -22,7 +22,8 @@ The optional [PGO workflow](docs/building.md#pgo) uses the same SDK and
 
 ```bash
 ./gradlew check
-./gradlew run
+./gradlew :app:installDist
+./apps/tuink/launcher/build/install/tuink/bin/tuink README.md
 ```
 
 ## Commit messages

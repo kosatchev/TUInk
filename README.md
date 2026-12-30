@@ -50,43 +50,35 @@ without learning an editor command language.
 
 ## Try it
 
-Local JVM builds use Java 25 from any vendor and an interactive terminal.
-The Gradle wrapper can run on a compatible JDK, such as 17, 21 or 25, and
-automatically downloads a Java 25 toolchain when needed.
-The packaged JVM ZIP runs on Java 25 or newer. See the
-[setup and transfer guide in Russian](docs/setup-ru.md) for a new computer.
-Interactive Linux runs also require `tty` and `stty` in `PATH`
-(`coreutils` on Debian/Ubuntu).
-
-Linux access ACLs are preserved directly through libc in both JVM and native
-distributions; the `acl` package and a separate `libacl` library are not required.
+Start in an interactive terminal with Java 25 on `PATH` or in `JAVA_HOME`.
+On Linux, `tty` and `stty` must also be on `PATH` (both come with `coreutils`).
+From the root of a Git checkout, build the local launchers and open this README.
 
 ```bash
-./gradlew --console=plain :app:run
+./gradlew :app:installDist
+./apps/tuink/launcher/build/install/tuink/bin/tuink README.md
 ```
 
-Open a file directly:
+The first command builds into the project directory. Repeat it after changing
+the sources. Running the launcher directly gives the editor access to your
+terminal. Press `Ctrl+Q` to quit.
+
+For an installed copy, use `tuink` with the same arguments. A directory opens
+the explorer, a file opens a tab and a missing path starts a new document.
 
 ```bash
-./gradlew --console=plain :app:run --args="README.md"
-```
-
-Open the current folder in the left explorer panel:
-
-```bash
-./gradlew --console=plain :app:run --args="."
-# Installed application:
 tuink .
+tuink "my notes.txt"
+tuink -- --notes.md
 ```
 
-An existing directory opens the explorer. A file opens in a document tab;
-a nonexistent path keeps the usual new-file behavior.
-
-For a filename containing spaces, quote it inside Gradle's argument string:
-`./gradlew --console=plain :app:run --args='"my notes.txt"'`.
-
-Use `--` before a filename that starts with a dash, for example `tuink -- --notes.md`.
-Arguments after `--` are treated as filenames, including names matching CLI options.
+Everything after `--` is a filename, including names matching CLI options.
+For a source archive without `.git`, add `-PdocumentationRef=<revision>`
+to the build command. Use the exact release tag or full commit hash as
+[the documentation revision](docs/building.md#jvm-development-build).
+See the [setup guide in Russian](docs/setup-ru.md) for toolchains and transfers.
+The JVM ZIP requires Java 25 or newer. Both JVM and native Linux distributions
+preserve access ACLs via libc without a separate libacl installation.
 
 Run `./gradlew buildHelp` for the complete local build command reference.
 
@@ -322,7 +314,8 @@ Two English demonstration documents are included in `apps/tuink/samples/`:
 Open either document and press `Ctrl+P`. For example, from the repository root:
 
 ```bash
-./gradlew --console=plain :app:run --args="apps/tuink/samples/demo_markdown_preview.md"
+./gradlew :app:installDist
+./apps/tuink/launcher/build/install/tuink/bin/tuink apps/tuink/samples/demo_markdown_preview.md
 ```
 
 JVM and native archives include the same documents under `samples/`; Debian
@@ -1964,7 +1957,7 @@ gradle/                     # wrapper, dependency verification, and build script
 
 The comments identify the Gradle project paths, which remain independent of
 physical directories through `settings.gradle`. Existing commands such as
-`./gradlew :app:run` and `./gradlew :core:test` are unchanged. Module tests stay
+`./gradlew :app:installDist` and `./gradlew :core:test` are unchanged. Module tests stay
 in their module's `src/test`; `verification/` holds checks shared across modules
 or exercising an application as a whole. See [Contributing](CONTRIBUTING.md#architecture)
 for placement and dependency rules.

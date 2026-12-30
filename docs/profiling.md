@@ -9,11 +9,9 @@ their contents; choose a fresh log path for each run.
 JVM examples:
 
 ```bash
-./gradlew --console=plain :app:run \
-  -PappArgs="--profile file.txt" 2>profile-jvm.log
-
-./gradlew --console=plain :app:run \
-  -PappArgs="--profile-file=/absolute/path/profile-jvm.log file.txt"
+./gradlew :app:installDist
+./apps/tuink/launcher/build/install/tuink/bin/tuink --profile file.txt 2>profile-jvm.log
+./apps/tuink/launcher/build/install/tuink/bin/tuink --profile-file=/absolute/path/profile-jvm.log file.txt
 ```
 
 Native example:

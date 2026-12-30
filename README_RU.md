@@ -41,25 +41,33 @@ TUInk — немодальный редактор с обычными клави
 
 ## Быстрый запуск
 
-Для JVM нужен Java 25 и интерактивный терминал. Gradle wrapper запускается
-на совместимом JDK, например 17, 21, 25, и при необходимости автоматически
-загружает toolchain Java 25. Готовый JVM ZIP требует Java 25+.
-Для нового компьютера: [перенос и настройка](docs/setup-ru.md).
-Интерактивному запуску Linux нужны `tty` и `stty` в PATH (пакет coreutils).
-Linux access ACL сохраняются через libc: пакет acl и отдельная libacl не нужны.
+Откройте интерактивный терминал. Укажите Java 25 через `JAVA_HOME` или `PATH`.
+В Linux нужны также `tty` и `stty` из пакета `coreutils`.
+В корне клонированного репозитория соберите приложение и откройте README.
 
 ```bash
-./gradlew --console=plain :app:run
-./gradlew --console=plain :app:run --args="README.md"
-./gradlew --console=plain :app:run --args="."
-# Установленное приложение:
-tuink .
+./gradlew :app:installDist
+./apps/tuink/launcher/build/install/tuink/bin/tuink README.md
 ```
 
-Папка открывает проводник, файл — вкладку, отсутствующий путь — новый файл.
-Для пробелов: `./gradlew --console=plain :app:run --args='"my notes.txt"'`.
-Перед именем с дефисом: `tuink -- --notes.md`.
-После `--` всё считается именами файлов. Справочник сборки: `./gradlew buildHelp`.
+Первая команда собирает приложение в каталоге проекта. Повторите её после
+изменения исходников. При прямом запуске скрипта редактор получает доступ
+к вашему терминалу. Для выхода нажмите `Ctrl+Q`.
+
+После установки используйте команду `tuink` с теми же аргументами. Папка
+открывает проводник, файл — вкладку, отсутствующий путь — новый документ.
+
+```bash
+tuink .
+tuink "my notes.txt"
+tuink -- --notes.md
+```
+
+После `--` всё считается именами файлов, включая названия параметров.
+В [руководстве по настройке](docs/setup-ru.md) описаны перенос и сборка
+из архива без `.git` с параметром `-PdocumentationRef=<ревизия>`. Справку по сборке
+выводит `./gradlew buildHelp`.
+Готовый JVM ZIP требует Java 25+. Обе сборки Linux сохраняют ACL через libc.
 
 ## Редактирование и отображение
 
@@ -1392,8 +1400,8 @@ licenses/
 gradle/
 ```
 
-Gradle paths независимы от физических каталогов через settings.gradle;
-:app:run/:core:test не меняются. Тесты модуля в src/test,
+Файл `settings.gradle` связывает модули с каталогами. Задачи
+`:app:installDist` и `:core:test` сохраняют свои имена. Тесты модуля в src/test,
 общие/прикладные в verification. [Правила](CONTRIBUTING.md#architecture).
 Результаты в root/module build, cache в .gradle,
 игнорируемая .local — заметки/tools/profiles/диагностика вне структуры исходников.

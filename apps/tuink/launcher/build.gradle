@@ -21,6 +21,8 @@ application {
 }
 
 tasks.named('run', JavaExec) {
+    workingDir(rootProject.projectDir)
+    description = 'Run CLI queries such as --version. For a terminal session, use the launcher from :app:installDist.'
     standardInput = System.in
     if (project.hasProperty('appArgs')) {
         setArgsString(project.property('appArgs').toString())

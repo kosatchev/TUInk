@@ -84,6 +84,24 @@ class DocumentEditBudgetTest {
     }
 
     @Test
+    void preparedPasteOnlySkipsTheHeapEstimateWhenPublishingABoundedSingleLine() {
+        var model = new TextModel(new SimpleLineBuffer());
+        var at = new Position(0, 0);
+        var full = new DocumentEditBudget(1, 0);
+        model.requireReplacementFits(at, at, new ReplacementText("seed"), full);
+        assertThrows(DocumentEditLimitException.class, () ->
+            model.requireReplacementFits(at, at, new ReplacementText("seed\n"), full));
+        assertThrows(DocumentEditLimitException.class, () -> model.requireReplacementFits(at, at,
+            new ReplacementText("a".repeat((int) DocumentEditBudget.MAX_UNCHECKED_SINGLE_LINE_UNITS)), full));
+        class CustomBuffer extends SimpleLineBuffer {
+            @Override public TextBuffer createEmptySibling() { return new CustomBuffer(); }
+        }
+        var sibling = new TextModel(new CustomBuffer());
+        assertThrows(DocumentEditLimitException.class, () ->
+            sibling.requireReplacementFits(at, at, new ReplacementText("seed"), full));
+    }
+
+    @Test
     void cachedMultilineShapeAndMaterializationAgreeOnNormalizedOutput() {
         ReplacementBuilder counter = ReplacementBuilder.counting(new DocumentEditBudget(1, 1024 * 1024));
         ReplacementText replacement = new ReplacementText("\r\nĀ\r\n\rX");

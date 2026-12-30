@@ -507,8 +507,14 @@ public class TextModel {
         return new Position(at.line() + parts.length - 1, last.length());
     }
 
+    // Only the concrete buffer guarantees setLineText publishes an already allocated reference.
+    private boolean canPublishSingleLine(Position start, Position end, ReplacementText replacement) {
+        return buffer.getClass() == SimpleLineBuffer.class
+            && start.line() == end.line() && replacement.lineBreaks() == 0;
+    }
+
     /** Admits local replacement allocations, including undo, before deleting any source text. */
-    void requireReplacementFits(Position start, Position end, ReplacementText replacement) {
+    void requireReplacementFits(Position start, Position end, ReplacementText replacement, DocumentEditBudget budget) {
         long deletedUnits;
         if (start.line() == end.line()) {
             deletedUnits = end.col() - (long) start.col();
@@ -533,10 +539,10 @@ public class TextModel {
             : Math.max(DocumentEditBudget.add(start.col(), replacement.firstEnd()),
                 Math.max(replacement.longestInteriorLine(),
                     insertedUnits - replacement.lastStart() + lineLength(end.line()) - end.col()));
-        DocumentEditBudget budget = DocumentEditBudget.currentHeap(lineCount());
-        if (persistent || localEdit != null && localEdit.staged.supportsLocalPublication()) {
+        boolean noArrayGrowth = persistent || canPublishSingleLine(start, end, replacement);
+        if (noArrayGrowth || localEdit != null && localEdit.staged.supportsLocalPublication()) {
             budget.requireStagedReplacement(copiedUnits, resultLines, changedLines, longestLine,
-                persistent ? 0 : localEdit.staged.additionalCapacity((int) resultLines),
+                noArrayGrowth ? 0 : localEdit.staged.additionalCapacity((int) resultLines),
                 start.line() == end.line() && replacement.lineBreaks() == 0);
         } else {
             budget.requireLocalReplacement(copiedUnits, resultLines, changedLines, longestLine);
@@ -556,12 +562,9 @@ public class TextModel {
             a = b;
             b = swap;
         }
-        requireReplacementFits(a, b, replacement);
+        requireReplacementFits(a, b, replacement, DocumentEditBudget.currentHeap(lineCount()));
         String inserted = replacement.text().replace("\r\n", "\n").replace('\r', '\n');
-        // Only this storage strategy guarantees that publishing setLine merely
-        // assigns an already allocated reference. Other strategies stage a sibling.
-        if (buffer.getClass() == SimpleLineBuffer.class
-            && a.line() == b.line() && replacement.lineBreaks() == 0) {
+        if (canPublishSingleLine(a, b, replacement)) {
             LineText source = buffer.lineText(a.line());
             LineText updated = source.replace(a.col(), b.col(), inserted);
             DocumentFileMetadata metadata = fileMetadata;
@@ -624,7 +627,8 @@ public class TextModel {
         }
         String inserted = text == null ? "" : text.replace("\r\n", "\n").replace('\r', '\n');
         LogicalDocumentLines.requireWellFormedUtf16(inserted);
-        if (localEdit != null) requireReplacementFits(a, b, new ReplacementText(inserted));
+        if (localEdit != null) requireReplacementFits(a, b, new ReplacementText(inserted),
+            DocumentEditBudget.currentHeap(lineCount()));
         String deleted = getTextRange(a, b);
         EditOp.ReplaceRange operation = EditOp.replace(a, deleted, inserted);
         int firstSeparator = Math.max(0, a.line() - 1);

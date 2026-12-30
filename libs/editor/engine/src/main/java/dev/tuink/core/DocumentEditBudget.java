@@ -68,7 +68,7 @@ final class DocumentEditBudget {
         if (resultLines > MAX_LINES || longestLine > MAX_LINE_CODE_UNITS) {
             throw new DocumentEditLimitException();
         }
-        // A small same-line keyboard edit copies boundary blocks and tree paths
+        // A small same-line edit copies boundary blocks and tree paths
         // in an isolated command. Used heap includes reclaimable garbage, so a
         // free-heap estimate can reject a small edit to an admitted line.
         // Bulk inserts/deletions still need headroom for concurrent UI work,

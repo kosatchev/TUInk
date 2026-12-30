@@ -814,7 +814,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
     private final WindowChrome.TabStrip tabStrip = new WindowChrome.TabStrip();
     private TabBarView.Placement tabBarPlacement;
     private TopMenuView.Placement topMenuPlacement;
-    private FileTreeView.Placement openFileTreePlacement;
     private OpenFileDialogView.Placement openFileDialogPlacement;
     private TerminalEditorApp.HelpOverlayPlacement helpOverlayPlacement;
     private DocumentFormatDialogView.Placement formatPlacement;
@@ -928,7 +927,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         saveAsBarPlacement = null;
         confirmBarPlacement = null;
         openFileDialogPlacement = null;
-        openFileTreePlacement = null;
         helpOverlayPlacement = null;
         formatPlacement = null;
         statusBarPlacement = null;
@@ -2578,7 +2576,6 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         saveAsBarPlacement = layers.saveAs();
         confirmBarPlacement = layers.confirm();
         openFileDialogPlacement = layers.openFile().dialog();
-        openFileTreePlacement = layers.openFile().placement();
         helpOverlayPlacement = layers.help();
         formatPlacement = layers.format();
     }
@@ -2744,6 +2741,8 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         if (pagedText.readyToReplay()) return 0L;
         long explorerDeadline = TerminalEditorApp.earlierDeadline(uiSessionState.sidebar.nanosUntilWakeup(nowNanos),
             uiSessionState.sidebar.tree == null ? -1L : uiSessionState.sidebar.tree.nanosUntilWakeup(nowNanos));
+        if (openFileDialogPlacement != null)
+            explorerDeadline = TerminalEditorApp.earlierDeadline(explorerDeadline, openFileDialogPlacement.nanosUntilWakeup());
         long deadline = TerminalEditorApp.earlierDeadline(projectSearch.nanosUntilWakeup(nowNanos), TerminalEditorApp.earlierDeadline(externalFiles.nanosUntilWakeup(nowNanos), TerminalEditorApp.earlierDeadline(explorerDeadline,
             TerminalEditorApp.earlierDeadline(contentWakeup(nowNanos),
                 systemClipboard.busy() || resourcePresence.busy() || pagedText.busy() || ui().searchPresentation.busy()
@@ -2779,8 +2778,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
                 host.modalAttention().nanosUntilChange(nowNanos));
             if (sessionContext.activePresentation() instanceof GitTextTab git)
                 next = TerminalEditorApp.earlierDeadline(next, git.nanosUntilRepeat(nowNanos));
-            boolean pending = ui().preview.pending != null || documentIo.busy()
-                || ui().openFileTree != null && ui().openFileTree.loading();
+            boolean pending = ui().preview.pending != null || documentIo.busy();
             return TerminalEditorApp.earlierDeadline(next, pending ? SYNTAX_RETRY_DELAY_NANOS : -1L);
         }
         long presentationDeadline = TerminalEditorApp.earlierDeadline(
@@ -8295,7 +8293,7 @@ final class EditorWindowController implements TuiApplicationRunner.Frontend<TuiI
         host.closeTab(sessionContext, closing, saveAsSuggestions);
         if (closingActive) {
             searchBarPlacement = null; saveAsBarPlacement = null; confirmBarPlacement = null;
-            openFileDialogPlacement = null; openFileTreePlacement = null; helpOverlayPlacement = null;
+            openFileDialogPlacement = null; helpOverlayPlacement = null;
         }
     }
 

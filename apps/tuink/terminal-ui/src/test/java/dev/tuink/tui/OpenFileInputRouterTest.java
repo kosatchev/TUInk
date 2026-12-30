@@ -35,6 +35,19 @@ class OpenFileInputRouterTest {
     Path root;
 
     @Test
+    void onlyTheFrameShowingAnUnfinishedListingRequestsAnEarlyPoll() {
+        var loading = new FileTreeModel.Snapshot(root, 1, List.of(), true);
+        var ready = new FileTreeModel.Snapshot(root, 2, List.of(), false);
+        var shown = OpenFileDialogTestSupport.placement(FileTreeView.fromSnapshot(loading, false, false)
+            .place(BOUNDS, FileTreeView.State.initial(), CLIP, true));
+        var next = OpenFileDialogTestSupport.placement(FileTreeView.fromSnapshot(ready, false, false)
+            .place(BOUNDS, FileTreeView.State.initial(), CLIP, true));
+
+        assertEquals(16_000_000L, shown.nanosUntilWakeup());
+        assertEquals(-1L, next.nanosUntilWakeup());
+    }
+
+    @Test
     void folderPickerConfirmsCurrentDirectoryEvenWhenItIsEmpty() {
         try (FileTreeModel model = new FileTreeModel(root, false, false, false)) {
             FileTreeModel.Snapshot snapshot = awaitLoaded(model);

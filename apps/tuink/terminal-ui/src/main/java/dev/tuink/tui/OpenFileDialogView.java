@@ -36,6 +36,8 @@ import java.nio.file.Path;
 
 /** Exact-frame composition and focus ownership for the open-file dialog. */
 final class OpenFileDialogView {
+    private static final long LOADING_POLL_NANOS = 16_000_000L;
+
     enum Control {
         LIST, LOCATION, OK, CANCEL, HIDDEN, CLOSE
     }
@@ -232,6 +234,11 @@ final class OpenFileDialogView {
 
         void activate(FocusState focus) {
             Objects.requireNonNull(focus, "focus").bind(this);
+        }
+
+        /** The loader can finish after this frame was painted but before the next input poll. */
+        long nanosUntilWakeup() {
+            return tree.loading() ? LOADING_POLL_NANOS : -1L;
         }
 
         /** Tree gesture delivery has its own output type and no keyboard-focus side effects. */

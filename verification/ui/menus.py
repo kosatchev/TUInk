@@ -122,11 +122,15 @@ def _down(session):
 def open_path(session, menu_key, *labels):
     if menu_key is not None:
         session.send(menu_key)
-    for label in labels[:-1]:
+    for label, child in zip(labels, labels[1:]):
         focus(session, label)
         before = _selection(session)
+        previous_child = _find(session, child)
         session.send(b"\x1b[C")
-        session.expect(lambda: _selection(session) != before, "opened submenu " + label)
+        # A submenu with no enabled commands keeps the caret on its parent.
+        session.expect(lambda: _selection(session) != before
+                       or (previous_child is None and _find(session, child) is not None),
+                       "opened submenu " + label)
     return item(session, labels[-1])
 
 

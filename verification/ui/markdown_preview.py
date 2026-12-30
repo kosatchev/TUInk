@@ -54,6 +54,11 @@ def paired_captions_present(text):
             and tabs.index('· Source') < tabs.index('· Preview'))
 
 
+def source_offers_preview(footer, tabs):
+    # At 80 columns only the shortcut fits after the tab count.
+    return re.search(rf'\bTab {re.escape(tabs)}  Ctrl\+P(?:: Preview)?(?=\s|$)', footer) is not None
+
+
 def preview_selected(text, mode='live'):
     lines = text.splitlines()
     return (bool(lines) and (f'Preview ({mode})' in lines[-1] or f'MD:{mode}' in lines[-1])
@@ -201,7 +206,7 @@ def preview_eligibility(args, output):
         target = session.root / 'saved-draft.md'
         fill_snapshot_filename(session, target.name)
         session.expect_saved(target, text, 'Save As binds the unnamed draft to Markdown', timeout=5)
-        session.expect(lambda: 'Ctrl+P: Preview' in session.screen.lines[-1],
+        session.expect(lambda: source_offers_preview(session.screen.lines[-1], '1/1'),
                        'the completed Markdown save enables the shortcut')
         session.send(b'\x10')
         expect_preview(session, 'Ctrl+P admits the saved Markdown draft')
@@ -819,7 +824,7 @@ def main():
     document.write_text(text, encoding='utf-8')
     with Session(output / 'session', args.java, args.classpath, document,
                  native_executable=args.binary, timeout=45) as session:
-        session.expect(lambda: 'Tab 1/1  Ctrl+P: Preview' in session.screen.lines[-1],
+        session.expect(lambda: source_offers_preview(session.screen.lines[-1], '1/1'),
                        'Markdown Source advertises Preview immediately after its single-tab count')
         session.send(b' ')
         session.expect(lambda: '*' in session.screen.lines[0], 'unsaved source edit')
@@ -833,7 +838,7 @@ def main():
         session.send(b'\x10')
         session.expect(lambda: source_selected(session.screen.text)
                        and paired_captions_present(session.screen.text), 'Ctrl+P selects the source but keeps both tabs')
-        if 'Tab 1/2  Ctrl+P: Preview' not in session.screen.lines[-1]:
+        if not source_offers_preview(session.screen.lines[-1], '1/2'):
             raise AssertionError('Source switch shortcut does not follow the presentation count: '
                                  + session.screen.lines[-1])
         session.send(CTRL_TAB)

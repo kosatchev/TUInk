@@ -2,6 +2,7 @@ from contextlib import contextmanager
 import errno
 import hashlib
 import io
+import menus
 import os
 from pathlib import Path
 import signal
@@ -18,7 +19,8 @@ from run import SCENARIOS, expect_field_line, parse_arguments, recovery_snapshot
 from terminal import Session, startup_ready
 from vt import Screen
 from markdown_preview import (EDITING_CLASSES, editing_instance_counts, paired_captions_present,
-                              rendered_preview_present, preview_selected, source_selected, single_presentation)
+                              rendered_preview_present, preview_selected, source_selected, single_presentation,
+                              source_offers_preview)
 from search_unification import PaintScreen, painted_token_cells, result_preview_selected
 from reordering import _palette_order, _tab_order
 
@@ -390,6 +392,28 @@ class ScreenTest(unittest.TestCase):
 
 
 class MarkdownPreviewObservationTest(unittest.TestCase):
+    def test_source_shortcut_follows_the_tab_count_in_full_and_compact_footers(self):
+        for prompt in ('Ctrl+P: Preview', 'Ctrl+P'):
+            self.assertTrue(source_offers_preview(f' Ln 4/4, Col 1/0  Tab 1/1  {prompt}    RW', '1/1'))
+        for footer in ('Tab 1/2  Ctrl+P', 'Tab 1/1  Ctrl+PgUp', 'Tab 1/1  Ctrl+P: Source', 'Ctrl+P'):
+            self.assertFalse(source_offers_preview(footer, '1/1'))
+
+    def test_submenu_with_only_disabled_items_opens_without_moving_the_caret(self):
+        class Menu:
+            screen = Screen(6, 48)
+
+            def send(self, key):
+                case.assertEqual(b"\x1b[C", key)
+                self.screen.feed("\x1b[4;1H│ Preview   Ctrl+P │".encode())
+
+            def expect(self, condition, message):
+                case.assertTrue(condition(), message)
+
+        case = self
+        session = Menu()
+        session.screen.feed(" File  View\r\n┌──────────────┐\r\n│› Markdown  ▶ │".encode())
+        self.assertEqual((3, 2, False), menus.open_path(session, None, "Markdown", "Preview"))
+
     def test_preview_identity_comes_from_the_status_row_not_document_text(self):
         footer = ' Preview (live) | Ctrl+P: source | Row 1/10 Col 1'
         self.assertTrue(preview_selected('File\nbody\n' + footer))

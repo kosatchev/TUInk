@@ -1047,13 +1047,14 @@ Background discovery keeps document focus and respects a hidden dock.
 ### File safety
 
 Resident decoding uses a 64 MiB threshold that can decrease with available heap.
-The JVM filesystem adapter opens larger files through private immutable disk
-copies and bounded decoded caches, with a 10 GiB input cap. This requires
-additional temporary disk space; search and Preview retain their own limits.
-A rejected open preserves existing documents, and reads remain bounded if the file grows.
+TUInk accepts up to 10 GiB of input for editing. Large files use a private,
+immutable disk copy and a bounded cache of decoded text. Allow space for the
+temporary copy. Search and Preview have their own limits.
+Use **Cancel** on the progress line to stop opening a file, even before the
+first preview appears. A failed or cancelled open leaves other tabs intact.
 
-To browse a larger local log, enable **Settings → Log mode options → Auto above**
-before opening it. Log can read beyond the 10 GiB editing limit. Use
+To browse a local log larger than 10 GiB, set **Settings → Log mode options →
+Auto above** to a threshold below the file size before opening it. Use
 `Ctrl+L` for a zero-based byte offset or a percentage such as `50%`,
 `Ctrl+T` for a forward, case-sensitive literal scan and `Esc` to cancel.
 `Ctrl+F` searches the available text or the selected window. `Ctrl+End`

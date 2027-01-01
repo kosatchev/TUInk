@@ -28,12 +28,15 @@ PGO specifically requires
 **Oracle GraalVM 25.0.4+7.1 Native Image**; Oracle JDK alone and GraalVM Community
 cannot build these PGO variants. See [PGO training and profile validation](building.md#pgo).
 
-Outputs are written to:
+The complete `-Ptarget=all -Ppgo` release produces these files.
 
 ```text
 build/releases/
 ├── tuink-<version>.zip
 ├── tuink-<version>-linux-<arch>.tar.gz
+├── tuink-<version>-linux-<arch>-pgo.tar.gz
+├── tuink-<version>-linux-<arch>-musl.tar.gz
+├── tuink-<version>-linux-<arch>-musl-pgo.tar.gz
 ├── tuink_<version>_<deb-arch>.deb
 └── SHA256SUMS
 ```
@@ -59,7 +62,7 @@ Benchmark results are written separately below `build/performance/render/`;
 they are diagnostic build output and are not included in release archives.
 
 The JVM directory (`:app:dist`, an alias of `installDist`), JVM ZIP
-(`:app:distZip`), native archives and Debian package include `README.md`,
+(`:app:distZip`), native archives and Debian package include `README.md`, `README_RU.md`,
 `LICENSE`, `THIRD_PARTY_NOTICES.md`, `SECURITY.md`, the two demo GIFs in
 `docs/assets/`, and samples (`samples/`, or `examples/` in Debian packages).
 Build instructions, architecture documents, release history, benchmarks,
@@ -127,10 +130,11 @@ records both immutable commit IDs. The source version must match the tag and
 include `docs/releases/<version>.md`. Tag pushes also verify the frozen event
 commit, so moving a tag after the event cannot silently substitute new sources.
 
-Push `main` and the new release tag together to start CI and Release. CI checks
-the branch and prepares a JVM ZIP; Release performs its own verification of the
-selected source, builds all packages and publishes them. These runs have
-separate purposes and do not share a verified-check receipt.
+Push the release commit to `main` and wait for CI to verify it and prepare
+the JVM ZIP. Check that the release tag points to that same commit before
+pushing the tag. A push of a `v*` tag starts Release independently of CI.
+Release verifies the tagged source, builds all packages and publishes them
+if its checks pass. A tag push always requests publication.
 
 To build and publish an existing supported tag with no GitHub Release, use the
 controller on `main` and specify the source tag explicitly:
@@ -139,7 +143,9 @@ controller on `main` and specify the source tag explicitly:
 gh workflow run release.yml --ref main -f tag=v0.25.0
 ```
 
-To verify and build the same packages without publication:
+To verify and build the same packages without publication, select a tag
+that already exists on GitHub and set `publish=false` for the manual run.
+This setting has no effect on a run triggered by a tag push.
 
 ```bash
 gh workflow run release.yml --ref main -f tag=v0.25.0 -F publish=false
@@ -170,8 +176,8 @@ when older tags are published. The package set remains five application archives
 Release-note links and image URLs are rendered against the exact release
 commit before publication. The versioned Markdown keeps relative links for
 repository browsing; GitHub Release bodies use absolute source links and raw
-image URLs. The 0.28.0 notes also include an overview for users updating from
-the last public version, 0.20.0.
+image URLs. Describe changes since the previous published release, as in
+the [0.28.0 notes](releases/0.28.0.md) for users upgrading from 0.27.0.
 
 ## Repackage previously verified binaries
 

@@ -201,9 +201,18 @@ last 40 seconds to reduce the startup and JIT contribution. Measure the first
 Down key separately, then alternate Down and Up, waiting for the line number
 on screen after each key. Use the last 100 of 120 keys for steady-state latency.
 
-Baseline medians over three processes per cell, before idle scheduling changes.
-The JVM build used `ecd4d1dd8` and Java 25. The glibc native build without PGO
-used `a4fd60723` with the same application libraries.
+To reproduce a measurement, follow the source link for that build.
+Each linked commit has the same Git tree as the original revision
+recorded during the benchmark.
+
+| Build | Measured commit | Matching source |
+|---|---|---|
+| JVM baseline (Java 25) | `ecd4d1dd8` | [`5d9cc0b2e`](https://github.com/kosatchev/TUInk/commit/5d9cc0b2eb6d316291cd9a55cdb4f8ddc0af1469) |
+| Native baseline (glibc, no PGO) | `a4fd60723` | [`fa9c80abe`](https://github.com/kosatchev/TUInk/commit/fa9c80abedf6b70a9e15223955a7dec228c40fc5) |
+| Updated scheduler (JVM and Native) | `c9139baff` | [`0785bedca`](https://github.com/kosatchev/TUInk/commit/0785bedcae7707eaa397b6de0e5504d218391f43) |
+
+Both baseline builds used the same application libraries. Each value below
+is the median across three processes before the idle scheduling changes.
 
 | Tabs | JVM CPU | Native CPU | JVM key p95 | Native key p95 |
 |---:|---:|---:|---:|---:|
@@ -228,9 +237,9 @@ whose deadline is missing from the window schedule.
 
 ### Paired results
 
-The following runs compared the same baseline builds with the application
-at `c9139baff` on the same host. Each cell shows the baseline and updated
-medians. CPU covers the last 40 seconds of a 240-second JVM run or an
+The paired runs compared the baseline builds with the updated scheduler
+on the same host. Each cell shows the baseline and updated medians.
+CPU covers the last 40 seconds of a 240-second JVM run or an
 80-second native run. Key times measure the first Down key after that pause
 and the p95 of the steady-state keys in milliseconds.
 

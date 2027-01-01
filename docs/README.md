@@ -68,11 +68,17 @@ Preview. Команды проверок и методика сравнения 
 
 ## Использование редактора
 
-- [Markdown Preview](markdown-preview.md) — Source/Preview, синтаксис и ограничения.
-- [Заметки](notes.md) — хранилище, группы, свойства, вложения и поиск.
-- [Поиск по проекту](project-search.md) — запросы, фильтры и актуальность результатов.
-- [Палитры Files и Search](tool-palettes.md) — расположение, клавиатура и настройки.
-- [Основное руководство](../README.md) — запуск, команды и возможности редактора.
+| Руководство | English |
+| --- | --- |
+| [Открытие больших файлов](large-file-opening.md) | [Opening large files](large-file-opening-en.md) |
+| [Режим Log](log-mode.md) | [Log mode](log-mode-en.md) |
+| [Просмотр Markdown](markdown-preview.md) | [Markdown Preview](markdown-preview-en.md) |
+| [Заметки](notes.md) | [Notes](notes-en.md) |
+| [Поиск по проекту](project-search-ru.md) | [Project search](project-search.md) |
+| [Палитры инструментов](tool-palettes-ru.md) | [Tool palettes](tool-palettes.md) |
+
+Запуск, команды и возможности редактора описаны в [README](../README.md)
+и [README на русском](../README_RU.md).
 
 ## Разработка и сборка
 

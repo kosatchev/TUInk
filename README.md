@@ -42,7 +42,7 @@ without learning an editor command language.
   and two-dimensional TeX formulas as terminal text.
 - **Organize Markdown notes.** The Notes menu turns a folder into a vault with
   hierarchical tags, favorites, Trash and title/body search. Properties use
-  ordinary Source edits, Undo and Save. See the [Notes guide](docs/notes.md).
+  ordinary Source edits, Undo and Save. See the [Notes guide](docs/notes-en.md).
 - **Protect unfinished work.** Recovery snapshots and file-aware saves retain
   detected encoding, BOM, line endings, and supported filesystem metadata.
 - **Choose how to run it.** Use Java 25, a native Linux archive, or a Debian
@@ -292,8 +292,8 @@ Preview layout and its session history are not restored at startup. During publi
 stays open while TUInk waits for the result; an unconfirmed outcome keeps the app
 and snapshot open for verification.
 
-Save and Save As remain available in Preview. With Source open they save the
-latest shared buffer even if only its linked Preview remains. When Source is
+Save and Save As remain available in Preview. A live Preview saves the
+latest shared buffer even when it is the only remaining view. When Source is
 following a log, either command first leaves Log mode and verifies the latest
 complete text. If preparation fails, nothing is saved. Snapshot-only
 previews save the captured raw Markdown
@@ -321,7 +321,7 @@ Open either document and press `Ctrl+P`. For example, from the repository root:
 JVM and native archives include the same documents under `samples/`; Debian
 packages install them under `/usr/share/doc/tuink/examples/`.
 
-See the [Markdown preview guide (Russian)](docs/markdown-preview.md) for controls,
+See the [Markdown preview guide](docs/markdown-preview-en.md) for controls,
 supported Mermaid/TeX subsets, snapshot behavior and resource limits.
 
 ### Project search
@@ -972,7 +972,7 @@ history. Changing files, HEAD or history boundaries revokes late results.
 Comparisons capture at most 1 MiB of text, 12,000 lines and 65,536 characters per
 line. They preserve the live buffer, its Undo, disk, index and HEAD.
 
-**Settings → Local history (session)** enables optional intermediate versions;
+**Settings → Documents → Local history (session)** enables optional intermediate versions;
 it is **off by default**. Each document gets an opening snapshot (or its current
 text when enabling the option) and a new snapshot after every successful Save,
 including Save As. Failed or cancelled saves add nothing. The same **History**
@@ -1237,7 +1237,7 @@ may appear as text. tmux adds its own `escape-time`.
 Mouse controls include click-to-position, drag selection, Shift+Click
 selection from the previous cursor position, wheel scrolling, tab and menu
 activation, scrollbar interaction, and file-picker navigation.
-**Settings → Drag selected text** is off by default. When enabled, hold the left
+**Settings → Mouse → Drag selected text** is off by default. When enabled, hold the left
 mouse button inside an existing selection without moving for 500 ms, then drag to an insertion
 cursor and release. Multiline moves preserve line endings and use one Undo step;
 a drop inside the selection changes nothing. If a move leaves an empty line
@@ -1302,7 +1302,7 @@ copy or cut succeeds in writing to the system clipboard. During that time,
 use the terminal's paste shortcut to insert text from other applications.
 SSH sessions also use the internal clipboard.
 
-**Settings > Right-click: copy/paste** enables an optional mouse shortcut;
+**Settings → Mouse → Right-click: copy/paste** enables an optional mouse shortcut;
 it is off by default and remembered between launches. In a text area or field,
 an unmodified right press copies the selection and collapses it at its current
 caret. Without a selection it pastes at that caret, without moving it to the
@@ -1536,7 +1536,7 @@ File history checks identities
 and never overwrites an occupied destination. Permanent deletion and Trash cannot
 be undone in TUInk and clear its earlier file history. Restore trashed entries
 through the system Trash. Successful file Undo/Redo briefly shows a yellow notice
-at the bottom of the sidebar; **Settings → File Undo/Redo notifications** disables
+at the bottom of the sidebar; **Settings → Documents → File Undo/Redo notifications** disables
 these success notices while retaining errors.
 
 Deleting an open file keeps its text as an unnamed dirty draft requiring Save As.
@@ -1550,7 +1550,7 @@ seconds when metadata stays unchanged, using bounded reads. Tab activation and
 **Explorer → Refresh explorer** request a fresh check. These are periodic reads,
 without an OS filesystem watcher; inactive documents are checked when activated.
 
-**Settings → Auto reload unmodified files** is enabled by default. A file without
+**Settings → Documents → Auto reload unmodified files** is enabled by default. A file without
 local edits reloads automatically, keeping the cursor and scroll within the new
 text. Dirty documents keep their text and show a persistent yellow warning.
 Turning the setting off makes all external updates manual.
@@ -1985,7 +1985,12 @@ diagnostic material. These local directories are outside the source layout.
 - [TUInk 0.20.0 release notes](docs/releases/0.20.0.md)
 - [TUInk 0.19.0 release notes](docs/releases/0.19.0.md)
 - [TUInk 0.18.0 release notes](docs/releases/0.18.0.md)
-- [Markdown preview (русский)](docs/markdown-preview.md)
+- [Opening large files and resource modes](docs/large-file-opening-en.md)
+- [Log mode](docs/log-mode-en.md)
+- [Markdown Preview](docs/markdown-preview-en.md)
+- [Notes](docs/notes-en.md)
+- [Project search](docs/project-search.md)
+- [Tool palettes](docs/tool-palettes.md)
 - [Architecture](docs/00-architecture.md)
 - [Architecture decisions](docs/adr/)
 - [Compatibility policy](docs/compatibility.md)

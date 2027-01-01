@@ -173,7 +173,7 @@ Save/Save As доступны: живой документ пишет общий
 
 Edit → Find in project... / Ctrl+Shift+F ищет рабочую папку и неоткрытые файлы.
 Files/Search могут быть открыты вместе и сохраняют состояние:
-[палитры](docs/tool-palettes.md). Ctrl+E раскрывает Files, Ctrl+B скрывает панель;
+[палитры](docs/tool-palettes-ru.md). Ctrl+E раскрывает Files, Ctrl+B скрывает панель;
 Find in this folder ограничивает каталог.
 Несохранённый Source приоритетнее диска. Результаты группируются по файлам
 с фрагментами; Enter/двойной щелчок открывает с проверкой выделения.
@@ -181,7 +181,7 @@ Find in this folder ограничивает каталог.
 Скрытие палитры не останавливает поиск, Stop отменяет.
 Фильтры: include/exclude, вложенные .gitignore, скрытые файлы, кодировка.
 Settings → Search задаёт начальные значения/лимиты. Режимы/целые слова общие с Find;
-пропуски и ограничения показаны: [руководство](docs/project-search.md).
+пропуски и ограничения показаны: [руководство](docs/project-search-ru.md).
 Широкая палитра показывает три кнопки режимов, поля масок — примеры,
 Filters — число ограничений; Search/Stop/Refresh делят кнопку.
 Ошибка/ожидание/пустой/устаревший результат различаются, статус даёт путь/позицию;
@@ -524,7 +524,7 @@ R/Alt+R обновляет. Смена файла/HEAD/границ отзыва
 Лимиты: 1 MiB, 12 000 строк, 65 536 символов на строку;
 буфер/Undo/диск/индекс/HEAD сохраняются.
 
-Settings → Local history (session) по умолчанию выключена.
+Settings → Documents → Local history (session) по умолчанию выключена.
 Снимок открытия/текущего текста создаётся при открытии/включении;
 каждый успешный Save/Save As добавляет новый, ошибка/отмена — нет.
 History показывает янтарные ◆ [LOCAL] Opened/Saved, L… и время,
@@ -1009,7 +1009,7 @@ Files слева и Source/Preview справа делят изменяемую 
 Другой корень/Close folder сохраняет документы и правки.
 Стрелка заголовка сворачивает, перетаскивание меняет порядок,
 ⋮ открывает Maximize/Restore, размер и движение с клавиатуры.
-Предпочтения сохраняются: [палитры](docs/tool-palettes.md).
+Предпочтения сохраняются: [палитры](docs/tool-palettes-ru.md).
 View → Palette layout: Single (одно раскрытое тело), Equal (равные высоты),
 Custom (сохранённые пропорции, по умолчанию).
 Смена сохраняет запросы/размеры; разделители Custom удерживают соседей
@@ -1251,7 +1251,7 @@ Java могла потерять Unix-байты, отклоняется и бу
 Задайте однозначный абсолютный XDG_CONFIG_HOME.
 --read/--no-mouse/--theme действуют на сеанс, явное меню/клавиши сохраняют preferences.
 Search defaults — optional search.* в том же файле:
-[значения и лимиты](docs/project-search.md#defaults-and-limits).
+[значения и лимиты](docs/project-search-ru.md#настройки-и-ограничения).
 
 Неподдерживаемые readable settings открывают Fix/Delete/Later с initial Later.
 Fix сохраняет валидные поля текущего формата и заменяет invalid/missing дефолтами;
@@ -1421,7 +1421,12 @@ gradle/
 - [0.25.0](docs/releases/0.25.0.md), [0.24.0](docs/releases/0.24.0.md), [0.23.0](docs/releases/0.23.0.md)
 - [0.22.0](docs/releases/0.22.0.md), [0.21.0](docs/releases/0.21.0.md), [0.20.0](docs/releases/0.20.0.md)
 - [0.19.0](docs/releases/0.19.0.md), [0.18.0](docs/releases/0.18.0.md)
+- [Открытие больших файлов и режимы ресурсов](docs/large-file-opening.md)
+- [Режим Log](docs/log-mode.md)
 - [Markdown Preview](docs/markdown-preview.md)
+- [Заметки](docs/notes.md)
+- [Поиск по проекту](docs/project-search-ru.md)
+- [Палитры инструментов](docs/tool-palettes-ru.md)
 - [Архитектура](docs/00-architecture.md), [ADR](docs/adr/)
 - [Совместимость](docs/compatibility.md), [профилирование](docs/profiling.md)
 - [Render benchmarks](verification/performance/README.md)

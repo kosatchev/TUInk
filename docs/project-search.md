@@ -1,5 +1,7 @@
 # Project search
 
+[Русский](project-search-ru.md)
+
 Files and Notes use the same search engine, coordinator, form, result renderer,
 status and input handling. Notes supplies title/body projections and a multi-select
 Scope; Files supplies folder sources and file Filters. Each mode retains its own
@@ -8,8 +10,10 @@ The implementation and verification work is tracked in the
 [unification plan](search-unification-plan.md); its acceptance gates are recorded there.
 
 Project search reads the working folder, including files without an open tab.
-Use **View → Project search** or a distinct **Ctrl+Shift+F**. The left sidebar
-has independent **Files** and **Search** [tool palettes](tool-palettes.md); the document stays on the right.
+Choose **Edit → Find in project...** or **View → Palettes → Search**.
+Use **Ctrl+Shift+F** if the terminal sends that combination. The left sidebar
+has independent **Files** and **File Search** [palettes](tool-palettes.md).
+The document stays on the right.
 **Ctrl+E** expands Files and **Ctrl+B** hides or restores the whole dock.
 Both palettes can remain expanded. Collapsing retains folder expansion, the query, filters, results and scroll.
 Esc returns focus to the document. Hidden or collapsed palettes continue collecting the
@@ -17,11 +21,11 @@ current bounded search. **Stop** cancels it. Switching Files/Notes revokes work 
 returning does not silently restart a stopped run. Changing or closing the working
 folder cancels the old search and clears its results, retaining open documents.
 
-If no folder is open, Search offers **Open folder...**. The Explorer menu's
-**Find in this folder** searches the selected directory. Its scope appears
-above Find; expand Filters and choose **Whole folder** to restore the root.
-Opening a folder from this action selects the ordinary Files palette; select
-Search to enter the query.
+With no working folder, **Ctrl+Shift+F** asks you to choose one. Use
+**Explorer → Find in this folder...** to search the selected directory.
+The scope appears above Find. Expand Filters and choose **Whole folder**
+to return to the root. When **Open folder...** moves focus to Files,
+select File Search to enter the query.
 
 The search form keeps the query, mode/options and primary action above the
 results. A narrow palette uses a **Strict / Wildcard / Regex** dropdown with
@@ -92,7 +96,7 @@ Source marks the results outdated (`!` on its group). Use Refresh to update.
 Opening a match checks the current document revision or loaded byte fingerprint
 and verifies its range with the same captured SearchOptions. Files and Notes then
 use one result-opening path, honoring their independent Markdown preferences.
-Source/Preview selection follows Open Markdown in Preview; Open both ensures a
+**Open in Preview** selects the initial view. **Open both tabs** creates a
 linked pair without a second editing owner. Existing views are retained, and an
 unsaved live document takes precedence over disk. The selected representation
 receives the confirmed position/highlight once its exact version is ready.
@@ -108,7 +112,7 @@ message rather than an invented range. TITLE hits remain matches of the note's
 name projection and navigate to the body with a title-match notice. Local Ctrl+F
 and manual copy selection remain separate. A subsequent Ctrl+P carries the same
 confirmed search target until manual navigation or an edit revokes it. See
-[Markdown Preview](markdown-preview.md#search-result-navigation).
+[Markdown Preview](markdown-preview-en.md#navigate-to-search-results).
 
 ## Filters
 

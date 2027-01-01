@@ -1,5 +1,7 @@
 # Tool palettes
 
+[Русский](tool-palettes-ru.md)
+
 An explicitly opened working folder adds **Files** and **File Search** to the left dock.
 Files is initially expanded and File Search collapsed. Ctrl+E expands Files
 and focuses its tree; Ctrl+Shift+F expands File Search and focuses its query.
@@ -9,10 +11,10 @@ Without a working folder, Files and File Search are absent. Ctrl+E or
 Ctrl+Shift+F first opens the folder chooser, then focuses the requested palette.
 An ordinary standalone file therefore has no empty dock.
 
-A configured [Notes vault](notes.md) adds **Notes** and **Note Search**. A Git
+A configured [Notes vault](notes-en.md) adds **Notes** and **Note Search**. A Git
 repository adds **Git Changes** and **Git Branches & Tags**. **History** is
 available when the active saved file has its own repository, or when optional
-**Settings → Local history (session)** has snapshots for the active document.
+**Settings → Documents → Local history (session)** has snapshots for the active document.
 The latter also applies to untitled documents and files outside Git; it does
 not enable the Git menu. Local snapshots are session-only and off by default.
 Their dotted stem represents save order; `↰ L…` marks known provenance from an
@@ -26,7 +28,7 @@ and reports branches without file history. Its separate **Compare** dropdown
 selects Diff to current or Diff to previous. The latter follows the real previous
 version, including one omitted from Latest. Local snapshots remain visible in
 every mode. Ref changes invalidate pending pages and comparisons until refresh.
-Both controls use TUIframe DropDown, including popup cancellation and Tab access.
+Both controls use TUIFrame DropDown, including popup cancellation and Tab access.
 
 Git Changes shows saved status groups; Files is the only filesystem browser, with
 Git colors and badges. Git → Open repository in Files opens the repository root
@@ -48,8 +50,8 @@ Each palette retains its own query, selection, scroll, expansion, height and
 hints in the window. Dock width is shared. Order, heights, expansion, hints and
 maximization are saved for all seven palettes, including temporarily unavailable
 ones. An unavailable saved maximum does not hide applicable palettes.
-Notes and File Search
-share their form/rendering/input implementation with separate controller state.
+Note Search and File Search share form rendering and input handling but keep
+independent state.
 Note Search uses title/body sources and multi-select Scope instead of file Filters.
 
 ## Layout modes
@@ -95,7 +97,7 @@ Moving before the 500 ms interval cancels reordering until release. Returning
 to the press cell and waiting longer cannot re-arm that press; start a new one.
 Holding without movement does not start a drag. Files/Search, Notes/Search and
 tab titles use this same rule. Splitters and ordinary selection move immediately.
-The TUIframe components expose a per-instance `reorderable` property, enabled by
+The TUIFrame components expose a per-instance `reorderable` property, enabled by
 default. A component created with `false` rejects pointer and menu/keyboard
 reordering while retaining its clicks, expansion, menus and resizing. There are
 no global Reorder palettes or Reorder tabs settings in TUInk.
@@ -109,7 +111,7 @@ before its controls are removed.
 
 Files, Notes and their Search text, labels and counters share a fixed
 light-gray-on-black body. Headers use the theme's accent, with a separate focused
-style, as provided by TUIframe. Search status and help rows use semantic notice
+style, as provided by TUIFrame. Search status and help rows use semantic notice
 colors. Both palettes have contextual help, enabled by default. The selected
 list row uses white on the Cyan/Blue accent while the list itself has focus, or
 black on white in Monochrome and without color. Without list focus, it uses black
@@ -143,13 +145,17 @@ Search progress, results summaries and errors remain visible with help hidden.
 
 Tab and Shift+Tab move between headers and palette contents. From the tree,
 Tab reaches the next header and Shift+Tab its own header. Shift+Tab from the
-Search query reaches its header. With a header focused:
+Search query reaches its header.
 
-- Up/Down selects the previous/next header.
-- Enter toggles expansion; Left collapses and Right expands or enters the body.
-- Space opens the operations menu; Up/Down selects, Enter activates, Esc closes.
-- Alt+Up/Down moves the palette when reordering is enabled.
-- Ctrl+Up/Down makes it shorter/taller; Ctrl+Left/Right makes the dock narrower/wider.
+| Keys with a header focused | Action |
+| --- | --- |
+| Up / Down | Select the previous or next header |
+| Enter | Expand or collapse |
+| Left / Right | Collapse, expand or enter the body |
+| Space | Open the operations menu. Use the arrows to choose, Enter to activate or Esc to close |
+| Alt+Up / Down | Move the palette when reordering is enabled |
+| Ctrl+Up / Down | Make the palette shorter or taller |
+| Ctrl+Left / Right | Make the dock narrower or wider |
 
 These keys are scoped to headers. The document, file tree and query retain their
 ordinary editing and navigation keys when their contents have focus.
@@ -206,7 +212,9 @@ Missing optional fields use their defaults. Invalid values and unknown keys
 follow the ordinary unsupported-settings flow, preserving the original file.
 Settings conflicts and temporary-preference sessions retain the existing rules.
 
-`ToolPalette` and `PaletteDock` live in TUIframe's widget module. The former
+## Shared controls
+
+`ToolPalette` and `PaletteDock` live in TUIFrame's widget module. The former
 owns header/menu interaction and typed reorder gestures; the latter calculates
 geometry from application-owned preferences. Neither has filesystem or editor
 dependencies. TUInk owns Files/Search state, focus, settings and worker lifetimes.
@@ -217,8 +225,9 @@ Git tree sorting uses the shared dropdown (`Topological` or `Chronological`).
 Tab moves through its order control, filter and tree; Shift+Tab reverses the
 order. Enter or Down opens the dropdown, arrows choose, Enter applies and
 Escape closes it. Popups stay within the dock, including a small palette body.
-Log and partial-file Preview use the shared scrollbar press/drag/release rules:
-thumb presses preserve the grab position, track presses page without capture,
+[Log](log-mode-en.md) and [early file views](large-file-opening-en.md)
+use the shared scrollbar behavior.
+Thumb presses preserve the grab position, track presses page without capture,
 and dragging continues outside the viewport until release or cancellation.
 Preview retains its shaded unavailable range, which does not seek into missing
 text. The application supplies that range geometry to the shared scrollbar.
